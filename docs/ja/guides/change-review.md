@@ -52,7 +52,7 @@ export default defineReviewPolicy({
 ```
 
 - `paths` は、一致するパスに触れた変更の下限を決めます。パスはアプリケーションのルートからの相対で、`*` は 1 階層の中、`**` は何階層でも一致し、どちらも含まない glob は CODEOWNERS と同じくファイルかディレクトリを指します。それ以外の書き方(空の区切り、`.` や `..` の区切り、波かっこ、角かっこ、`?`、`@(a|b)` のような extglob)は、何にも一致しないまま受け入れるのではなく、ポリシーを読めないものとして扱います。一致した glob ごとに `review-path` の事実が 1 つ付きます。
-- `facts` は事実ごとのレーンを決めます。上げるのはどの事実でもできます。下げられるのは計画で宣言できる事実だけで、宣言したときと同じところまでです。`schema-changed`、`migration`、`file-added`(ソースファイルの追加と、計画による追加として読んだ編集。後者には `source-edited` に設定した引き上げも効く)、`policy-added`、`file-removed`(計画が宣言した削除。`source-removed` に設定した引き上げも効く)、ルートの事実(`route-added`、`route-changed`、`route-removed`、`agent-tool`)、アプリケーションのエントリの配列の事実(`provider-added`、`config-added`)、`env-added` は `low` まで、`policy-changed` と `dependencies-changed` は `medium` までしか下げられません。常に high の事実(gate の入力、破壊的なマイグレーション、受け入れテストの編集、audit の失敗など)、それ以外の既存のソースの編集、ソースでないファイルの追加、スキーマのテーブルの中の関数とテーブル以外のコードの変更は下げられません。ポリシーで変えた事実には、レポートで `lowered by guren.review.ts` か `raised by guren.review.ts` と表示されます。
+- `facts` は事実ごとのレーンを決めます。上げるのはどの事実でもできます。下げられるのは計画で宣言できる事実だけで、宣言したときと同じところまでです。`schema-changed`、`migration`、`file-added`(ソースファイルの追加と、計画による追加として読んだ編集。後者には `source-edited` に設定した引き上げも効く)、`policy-added`、`file-removed`(計画が宣言した削除。`source-removed` に設定した引き上げも効く)、ルートの事実(`route-added`、`route-changed`、`route-removed`、`agent-tool`)、アプリケーションのエントリの配列の事実(`provider-added`、`config-added`)、`env-added`、ナビゲーションの事実(`nav-added`、`nav-changed`、`nav-removed`)は `low` まで、`policy-changed` と `dependencies-changed` は `medium` までしか下げられません。常に high の事実(gate の入力、破壊的なマイグレーション、受け入れテストの編集、audit の失敗など)、それ以外の既存のソースの編集、ソースでないファイルの追加、スキーマのテーブルの中の関数とテーブル以外のコードの変更は下げられません。ポリシーで変えた事実には、レポートで `lowered by guren.review.ts` か `raised by guren.review.ts` と表示されます。
 - `approvals`、`review`、`identities`、`merge` は、レーンごとの承認とマージの仕方を書く項目です。まだ強制はしません。`evidence.md` には、下限のレーンで必要になる承認の数が出ます。
 
 適用するのはマージベースにあるポリシーです。`guren.review.ts` を編集するプルリクエストは編集前のポリシーで判定され、編集した内容はマージした後から効きます(gate の入力なので、その変更自体は `high` です)。このファイルは実行せずにデータとして読むので、値はすべてその場に書きます。変数、スプレッド、関数の呼び出し、知らないキー、許されていない引き下げが 1 つでもあると、ファイル全体を読めないものとして扱います。読めないポリシーは一切適用されず、変更は `high` に保留され、理由が「Not judged」に出ます。ポリシーが上げているレーンを見落とさないためです。
@@ -99,6 +99,7 @@ bunx guren change:lane --base 9f2c1ab --head 4e7d0c3
 - Provider は、エントリが `plan:scaffold` が 1 つの scaffold ステップの Provider について書くとおりで、Provider とそれが登録する Policy が計画どおり(Provider はファイル全体、Policy は計画した ability)なら `low` になります。宣言したファイルの隣に拡張子だけ違うファイル(`P.ts` に対する `P.js` など。Bun はこちらを実行する)があるときは、宣言どおりとは扱いません。
 - 開いている計画の `providers` や `config` の要素が足す項目は、それが要素のファイル(`app/Providers/<className>`、`config/<name>`)の default import で、足す計画が 1 つだけなら `low` になります([Provider と config](./implementation-plan-format.md#provider-と-config))。
 - `config/env.ts` の `defineEnv()` に足したキーは `env-added`(`medium`)で、開いている計画の `env` の要素がそれを足していて、宣言が要素の書いたとおりなら `low` になります([環境変数](./implementation-plan-format.md#環境変数))。
+- `config/navigation.ts` のエントリーの追加、変更、削除は、`can` のモデルの import のほかにファイルを変えていなければ、`nav-added`、`nav-changed`、`nav-removed`(`medium`)です。開いている計画の `navigation` に、そのルートで同じ変更の要素があり、書いたとおりなら `low` になります([ナビゲーションのエントリー](./implementation-plan-format.md#ナビゲーションのエントリー))。
 - 開いている計画の `make:*` コマンドが書いた追加ファイルは、ジェネレーターが書いたままなら `low` になります。そのクラスを、コマンドと同じモジュールで計画が追加する要素が受け持つなら、その要素の検査を通れば `low` になります。Provider とルートファイルは、いつもジェネレーターが書いたままであることを求めます([コマンド](./implementation-plan-format.md#コマンド))。
 
 ### `medium` のまま残るもの

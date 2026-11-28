@@ -22,7 +22,7 @@ import { validatorFieldProperties } from '../plan/field-status'
 import { readPolicyAbilities } from '../plan/policy-abilities'
 import { planApprovalsPath } from '../plan/approvals'
 import { planCommandClaims, planCommandFiles } from '../plan/command-files'
-import { listPlanElementEntries, type PlanController, type PlanDraft, type PlanElementEntry, type PlanPolicy, type PlanRoute } from '../plan/schema'
+import { listPlanElementEntries, type PlanController, type PlanDraft, type PlanElementEntry, type PlanNavigation, type PlanPolicy, type PlanRoute } from '../plan/schema'
 import { plannedSqlDefault, type PlanScaffoldApp, planScaffoldMounts, planScaffoldOutput, sqlNameOf, TWIN_EXTENSIONS } from '../plan/scaffold'
 import { CONFIG_DIR, MODELS_DIR, PROVIDERS_DIR } from '../discovery'
 import { defaultImportBinding } from '../patch-helpers'
@@ -38,6 +38,8 @@ import { importSpecifier, kebabCase } from '../utils'
 import { composeAppProviderRegistration } from '../provider-registrar'
 import { appEntryListNames, type AppEntryList } from './app-entry'
 import { envKeyValue, importsFrameworkEnv } from './app-env'
+import { orderedJson, type NavigationEntryReading } from './app-navigation'
+import { navigationRouteName } from '../plan/app-targets'
 import { envBuilderSignature, planEnvEntry, plannedEnvSignature } from '../env-declarations'
 import { FACT_CLASSES } from './fact-classes'
 import type { ChangeFact } from './lane'
@@ -65,6 +67,8 @@ export type DeclarationSubject =
   | { kind: 'env'; path: string; key: string }
   /** A source file the change deletes. */
   | { kind: 'removed-file'; path: string }
+  /** An entry of `config/navigation.ts` the change adds, changes or removes, with the readings of the sides that hold it. */
+  | { kind: 'navigation'; change: 'add' | 'alter' | 'drop'; path: string; route: string; base?: NavigationEntryReading; head?: NavigationEntryReading }
 
 /** Every route the head registers, in registration order, and those of them with no counterpart at the base. */
 export interface HeadRoutes {
@@ -383,6 +387,7 @@ export async function applyPlanDeclarations(
     const declaredBy = subject?.kind === 'table-residue' || subject?.kind === 'routes-entry' ? undefined
       : subject?.kind === 'app-entry' ? registered.get(entryKey(subject.list, subject.name))
       : subject?.kind === 'env' ? await declaredEnvKey(subject, owned, readHead)
+      : subject?.kind === 'navigation' ? declaredNavigationEntry(subject, plans)
       : subject?.kind === 'removed-file' ? await declaredRemovedFile(subject.path, owned, readHead, readBase, presentWhenAdded, headContaining)
       : subject?.kind === 'migration' ? await declaredMigration(subject, plans, readHead)
       : subject?.kind === 'route' ? (subject.change === 'add' ? await declaredRoute(subject.route, subject, plans, readHead) : subject.change === 'alter' ? declaredRouteChange(subject, plans) : declaredRouteRemoval(subject, plans))
@@ -960,6 +965,47 @@ async function declaredEnvKey(
   const { open, element } = claims[0]!
   const signature = envBuilderSignature(value)
   return signature !== undefined && signature === plannedEnvSignature(planEnvEntry(element)) ? `${open.file}#${element.id}` : undefined
+}
+
+/**
+ * An entry one open plan's `navigation` element states (RFC 0040 §5): of its route, by the same change. An addition
+ * shows what the element states and nothing else, a change shows what the element states and keeps what it does not
+ * state as the base had it, and a removal is its route. A `can` model is the plan model's class, imported from the
+ * file the scaffold writes it to, since the change is read from git and finds no class anywhere else.
+ */
+function declaredNavigationEntry(subject: Extract<DeclarationSubject, { kind: 'navigation' }>, plans: readonly OpenPlan[]): string | undefined {
+  const claims = plans.flatMap((open) => (open.plan.navigation ?? []).filter((element) => navigationRouteName(open.plan, element) === subject.route).map((element) => ({ open, element })))
+  if (claims.length !== 1 || claims[0]!.element.change.kind !== subject.change) return undefined
+  const { open, element } = claims[0]!
+  const declared = `${open.file}#${element.id}`
+  if (subject.change === 'drop') return declared
+  const head = subject.head!
+  const planned = plannedNavigationFields(open.plan, element)
+  if (planned === undefined) return undefined
+  const fields = ['label', 'auth', 'where', 'can'] as const
+  const shown = (reading: NavigationEntryReading, field: (typeof fields)[number]): string => orderedJson(field === 'auth' ? (reading.auth ?? 'any') : reading[field] ?? null)
+  return fields.every((field) => {
+    const stated = subject.change === 'add' || planned[field] !== undefined
+    const expected = stated ? orderedJson(field === 'auth' ? (planned.auth ?? 'any') : planned[field] ?? null) : shown(subject.base!, field)
+    return shown(head, field) === expected
+  }) ? declared : undefined
+}
+
+/** What an element states, in the reading's terms; `undefined` when its `can` names no plan model. */
+function plannedNavigationFields(plan: PlanDraft, element: PlanNavigation): Partial<Omit<NavigationEntryReading, 'route'>> | undefined {
+  let can: NavigationEntryReading['can']
+  if (element.can) {
+    const policy = plan.policies.find((candidate) => candidate.id === element.can!.policy)
+    const model = policy ? plan.models.find((candidate) => candidate.id === policy.model) : undefined
+    if (!model) return undefined
+    can = { ability: element.can.ability, className: model.name, module: posix.join(model.module ? `modules/${model.module}` : '', MODELS_DIR, model.name) }
+  }
+  return {
+    ...(element.label !== undefined ? { label: element.label } : {}),
+    ...(element.auth !== undefined ? { auth: element.auth } : {}),
+    ...(element.where !== undefined ? { where: Object.fromEntries(element.where.map(({ field, value }) => [field, value])) } : {}),
+    ...(can ? { can } : {}),
+  }
 }
 
 const entryKey = (list: AppEntryList, name: string): string => `${list}\u0000${name}`
