@@ -146,10 +146,10 @@ describe.skipIf(!enabled)('wrangler bundles a worker importing @guren/orm', () =
 })
 
 /**
- * The free plan's compressed worker limit: 3 MiB of gzipped upload. A byte count
- * because the RFC's prose "3 MB" is loose about MB vs MiB.
+ * Workers' size limit on every plan: 64 MiB of uncompressed upload. Cloudflare
+ * dropped the compressed limits (3 MB Free, 10 MB Paid) on 2026-09-04.
  */
-const FREE_PLAN_GZIP_BUDGET = 3 * 1024 * 1024
+const WORKER_SIZE_LIMIT = 64 * 1024 * 1024
 
 /** Extensions that count toward the upload; sourcemaps do not, and dwarf it. */
 const UPLOADED_EXTENSIONS = ['.js', '.mjs', '.wasm']
@@ -313,11 +313,11 @@ describe.skipIf(!enabled)('wrangler bundles a worker importing @guren/plugin-mcp
   })
 
   /**
-   * Bundle the probe with `modules` stubbed and report the gzipped bytes
-   * wrangler would upload. Gzipped here rather than parsed out of wrangler's own
-   * "Total Upload / gzip" line, which is prose and can be reworded. Sourcemaps
-   * are excluded: the `.map` is several times the bundle's size and the limit
-   * does not count it.
+   * Bundle the probe with `modules` stubbed and report the uncompressed bytes
+   * wrangler would upload. Summed here rather than parsed out of wrangler's own
+   * "Total Upload" line, which is prose and can be reworded. Sourcemaps are
+   * excluded: the `.map` is several times the bundle's size and the limit does
+   * not count it.
    */
   function bundleSize(label: string, modules: readonly StubbedModule[]): number {
     writeWranglerConfig(root, 'mcp-bundle-probe', modules)
@@ -329,27 +329,27 @@ describe.skipIf(!enabled)('wrangler bundles a worker importing @guren/plugin-mcp
     expect(result.output).not.toMatch(/Could not resolve/)
     expect(result.exitCode).toBe(0)
 
-    let gzipped = 0
+    let bytes = 0
     let files = 0
     for (const file of readdirSync(out)) {
       if (!UPLOADED_EXTENSIONS.some((extension) => file.endsWith(extension))) continue
-      gzipped += Bun.gzipSync(readFileSync(join(out, file))).byteLength
+      bytes += readFileSync(join(out, file)).byteLength
       files += 1
     }
 
-    // A worker with nothing measured passes any budget.
+    // A worker with nothing measured passes any limit.
     expect(files).toBeGreaterThan(0)
 
     console.log(
-      `App MCP probe [${label}]: ${(gzipped / 1024).toFixed(1)} KiB gzipped over ${files} file(s) — `
+      `App MCP probe [${label}]: ${(bytes / 1024).toFixed(1)} KiB over ${files} file(s) — `
         + result.output.split('\n').find((line) => line.includes('Total Upload'))?.trim(),
     )
 
-    return gzipped
+    return bytes
   }
 
   test(
-    'bundles the App MCP SDK and stays inside the free-plan budget',
+    'bundles the App MCP SDK and stays inside the Workers size limit',
     () => {
       // Everything `cloudflare:build` stubs.
       const deployed = [...DEV_ONLY_MODULES, ...SQL_CLIENT_MODULES]
@@ -362,12 +362,12 @@ describe.skipIf(!enabled)('wrangler bundles a worker importing @guren/plugin-mcp
       const stubbed = bundleSize('sdk-stubbed', [...deployed, ...sdkStubs])
 
       console.log(
-        `App MCP SDK costs ${((served - stubbed) / 1024).toFixed(1)} KiB gzipped `
-          + `(${((served / FREE_PLAN_GZIP_BUDGET) * 100).toFixed(1)}% of the ${FREE_PLAN_GZIP_BUDGET / 1024 / 1024} MiB free-plan budget used in total)`,
+        `App MCP SDK costs ${((served - stubbed) / 1024).toFixed(1)} KiB `
+          + `(${((served / WORKER_SIZE_LIMIT) * 100).toFixed(1)}% of the ${WORKER_SIZE_LIMIT / 1024 / 1024} MiB Workers limit used in total)`,
       )
 
       expect(served).toBeGreaterThan(stubbed)
-      expect(served).toBeLessThan(FREE_PLAN_GZIP_BUDGET)
+      expect(served).toBeLessThan(WORKER_SIZE_LIMIT)
     },
     300_000,
   )
