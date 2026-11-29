@@ -3,7 +3,7 @@ import { freshApplicationGraph } from './application-graph-fresh'
 import { GRAPH_SCHEMA_VERSION, type GraphResult } from './application-graph'
 import type { BoardOverview } from './board/store'
 import { handleBoardListRequest, handleBoardRequest } from './dev-center-board'
-import { handleInboxRequest, type InboxSources } from './dev-center-inbox'
+import { createInboxHandler, type InboxSources } from './dev-center-inbox'
 import { handleEvidenceRequest, serveBrowserScreenshot } from './dev-center-evidence'
 import { boardRoute, BOARDS_JSON_PATH, INBOX_JSON_PATH, INBOX_LINE_PATH, BOARDS_PAGE_PATH, boardSlugFromPath, browserScreenshotRoute, MCP_APPS_PAGE_PATH, MCP_APPS_SANDBOX_PATH, mcpAppsSandboxOrigin, planEvidenceSlug, planReadinessRoute, planSlugFromPath, reviewRoute, UI_CATALOG_JSON_PATH, UI_CATALOG_PAGE_PATH } from './dev-center-links'
 import { handleReadinessRequest, type ReadinessRunner } from './dev-center-readiness'
@@ -32,6 +32,7 @@ export function createDevCenterHandler(options: {
   // Plan files and .guren/plans/ only, as `guren_get_plans` reads them, so no child process is needed.
   const loadPlans = options.plans ?? readPlanOverview
   const loadUiCatalog = options.uiCatalog ?? readUiCatalog
+  const inbox = createInboxHandler(options.cwd, { plans: loadPlans, ...options.inbox })
   const viteUrl = options.viteUrl ?? (() => process.env.VITE_DEV_SERVER_URL)
   let running: Promise<GraphResult> | undefined
   let queued: Promise<GraphResult> | undefined
@@ -78,7 +79,7 @@ export function createDevCenterHandler(options: {
         catch { return Response.json({ schemaVersion: 1, error: { code: 'read-failed', message: 'Plans could not be read.' } }, { headers, status: 503 }) }
       }
       if (path === BOARDS_JSON_PATH) return handleBoardListRequest(options.cwd, options.boards)
-      if (path === INBOX_JSON_PATH || path === INBOX_LINE_PATH) return handleInboxRequest(options.cwd, path, { plans: loadPlans, ...options.inbox })
+      if (path === INBOX_JSON_PATH || path === INBOX_LINE_PATH) return inbox(request)
       if (path === UI_CATALOG_JSON_PATH) {
         try { return Response.json(await loadUiCatalog(options.cwd, viteUrl()), { headers }) }
         catch { return Response.json({ schemaVersion: 1, error: { code: 'read-failed', message: 'The copied components could not be read.' } }, { headers, status: 503 }) }

@@ -510,7 +510,7 @@ if (location.pathname === BOARDS_PAGE_PATH) {
   startMcpAppsPreview(element('mcp-body'))
 } else if (planPage === undefined) {
   const inboxParts = { status: element('inbox-status'), list: element('inbox'), agent: element('inbox-agent'), unread: element('inbox-unread'), button: element<HTMLButtonElement>('refresh-inbox') }
-  inboxParts.button.onclick = () => { void loadInbox(inboxParts) }
+  inboxParts.button.onclick = () => { void loadInbox(inboxParts, true) }
   void loadInbox(inboxParts)
   element<HTMLButtonElement>('refresh-plans').onclick = () => { void loadPlans() }
   void loadPlans()

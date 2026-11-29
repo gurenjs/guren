@@ -40,7 +40,7 @@ function setTitle(count: number): void {
  * Fills the inbox: the items that wait on a person, the ones moving with the agent (collapsed), and what was not
  * read, which is shown even when nothing waits so an empty list is never taken for an empty line.
  */
-export async function loadInbox(parts: { status: HTMLElement; list: HTMLElement; agent: HTMLElement; unread: HTMLElement; button: HTMLButtonElement }): Promise<void> {
+export async function loadInbox(parts: { status: HTMLElement; list: HTMLElement; agent: HTMLElement; unread: HTMLElement; button: HTMLButtonElement }, fresh = false): Promise<void> {
   const { status, list, agent, unread, button } = parts
   button.disabled = true
   status.textContent = 'Reading the inbox…'
@@ -72,10 +72,10 @@ export async function loadInbox(parts: { status: HTMLElement; list: HTMLElement;
     const lineNote = el('li', '', 'Reading the line…')
     unread.append(lineNote)
     try {
-      const line = await readInboxJson<InboxLineReport>(INBOX_LINE_PATH)
+      const line = await readInboxJson<InboxLineReport>(fresh ? `${INBOX_LINE_PATH}?fresh=1` : INBOX_LINE_PATH)
       if (line === 'unmounted') lineNote.textContent = 'The line was not read: this dev server predates it.'
       else {
-        lineNote.remove()
+        lineNote.replaceWith(...line.unread.map((reason) => el('li', 'warning', reason)))
         items.push(...line.items)
         render()
       }

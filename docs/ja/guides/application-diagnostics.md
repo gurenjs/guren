@@ -133,12 +133,12 @@ bunx guren dev-center
 | --- | --- |
 | Plan to review | 下書きの計画、承認後に編集された計画、レビューを保存した計画 |
 | Stalled step | Stop hook がステップを諦めたとき |
-| Plan ready to close | すべてのステップが検証済みのとき、または計画からステップが導かれないとき |
+| Plan ready to close | すべてのステップが検証済みのとき、または計画からステップが導かれないとき。最後のステップを含む変更がマージ済みかはまだ読まないので、マージされてから閉じてください |
 | Plan to check | 計画、承認、記録のどれかが読めないとき |
-| Lesson proposed | `docs/lessons/` の教訓が `status: draft` のままのとき |
+| Lesson proposed | `docs/lessons/`(ルートかモジュールのもの)の教訓が `status: draft` のままのとき |
 | Line | `guren factory:status` が `missing` と判定した段階 |
 
-エージェントが進められる計画は、**With the agent** に折りたたんで出ます。件数はタブのタイトルにも出ます。line の段階は `factory:status` がアプリを読むので、ほかの項目より後から届きます。一覧の下には、読んでいないものを示します。このバージョンでは PR と issue を読まないので、open な PR の中の計画と教訓、Held change、未整理の issue は出ません。inbox が空でも、そこに何も待っていないとは限りません。
+エージェントが進められる計画は、**With the agent** に折りたたんで出ます。件数はタブのタイトルにも出ます。line の段階は `factory:status` がアプリを読むので、ほかの項目より後から届きます。1 回読んだ結果は 30 秒のあいだ、どのタブにも使い回され、**Refresh inbox** を押すと読み直します。読めなかった段階は一覧の下に出ます。計画のコマンドには `--app` が付くので、どのディレクトリに貼っても動きます。一覧の下には、読んでいないものを示します。このバージョンでは PR と issue を読まないので、open な PR の中の計画と教訓、Held change、未整理の issue は出ません。inbox が空でも、そこに何も待っていないとは限りません。
 
 ### 計画
 

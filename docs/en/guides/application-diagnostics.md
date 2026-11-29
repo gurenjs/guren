@@ -235,14 +235,17 @@ there is one, the command to copy:
 | --- | --- |
 | Plan to review | A draft, a plan edited after approval, or one whose review you saved |
 | Stalled step | The Stop hook gave up on a step |
-| Plan ready to close | Every step is verified, or the plan derives no steps |
+| Plan ready to close | Every step is verified, or the plan derives no steps. Whether the change holding the last step has merged is not read yet, so close it once it has |
 | Plan to check | A plan, its approvals or its records would not read |
-| Lesson proposed | A lesson under `docs/lessons/` still at `status: draft` |
+| Lesson proposed | A lesson under `docs/lessons/` (the root's or a module's) still at `status: draft` |
 | Line | A stage `guren factory:status` reads as `missing` |
 
 Plans an agent can continue are listed under **With the agent**, collapsed. The
 tab title carries the count. The line's stages arrive after the rest, since
-`factory:status` reads the application. Under the list the inbox says what it
+`factory:status` reads the application; one read answers every tab for 30
+seconds, and **Refresh inbox** reads it again. A stage it could not read is
+named under the list. Each plan command carries `--app`, so it can be pasted in
+any directory. Under the list the inbox says what it
 did not read: pull requests and issues are not read in this version, so plans
 and lessons in open pull requests, held changes and untriaged issues are not
 listed, and an empty inbox does not mean nothing is waiting there.
