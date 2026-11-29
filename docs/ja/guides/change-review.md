@@ -177,6 +177,20 @@ head にある閉じていない計画ごとに、`evidence.json` に計画の�
 
 `e2e.browser.config.ts`（`guren add browser-tests --behaviours` で作るもの）もあるアプリでは、その後に、結果にかかわらず `test:behaviours:ci` を実行し、ランナーのレポートを同じ `cases` に数えます。結果は `.guren/browser/` の下の、この実行だけのディレクトリに書かせるので、アプリ自身の `.e2e/` はそのまま残ります。期待した失敗でなく通り、エージェントのステップがすべて録画から再生されたものを `passed` にします。`--strict-cache` でも、録画が無いステップはその場でエージェントが動くので、そうして通ったものは `failed`（`LIVE_STEP`）にします。生成したスペックが理由を付けて飛ばし、失敗した試行が無いものを `skipped` にし、それ以外は `failed` です。セットアップやフックの失敗、時間切れによる skip も `failed` です。通らなかったセットアップは記録しますが、振る舞いには数えません。読むのは、`report-1` で、この実行と同時に始まり、チェックアウトと同じコミットで、生成したスペックがすべて入っているレポートだけです。エラーで終わった実行も、示している失敗は読みます。`browser.behaviours` には、通らなかったスペックと、その試行が終わったときのコードを記録します。録画が再生できなくなった `REPLAY_STALE` と、モデルにログインしていない環境でステップがその場で動いた `MODEL_PROVIDER_FAILED` などです。通らないものがあれば `browser-failed`、レポートを読めなければ `browser-report-unavailable` で保留になります。behaviour spec は、機能が確かめられたかどうかの判定には使いません。どちらを実行するにもブラウザが要ります。`guren add review` が書く workflow は、`playwright.browser.config.ts` があればスペック用に Chromium を入れ（`playwright install --with-deps`）、`e2e.browser.config.ts` があれば behaviour spec のエンジン用にも入れます（`e2e-web install --with-deps`）。このエンジンは自分の版の Playwright を固定しているためです。これらのステップが入る前に書いた workflow には、ステップを足すか、`add review --force` で書き直してください。手元で実行すると、`browser:serve` が受け付けた手元のデータベースでアプリを動かし、セットアップがブラウザ用のアカウントでサインインします。`.guren/browser/` の下に Playwright が書く `spec-report.json` は伏せ字にしません。
 
+`evidence.json` と `evidence.md` の先頭には、読む順のリストが入ります。low より上の fact ごとに、その指す先と、それが残す問いだけを並べ、ファイルのほかの部分は出しません。
+
+| fact | リストに出るもの | 問い |
+| --- | --- | --- |
+| 既存のソースの編集 | 変わった hunk と、head でそれが入っている宣言(`DashboardController.index`) | この編集は作業の一部か |
+| スキーマや migration の変更 | スキーマと migration の hunk。drizzle-kit の snapshot は出さない | 計画が書き漏らしたのか、変更が足したのか |
+| 追加されたファイル | パス、サイズ、export、それを import しているファイル | 宣言された作業の補助か |
+| 削除されたファイル | 名前と、base でそれを import していたファイル | それを必要とするものが残っていないか |
+| policy の変更 | 足された ability、消えた ability、書き換わった ability | 今は誰が何をできるか |
+| 依存のファイルの変更 | 範囲が動いたパッケージと、前後の値 | 意図したものか |
+| high の fact | hunk と、ファイルが持つ受け入れの id | high なので二人で読む |
+
+並びは lane が先で、その中は計画の外の編集を、宣言で lane が下がったものより先に出します。そのあとはサーバーのコード、スキーマ、追加、削除、policy、依存の順です。最後に、載せなかった low の fact の数を付けます。GitHub Actions では各箇所が head の行へのリンクになり、それ以外ではパスと行番号で出ます。`record.json` にはリストを入れません。リストを作れなかったときは、その旨を代わりに出します。
+
 下限が low で保留がなければ low の対象になります。失敗したコマンドが出力した認証情報(URL のユーザー情報、秘密を表す名前の `NAME=value`)は、どのファイルでも伏せ字にします。
 
 `--routes` は gate に、`--base-record` は `change:lane` に渡し、`--no-deps` と `--no-audit` で依存の走査(gate のものと両側の脆弱性情報)と両側の audit を省けます。audit を省かなければ、変更がどこに触れていても `record.json` に head のセキュリティ記録が入り、後の変更はこれを基準の記録として読みます。`guren add review` が書くワークフローは、既定のブランチへの push で走った実行がマージベースについて保存した記録だけを取ってきて渡すので、別のブランチに積んだプルリクエストには読める記録がありません。`record.json` には、計画ごとの証拠とブラウザの集計も、id、状態、件数、コードだけで入ります。理由の文面やテストの題は入れません。`plans.status` は証拠を集めたかどうかを表します。集めたときは、変更が触れた計画ごとに、タスク、ステップの結果、red run の状態、残った要素、名前の出ないタスクへの接触の件数、証拠を集められなかったかどうかを記録し、ほかの計画は `untouched` に件数だけを残します。集めなかったとき（変更を読めない、`--no-audit`）は、閉じていない計画をすべて、集められなかったものとして並べます。`browser.coverage` は、`uncovered` の件数が何を数えたものか（マップで判定した機能、ブラウザテストの設定が無いアプリで変えたパス、何も判定していない）を表します。behaviour spec の失敗はランナーのコードごとに数え、それ以外の文字列は `UNKNOWN` として記録します。JSON のファイルは値ごとに伏せ字にするので、必ず JSON として読めます。変更をまたいで `unobserved` の red run や `unjudged` の読み手の割合を数えるときは、この記録を使います。

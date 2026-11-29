@@ -317,6 +317,19 @@ describe('the record and the summary', () => {
     expect((await changeRecord(repo, base, head, evidence, false)).facts).toEqual([{ code: 'file-added', lane: 'low', declaredBy: 'docs/plans/comments/plan.json#model.comment', files: ['app/Models/Comment.ts'] }])
   })
 
+  test('should carry the reading list in the evidence and its summary, and say why when it could not be built', async () => {
+    const { repo, base } = await createRepo()
+    const head = await commit(repo, { 'docs/guide.md': 'A longer guide.\n' })
+    const list = { schemaVersion: 1 as const, head, appPrefix: '', items: [], leftOut: { facts: 1, files: 1 } }
+    const built = await evidenceOf(repo, base, head, { readingList: async () => list })
+
+    expect(built.readingList).toEqual(list)
+    expect(renderEvidenceMarkdown(built)).toContain('### Reading list')
+    const failed = await evidenceOf(repo, base, head, { readingList: async () => { throw new Error('git diff failed') } })
+    expect(failed.readingList).toEqual({ unavailable: 'git diff failed' })
+    expect(renderEvidenceMarkdown(failed)).toContain('The reading list could not be built: git diff failed')
+  })
+
   test('should hand --base-record to the lane and name the stored base the records were compared with', async () => {
     const { repo, base } = await createRepo()
     const head = await commit(repo, { 'docs/guide.md': 'A longer guide.\n' })
