@@ -2,6 +2,7 @@ import { discoverSideEffectFiles, SIDE_EFFECT_DIRS, type SideEffectKind } from '
 import { scanEventFlow, type EventFlow, type EventFlowOwner, type SideEffectTarget } from './event-flow'
 import { ParseCache } from './parse-cache'
 import { readSourceClassIdentities, withoutSourceTwins } from './source-class-identities'
+import { escapeMarkdownTableCell } from './docs-links'
 import { compareStrings, mermaidToken, specHeader, type SpecArtifact } from './spec-artifact'
 
 const FILE_NAME = 'events.md'
@@ -31,8 +32,9 @@ function sortedUnique(values: Iterable<string>): string[] {
   return [...new Set(values)].sort(compareStrings)
 }
 
+/** Source-derived names, so a string-named member's `|` cannot open a column. */
 function cell(values: string[]): string {
-  return values.length === 0 ? '—' : values.map((value) => `\`${value}\``).join(', ')
+  return values.length === 0 ? '—' : escapeMarkdownTableCell(values.map((value) => `\`${value}\``).join(', '))
 }
 
 /**
@@ -129,7 +131,8 @@ function flowchart(targets: Target[], flow: EventFlow): string[] {
   const ids = new Map<string, string>()
   const taken = new Set<string>()
   for (const key of [...labels.keys()].sort(compareStrings)) {
-    const base = mermaidToken(labels.get(key)!)
+    // Prefixed, as spec-modules.ts does: a class named `end` or `graph` is a Mermaid keyword.
+    const base = `n_${mermaidToken(labels.get(key)!)}`
     let id = base
     for (let suffix = 2; taken.has(id); suffix += 1) id = `${base}_${suffix}`
     taken.add(id)

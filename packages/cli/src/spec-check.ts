@@ -59,6 +59,17 @@ export async function runSpecCheck(options: SpecCheckOptions): Promise<CheckResu
     const specPath = `${SPEC_DIR}/${artifact.fileName}`
     const key = `spec-drift:${artifact.fileName}`
     const view = views[index]!
+    const committed = await readIfExists(cwd, specPath)
+
+    // Ahead of the degraded case: an optional view nobody generated gates nothing, readable or not.
+    if (committed === null && view.required === false) {
+      const why = artifact.degraded ? ` It could not be regenerated either: ${artifact.degraded}` : ''
+      results.push({
+        ...advisory(`spec-view-missing:${artifact.fileName}`, specPath, 'warn', `${specPath} is a view this version added and is not generated yet.${why}`, `Run: ${formatFixCommand(fix)}`, specPath),
+        fix,
+      })
+      continue
+    }
 
     if (artifact.degraded) {
       // A degraded regeneration cannot be byte-compared: the drift it reports could only
@@ -66,15 +77,6 @@ export async function runSpecCheck(options: SpecCheckOptions): Promise<CheckResu
       results.push(
         check(key, specPath, 'warn', `Skipped: ${artifact.degraded}`, 'Fix the underlying error, then run: bunx guren check --spec', specPath),
       )
-      continue
-    }
-
-    const committed = await readIfExists(cwd, specPath)
-    if (committed === null && view.required === false) {
-      results.push({
-        ...advisory(`spec-view-missing:${artifact.fileName}`, specPath, 'warn', `${specPath} is a view this version added and is not generated yet.`, `Run: ${formatFixCommand(fix)}`, specPath),
-        fix,
-      })
       continue
     }
     if (committed === artifact.content) {

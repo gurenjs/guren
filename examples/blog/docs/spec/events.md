@@ -35,43 +35,43 @@ What each event, job, mail and notification is caused by, read from the source: 
 
 ```mermaid
 flowchart LR
-  EmailVerificationMail["EmailVerificationMail"]
-  ForgotPasswordController_store["ForgotPasswordController.store"]
-  LogUserLogin["LogUserLogin"]
-  LoginController_store["LoginController.store"]
-  NewPostMail["NewPostMail"]
-  NewPostPublishedNotification["NewPostPublishedNotification"]
-  PasswordResetMail["PasswordResetMail"]
-  PostController_destroy["PostController.destroy"]
-  PostController_store["PostController.store"]
-  PostController_update["PostController.update"]
-  PostCreated["PostCreated"]
-  PostUpdated["PostUpdated"]
-  PostsChanged["PostsChanged"]
-  ProcessNewPostJob["ProcessNewPostJob"]
-  ProfileController_update["ProfileController.update"]
-  RegisterController_store["RegisterController.store"]
-  SendNewPostNotification["SendNewPostNotification"]
-  SendPasswordResetEmailJob["SendPasswordResetEmailJob"]
-  SendWelcomeEmailJob["SendWelcomeEmailJob"]
-  UserLoggedIn["UserLoggedIn"]
-  VerifyEmailController_resend["VerifyEmailController.resend"]
-  WelcomeMail["WelcomeMail"]
-  ForgotPasswordController_store --> SendPasswordResetEmailJob
-  LoginController_store --> UserLoggedIn
-  PostController_destroy -.->|broadcast| PostsChanged
-  PostController_store --> PostCreated
-  PostController_store -.->|broadcast| PostsChanged
-  PostController_update -.->|broadcast| PostUpdated
-  PostController_update -.->|broadcast| PostsChanged
-  PostCreated --> SendNewPostNotification
-  ProcessNewPostJob --> PostCreated
-  ProfileController_update --> EmailVerificationMail
-  RegisterController_store --> EmailVerificationMail
-  RegisterController_store --> SendWelcomeEmailJob
-  SendNewPostNotification --> NewPostPublishedNotification
-  SendPasswordResetEmailJob --> PasswordResetMail
-  SendWelcomeEmailJob --> WelcomeMail
-  UserLoggedIn --> LogUserLogin
-  VerifyEmailController_resend --> EmailVerificationMail
+  n_EmailVerificationMail["EmailVerificationMail"]
+  n_ForgotPasswordController_store["ForgotPasswordController.store"]
+  n_LogUserLogin["LogUserLogin"]
+  n_LoginController_store["LoginController.store"]
+  n_NewPostMail["NewPostMail"]
+  n_NewPostPublishedNotification["NewPostPublishedNotification"]
+  n_PasswordResetMail["PasswordResetMail"]
+  n_PostController_destroy["PostController.destroy"]
+  n_PostController_store["PostController.store"]
+  n_PostController_update["PostController.update"]
+  n_PostCreated["PostCreated"]
+  n_PostUpdated["PostUpdated"]
+  n_PostsChanged["PostsChanged"]
+  n_ProcessNewPostJob["ProcessNewPostJob"]
+  n_ProfileController_update["ProfileController.update"]
+  n_RegisterController_store["RegisterController.store"]
+  n_SendNewPostNotification["SendNewPostNotification"]
+  n_SendPasswordResetEmailJob["SendPasswordResetEmailJob"]
+  n_SendWelcomeEmailJob["SendWelcomeEmailJob"]
+  n_UserLoggedIn["UserLoggedIn"]
+  n_VerifyEmailController_resend["VerifyEmailController.resend"]
+  n_WelcomeMail["WelcomeMail"]
+  n_ForgotPasswordController_store --> n_SendPasswordResetEmailJob
+  n_LoginController_store --> n_UserLoggedIn
+  n_PostController_destroy -.->|broadcast| n_PostsChanged
+  n_PostController_store --> n_PostCreated
+  n_PostController_store -.->|broadcast| n_PostsChanged
+  n_PostController_update -.->|broadcast| n_PostUpdated
+  n_PostController_update -.->|broadcast| n_PostsChanged
+  n_PostCreated --> n_SendNewPostNotification
+  n_ProcessNewPostJob --> n_PostCreated
+  n_ProfileController_update --> n_EmailVerificationMail
+  n_RegisterController_store --> n_EmailVerificationMail
+  n_RegisterController_store --> n_SendWelcomeEmailJob
+  n_SendNewPostNotification --> n_NewPostPublishedNotification
+  n_SendPasswordResetEmailJob --> n_PasswordResetMail
+  n_SendWelcomeEmailJob --> n_WelcomeMail
+  n_UserLoggedIn --> n_LogUserLogin
+  n_VerifyEmailController_resend --> n_EmailVerificationMail
 ```

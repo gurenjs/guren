@@ -16,6 +16,7 @@ import { applicationSources, classNameFromPath, discoverControllerFiles, toPosix
 import { extractClassDeclaration } from './model-parser'
 import type { ParseCache } from './parse-cache'
 import { importsByLocal, specifierBase, withoutExtension, type ImportEntry } from './schema-binding'
+import { withoutSourceTwins } from './source-class-identities'
 import type { PlanAppSideEffectKind } from './plan/app-detail'
 
 export interface SideEffectTarget {
@@ -158,7 +159,9 @@ export async function scanEventFlow(root: string, cache: ParseCache, targets: Si
   const flow: EventFlow = { sites: [], listens: [], unread: [], unparsed }
   const ownerOf = ownerResolver(indexed, controllerFiles)
 
-  for (const filePath of await applicationSources(root)) {
+  // A `.js` beside its source is a stale build an import does not load, so a call left in it is no call.
+  const { kept: sources } = withoutSourceTwins((await applicationSources(root)).map((file) => ({ file })))
+  for (const { file: filePath } of sources) {
     const file = toPosixRelative(root, filePath)
     const parsed = await cache.get(filePath)
     if (!parsed) {

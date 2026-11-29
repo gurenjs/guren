@@ -63,8 +63,8 @@ describe('generateEventsSpec', () => {
     expect(content).toContain('| `PostsChanged` | — | `PostController.store` | — |')
     expect(content).toContain('| `ProcessPost` | Job | `PostController.store` |')
     expect(content).toContain('| `WelcomeMail` | Mail | `ProcessPost` |')
-    expect(content).toContain('PostController_store -.->|broadcast| PostsChanged')
-    expect(content).toContain('ProcessPost --> WelcomeMail')
+    expect(content).toContain('n_PostController_store -.->|broadcast| n_PostsChanged')
+    expect(content).toContain('n_ProcessPost --> n_WelcomeMail')
   })
 
   it('should give the same bytes on a second run, and none of the lines an edit above a call would move', async () => {
@@ -78,9 +78,21 @@ describe('generateEventsSpec', () => {
       'app/Mail/PostCreated.ts': "import { Mail } from '@guren/core'\n\nexport class PostCreated extends Mail {}\n",
     })
     const { content } = await generateEventsSpec(workspace.dir)
-    expect(content).toContain('  PostCreated["PostCreated"]')
-    expect(content).toContain('  PostCreated_2["PostCreated"]')
+    expect(content).toContain('  n_PostCreated["PostCreated"]')
+    expect(content).toContain('  n_PostCreated_2["PostCreated"]')
     expect(content).toContain('| `PostCreated` | Mail | — |')
+  })
+
+  it('should read no stale call from an emitted twin, no co-located spec, and keep a pipe out of the columns', async () => {
+    await writeWorkspaceFiles(workspace.dir, {
+      'app/Jobs/ProcessPost.js': "import { PostsChanged } from '../Events/PostsChanged.js'\n\nexport class ProcessPost {\n  async handle(events) {\n    await events.emit(new PostsChanged())\n  }\n}\n",
+      'app/Jobs/Digest.spec.ts': "import { test } from 'bun:test'\n\ntest('digest', () => {})\n",
+      'app/Services/Fanout.ts': "import type { EventManager } from '@guren/core'\nimport { PostCreated } from '../Events/PostCreated.js'\n\nexport class Fanout {\n  constructor(private readonly events: EventManager) {}\n\n  async 'create|update'(): Promise<void> {\n    await this.events.emit(new PostCreated())\n  }\n}\n",
+    })
+    const { content } = await generateEventsSpec(workspace.dir)
+    expect(content).not.toContain('| `PostsChanged` | `ProcessPost`')
+    expect(content).not.toContain('Digest.spec')
+    expect(content).toContain('`Fanout.create\\|update`')
   })
 
   it('should list a call it cannot follow under Not read', async () => {
