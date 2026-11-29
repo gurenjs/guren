@@ -206,7 +206,7 @@ function buildSatelliteDetail(node: ViewNode): HTMLElement {
     ]))
   } else if (node.kind === 'entity' && governedBy.length === 0 && plans.length === 0 && namedOn.length > 0) {
     root.append(noteWith([namedOn.every((edge) => edge.verdict !== 'pass')
-      ? 'A model the boards above name, which the app does not have yet.'
+      ? 'A model the boards above name. Some of their links do not resolve to a model the app has, or the models could not be read.'
       : 'A model the boards above name. No document names it yet.']))
   } else if (node.kind === 'entity' && governedBy.length === 0 && plans.length > 0) {
     root.append(noteWith(['A model the plans above change. No document names it yet; plan:close writes its entity document.']))

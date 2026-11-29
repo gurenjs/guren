@@ -100,6 +100,13 @@ describe('withOpenPlans', () => {
       ['plan:docs/plans/rsvp.plan.json', 'entity:Rsvp', 'plans'],
     ])
   })
+
+  test('should link a plan to an entity drawn under another spelling rather than add a second one', () => {
+    const lower = { file: 'docs/plans/venue.plan.json', title: 'Venue', standing: 'draft', entities: ['meetup'] } as DocsViewerOpenPlan
+    const result = withOpenPlans({ nodes: [node('entity:Meetup', 'entity')], edges: [] }, [lower])
+    expect(result.nodes.filter((entry) => entry.kind === 'entity').map((entry) => entry.id)).toEqual(['entity:Meetup'])
+    expect(result.edges.map((entry) => entry.to)).toEqual(['entity:Meetup'])
+  })
 })
 
 describe('scanWarnings', () => {

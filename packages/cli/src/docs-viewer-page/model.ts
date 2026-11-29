@@ -124,15 +124,17 @@ export function groupTests(view: GraphView): GraphView {
 export function withOpenPlans(view: GraphView, plans: readonly DocsViewerOpenPlan[]): GraphView {
   const nodes = view.nodes.slice()
   const edges = view.edges.slice()
-  const ids = new Set(nodes.map((node) => node.id))
+  // Case-insensitive, as the docs graph draws one entity node whatever the spelling.
+  const entities = new Map(nodes.filter((node) => node.kind === 'entity').map((node) => [node.label.toLowerCase(), node.id]))
   for (const plan of plans) {
     const id = planNodeId(plan)
     nodes.push({ id, kind: 'openplan', label: plan.title, plan })
     for (const name of plan.entities) {
-      const entity = `entity:${name}`
-      if (!ids.has(entity)) {
+      let entity = entities.get(name.toLowerCase())
+      if (entity === undefined) {
+        entity = `entity:${name}`
         nodes.push({ id: entity, kind: 'entity', label: name })
-        ids.add(entity)
+        entities.set(name.toLowerCase(), entity)
       }
       edges.push({ from: id, to: entity, relation: 'plans', verdict: 'pass' })
     }

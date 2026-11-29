@@ -51,11 +51,12 @@ describe('boards in the docs graph', () => {
     expect(boards).toEqual([{
       file: 'docs/boards/post-notifications.board.json',
       title: 'Post notifications',
+      // In note-id order, as `serializeBoard()` writes the notes.
       models: [
-        { name: 'Post', exists: true },
-        { name: 'post', exists: false },
         { name: 'Ghost', exists: false },
         { name: 'Post', module: 'billing', exists: false },
+        { name: 'Post', exists: true },
+        { name: 'post', exists: false },
       ],
     }])
     expect(unread).toHaveLength(1)
@@ -70,7 +71,9 @@ describe('boards in the docs graph', () => {
       ],
       unread: [],
     }
-    const graph = buildDocsGraph([doc('docs/entities/Post.md', { entities: ['post'], links: ['../boards/a.board.json'] })], [], [], boards)
+    const docs = [doc('docs/entities/Post.md', { entities: ['post'], links: ['../boards/a.board.json'] }), doc('docs/adr/0001.md', { entities: ['Post'] })]
+    const graph = buildDocsGraph(docs, [], [], boards)
+    expect(graph.edges.filter((edge) => edge.relation === 'governs').map((edge) => edge.to)).toEqual(['entity:post', 'entity:post'])
     expect(graph.nodes.filter((node) => node.kind !== 'doc')).toEqual([
       { id: 'docs/boards/a.board.json', kind: 'board', label: 'A' },
       { id: 'docs/boards/b.board.json', kind: 'board', label: 'B' },

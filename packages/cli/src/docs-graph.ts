@@ -103,11 +103,22 @@ export function buildDocsGraph(refs: DocRef[], checks: CheckResult[], tests: Acc
   for (const board of boards.boards) addNode({ id: board.file, kind: 'board', label: board.title })
 
   const docPaths = new Set(refs.map((ref) => ref.path))
+  // One node per model whatever its spelling, as `check --docs` judges `entities` case-insensitively:
+  // documents, boards and the viewer's open plans all converge on the first spelling drawn.
+  const entityIds = new Map<string, string>()
+  const entityId = (name: string): string => {
+    const key = name.toLowerCase()
+    const known = entityIds.get(key)
+    if (known !== undefined) return known
+    const id = `entity:${name}`
+    entityIds.set(key, id)
+    addNode({ id, kind: 'entity', label: name })
+    return id
+  }
 
   for (const ref of refs) {
     for (const entity of ref.entities) {
-      const id = `entity:${entity}`
-      addNode({ id, kind: 'entity', label: entity })
+      const id = entityId(entity)
       edges.push({
         from: ref.path,
         to: id,
@@ -154,23 +165,16 @@ export function buildDocsGraph(refs: DocRef[], checks: CheckResult[], tests: Acc
     const entity = acceptanceIdEntity(id, entityNames)
     if (entity !== undefined) {
       const verdict = carried.has(id) ? verdictOf(byKey, `docs-uncited-test:${id}`) : 'warn'
-      edges.push({ from: node, to: `entity:${entity}`, relation: 'verifies', verdict })
+      edges.push({ from: node, to: entityId(entity), relation: 'verifies', verdict })
     }
   }
 
-  // Advisory, as a board is: a link the app lacks is a `warn`, never a `fail`. An entity is one
-  // node whatever the spelling, so a board reuses one a doc or another board already drew; its
-  // edge carries the worst verdict of the links behind it.
-  const entityIds = new Map(nodes.filter((node) => node.kind === 'entity').map((node) => [node.label.toLowerCase(), node.id]))
+  // Advisory, as a board is: a link the app lacks is a `warn`, never a `fail`. A board's edge to
+  // an entity carries the worst verdict of the links behind it.
   for (const board of boards.boards) {
     const verdicts = new Map<string, CheckStatus>()
     for (const model of board.models) {
-      const key = model.name.toLowerCase()
-      const id = entityIds.get(key) ?? `entity:${model.name}`
-      if (!entityIds.has(key)) {
-        entityIds.set(key, id)
-        addNode({ id, kind: 'entity', label: model.name })
-      }
+      const id = entityId(model.name)
       verdicts.set(id, verdicts.get(id) === 'warn' || !model.exists ? 'warn' : 'pass')
     }
     for (const [id, verdict] of verdicts) edges.push({ from: board.file, to: id, relation: 'names', verdict })

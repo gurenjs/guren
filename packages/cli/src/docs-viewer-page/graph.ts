@@ -67,7 +67,8 @@ export function rebuild(data: DocsViewerData): void {
   renderStats()
   applyFilters()
   // A scan that stopped is not an empty bundle: the warning above the plan list says why.
-  byId('empty-state').classList.toggle('visible', data.docs.length === 0 && !data.docsScanFailure)
+  // A board is something to open even with no document, and the overlay would take its clicks.
+  byId('empty-state').classList.toggle('visible', data.docs.length === 0 && !data.docsScanFailure && !data.nodes.some((node) => node.kind === 'board'))
   if (state.selected && !state.byId.has(state.selected)) closePanel()
   else if (state.selected) openPanel(state.selected, { keepScroll: true })
   settle(320)

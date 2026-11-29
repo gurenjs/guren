@@ -314,8 +314,9 @@ flow, refuses as a board past a limit does.
 module, the root without one (`modelSection()` in `plan/app-state.ts`, the
 static scan), so the graph and the canvas badge agree. A link the app lacks is a
 `warn`, never a `fail`, since a board fails nothing (RFC 0041). An entity is one
-node whatever its spelling: a board reuses the entity a document or another
-board drew, and its edge carries the worst verdict of the links behind it. A
+node whatever its spelling, for documents, boards and the viewer's open plans
+alike, as `check --docs` judges `entities` case-insensitively; a board's edge
+carries the worst verdict of the links behind it. A
 board file that does not read, a `docs/boards` that will not list, and models
 that will not read are reported as `unread` on the graph (and its markdown and
 the viewer), never read as no board. The node's id is its file
