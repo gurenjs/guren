@@ -8,6 +8,7 @@ import type { RuntimeErrorResult } from '../runtime-errors'
 import { gurenCommandLine } from '../shell-quote'
 import { loadBoard, loadBoards } from './boards'
 import { card, readJson } from './dom'
+import { loadInbox } from './inbox'
 import { startMcpAppsPreview } from './mcp-apps'
 import { loadUiCatalog } from './ui'
 import { attentionDecision, planAttention, sortPlans, STEP_TONE, stepRuntimeErrors, stepsByTask, verifiedCount, type DevCenterPlan, type PlanAttention } from './plans'
@@ -508,6 +509,9 @@ if (location.pathname === BOARDS_PAGE_PATH) {
   document.title = 'MCP Apps · Guren Dev Center'
   startMcpAppsPreview(element('mcp-body'))
 } else if (planPage === undefined) {
+  const inboxParts = { status: element('inbox-status'), list: element('inbox'), agent: element('inbox-agent'), unread: element('inbox-unread'), button: element<HTMLButtonElement>('refresh-inbox') }
+  inboxParts.button.onclick = () => { void loadInbox(inboxParts, true) }
+  void loadInbox(inboxParts)
   element<HTMLButtonElement>('refresh-plans').onclick = () => { void loadPlans() }
   void loadPlans()
   const boardsButton = element<HTMLButtonElement>('refresh-boards')

@@ -34,6 +34,9 @@ export function mcpAppsPageOrigin(sandboxOrigin: string): string | undefined {
 /** The boards (RFC 0041 §2); `McpServiceProvider` mounts each path, and the ops path as the Dev Center's second write. */
 export const BOARDS_PAGE_PATH = '/_guren/boards'
 export const BOARDS_JSON_PATH = '/_guren/boards.json'
+/** The inbox (RFC 0040 §12); the line's stages are a request of their own, since `factory:status` introspects the app. */
+export const INBOX_JSON_PATH = '/_guren/inbox.json'
+export const INBOX_LINE_PATH = '/_guren/inbox/line.json'
 const BOARD_PAGE = /^\/_guren\/boards\/([^/]+)$/
 // `endpoint.ts` in @guren/server spells the ops path for its CSRF rule.
 const BOARD_RESOURCE = /^\/_guren\/boards\/([^/]+)\/(board\.json|ops|status)$/

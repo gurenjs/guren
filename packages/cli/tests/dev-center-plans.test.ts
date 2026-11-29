@@ -12,7 +12,7 @@ describe('planAttention', () => {
   test('should wait on a person for a draft, an edited plan and an unreadable one', () => {
     expect(planAttention(plan({ standing: 'draft' }))).toMatchObject({ who: 'person', title: 'Review and approve' })
     expect(planAttention(plan({ standing: 'unapproved' }))).toMatchObject({ who: 'person', title: 'Approve the edited plan' })
-    expect(planAttention(plan({ standing: 'unreadable', reason: 'bad JSON' }))).toEqual({ who: 'person', title: 'Cannot be judged', detail: 'bad JSON' })
+    expect(planAttention(plan({ standing: 'unreadable', reason: 'bad JSON' }))).toEqual({ who: 'person', reason: 'unreadable', title: 'Cannot be judged', detail: 'bad JSON' })
   })
 
   test('should rank a draft\'s approval over records that would not read, and name those records otherwise', () => {
@@ -36,7 +36,7 @@ describe('planAttention', () => {
 
   test('should leave an approved plan in progress to the agent, naming the marked step', () => {
     const working = plan({ steps: [step('a', 'verified'), step('b', 'failed', { active: true }), step('c', 'not-run')] })
-    expect(planAttention(working)).toEqual({ who: 'agent', title: 'In progress', detail: 'Marked by plan:next: b.' })
+    expect(planAttention(working)).toEqual({ who: 'agent', reason: 'progress', title: 'In progress', detail: 'Marked by plan:next: b.' })
   })
 })
 
