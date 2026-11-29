@@ -103,4 +103,28 @@ describe('seedBoardFromFlow', () => {
     const board = seed({}, [target('event', 'PostPublished'), target('notification', 'PostPublished'), target('notification', 'NewPostPublishedNotification')], { sites: [], listens: [], unread: [], unparsed: [] })
     expect(board.notes.map((note) => note.id).sort()).toEqual(['new_post_published_notification', 'post_published', 'post_published_2'])
   })
+
+  test('should cut a longer name at a word, else at 32 characters, and rename a name every object inherits', () => {
+    const noBreak = `X${'a'.repeat(40)}`
+    const board = seed({}, [target('event', 'AbcdefghijAbcdefghijAbcdefghijAb'), target('event', noBreak), target('event', 'Constructor')], { sites: [], listens: [], unread: [], unparsed: [] })
+    expect(board.notes.map((note) => note.id).sort()).toEqual(['abcdefghij_abcdefghij_abcdefghij', 'constructor_2', `x${'a'.repeat(31)}`])
+  })
+
+  test('should give modules whose names spell one id distinct sections', () => {
+    const board = seed({}, [target('event', 'Paid', 'Billing'), target('event', 'Refunded', 'billing-v2'), target('event', 'Voided', 'billing_v2')], { sites: [], listens: [], unread: [], unparsed: [] })
+    expect(board.sections.map((section) => section.id).sort()).toEqual(['module_billing', 'module_billing_v2', 'module_billing_v2_2'])
+  })
+
+  test('should draw an arrow async only when every call behind it queues', () => {
+    const store = action('OrderController', 'store')
+    const flow: EventFlow = { ...FLOW, sites: [...FLOW.sites, site('schedule', store, SHIP_ORDER)] }
+    expect(arrowsOf(seed({}, TARGETS, flow))).toContain('order_controller_store ~> ship_order')
+    const waited: EventFlow = { ...FLOW, sites: [...FLOW.sites, site('send', store, SHIP_ORDER)] }
+    expect(arrowsOf(seed({}, TARGETS, waited))).toContain('order_controller_store -> ship_order')
+  })
+
+  test('should narrow --event to one module when --module is given too', () => {
+    expect(notesOf(seed({ event: 'InvoicePaid', module: 'billing' })).map((note) => note.id)).toEqual(['invoice_controller_pay', 'invoice_paid'])
+    expect(seedBoardFromFlow(TARGETS, FLOW, { title: 'x', locale: 'en', event: 'OrderPlaced', module: 'billing' })).toEqual({ refused: 'No event named OrderPlaced in billing was found in the code.' })
+  })
 })

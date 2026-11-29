@@ -26,7 +26,7 @@ To change a flow your app already has, start the board from what the code does:
 bunx guren board:new "Post notifications" --from-app
 ```
 
-The command reads your app's source, as [`guren graph`](./application-diagnostics.md#the-application-graph) does, and writes a note for each piece of the event flow, already linked to its element:
+The command reads the event flow [`guren graph`](./application-diagnostics.md#the-application-graph) shows, from your app's source alone, and writes a note for each piece of it, already linked to its element:
 
 | In the code | Note |
 |---|---|
@@ -36,7 +36,7 @@ The command reads your app's source, as [`guren graph`](./application-diagnostic
 | a listener | `reaction` |
 | a mail or a notification | `external` |
 
-An arrow joins each pair the code shows, dashed where the action queues a job, and each module gets a section of its own. A call made from any other class, such as a service, has no note. `--module billing` keeps one module (`--module app` keeps the project root), and `--event PostCreated` keeps that event, what causes it, its listeners and what they send. A flow past a board's limits is refused with the counts, so narrow it with one of the two. The command imports none of your code, and it says when a call could not be followed to a class, since the board may then miss that arrow.
+An arrow joins each pair the code shows, dashed where it queues a job, and each module gets a section of its own. A call made from any other class, such as a service, has no note. `--module billing` keeps one module (`--module app` keeps the project root), and `--event PostCreated` keeps that event, what causes it, its listeners and what they send. A flow past a board's limits is refused with the counts, so narrow it with one of the two. The command imports none of your code. It lists each call it could not follow to a class, with its file and line, since the board may miss that arrow.
 
 ## Note kinds
 

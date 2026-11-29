@@ -1,15 +1,13 @@
 import { resolve } from 'node:path'
 
 import { readAppDefaultLocale } from '../app-locale'
-import { seedBoardFromFlow, type SeedBoardOptions } from '../board/from-app'
+import { seedBoardFromApp, type SeededBoard } from '../board/from-app'
 import { BoardOpsDocumentSchema, boardOpsOf } from '../board/ops'
-import { boardSlug, deriveBoardSlug, type Board } from '../board/schema'
+import { boardSlug, deriveBoardSlug } from '../board/schema'
 import { applyBoardOpsFile, createBoard, readBoard, type AppliedBoardOpsFile } from '../board/store'
 import { renderBoardOutline } from '../board/text'
 import { CliError, formatSchemaIssues } from '../cli-error'
 import { defineCommand } from '../define-command'
-import { readSideEffectTargets, scanEventFlow } from '../event-flow'
-import { ParseCache } from '../parse-cache'
 import { readJsonWithinLimit, recoverStdinDash } from '../plan/feedback'
 
 const boardArg = {
@@ -34,13 +32,16 @@ function plural(count: number, noun: string): string {
   return `${count} ${noun}${count === 1 ? '' : 's'}`
 }
 
-async function seedFromApp(appRoot: string, options: SeedBoardOptions): Promise<{ board: Board; unread: number; unparsed: string[] }> {
-  const read = await readSideEffectTargets(appRoot)
-    .then(async (targets) => ({ targets, flow: (await scanEventFlow(appRoot, new ParseCache(), targets)).flow }))
-    .catch((error: unknown) => { throw new CliError(`The code's event flow could not be read: ${error instanceof Error ? error.message : String(error)}`) })
-  const seeded = seedBoardFromFlow(read.targets, read.flow, options)
-  if ('refused' in seeded) throw new CliError(seeded.refused)
-  return { board: seeded.board, unread: read.flow.unread.length, unparsed: read.flow.unparsed }
+/** Where the board may miss an arrow: each call not followed to a class, and each file that did not parse, the first few by place. */
+function missedArrows(seeded: SeededBoard): string[] {
+  const places = [...seeded.unread.map((entry) => `${entry.file}:${entry.line} (${entry.form})`), ...seeded.unparsed.map((file) => `${file} (did not parse)`)]
+  if (places.length === 0) return []
+  const shown = places.slice(0, 10)
+  return [
+    `The board may miss arrows from ${plural(places.length, 'place')} the reader could not follow to a class:`,
+    ...shown.map((place) => `  ${place}`),
+    ...(places.length > shown.length ? [`  and ${places.length - shown.length} more (--json lists them all)`] : []),
+  ]
 }
 
 export const boardNewCommand = defineCommand({
@@ -95,19 +96,22 @@ export const boardNewCommand = defineCommand({
     const slug = args.slug === undefined ? deriveBoardSlug(args.title) : boardSlug(args.slug)
     if (slug === undefined) throw new CliError(`"${args.title}" has no ASCII form to name the file by. Pass one with --slug.`)
     const locale = args.locale ?? (await readAppDefaultLocale(appRoot)) ?? 'en'
-    const seeded = fromApp ? await seedFromApp(appRoot, { title: args.title, locale, module: args.module, event: args.event }) : undefined
+    const seeded = fromApp ? await seedBoardFromApp(appRoot, { title: args.title, locale, module: args.module, event: args.event }) : undefined
     const { file } = await createBoard(appRoot, { slug, title: args.title, locale, board: seeded?.board })
-    const counts = seeded && { notes: seeded.board.notes.length, arrows: seeded.board.arrows.length, sections: seeded.board.sections.length, unread: seeded.unread, unparsed: seeded.unparsed }
     if (args.json) {
+      const counts = seeded && {
+        notes: seeded.board.notes.length,
+        arrows: seeded.board.arrows.length,
+        sections: seeded.board.sections.length,
+        unread: seeded.unread.map(({ file: at, line, form }) => ({ file: at, line, form })),
+        unparsed: seeded.unparsed,
+      }
       console.log(JSON.stringify({ slug, file, ...counts }, null, 2))
       return
     }
     const lines = [file]
-    if (counts) {
-      lines.push(`Seeded ${plural(counts.notes, 'note')} and ${plural(counts.arrows, 'arrow')} in ${plural(counts.sections, 'section')} from the code.`)
-      if (counts.unread > 0 || counts.unparsed.length > 0) {
-        lines.push(`The board may miss arrows: ${plural(counts.unread, 'call')} could not be followed to a class${counts.unparsed.length > 0 ? ` and ${counts.unparsed.join(', ')} did not parse` : ''}. guren board:status names the arrows it cannot judge.`)
-      }
+    if (seeded) {
+      lines.push(`Seeded ${plural(seeded.board.notes.length, 'note')} and ${plural(seeded.board.arrows.length, 'arrow')} in ${plural(seeded.board.sections.length, 'section')} from the code.`, ...missedArrows(seeded))
     }
     lines.push(`Read it with: guren board:show ${slug}`, `Edit it with: guren board:apply ${slug} --ops <file>`)
     console.log(lines.join('\n'))

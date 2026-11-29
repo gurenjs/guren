@@ -1,13 +1,15 @@
 /**
- * A board seeded from the code's event flow (RFC 0044 §3, `board:new --from-app`), pure: an
- * `event` note per event, a `command` note per action that causes something and per job, a
- * `reaction` per listener, an `external` per mail and notification, an arrow per pair the flow
- * shows and a section per module, every note linked. A call owned by any other class (a
- * service, a provider) has no note, as it has no graph node.
+ * A board seeded from the code's event flow (RFC 0044 §3, `board:new --from-app`): an `event`
+ * note per event, a `command` note per action that causes something and per job, a `reaction`
+ * per listener, an `external` per mail and notification, an arrow per pair the flow shows and a
+ * section per module, every note linked. A call owned by any other class (a service, a
+ * provider) has no note, as it has no graph node. `seedBoardFromFlow()` is pure.
  */
 
+import { CliError } from '../cli-error'
 import { moduleNameFromRelPath } from '../discovery'
-import type { EventFlow, EventFlowForm, EventFlowOwner, ModuleSideEffectTarget } from '../event-flow'
+import { readSideEffectTargets, scanEventFlow, type EventFlow, type EventFlowForm, type EventFlowOwner, type EventFlowUnread, type ModuleSideEffectTarget } from '../event-flow'
+import { ParseCache } from '../parse-cache'
 import { layerGraph } from '../plan/flow'
 import { BOARD_MAX_ARROWS, BOARD_MAX_NOTES, BOARD_MAX_SECTIONS, type BoardNoteKind } from './geometry'
 import { placeLayeredSection } from './place'
@@ -63,25 +65,28 @@ function ownerNode(owner: EventFlowOwner): Node | undefined {
   return { key: `action\0${module ?? ''}\0${name}`, kind: 'action', name, module }
 }
 
-/** Lowercase words joined by `_`, as a board id is spelled, cut at a word to `max` characters. */
+/** Lowercase words joined by `_`, as a board id is spelled, cut at a word (else anywhere) to `max` characters. */
 function idOf(name: string, max: number): string {
   const words = name.replace(/([a-z0-9])([A-Z])/gu, '$1_$2').replace(/([A-Z])([A-Z][a-z])/gu, '$1_$2').replace(/[^A-Za-z0-9]+/gu, '_').replace(/^_+|_+$/gu, '').toLowerCase()
   const lead = /^[a-z]/u.test(words) ? words : `n_${words}`
-  const atWord = lead.length <= max ? lead : lead.slice(0, max + 1).replace(/_[^_]*$/u, '')
-  const cut = (atWord.length >= 2 ? atWord : lead.slice(0, max)).replace(/_+$/u, '')
-  return cut.length >= 2 ? cut : `${cut}_n`
+  if (lead.length <= max) return lead.length >= 2 ? lead : `${lead}_n`
+  const atWord = lead.slice(0, max + 1).replace(/_[^_]*$/u, '').replace(/_+$/u, '')
+  return atWord.length >= 2 && atWord.length <= max ? atWord : lead.slice(0, max).replace(/_+$/u, '')
 }
 
-/** A note's id: its name, else (taken by another) the name cut shorter with the first free `_<n>`. */
+/**
+ * An id: the name's, else (taken, or a name every object inherits, which the schema refuses)
+ * the name cut shorter with the first free `_<n>`.
+ */
 function uniqueId(name: string, taken: ReadonlySet<string>): string {
   const whole = idOf(name, 32)
-  if (!taken.has(whole)) return whole
+  if (!taken.has(whole) && !(whole in Object.prototype)) return whole
   const base = idOf(name, 28)
   for (let n = 2; ; n += 1) if (!taken.has(`${base}_${n}`)) return `${base}_${n}`
 }
 
-function sectionId(module: string | null): string {
-  return module === null ? ROOT_MODULE : `module_${module.replace(/[^a-z0-9]+/gu, '_')}`.slice(0, 32).replace(/_+$/u, '')
+function sectionName(module: string | null): string {
+  return module === null ? ROOT_MODULE : `module_${module}`
 }
 
 function compareNodes(a: Node, b: Node): number {
@@ -155,7 +160,10 @@ export function seedBoardFromFlow(targets: readonly ModuleSideEffectTarget[], fl
   const { column } = layerGraph([...order.filter((id) => !entered.has(id)), ...order.filter((id) => entered.has(id))], boardArrows)
 
   const board = emptyBoard(options.title, options.locale)
+  const sectionIds = new Set<string>()
   for (const module of modules) {
+    const id = uniqueId(sectionName(module), sectionIds)
+    sectionIds.add(id)
     const layers = new Map<number, BoardNote[]>()
     for (const node of chosen.filter((candidate) => candidate.module === module)) {
       const id = ids.get(node.key)!
@@ -163,12 +171,30 @@ export function seedBoardFromFlow(targets: readonly ModuleSideEffectTarget[], fl
       layers.set(at, [...(layers.get(at) ?? []), noteOf(node, id)])
     }
     const ordered = [...layers.entries()].sort(([a], [b]) => a - b).map(([, notes]) => notes)
-    if (!placeLayeredSection(board, { id: sectionId(module), title: module ?? 'Application' }, ordered)) {
+    if (!placeLayeredSection(board, { id, title: module ?? 'Application' }, ordered)) {
       return { refused: `The code's event flow does not fit on one board's canvas. Narrow it with --module <name> or --event <Class>.` }
     }
   }
   board.arrows = boardArrows
   return { board }
+}
+
+export interface SeededBoard {
+  board: Board
+  /** Calls the reader could not follow to a class, whose arrows the board may miss. */
+  unread: EventFlowUnread[]
+  /** Files that did not parse, whose calls are missing. */
+  unparsed: string[]
+}
+
+/** The application's source read (nothing imported) and seeded; a refusal or an unreadable source is a `CliError`. */
+export async function seedBoardFromApp(appRoot: string, options: SeedBoardOptions): Promise<SeededBoard> {
+  const read = await readSideEffectTargets(appRoot)
+    .then(async (targets) => ({ targets, flow: (await scanEventFlow(appRoot, new ParseCache(), targets)).flow }))
+    .catch((error: unknown) => { throw new CliError(`The code's event flow could not be read: ${error instanceof Error ? error.message : String(error)}`) })
+  const seeded = seedBoardFromFlow(read.targets, read.flow, options)
+  if ('refused' in seeded) throw new CliError(seeded.refused)
+  return { board: seeded.board, unread: read.flow.unread, unparsed: read.flow.unparsed }
 }
 
 function inModule(node: Node, module: string | undefined): boolean {
