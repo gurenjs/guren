@@ -11,6 +11,7 @@
 import {
   agentApprovalExpiredAt,
   agentApprovalFingerprints,
+  agentConfirmationFingerprints,
   agentApprovalPrincipalKey,
   agentApprovalStatusAt,
   agentApprovalUsableAt,
@@ -115,9 +116,23 @@ export const AGENT_APPROVAL_KEY_PURPOSE = 'agent-approval'
 export function agentApprovalKeysFromEnv(
   env: Record<string, string | undefined> = typeof process === 'undefined' ? {} : process.env,
 ): AgentApprovalKeys {
+  return keysFromEnv(env, AGENT_APPROVAL_KEY_PURPOSE)
+}
+
+/** The purpose deferred confirmation fingerprints derive under (RFC 0043 §2.1), apart from approvals'. */
+export const AGENT_CONFIRMATION_KEY_PURPOSE = 'agent-confirmation'
+
+/** {@link agentApprovalKeysFromEnv}, derived for {@link AGENT_CONFIRMATION_KEY_PURPOSE}. */
+export function agentConfirmationKeysFromEnv(
+  env: Record<string, string | undefined> = typeof process === 'undefined' ? {} : process.env,
+): AgentApprovalKeys {
+  return keysFromEnv(env, AGENT_CONFIRMATION_KEY_PURPOSE)
+}
+
+function keysFromEnv(env: Record<string, string | undefined>, purpose: string): AgentApprovalKeys {
   const derive = (raw: string): Uint8Array | undefined => {
     try {
-      return deriveAppKey(parseAppKey(raw), AGENT_APPROVAL_KEY_PURPOSE)
+      return deriveAppKey(parseAppKey(raw), purpose)
     } catch {
       return undefined
     }
@@ -142,23 +157,32 @@ export function notifyApprovers(
   notify: (request: AgentApprovalRequest) => void | Promise<void>,
   defer?: Deferrer,
 ): (request: AgentApprovalRequest) => void {
+  return notifyRecipients(notify, defer, 'approval')
+}
+
+/** {@link notifyApprovers} for either kind of record, named in what it reports. */
+export function notifyRecipients(
+  notify: (request: AgentApprovalRequest) => void | Promise<void>,
+  defer: Deferrer | undefined,
+  kind: 'approval' | 'confirmation',
+): (request: AgentApprovalRequest) => void {
   return (request) => {
     keepAlive(
       {
         run: () => notify(request),
-        onFailure: (error) => warnNotifyFailure(request, error),
+        onFailure: (error) => warnNotifyFailure(request, error, kind),
         // Named per record: what a deferral failure costs is *this* request
         // sitting there unannounced.
-        label: `approval notification for request ${request.id}`,
+        label: `${kind} notification for request ${request.id}`,
       },
       defer,
     )
   }
 }
 
-function warnNotifyFailure(request: AgentApprovalRequest, error: unknown): void {
+function warnNotifyFailure(request: AgentApprovalRequest, error: unknown, kind: 'approval' | 'confirmation'): void {
   console.warn(
-    `[guren] approval notification failed for request ${request.id} `
+    `[guren] ${kind} notification failed for request ${request.id} `
     + `(${request.tool}); the request is recorded and pending, but nobody was told: ${String(error)}`,
   )
 }
@@ -206,56 +230,174 @@ export async function gateApproval(
   args: Record<string, unknown>,
   context: ApprovalGateContext,
 ): Promise<GateVerdict> {
+  return spendNow(await gateRecord(APPROVAL_RECORDS, tool, args, context))
+}
+
+/**
+ * The deferred confirmation half (RFC 0043 §2.2): {@link gateApproval}'s match,
+ * create, notify and consume, against the confirmation store, with fingerprints of
+ * their own (`agentConfirmationFingerprints`), so a record the principal answered
+ * never passes for an approval. Reached only once the rehearsal has passed.
+ */
+export async function gateConfirmation(
+  tool: DerivedAgentTool,
+  args: Record<string, unknown>,
+  context: ConfirmationGateContext,
+): Promise<GateVerdict> {
+  return spendNow(await holdConfirmation(tool, args, context))
+}
+
+/**
+ * {@link gateConfirmation} without spending the answer: a usable record is held,
+ * and the caller spends it once every later gate let the call through, so an
+ * approval still pending does not use up the user's answer (RFC 0043 §2.2).
+ */
+export async function holdConfirmation(
+  tool: DerivedAgentTool,
+  args: Record<string, unknown>,
+  context: ConfirmationGateContext,
+): Promise<HeldVerdict> {
+  return gateRecord(CONFIRMATION_RECORDS, tool, args, context)
+}
+
+/** A refusal, or a usable record whose `spend()` is the store's compare-and-set. */
+export type HeldVerdict =
+  | Extract<GateVerdict, { allowed: false }>
+  | { allowed: true; spend(): Promise<GateVerdict> }
+
+async function spendNow(verdict: HeldVerdict): Promise<GateVerdict> {
+  return verdict.allowed ? verdict.spend() : verdict
+}
+
+/** {@link ApprovalGateContext} for the confirmation store; `keys` default to the confirmation purpose. */
+export type ConfirmationGateContext = ApprovalGateContext
+
+/** What tells the two kinds of record apart: the denial reason, the fingerprints, and every sentence. */
+interface RecordKind {
+  reason: 'approval' | 'confirmation'
+  fingerprints(args: Record<string, unknown>, keys: AgentApprovalKeys): Promise<string[]>
+  keysFromEnv(): AgentApprovalKeys
+  /** Only approvals: `guren_approval_status` reads the approval store and no other. */
+  pollWith?: string
+  anonymous(tool: string): string
+  pending(tool: string, request: AgentApprovalRequest, origin: 'created' | 'pending'): string
+  rejected(tool: string): string
+  spent(tool: string): string
+}
+
+const APPROVAL_RECORDS: RecordKind = {
+  reason: 'approval',
+  fingerprints: agentApprovalFingerprints,
+  keysFromEnv: () => agentApprovalKeysFromEnv(),
+  pollWith: APPROVAL_STATUS_TOOL_NAME,
+  // An approval is granted to *someone* and spent by matching that someone.
+  // `agentApprovalPrincipalKey` answers `'anonymous'` for every unidentified
+  // caller, so one could spend an approval granted to another and read their
+  // pending actions through `guren_approval_status`.
+  anonymous: (tool) =>
+    `The tool "${tool}" requires approval, and this request carries no identified `
+    + 'caller. An approval is granted to a principal and spent by one, so it cannot be bound '
+    + 'to an anonymous call. Nothing was executed and no request was recorded.',
+  pending: (tool, request, origin) =>
+    `The tool "${tool}" requires approval. Nothing was executed. `
+    + (origin === 'created'
+      ? 'A request was created and the approvers have been notified. '
+      : 'A request for this exact call is already waiting. ')
+    + `Check it with ${APPROVAL_STATUS_TOOL_NAME} using requestId "${request.id}". `
+    + 'Once it is approved, repeat this call with the same arguments to perform it.',
+  rejected: (tool) =>
+    `The tool "${tool}" requires approval, and this exact call was rejected. Nothing was `
+    + 'executed, and polling will not change that. Do not repeat the call with these arguments.',
+  spent: (tool) =>
+    `The tool "${tool}" requires approval, and the approval for this exact call was `
+    + 'already used by another call. Nothing was executed. Ask again to request a new one.',
+}
+
+const CONFIRMATION_RECORDS: RecordKind = {
+  reason: 'confirmation',
+  fingerprints: agentConfirmationFingerprints,
+  keysFromEnv: () => agentConfirmationKeysFromEnv(),
+  anonymous: (tool) =>
+    `The tool "${tool}" asks the calling user to confirm before it runs, and this call carries `
+    + 'no identified caller to ask. Nothing was executed and no request was recorded.',
+  pending: (tool, _request, origin) =>
+    `The tool "${tool}" asks the calling user to confirm before it runs. Nothing was executed. `
+    + (origin === 'created'
+      ? 'A request was created and the user has been notified. '
+      : 'A request for this exact call is already waiting for the user. ')
+    + 'Once they confirm, repeat this call with the same arguments to perform it.',
+  rejected: (tool) =>
+    `The tool "${tool}" asks the calling user to confirm before it runs, and the user declined `
+    + 'this exact call. Nothing was executed, and polling will not change that. Do not repeat the '
+    + 'call with these arguments.',
+  spent: (tool) =>
+    `The tool "${tool}" asks the calling user to confirm before it runs, and the confirmation for `
+    + 'this exact call was already used by another call. Nothing was executed. Ask again to '
+    + 'request a new one.',
+}
+
+/**
+ * A lookup on tool + *raw* arguments' fingerprint + principal: a pending or rejected
+ * match refuses without a second record or notification (polling by re-calling would
+ * page people per poll); a rejection blocks only while its record is live. Consumed
+ * *before* dispatch, one attempt not one success: else concurrent calls pass and a
+ * crash is replayable.
+ */
+async function gateRecord(
+  kind: RecordKind,
+  tool: DerivedAgentTool,
+  args: Record<string, unknown>,
+  context: ApprovalGateContext,
+): Promise<HeldVerdict> {
   if (context.principal === null) {
-    // An approval is granted to *someone* and spent by matching that someone.
-    // `agentApprovalPrincipalKey` answers `'anonymous'` for every unidentified
-    // caller, so one could spend an approval granted to another and read their
-    // pending actions through `guren_approval_status`.
-    return {
-      allowed: false,
-      reason: 'approval',
-      message:
-        `The tool "${tool.toolName}" requires approval, and this request carries no identified `
-        + 'caller. An approval is granted to a principal and spent by one, so it cannot be bound '
-        + 'to an anonymous call. Nothing was executed and no request was recorded.',
-    }
+    return { allowed: false, reason: kind.reason, message: kind.anonymous(tool.toolName) }
   }
 
-  const [fingerprint, ...older] = await agentApprovalFingerprints(
-    args,
-    context.keys ?? agentApprovalKeysFromEnv(),
-  )
+  const [fingerprint, ...older] = await kind.fingerprints(args, context.keys ?? kind.keysFromEnv())
   const principalKey = agentApprovalPrincipalKey(context.principal)
   const now = context.now()
 
   // One query per fingerprint until one matches, the current one first: a
   // record filed since the last rotation answers in a single lookup.
-  let existing = await context.store.findMatch({ tool: tool.toolName, fingerprint, principalKey })
+  let existing = await context.store.findMatch({ tool: tool.toolName, fingerprint: fingerprint!, principalKey })
   for (const candidate of older) {
     if (existing) break
     existing = await context.store.findMatch({ tool: tool.toolName, fingerprint: candidate, principalKey })
   }
 
+  // A confirmation never answers for an approval, should the fingerprints ever meet.
+  if (existing && kind.reason === 'approval' && existing.kind === 'confirmation') existing = null
+
   if (existing) {
     if (agentApprovalUsableAt(existing, now)) {
-      if (await context.store.consume(existing.id)) {
-        return { allowed: true }
+      const usable = existing
+      return {
+        allowed: true,
+        spend: async () => {
+          if (await context.store.consume(usable.id)) return { allowed: true }
+          // Another call spent this record between the lookup and here. Refused
+          // without filing a new request: `usable` is the pre-race copy, so
+          // falling through would read it as "no usable match" and open a fresh
+          // record and notification for every losing call.
+          return recordRefusal(kind, 'spent', kind.spent(tool.toolName), usable)
+        },
       }
-      // Another call spent this approval between the lookup and here. Refused
-      // without filing a new request: `existing` is the pre-race copy, so
-      // falling through would read it as "no usable match" and open a fresh
-      // record and notification for every losing call.
-      return spentVerdict(tool, existing)
     }
 
     const status = agentApprovalStatusAt(existing, now)
-    if (status === 'pending') return pendingVerdict(tool, existing, 'pending')
+    if (status === 'pending') return pendingVerdict(kind, tool, existing, 'pending')
     // Expiry is asked separately, and only here. `agentApprovalStatusAt` reports
     // a rejection forever, which is right for `guren_approval_status` but as a
     // *block* would denylist that exact call for that principal permanently,
     // with no remedy short of deleting the row.
     if (status === 'rejected' && !agentApprovalExpiredAt(existing, now)) {
-      return rejectedVerdict(tool, existing)
+      return recordRefusal(
+        kind,
+        'rejected',
+        kind.rejected(tool.toolName),
+        existing,
+        existing.resolvedAt ? { resolvedAt: existing.resolvedAt } : {},
+      )
     }
   }
 
@@ -263,18 +405,19 @@ export async function gateApproval(
     {
       tool: tool.toolName,
       input: context.redact(args),
-      fingerprint,
+      fingerprint: fingerprint!,
       principal: context.principal,
       ttlMs: context.ttlMs,
+      ...(kind.reason === 'confirmation' ? { kind: 'confirmation' as const } : {}),
     },
     now,
   )
   // Persisted first, then announced: a notification for a record that does not
-  // exist sends an approver to a request they cannot answer.
+  // exist sends someone to a request they cannot answer.
   await context.store.create(request)
   context.notify(request)
 
-  return pendingVerdict(tool, request, 'created')
+  return pendingVerdict(kind, tool, request, 'created')
 }
 
 /**
@@ -283,15 +426,16 @@ export async function gateApproval(
  * message *and* the body: an error plus a tool name is exactly the shape an
  * agent retries.
  */
-function approvalRefusal(
+function recordRefusal(
+  kind: RecordKind,
   status: 'pending' | 'rejected' | 'spent',
   message: string,
   request: AgentApprovalRequest,
   extra: Record<string, unknown> = {},
-): GateVerdict {
+): Extract<GateVerdict, { allowed: false }> {
   return {
     allowed: false,
-    reason: 'approval',
+    reason: kind.reason,
     message,
     body: {
       status,
@@ -306,50 +450,22 @@ function approvalRefusal(
 }
 
 /**
- * The refusal for a call that is waiting on a human. `pollWith` rides only
- * here: this is the one answer a caller should come back to, where a rejection
- * is told not to poll and a spent approval to ask again.
+ * The refusal for a call that is waiting on a person. `pollWith` rides only
+ * here, and only for approvals: this is the one answer a caller should come back
+ * to, where a rejection is told not to poll and a spent record to ask again.
  */
 function pendingVerdict(
+  kind: RecordKind,
   tool: DerivedAgentTool,
   request: AgentApprovalRequest,
   origin: 'created' | 'pending',
-): GateVerdict {
-  return approvalRefusal(
+): Extract<GateVerdict, { allowed: false }> {
+  return recordRefusal(
+    kind,
     'pending',
-    `The tool "${tool.toolName}" requires approval. Nothing was executed. `
-    + (origin === 'created'
-      ? 'A request was created and the approvers have been notified. '
-      : 'A request for this exact call is already waiting. ')
-    + `Check it with ${APPROVAL_STATUS_TOOL_NAME} using requestId "${request.id}". `
-    + 'Once it is approved, repeat this call with the same arguments to perform it.',
+    kind.pending(tool.toolName, request, origin),
     request,
-    { pollWith: APPROVAL_STATUS_TOOL_NAME },
-  )
-}
-
-/** A call a human answered "no" to, reported distinctly from a pending wait. */
-function rejectedVerdict(tool: DerivedAgentTool, request: AgentApprovalRequest): GateVerdict {
-  return approvalRefusal(
-    'rejected',
-    `The tool "${tool.toolName}" requires approval, and this exact call was rejected. Nothing was `
-    + 'executed, and polling will not change that. Do not repeat the call with these arguments.',
-    request,
-    request.resolvedAt ? { resolvedAt: request.resolvedAt } : {},
-  )
-}
-
-/**
- * An approval another call spent first — its own answer rather than a fresh
- * request: the loser of the race was not refused for want of approval, so
- * telling it to ask again is right, filing a request and paging a human is not.
- */
-function spentVerdict(tool: DerivedAgentTool, request: AgentApprovalRequest): GateVerdict {
-  return approvalRefusal(
-    'spent',
-    `The tool "${tool.toolName}" requires approval, and the approval for this exact call was `
-    + 'already used by another call. Nothing was executed. Ask again to request a new one.',
-    request,
+    kind.pollWith ? { pollWith: kind.pollWith } : {},
   )
 }
 
