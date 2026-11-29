@@ -33,7 +33,8 @@ export interface AiPluginConfig {
   /**
    * Where a `confirm` tool's call waits for the user it acts for (RFC 0043 §2): the
    * record names the principal, `notify` tells them, and the next identical call runs
-   * once they confirm. Absent, such a call is refused. Never the approval store.
+   * once they confirm. Only for a run bound to a user; a service run, or any run with
+   * this absent, is refused. Never the approval store.
    */
   confirmations?: {
     store: AgentApprovalStore

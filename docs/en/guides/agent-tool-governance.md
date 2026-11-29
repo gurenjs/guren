@@ -352,7 +352,8 @@ makes pending questions be asked again.
 | MCP client on protocol `2026-07-28` that declares form elicitation | Asked |
 | MCP client on an earlier protocol version, or without form elicitation | Refused, with a message naming the reason |
 | A view in an [MCP Apps](./mcp-apps.md) host | As the endpoint: asked or refused through the host |
-| [In-process agents](./ai-agents.md) and [durable agents](./durable-agents.md) | Asked later through a confirmation store when one is configured, else refused (see [Asking later](#asking-later)) |
+| [In-process agents](./ai-agents.md) bound to a user | Asked later through a confirmation store when one is configured, else refused (see [Asking later](#asking-later)) |
+| In-process agents bound to a service, and [durable agents](./durable-agents.md) | Refused: no user to ask. Use [`approval: 'required'`](#approval-gated-tools) for a person to answer |
 | WebMCP (`@guren/plugin-webmcp`) | The tool is not registered, whatever `expose` says |
 | `bunx guren tool:call` | Asked in a terminal. Elsewhere refused unless you pass `--confirm` |
 | `app.agent().call()` in tests | Throws unless the test passes `{ confirm: true }` |
@@ -366,21 +367,21 @@ refuses every call to a `confirm` tool.
 
 ### Asking later
 
-An in-process or durable agent has nobody to show a form to. Give its plugin a
-confirmation store, and a call to a `confirm` tool waits for the user the agent
-acts for instead of being refused:
+An in-process agent has nobody to show a form to. Give `aiPlugin()` a
+confirmation store, and when the agent runs as a user (`as(user)`), a call to a
+`confirm` tool waits for that user instead of being refused:
 
 ```ts manual
 aiPlugin({ confirmations: { store: confirmationStore, notify: tellTheUser } })
 ```
 
-For durable agents, the same `confirmations` key goes in `config/agents.ts`.
-
 The store has the shape of an [approval queue](#approval-gated-tools) store,
 and the flow is the same: the call files a record and `notify` tells the user.
-The user then answers in your app, and the next identical call runs once. A
-durable agent parks the call and retries it on its own, and
-`onToolApprovalSettled` reports it with `kind: 'confirmation'`.
+The user then answers in your app, and the next identical call runs once.
+
+A run bound to a service principal, and a durable agent, which runs as its own
+service principal, have no user to ask, so they are still refused. Declare
+`approval: 'required'` for a tool such an agent needs a person to answer.
 
 Three rules keep the two kinds of record apart:
 

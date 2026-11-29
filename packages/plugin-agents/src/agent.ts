@@ -152,7 +152,7 @@ export class GurenAgent<
     call: PendingToolCall,
     expired: boolean,
   ): Promise<void> {
-    const answer = await client.status(call.requestId, call.kind)
+    const answer = await client.status(call.requestId)
 
     // Unanswerable, not answered: keeping the row is the whole reason that
     // variant exists. Purging would drop the arguments an approval granted an
@@ -253,14 +253,13 @@ export class GurenAgent<
    * re-running calls that were settled correctly.
    */
   async #settle(
-    call: { requestId: string; kind: AgentToolApprovalSettled['kind']; tool: string; args?: Record<string, unknown> },
+    call: { requestId: string; tool: string; args?: Record<string, unknown> },
     status: AgentToolApprovalSettled['status'],
     result?: AgentToolCallResult,
   ): Promise<void> {
     try {
       await this.onToolApprovalSettled({
         requestId: call.requestId,
-        kind: call.kind,
         tool: call.tool,
         status,
         ...(call.args ? { args: call.args } : {}),
@@ -299,7 +298,6 @@ export class GurenAgent<
     if (!result.expiresAt) return false
     ledger.record({
       requestId: result.requestId,
-      kind: result.kind,
       tool: result.tool,
       args,
       requestedAt: result.requestedAt ?? new Date().toISOString(),

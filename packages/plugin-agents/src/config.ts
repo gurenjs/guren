@@ -98,12 +98,6 @@ export interface AgentsConfig {
   agents: Record<string, AgentRegistrationConfig>
   approvals?: AgentsApprovalsConfig
   /**
-   * Where a `confirm` tool's call waits for the user it acts for (RFC 0043 §2), in
-   * the same shape. The record names the principal and the parked call retries
-   * once they confirm. Absent, such a call is refused. Never the approval store.
-   */
-  confirmations?: AgentsApprovalsConfig
-  /**
    * Who may reach `/agents/*` on the generated worker. Absent, every request to
    * that prefix is refused and no Durable Object is constructed.
    */

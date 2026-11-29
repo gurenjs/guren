@@ -38,9 +38,8 @@ export type {
   AgentToolCallOk,
   AgentToolCallPending,
   AgentToolCallResult,
-  AgentToolRequestKind,
 } from './tool-client'
-export type { LedgerCipher, PendingCallKind, PendingToolCall } from './ledger'
+export type { LedgerCipher, PendingToolCall } from './ledger'
 
 /**
  * The runtime seam — `configureAgentRuntime`, `resolveAgentRuntime`,

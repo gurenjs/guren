@@ -60,6 +60,15 @@ can answer in:
 | `queue()`, `broadcast()`, `prompt()` with no conversation, durable agents | **Deferred**: a confirmation record the principal answers later (§2) | Refused, as today, with a hint naming `confirmations` |
 | `as(null)` | None | Refused, as today |
 
+**Amended in implementation:** durable agents ~~are deferred~~ stay refused, and
+so does an in-process run bound to a service principal. A durable agent runs as
+its own service principal (`service:agent:<name>:<instance>`), so a deferred
+record would be addressed to the agent, and no person passes
+`agentConfirmationAnswerableBy()` for it: the call would wait forever. Deferral
+needs a user principal to ask. A durable agent that needs a person's answer uses
+`approval: 'required'`; asking the user a durable agent acts for would need that
+user on the call, which is a design of its own.
+
 Both end in the same pipeline input RFC 0042 defined:
 `AgentInvocation.confirmed`, the fingerprint of the arguments the user agreed
 to. The pipeline's confirmation step does not change, so the guarantees of RFC
@@ -170,10 +179,11 @@ aiPlugin({
   approvals: { store: approvalStore, notify: notifyApprovers },
   confirmations: { store: confirmationStore, notify: notifyThePrincipal },
 })
-agentsPlugin({
-  confirmations: { store: confirmationStore, notify: notifyThePrincipal },
-})
 ```
+
+**Amended in implementation:** only `aiPlugin()` takes `confirmations`. The
+proposal also showed `agentsPlugin({ confirmations })`, dropped for the reason
+in the amendment under the table above.
 
 The store has the `AgentApprovalStore` interface, so an existing table
 implementation serves for both, and the record is an `AgentApprovalRequest`.
@@ -246,7 +256,9 @@ two stores share a table (Open Question 3). `notify` receives the record, whose
   from `toToolResult`). A later run, whether the user's next prompt or a
   scheduled one, that calls the tool with the same arguments spends the
   answer.
-- **Durable agents.** `tool-client.ts` maps a `confirmation` denial with
+- ~~**Durable agents.**~~ **Amended in implementation:** not built; durable
+  agents stay refused (see the amendment under the table in the introduction to
+  this section). The design was: `tool-client.ts` maps a `confirmation` denial with
   `body.status === 'pending'` to `{ pending: true, requestId }`, as it maps an
   approval, and the ledger parks it. `checkPendingApprovals()` asks the
   confirmation store about such rows and retries an answered one.
@@ -259,7 +271,7 @@ two stores share a table (Open Question 3). `notify` receives the record, whose
 | --- | --- |
 | `@guren/server` (and `@guren/core`) | `gateConfirmation()`, `AGENT_CONFIRMATION_KEY_PURPOSE`, `agentConfirmationAnswerableBy()`, the `confirmations` pipeline option (minor) |
 | `@guren/plugin-ai` | `toolApproval` for marked tools, `AgentAnswer`, `confirmations` (minor) |
-| `@guren/plugin-agents` | `confirmations`, the ledger's second store, `kind` on the settled event (minor) |
+| ~~`@guren/plugin-agents`~~ | ~~`confirmations`, the ledger's second store, `kind` on the settled event (minor)~~ No change: durable agents stay refused |
 | `@guren/cli` | The chat scaffold's answer schema and buttons, and a `guren check` warning when one plugin call passes the same identifier as `approvals.store` and `confirmations.store` (minor) |
 
 ## Alternatives Considered

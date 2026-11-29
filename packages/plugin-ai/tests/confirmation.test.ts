@@ -71,6 +71,25 @@ describe('appTools() with a confirmation store', () => {
   })
 })
 
+describe('appTools() for a service principal', () => {
+  test('should refuse the call even with a confirmation store, since nobody can answer for a service', async () => {
+    cancelled = []
+    const confirmations = new MemoryApprovalStore()
+    const h = await bootHarness({ routes: confirmRoute, plugin: { confirmations: { store: confirmations, notify: () => {} } } })
+    h.script([{ toolCalls: [{ name: 'orders_cancel', input: { id: 8 } }] }, { text: 'ok' }])
+
+    const output = onlyOutput(await h.manager.agent(Clerk).as({ kind: 'service', id: 'nightly' }).prompt('Cancel order 8.')) as {
+      denied: string
+      message: string
+    }
+
+    expect(output.denied).toBe('confirmation')
+    expect(output.message).not.toContain('aiPlugin({ confirmations')
+    expect(confirmations.records).toEqual([])
+    expect(cancelled).toEqual([])
+  })
+})
+
 describe('appTools() without a confirmation store', () => {
   test('should refuse the call and name aiPlugin({ confirmations })', async () => {
     cancelled = []

@@ -28,21 +28,15 @@ export interface LedgerCipher {
   decrypt(text: string): string
 }
 
-/** Which store a row's request lives in: an approver's queue, or the user's confirmations. */
-export type PendingCallKind = 'approval' | 'confirmation'
-
 /** A row whose arguments no key on hand can open. */
 export interface UnreadablePendingCall {
   requestId: string
   tool: string
-  kind: PendingCallKind
 }
 
 /** One parked call, as the agent checkpointed it. */
 export interface PendingToolCall {
   requestId: string
-  /** A row written before confirmations existed reads as `'approval'`. */
-  kind: PendingCallKind
   tool: string
   args: Record<string, unknown>
   requestedAt: string
@@ -96,8 +90,8 @@ export class PendingCallLedger {
     this.#ensureTable()
     const args = this.cipher.encrypt(JSON.stringify(call.args))
     void this.sql`INSERT OR REPLACE INTO guren_pending_tool_calls
-      (request_id, tool, args, requested_at, expires_at, checks, kind)
-      VALUES (${call.requestId}, ${call.tool}, ${args}, ${call.requestedAt}, ${call.expiresAt}, 0, ${call.kind})`
+      (request_id, tool, args, requested_at, expires_at, checks)
+      VALUES (${call.requestId}, ${call.tool}, ${args}, ${call.requestedAt}, ${call.expiresAt}, 0)`
   }
 
   /**
@@ -114,7 +108,6 @@ export class PendingCallLedger {
       if (!args) continue
       readable.push({
         requestId: String(row.request_id),
-        kind: readKind(row),
         tool: String(row.tool),
         args,
         requestedAt: String(row.requested_at),
@@ -134,7 +127,7 @@ export class PendingCallLedger {
     const unreadable: UnreadablePendingCall[] = []
     for (const row of this.#rows()) {
       if (this.#decrypt(row)) continue
-      unreadable.push({ requestId: String(row.request_id), tool: String(row.tool), kind: readKind(row) })
+      unreadable.push({ requestId: String(row.request_id), tool: String(row.tool) })
     }
     for (const call of unreadable) this.remove(call.requestId)
     return unreadable
@@ -192,21 +185,10 @@ export class PendingCallLedger {
       args TEXT NOT NULL,
       requested_at TEXT NOT NULL,
       expires_at TEXT NOT NULL,
-      checks INTEGER NOT NULL DEFAULT 0,
-      kind TEXT NOT NULL DEFAULT 'approval'
+      checks INTEGER NOT NULL DEFAULT 0
     )`
-    // A table an earlier release created has no `kind`; its rows are all approvals.
-    const columns = this.sql`PRAGMA table_info(guren_pending_tool_calls)`
-    if (!columns.some((column) => column.name === 'kind')) {
-      void this.sql`ALTER TABLE guren_pending_tool_calls ADD COLUMN kind TEXT NOT NULL DEFAULT 'approval'`
-    }
     this.#created = true
   }
-}
-
-/** Anything but `'confirmation'` is an approval, the only kind an earlier release wrote. */
-function readKind(row: Record<string, LedgerSqlValue>): PendingCallKind {
-  return row.kind === 'confirmation' ? 'confirmation' : 'approval'
 }
 
 /**
