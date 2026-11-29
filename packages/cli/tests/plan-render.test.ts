@@ -17,6 +17,7 @@ import {
   type PlanPagePayload,
 } from '../src/plan/render'
 import { PlanDraftSchema, PlanSchema, type PlanDraft } from '../src/plan/schema'
+import { withoutTranslations } from '../src/plan/validate'
 import { parsePlanDocument, renderPlanFile, type RenderPlanFileOptions } from '../src/plan-render'
 import { loadCommentsPlan, PAYLOADS, planAppState, planDataBlock, planPageData, TEST_BASELINE } from './plan-fixture'
 import { openPlanPage, planPageModule, planPageSource } from './plan-page-dom'
@@ -684,7 +685,11 @@ describe('renderPlanFile', () => {
     expect(result.checks).toContainEqual(
       expect.objectContaining({ key: 'plan:app-missing', elementId: 'model.post', status: 'fail' }),
     )
-    expect(planPageData(await readFile(result.path, 'utf8')).checks).toEqual(result.checks)
+    // The page carries each finding's Japanese as well; the CLI result is the English alone.
+    const embedded = planPageData(await readFile(result.path, 'utf8')).checks
+    expect(embedded.map(withoutTranslations)).toEqual(result.checks)
+    expect(result.checks.every((check) => check.translations === undefined)).toBe(true)
+    expect(embedded.find((check) => check.key === 'plan:app-missing')?.translations?.ja?.message).toContain('見つかりません')
   })
 })
 

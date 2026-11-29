@@ -129,10 +129,21 @@ const WITHOUT_BEHAVIOUR_NOUNS: Record<PlanElementWithoutBehaviour['section'], st
   navigation: 'navigation entries',
 }
 
+const WITHOUT_BEHAVIOUR_NOUNS_JA: Record<PlanElementWithoutBehaviour['section'], string> = {
+  commands: 'コマンド',
+  sideEffects: '副作用',
+  columns: '変更するカラム',
+  providers: 'Provider',
+  config: '設定の定義',
+  env: '環境変数',
+  navigation: 'ナビゲーションのエントリ',
+}
+
 /** `<kind>: <ids>` per section with any, so a long list still reads at a glance; `plan:approve` and `plan:render` print it. */
-export function groupElementsWithoutBehaviour(elements: readonly PlanElementWithoutBehaviour[]): string[] {
+export function groupElementsWithoutBehaviour(elements: readonly PlanElementWithoutBehaviour[], locale: 'en' | 'ja' = 'en'): string[] {
+  const nouns = locale === 'ja' ? WITHOUT_BEHAVIOUR_NOUNS_JA : WITHOUT_BEHAVIOUR_NOUNS
   return (Object.keys(WITHOUT_BEHAVIOUR_NOUNS) as Array<PlanElementWithoutBehaviour['section']>).flatMap((section) => {
     const ids = elements.filter((element) => element.section === section).map((element) => element.id)
-    return ids.length > 0 ? [`${WITHOUT_BEHAVIOUR_NOUNS[section]}: ${ids.join(', ')}`] : []
+    return ids.length > 0 ? [`${nouns[section]}: ${ids.join(', ')}`] : []
   })
 }

@@ -7,6 +7,7 @@ import { planTemplateSource, renderPlanHtml, type RenderPlanInput } from '../src
 import { planPageData } from './plan-fixture'
 import { openPlanPage, openPlanPageWith, pageSentences, planPageSource, type Page, type PageNode, type PageOptions } from './plan-page-dom'
 import { RICH_CHECKS, richPlan } from './plan-page-rich'
+import type { PlanCheckResult } from '../src/plan/validate'
 
 const LOCALE_KEY = 'guren.plan.locale'
 
@@ -103,10 +104,10 @@ describe('the plan page in ja', () => {
     }
   })
 
-  test('should never translate a check result or the column fact line', () => {
+  test('should keep a finding with no translation in English under its ja badge, and never translate the column fact line', () => {
     const page = open({ uiLocale: 'ja' })
 
-    expect(page.byId('pinned').textContent).toContain('fail Route action')
+    expect(page.byId('pinned').textContent).toContain('失敗 Route action')
     expect(page.byId('pinned').textContent).toContain('The action is not declared.')
     expect(page.byId('el-column.comment.postId').withClass('facts')[0]!.textContent).toBe(
       'integer  idx  as post_id  references model.post.id on delete cascade',
@@ -314,5 +315,79 @@ describe('the plan page source', () => {
     })
 
     expect(page.byId('copy').textContent).toBe('Copy feedback')
+  })
+})
+
+describe('findings in ja', () => {
+  // Its own findings, not RICH_CHECKS: that fixture is also the source of the en snapshot.
+  const TRANSLATED: PlanCheckResult[] = [
+    {
+      key: 'plan:route-authorization',
+      title: 'Plan route authorization',
+      status: 'warn',
+      message: '"comments.store" mutates and requires authentication, but names no policy or authorization middleware.',
+      suggestion: 'Authentication says who is calling; it does not say they may.',
+      elementId: 'route.comments.store',
+      section: 'routes',
+      translations: {
+        ja: {
+          title: 'ルートの認可',
+          message: '「comments.store」はデータを変更し、認証も必要ですが、ポリシーも認可のミドルウェアも指定していません。',
+          suggestion: '認証は呼び出し元が誰かを確かめるだけで、その操作をしてよいかまでは判断しません。',
+        },
+      },
+    },
+    {
+      key: 'plan:acceptance',
+      title: 'Plan acceptance coverage',
+      status: 'fail',
+      message: 'Action "destroy" is altered, but no acceptance behaviour names any of its routes.',
+      suggestion: 'An altered action may change no shape a scanner reads.',
+      elementId: 'route.comments.destroy',
+      // A translation that left the suggestion out still shows one, in English.
+      translations: { ja: { title: '受け入れ条件の網羅', message: 'アクション「destroy」は変更されますが、そのルートを指定した受け入れ条件の振る舞いがありません。' } },
+    },
+  ]
+
+  const page = (uiLocale: 'en' | 'ja'): Page => open({ checks: TRANSLATED, uiLocale })
+
+  test('should name and say each finding of the panel in Japanese, its element still a link', () => {
+    const pinned = page('ja').byId('pinned')
+
+    expect(pinned.textContent).toContain('警告 ルートの認可 (route.comments.store)')
+    expect(pinned.textContent).toContain('「comments.store」はデータを変更し')
+    expect(pinned.textContent).toContain('認証は呼び出し元が誰かを確かめるだけで')
+    expect(pinned.textContent).not.toContain('mutates and requires authentication')
+    expect(pinned.withTag('a').map((link) => link.href)).toContain('#el-route.comments.store')
+  })
+
+  test('should say the same finding in Japanese on its element card', () => {
+    const card = page('ja').byId('el-route.comments.store')
+
+    expect(card.textContent).toContain('警告 ルートの認可: 「comments.store」はデータを変更し')
+    expect(card.textContent).not.toContain('Plan route authorization')
+  })
+
+  test('should fall back to the English suggestion a translation leaves out, never to a blank', () => {
+    const pinned = page('ja').byId('pinned')
+
+    expect(pinned.textContent).toContain('アクション「destroy」は変更されますが')
+    expect(pinned.textContent).toContain('An altered action may change no shape a scanner reads.')
+  })
+
+  test('should mark each line with the language it is in', () => {
+    const notes = page('ja').byId('pinned').withClass('note')
+    const langOf = (text: string): string | null => notes.find((node) => node.textContent.startsWith(text))!.getAttribute('lang')
+
+    expect(langOf('「comments.store」')).toBe('ja')
+    expect(langOf('An altered action')).toBe('en')
+  })
+
+  test('should say the findings in English again after switching back to en', () => {
+    const switched = page('ja')
+    switchTo(switched, 'en')
+
+    expect(pageSentences(switched.document.body, notTheSwitch)).toEqual(pageSentences(page('en').document.body, notTheSwitch))
+    expect(switched.byId('pinned').textContent).toContain('warn Plan route authorization')
   })
 })

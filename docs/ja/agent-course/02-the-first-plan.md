@@ -423,7 +423,7 @@ mkdir -p docs/plans/meetups
 bunx guren plan:render docs/plans/meetups/plan.json
 ```
 
-実行すると、計画がアプリの現状と照らし合わせて検査され、`docs/plans/meetups/plan.html` が書き出されます。このファイルをブラウザで開いてください。ページのラベルを日本語で表示したい場合は、`plan:render` に `--locale ja` を付けます。
+実行すると、計画がアプリの現状と照らし合わせて検査され、`docs/plans/meetups/plan.html` が書き出されます。このファイルをブラウザで開いてください。ページのラベルや検査の指摘を日本語で表示したい場合は、`plan:render` に `--locale ja` を付けます。
 
 ```bash manual
 open docs/plans/meetups/plan.html

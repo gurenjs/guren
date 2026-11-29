@@ -17,7 +17,7 @@ import type { PlanElementWithoutBehaviour } from '../src/plan/reach'
 import { PlanDraftSchema, PlanSchema } from '../src/plan/schema'
 import { runCaptured, type CapturedExec } from '../src/subprocess'
 import { createTempRoot, writeWorkspaceFiles } from './helpers'
-import { loadApprovedCommentsPlan, loadCommentsPlan, PLAN_APP_FILES, planAppState } from './plan-fixture'
+import { loadApprovedCommentsPlan, loadCommentsPlan, PLAN_APP_FILES, planAppState, planPageData } from './plan-fixture'
 
 const ROOT_PREFIX = 'guren-plan-approve-'
 let ROOT: string
@@ -398,6 +398,9 @@ describe('guren plan:approve after implementation starts', () => {
     const rendered = await renderPlanFile(plan, { app: () => loadPlanAppState(app), output: join(app, 'page.html') })
     expect(rendered.checks.filter((result) => result.status === 'fail')).toEqual([])
     expect(rendered.checks.find((result) => result.elementId === 'policy.post')).toMatchObject({ key: 'plan:app-missing', status: 'pass', message: expect.stringMatching(/^Built by this plan: the name is gone because the plan removed it/) })
+    // The Japanese is replaced with the settled finding, so the page never shows the old failure under a pass.
+    const settled = planPageData(await readFile(join(app, 'page.html'), 'utf8')).checks.find((result) => result.elementId === 'policy.post')
+    expect(settled?.translations?.ja?.message).toStartWith('このプランが作ったものです。プランが削除したため、名前がなくなっています。')
   })
 
   test('should settle an added validator once its file exports the planned schema symbol', async () => {
