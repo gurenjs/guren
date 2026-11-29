@@ -8,7 +8,7 @@ import { parseJsonEventStream, uiMessageChunkSchema, type UIMessageChunk } from 
 import type { AgentClass, AgentResponse } from './agent'
 import { describeNames } from './config'
 import type { AiManager } from './manager'
-import { AGENT_CHUNK_EVENT } from './protocol'
+import { AGENT_CHUNK_EVENT, WORKER_RUN } from './protocol'
 import { AI_RUNTIME_BINDING, missingRuntime, type AiRuntime } from './runtime'
 import type { AiProviderName } from './types'
 
@@ -52,7 +52,7 @@ export class RunAgentJob extends Job<RunAgentPayload> {
       if (!runtime) throw missingRuntime('RunAgentJob')
       return this.make<AiManager>('ai').agent(registeredAgent(runtime, payload.agentName)).as(payload.principal)
     }
-    const options = { provider: payload.provider, conversation: payload.conversationId }
+    const options = { provider: payload.provider, conversation: payload.conversationId, [WORKER_RUN]: true }
     if (payload.channel !== undefined) {
       await publishStream(this.make('broadcast'), payload.channel, payload.agentName, () => bind().stream(payload.input, options))
       return

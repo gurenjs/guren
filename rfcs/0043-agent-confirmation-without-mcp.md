@@ -161,6 +161,35 @@ fingerprint of its own arguments only when its `toolCallId` is the approved
 one. A call the model makes again with other arguments, or another call in the
 same step, is asked about anew.
 
+**Amended in implementation:** the mark carries the fingerprint of the stored
+request's arguments, and `execute` runs confirmed only when its own arguments
+fingerprint the same, so a reused or duplicated `toolCallId` confirms nothing.
+Every mark an answer adds is removed when the answering run ends, whatever it
+comes to.
+
+**Amended in implementation**, from review:
+
+- The live confirmer asks only in a run bound to a user principal, whose class
+  has no `output` schema (a turn ending on a question has no output to parse),
+  and that is not a worker's `queue()` or `broadcast()` run. Every other run
+  takes §2's path.
+- A step may ask several questions at once, and the SDK resumes only once each
+  is answered. `prompt()` and `stream()` therefore take `AgentAnswer |
+  readonly AgentAnswer[]` and refuse a set that leaves one of the step's
+  questions unanswered, naming it.
+- An answer is accepted only for a question a `confirm` tool of this agent's
+  `appTools()` asked, never for a provider-executed tool's.
+- `continueWhen` does not continue a turn that ended on a question.
+- A single-use answer rests on the stored conversation, which has no
+  compare-and-set: two deliveries of one answer that load the conversation
+  before either stores its turn both run the call. A turn that fails after the
+  call ran is covered: the answer and the approved calls' results are stored in
+  the first step's `prepareStep`, which runs after those calls and before the
+  first model call, so a later failure leaves a whole call and result behind
+  and the answer spent. This is the one turn that stores something when it
+  fails, against RFC 0029's rule that a failed turn stores nothing. See Open
+  Question 5.
+
 Why the approval is trusted without `experimental_toolApprovalSecret`: the SDK
 secret guards against a client that sends a forged history. Here the client
 sends only an approval id and a boolean; the request it names is read from the
@@ -313,11 +342,15 @@ two edits, which the guide lists.
 
 ## Open Questions
 
-1. **Re-evaluation on resume.** The SDK documents that it re-evaluates the
+1. ~~**Re-evaluation on resume.** The SDK documents that it re-evaluates the
    approval policy before running a call reconstructed from history. If it
    calls the `toolApproval` function again on the resumed request, the
    rehearsal runs twice and meters twice. To measure in implementation; the
-   function can return `'not-applicable'` for the approved `toolCallId`.
+   function can return `'not-applicable'` for the approved `toolCallId`.~~
+   **Resolved in implementation:** it does. `validateApprovedToolApprovals()` in
+   ai 7.0.107 calls the policy again for every approved call and overrides the
+   answer only on `denied`. The policy returns `'not-applicable'` for a
+   `toolCallId` the answer marked, so the rehearsal runs once per question.
 2. **`broadcast()` runs.** A broadcast run streams to a page that could answer
    live, but the run has no request to resume from. Deferred for now.
 3. ~~**A shared table.** §2.1 catches one store object passed twice, not two
@@ -329,3 +362,10 @@ two edits, which the guide lists.
    `agentConfirmationAnswerableBy()` refuses any other record (§2.3).
 4. **Expiry.** Approvals default to one hour. A confirmation addressed to a
    user who may read a notification the next morning might want longer.
+5. **Single use of a live answer.** Above: the store cannot claim an answer
+   atomically, so two deliveries arriving together both run the call. Closing
+   that needs a claim on `ConversationStore`, a new store method. A turn that
+   fails after the call ran is handled by storing early (§1.3 amendment).
+   Measured on ai 7.0.107: on resume the approved call runs before the first
+   step, reported by `onToolExecutionEnd` and not by `onStepEnd`, and the
+   first step's `prepareStep` receives its result as `responseMessages`.

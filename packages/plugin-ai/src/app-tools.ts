@@ -6,6 +6,8 @@
  */
 import {
   PORTABLE_AGENT_TOOL_NAME_PATTERN,
+  agentApprovalFingerprints,
+  agentApprovalKeysFromEnv,
   createAgentApprovalContext,
   createAgentCallBudget,
   createAgentConfirmationContext,
@@ -21,7 +23,7 @@ import {
   type ScopedTool,
   type ToolCallOutcome,
 } from '@guren/core'
-import { jsonSchema, tool, type JSONSchema7, type Tool } from 'ai'
+import { jsonSchema, tool, type JSONSchema7, type ToolApprovalStatus, type Tool, type ToolSet } from 'ai'
 
 import { resolveAgentName } from './agent'
 import { describeNames } from './config'
@@ -35,8 +37,70 @@ export interface AppToolDefinition {
   /** JSON Schema, object root. */
   inputSchema: AgentToolSchema
   annotations: DerivedAgentToolAnnotations
-  /** One call through the invocation pipeline. Throws only when the dispatch itself broke. */
-  execute(args: Record<string, unknown>): Promise<unknown>
+  /**
+   * One call through the invocation pipeline. Throws only when the dispatch itself broke.
+   * `toolCallId` is the model's id for the call, which a confirmation in the conversation is bound to.
+   */
+  execute(args: Record<string, unknown>, options?: { toolCallId?: string }): Promise<unknown>
+}
+
+/** How a `confirm` tool is asked about in a conversation (RFC 0043 §1.1). */
+interface LiveConfirmation {
+  context: AgentContext
+  /** The route's own rehearsal: whether a question may be asked at all. */
+  rehearse(args: Record<string, unknown>): Promise<boolean>
+  reason: string
+}
+
+const liveConfirmations = new WeakMap<Tool, LiveConfirmation>()
+
+type ToolApprovalPolicy = (input: unknown, options: { toolCallId: string }) => Promise<ToolApprovalStatus>
+
+/**
+ * The `toolApproval` entries for a run that has a conversation to ask in: one per
+ * `confirm` tool `appTools()` built for this agent, asking only after the route's
+ * rehearsal passes. Undefined when the tools hold none.
+ */
+export function liveConfirmationPolicy(tools: ToolSet): Record<string, ToolApprovalPolicy> | undefined {
+  const policy: Record<string, ToolApprovalPolicy> = {}
+  for (const [name, candidate] of Object.entries(tools)) {
+    const live = liveConfirmations.get(candidate)
+    if (!live) continue
+    policy[name] = async (input, { toolCallId }) => {
+      // The SDK asks again when it resumes an approved call; that call is already answered.
+      if (live.context.approvedToolCalls?.has(toolCallId)) return 'not-applicable'
+      // A refused rehearsal reaches execute, where the pipeline answers with the route's refusal.
+      if (!(await live.rehearse(input as Record<string, unknown>))) return 'not-applicable'
+      return { type: 'user-approval', reason: live.reason }
+    }
+  }
+  return Object.keys(policy).length > 0 ? policy : undefined
+}
+
+/** Whether `toolName` in `tools` is a `confirm` tool this module asks about in a conversation. */
+export function isLiveConfirmationTool(tools: ToolSet, toolName: string): boolean {
+  const candidate = Object.prototype.hasOwnProperty.call(tools, toolName) ? tools[toolName] : undefined
+  return candidate !== undefined && liveConfirmations.has(candidate)
+}
+
+/**
+ * Mark a tool call the user approved for the arguments they saw, so its `execute` runs
+ * confirmed. A request whose arguments cannot be fingerprinted is marked for nothing.
+ * @returns a function removing the mark, for the end of the answering run.
+ */
+export async function approveToolCall(agent: object, toolCallId: string, input: unknown): Promise<() => void> {
+  const context = readAgentContext(agent)
+  const fingerprint = isRecord(input) ? await fingerprintOf(input) : undefined
+  if (fingerprint === undefined) return () => {}
+  const marks = (context.approvedToolCalls ??= new Map())
+  marks.set(toolCallId, fingerprint)
+  return () => {
+    if (marks.get(toolCallId) === fingerprint) marks.delete(toolCallId)
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 /** What the model reads when a gate refused the call. Nothing was executed. */
@@ -72,22 +136,57 @@ export function appToolDefinitions(agent: object, names: readonly string[]): App
     ...(derivedTool.description !== undefined ? { description: derivedTool.description } : {}),
     inputSchema: derivedTool.inputSchema,
     annotations: derivedTool.annotations,
-    execute: async (args) => toToolResult(derivedTool, await pipeline.invoke({ tool: derivedTool, args })),
+    execute: async (args, options) => {
+      // Only the call the user approved, once, and for the arguments they saw.
+      const expected = derivedTool.confirm !== undefined && options?.toolCallId !== undefined
+        ? context.approvedToolCalls?.get(options.toolCallId)
+        : undefined
+      if (expected !== undefined) context.approvedToolCalls!.delete(options!.toolCallId!)
+      const actual = expected !== undefined ? await fingerprintOf(args) : undefined
+      const confirmed = actual !== undefined && actual === expected ? actual : undefined
+      return toToolResult(
+        derivedTool,
+        await pipeline.invoke({ tool: derivedTool, args, ...(confirmed ? { confirmed } : {}) }),
+      )
+    },
   }))
 }
 
+/** The pipeline's own fingerprint of the arguments; one that cannot be computed confirms nothing. */
+async function fingerprintOf(args: Record<string, unknown>): Promise<string | undefined> {
+  try {
+    return (await agentApprovalFingerprints(args, agentApprovalKeysFromEnv()))[0]
+  } catch {
+    return undefined
+  }
+}
+
 export function appTools(agent: object, names: readonly string[]): Record<string, Tool> {
+  // First, so a missing plugin or an ungranted name fails with the construction error.
+  const definitions = appToolDefinitions(agent, names)
+  const context = readAgentContext(agent)
+  const derived = new Map(resolveRuntime(context.container, 'appTools()').tools().map((entry) => [entry.toolName, entry]))
   return Object.fromEntries(
-    appToolDefinitions(agent, names).map((definition) => {
+    definitions.map((definition) => {
       warnIfNonPortable(definition.name)
-      return [
-        definition.name,
-        tool({
-          description: definition.description,
-          inputSchema: jsonSchema(definition.inputSchema as JSONSchema7),
-          execute: (args: unknown) => definition.execute(args as Record<string, unknown>),
-        }),
-      ]
+      const built = tool({
+        description: definition.description,
+        inputSchema: jsonSchema(definition.inputSchema as JSONSchema7),
+        execute: (args: unknown, options: { toolCallId: string }) =>
+          definition.execute(args as Record<string, unknown>, { toolCallId: options.toolCallId }),
+      })
+      const confirm = derived.get(definition.name)?.confirm
+      if (confirm) {
+        liveConfirmations.set(built, {
+          context,
+          rehearse: async (args) => {
+            const result = await context.pipeline!.invoke({ tool: derived.get(definition.name)!, args, preflight: true })
+            return result.status === 'executed' && !result.outcome.isError
+          },
+          reason: confirm.message ?? `Run "${definition.name}"?`,
+        })
+      }
+      return [definition.name, built]
     }),
   )
 }
