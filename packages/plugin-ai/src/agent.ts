@@ -22,7 +22,15 @@ import {
 } from 'ai'
 
 import { ambientManager } from './ambient'
-import { appToolDefinitions, appTools, type AppToolDefinition, type AppToolDenial, type AppToolError } from './app-tools'
+import {
+  appToolDefinitions,
+  appTools,
+  approveToolCall,
+  liveConfirmationPolicy,
+  type AppToolDefinition,
+  type AppToolDenial,
+  type AppToolError,
+} from './app-tools'
 import { readAgentContext, setAgentContext, type AgentContext } from './context'
 import type { AiManager } from './manager'
 import { CONVERSATION_HEADER } from './protocol'
@@ -48,6 +56,18 @@ export interface PromptOptions {
    * Absent, nothing is stored. Refused under `as(null)`, since no owner could be checked.
    */
   conversation?: true | string
+}
+
+/**
+ * The user's answer to a confirmation the agent asked for in a conversation
+ * (RFC 0043 §1.2), passed to `prompt()` or `stream()` in place of a message.
+ */
+export interface AgentAnswer {
+  /** The `approvalId` of the `tool-approval-request` waiting in this conversation. */
+  approval: string
+  approved: boolean
+  /** Shown to the model with a refusal. */
+  reason?: string
 }
 
 export interface QueueOptions {
@@ -132,12 +152,13 @@ export type InferAgentOutput<T> = T extends { output: OutputInterface<infer O, u
 export interface BoundAgent<T extends Agent> {
   /** The constructed instance, principal and container already set. */
   readonly agent: T
-  prompt(input: string, options?: PromptOptions): Promise<AgentResponse<InferAgentOutput<T>>>
+  /** A message, or an {@link AgentAnswer} to a confirmation waiting in the conversation. */
+  prompt(input: string | AgentAnswer, options?: PromptOptions): Promise<AgentResponse<InferAgentOutput<T>>>
   /**
    * `prompt()` as a UI-message stream `Response` for `useChat`, with the conversation id in the
    * `X-Guren-Conversation` header when the call starts or continues one (RFC 0029 §4).
    */
-  stream(input: string, options?: PromptOptions): Promise<Response>
+  stream(input: string | AgentAnswer, options?: PromptOptions): Promise<Response>
   /**
    * Run `prompt()` on a worker (RFC 0029 §6), which emits `AgentResponded` when the model answers.
    * The class must be registered with `aiPlugin({ agents })`. The principal travels as it is now,
@@ -339,10 +360,15 @@ export function bindAgent<T extends Agent>(
     return requested ?? conversation
   }
 
-  const run = async (input: string, options: PromptOptions, conversation: string | undefined) => {
+  const run = async (input: string | AgentAnswer, options: PromptOptions, conversation: string | undefined) => {
     // Settled before `model()`: a refused conversation must reach no model, and a fake's script.
     const history = await openConversation(requestedConversation(options.conversation, conversation))
-    const userMessage: ModelMessage = { role: 'user', content: input }
+    // A message starts the turn; an answer resumes the one waiting on it, with no new user message.
+    const lead: ModelMessage = typeof input === 'string'
+      ? { role: 'user', content: input }
+      : answerMessage(input, history?.messages)
+    // Only where the user can answer: without a conversation the turn could not be resumed.
+    const toolApproval = history ? liveConfirmationPolicy(tools) : undefined
     const loop = new ToolLoopAgent({
       // First, so the class's own model, instructions and tools win over a stray key.
       ...instance.settings,
@@ -352,21 +378,22 @@ export function bindAgent<T extends Agent>(
       tools,
       ...(output ? { output } : {}),
       stopWhen: instance.stopWhen ?? stepCountIs(DEFAULT_STOP_WHEN),
+      ...(toolApproval ? { toolApproval } : {}),
     })
     const abort = options.signal ? { abortSignal: options.signal } : {}
     const call = {
-      ...(history ? { messages: [...history.messages, userMessage] } : { prompt: input }),
+      ...(history ? { messages: [...history.messages, lead] } : { prompt: input as string }),
       ...abort,
     }
     // A trailing assistant message, with no new user message, is how a paused turn resumes.
     const continueCall = (responseMessages: readonly ModelMessage[]) => ({
-      messages: [...(history?.messages ?? []), userMessage, ...responseMessages],
+      messages: [...(history?.messages ?? []), lead, ...responseMessages],
       ...abort,
     })
     // Only once the model has answered: a failed or aborted turn stores nothing, and a new conversation no row.
     const persistTurn = async (responseMessages: readonly ModelMessage[]) => {
       if (!history) return
-      const turn = [userMessage, ...responseMessages]
+      const turn = [lead, ...responseMessages]
       if (history.isNew) {
         await history.store.create({ id: history.id, agentName, owner: history.owner, messages: turn })
       } else {
@@ -374,6 +401,37 @@ export function bindAgent<T extends Agent>(
       }
     }
     return { history, loop, call, continueCall, persistTurn }
+  }
+
+  /**
+   * The tool message carrying `answer`, checked against the stored conversation: the
+   * request must be there, unanswered, with no later turn. Only then is the approved
+   * call marked, so its `execute` runs confirmed (RFC 0043 §1.2).
+   */
+  const answerMessage = (answer: AgentAnswer, messages: readonly ModelMessage[] | undefined): ModelMessage => {
+    if (!messages) {
+      throw new Error(
+        `${agentName} was given an answer with no conversation. A confirmation waits in the conversation `
+        + 'that asked it: pass that conversation with continue(id) or { conversation: id }.',
+      )
+    }
+    const request = findApprovalRequest(messages, answer.approval)
+    if (!request) {
+      throw new Error(
+        `${agentName} has no confirmation "${answer.approval}" waiting in this conversation. It may have been `
+        + 'answered already, or the conversation went on past it.',
+      )
+    }
+    if (answer.approved) approveToolCall(instance, request.toolCallId)
+    return {
+      role: 'tool',
+      content: [{
+        type: 'tool-approval-response',
+        approvalId: answer.approval,
+        approved: answer.approved,
+        ...(answer.reason !== undefined ? { reason: answer.reason } : {}),
+      }],
+    }
   }
 
   const bound = (conversation: string | undefined): BoundAgent<T> => ({
@@ -533,6 +591,31 @@ export function bindAgent<T extends Agent>(
   }
 
   return bound(undefined)
+}
+
+/**
+ * The `tool-approval-request` for `approvalId` in the stored conversation, while it still
+ * waits: no response to it and no user message after the turn that asked it.
+ */
+function findApprovalRequest(
+  messages: readonly ModelMessage[],
+  approvalId: string,
+): { toolCallId: string } | undefined {
+  const at = messages.findIndex((message) =>
+    message.role === 'assistant'
+    && typeof message.content !== 'string'
+    && message.content.some((part) => part.type === 'tool-approval-request' && part.approvalId === approvalId))
+  if (at === -1) return undefined
+  for (const later of messages.slice(at + 1)) {
+    if (later.role === 'user') return undefined
+    if (later.role === 'tool' && later.content.some((part) => part.type === 'tool-approval-response' && part.approvalId === approvalId)) {
+      return undefined
+    }
+  }
+  const asked = messages[at]!
+  if (asked.role !== 'assistant' || typeof asked.content === 'string') return undefined
+  const request = asked.content.find((part) => part.type === 'tool-approval-request' && part.approvalId === approvalId)
+  return request?.type === 'tool-approval-request' ? { toolCallId: request.toolCallId } : undefined
 }
 
 /**

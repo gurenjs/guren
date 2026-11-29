@@ -8,6 +8,7 @@ export type {
   AgentCallSettings,
   AgentClass,
   AgentPrincipalInput,
+  AgentAnswer,
   AgentResponse,
   AgentSource,
   AnonymousAgentOptions,

@@ -12,6 +12,11 @@ export interface AgentContext {
   cls: AgentClass
   /** Built on the first `appTools()` call, then shared by every tool of the instance. */
   pipeline?: AgentInvocationPipeline
+  /**
+   * Tool call ids the user approved in the conversation (RFC 0043 §1.3), added by an
+   * `AgentAnswer` and taken by that call's `execute`, which alone may then run confirmed.
+   */
+  approvedToolCalls?: Set<string>
 }
 
 const contexts = new WeakMap<object, AgentContext>()

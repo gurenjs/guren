@@ -313,11 +313,15 @@ two edits, which the guide lists.
 
 ## Open Questions
 
-1. **Re-evaluation on resume.** The SDK documents that it re-evaluates the
+1. ~~**Re-evaluation on resume.** The SDK documents that it re-evaluates the
    approval policy before running a call reconstructed from history. If it
    calls the `toolApproval` function again on the resumed request, the
    rehearsal runs twice and meters twice. To measure in implementation; the
-   function can return `'not-applicable'` for the approved `toolCallId`.
+   function can return `'not-applicable'` for the approved `toolCallId`.~~
+   **Resolved in implementation:** it does. `validateApprovedToolApprovals()` in
+   ai 7.0.107 calls the policy again for every approved call and overrides the
+   answer only on `denied`. The policy returns `'not-applicable'` for a
+   `toolCallId` the answer marked, so the rehearsal runs once per question.
 2. **`broadcast()` runs.** A broadcast run streams to a page that could answer
    live, but the run has no request to resume from. Deferred for now.
 3. ~~**A shared table.** §2.1 catches one store object passed twice, not two
