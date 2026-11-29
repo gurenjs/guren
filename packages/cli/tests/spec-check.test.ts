@@ -197,6 +197,8 @@ export class Post extends defineModel(posts) {}
 
       expect(screens?.status).toBe('warn')
       expect(screens?.message).toContain('route graph failed to load')
+      // The event-flow reader walks `routes/` too: it degrades rather than throwing out of the check.
+      expect(results.find((r) => r.key === 'spec-drift:events.md')?.message).toContain('event flow failed to read')
     } finally {
       await broken.cleanup()
     }

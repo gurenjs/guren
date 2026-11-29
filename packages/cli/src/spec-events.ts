@@ -43,6 +43,15 @@ function cell(values: string[]): string {
  * call does not move the view.
  */
 export async function generateEventsSpec(cwd: string): Promise<SpecArtifact> {
+  // A source tree the reader cannot walk (`routes` a file, an unreadable directory) degrades the view, as screens.md does.
+  return readEventsSpec(cwd).catch((error: unknown) => ({
+    fileName: FILE_NAME,
+    content: '',
+    degraded: `event flow failed to read: ${error instanceof Error ? error.message : String(error)}`,
+  }))
+}
+
+async function readEventsSpec(cwd: string): Promise<SpecArtifact> {
   const kinds = Object.keys(SIDE_EFFECT_DIRS) as SideEffectKind[]
   const found = await Promise.all(kinds.map(async (kind) => withoutSourceTwins(await readSourceClassIdentities(cwd, (root) => discoverSideEffectFiles(root, kind))).kept
     .map((identity) => ({ kind, file: identity.file, className: identity.className, module: identity.module }))))
