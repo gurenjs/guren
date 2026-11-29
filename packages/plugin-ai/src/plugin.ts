@@ -1,5 +1,6 @@
 import {
   AGENT_AUDIT_BINDING,
+  createAgentConfirmationContext,
   createAuditEmitter,
   definePlugin,
   deriveAgentTools,
@@ -25,6 +26,8 @@ const factory = definePlugin<AiPluginConfig>({
     // `appTools()` before the application has booted.
   },
   async boot(container, config): Promise<void> {
+    // At boot, not at the first appTools(): the same check createAgentConfirmationContext() makes.
+    createAgentConfirmationContext(config.confirmations, null, config.approvals ? { approvals: config.approvals } : {})
     const agents = registerAgents(config.agents ?? [])
     // Process-wide like every job class, so a worker booting this app resolves the message.
     registerJob(RunAgentJob)
@@ -67,6 +70,7 @@ const factory = definePlugin<AiPluginConfig>({
           : createAuditEmitter(undefined, events)
       },
       ...(config.approvals ? { approvals: config.approvals } : {}),
+      ...(config.confirmations ? { confirmations: config.confirmations } : {}),
       agents,
     }
 
