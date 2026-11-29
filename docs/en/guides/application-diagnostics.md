@@ -225,6 +225,28 @@ the session's context carries the link. In an app whose `.claude/settings.json`
 predates the hook, `agent:sync` prints the command to paste in. `--stop` stops
 the server through a token only its record holds.
 
+### Inbox
+
+The top of the page is the inbox: every decision the line waits on that this
+checkout can tell, and nothing else. Each item names the decision and, where
+there is one, the command to copy:
+
+| Item | Appears when |
+| --- | --- |
+| Plan to review | A draft, a plan edited after approval, or one whose review you saved |
+| Stalled step | The Stop hook gave up on a step |
+| Plan ready to close | Every step is verified, or the plan derives no steps |
+| Plan to check | A plan, its approvals or its records would not read |
+| Lesson proposed | A lesson under `docs/lessons/` still at `status: draft` |
+| Line | A stage `guren factory:status` reads as `missing` |
+
+Plans an agent can continue are listed under **With the agent**, collapsed. The
+tab title carries the count. The line's stages arrive after the rest, since
+`factory:status` reads the application. Under the list the inbox says what it
+did not read: pull requests and issues are not read in this version, so plans
+and lessons in open pull requests, held changes and untriaged issues are not
+listed, and an empty inbox does not mean nothing is waiting there.
+
 ### Plans
 
 The top of the page lists the plans not closed at their current hash, with the

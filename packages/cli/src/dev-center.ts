@@ -3,8 +3,9 @@ import { freshApplicationGraph } from './application-graph-fresh'
 import { GRAPH_SCHEMA_VERSION, type GraphResult } from './application-graph'
 import type { BoardOverview } from './board/store'
 import { handleBoardListRequest, handleBoardRequest } from './dev-center-board'
+import { handleInboxRequest, type InboxSources } from './dev-center-inbox'
 import { handleEvidenceRequest, serveBrowserScreenshot } from './dev-center-evidence'
-import { boardRoute, BOARDS_JSON_PATH, BOARDS_PAGE_PATH, boardSlugFromPath, browserScreenshotRoute, MCP_APPS_PAGE_PATH, MCP_APPS_SANDBOX_PATH, mcpAppsSandboxOrigin, planEvidenceSlug, planReadinessRoute, planSlugFromPath, reviewRoute, UI_CATALOG_JSON_PATH, UI_CATALOG_PAGE_PATH } from './dev-center-links'
+import { boardRoute, BOARDS_JSON_PATH, INBOX_JSON_PATH, INBOX_LINE_PATH, BOARDS_PAGE_PATH, boardSlugFromPath, browserScreenshotRoute, MCP_APPS_PAGE_PATH, MCP_APPS_SANDBOX_PATH, mcpAppsSandboxOrigin, planEvidenceSlug, planReadinessRoute, planSlugFromPath, reviewRoute, UI_CATALOG_JSON_PATH, UI_CATALOG_PAGE_PATH } from './dev-center-links'
 import { handleReadinessRequest, type ReadinessRunner } from './dev-center-readiness'
 import { handleReviewRequest } from './dev-center-review'
 import { devCenterShell } from './dev-center-shell'
@@ -22,6 +23,8 @@ export function createDevCenterHandler(options: {
   /** Runs `guren board:status` for a board's overlay; the readiness runner's shape. */
   boardStatus?: ReadinessRunner
   uiCatalog?: (cwd: string, viteUrl: string | undefined) => Promise<UiCatalog>
+  /** What the inbox reads, for tests; each defaults to the reader the CLI commands use. */
+  inbox?: InboxSources
   /** The app's Vite dev server, which renders the catalog's preview. */
   viteUrl?: () => string | undefined
 }): { fetch(request: Request): Promise<Response> } {
@@ -75,6 +78,7 @@ export function createDevCenterHandler(options: {
         catch { return Response.json({ schemaVersion: 1, error: { code: 'read-failed', message: 'Plans could not be read.' } }, { headers, status: 503 }) }
       }
       if (path === BOARDS_JSON_PATH) return handleBoardListRequest(options.cwd, options.boards)
+      if (path === INBOX_JSON_PATH || path === INBOX_LINE_PATH) return handleInboxRequest(options.cwd, path, { plans: loadPlans, ...options.inbox })
       if (path === UI_CATALOG_JSON_PATH) {
         try { return Response.json(await loadUiCatalog(options.cwd, viteUrl()), { headers }) }
         catch { return Response.json({ schemaVersion: 1, error: { code: 'read-failed', message: 'The copied components could not be read.' } }, { headers, status: 503 }) }

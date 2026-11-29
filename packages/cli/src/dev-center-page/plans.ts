@@ -8,6 +8,8 @@ export type DevCenterPlan = DocsViewerOpenPlan
 /** `person`: nothing moves until someone reads the plan and decides. `agent`: the loop can continue on its own. */
 export interface PlanAttention {
   who: 'person' | 'agent'
+  /** The decision it waits on, which the inbox groups by (RFC 0040 §12). */
+  reason: 'unreadable' | 'review' | 'stalled' | 'close' | 'progress'
   title: string
   detail: string
 }
@@ -27,34 +29,34 @@ export const STEP_TONE: Record<DocsViewerStepState, 'ok' | 'warn' | 'danger' | '
 /** Read from the overview alone: a held step needs the application read, which only `plan:next` does. */
 export function planAttention(plan: DevCenterPlan): PlanAttention {
   if (plan.standing === 'unreadable' || plan.standing === 'baseline-removed') {
-    return { who: 'person', title: 'Cannot be judged', detail: plan.reason ?? 'The plan or its approvals would not read.' }
+    return { who: 'person', reason: 'unreadable', title: 'Cannot be judged', detail: plan.reason ?? 'The plan or its approvals would not read.' }
   }
   if ((plan.standing === 'draft' || plan.standing === 'unapproved') && plan.feedback?.current) {
-    return { who: 'person', title: 'Review saved', detail: 'Tell the agent to revise the plan from your review, or approve it with plan:approve once it says what you mean to build.' }
+    return { who: 'person', reason: 'review', title: 'Review saved', detail: 'Tell the agent to revise the plan from your review, or approve it with plan:approve once it says what you mean to build.' }
   }
   if (plan.standing === 'draft') {
-    return { who: 'person', title: 'Review and approve', detail: 'A draft. Review it here, answer its open questions, and approve it with plan:approve.' }
+    return { who: 'person', reason: 'review', title: 'Review and approve', detail: 'A draft. Review it here, answer its open questions, and approve it with plan:approve.' }
   }
   if (plan.standing === 'unapproved') {
-    return { who: 'person', title: 'Approve the edited plan', detail: 'Edited after it was approved, so plan:next refuses it until it is approved again.' }
+    return { who: 'person', reason: 'review', title: 'Approve the edited plan', detail: 'Edited after it was approved, so plan:next refuses it until it is approved again.' }
   }
   if (plan.unreadable?.length) {
-    return { who: 'person', title: 'Records would not read', detail: 'The step outcomes and waivers below may be incomplete until the files named under Records read again.' }
+    return { who: 'person', reason: 'unreadable', title: 'Records would not read', detail: 'The step outcomes and waivers below may be incomplete until the files named under Records read again.' }
   }
   const stalled = plan.steps.find((step) => step.stall)
   if (stalled?.stall) {
-    return { who: 'person', title: `Stalled on ${stalled.id}`, detail: `${stalled.stall.reason} Fix the environment, revise the plan, or waive the element with plan:waive.` }
+    return { who: 'person', reason: 'stalled', title: `Stalled on ${stalled.id}`, detail: `${stalled.stall.reason} Fix the environment, revise the plan, or waive the element with plan:waive.` }
   }
   // plan:next hands out nothing for a plan that derives no steps, and the overview's next command is plan:close.
   if (plan.steps.length === 0) {
-    return { who: 'person', title: 'Nothing to implement', detail: 'The plan derives no steps. Close it with plan:close, or revise it.' }
+    return { who: 'person', reason: 'close', title: 'Nothing to implement', detail: 'The plan derives no steps. Close it with plan:close, or revise it.' }
   }
   const unverified = plan.steps.find((step) => step.state !== 'verified')
   if (!unverified) {
-    return { who: 'person', title: 'Ready to close', detail: 'Every step is verified. Read the work, then close the plan with plan:close.' }
+    return { who: 'person', reason: 'close', title: 'Ready to close', detail: 'Every step is verified. Read the work, then close the plan with plan:close.' }
   }
   const active = plan.steps.find((step) => step.active)
-  return { who: 'agent', title: 'In progress', detail: active ? `Marked by plan:next: ${active.id}.` : `Next unverified step: ${unverified.id}.` }
+  return { who: 'agent', reason: 'progress', title: 'In progress', detail: active ? `Marked by plan:next: ${active.id}.` : `Next unverified step: ${unverified.id}.` }
 }
 
 /**
