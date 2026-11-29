@@ -238,10 +238,12 @@ export async function overlayVerification(
     waivers?: PlanWaiversRead
     /** The approval this run already read, for the same reason; `undefined` is a draft nobody approved. */
     approval?: PlanApprovalStanding
+    /** The records to lay over in place of the state file's: a fresh-clone run's own, which it never writes. */
+    records?: Readonly<Record<string, PlanStepRecord>>
   } = {},
 ): Promise<{ status: PlanStatus<PlanElementState>; verification: PlanVerificationSummary }> {
   const slug = planSlug(planPath)
-  const read = await readPlanState(root, slug)
+  const read: { state?: { steps: Readonly<Record<string, PlanStepRecord>> }; unreadable?: string } = options.records ? { state: { steps: options.records } } : await readPlanState(root, slug)
   const records = read.state?.steps ?? {}
   const files = Object.values(records).flatMap((record) => Object.keys(record.fingerprint.files))
   const approval = 'approval' in options ? options.approval : await readPlanApprovalStanding(planPath, plan)

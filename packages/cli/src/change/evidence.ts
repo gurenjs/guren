@@ -21,6 +21,7 @@ import { loadBaseRecord } from './base-record'
 import { auditChangeRevisions, readHeadRecords, type HeadRecords } from './revision-audit'
 import type { SecurityRecords } from './security-records'
 import type { RedRunObservation } from './red-runs'
+import type { PlanStepRecord } from '../plan/state'
 
 export const EVIDENCE_DIR = '.guren/evidence'
 export const RECORD_VERSION = 1
@@ -49,7 +50,8 @@ export interface ChangeEvidence {
    * Plan evidence is not complete in this version: the plans at the head as the lane read them, and for each plan the
    * change is under, the tasks its commits name and the red run of each of their behaviours. No step is verified yet.
    */
-  plans: { report: 'unavailable'; reason: string; atHead: ChangeLaneReport['plans']; observed: PlanRedRunEvidence[] | { unavailable: string } }
+  /** The plans at the head as the lane read them, and the evidence of each the change is under (RFC 0040 §4). */
+  plans: { atHead: ChangeLaneReport['plans']; evidence: PlanEvidence[] }
   browser: BrowserEvidence
   migrationImpact: 'none' | 'additive' | 'destructive'
   /** Why this change cannot be low, however low its facts are. */
@@ -60,11 +62,23 @@ export interface ChangeEvidence {
   securityRecords: SecurityRecords | { unavailable: string; code: SecurityRecordsUnavailable }
 }
 
-/** A plan the change is under: the tasks a commit of the change names a step of, and the red runs of their behaviours (RFC 0040 §4). */
-export interface PlanRedRunEvidence {
+/**
+ * A plan the change is under (RFC 0040 §4): the tasks a commit of the change names a step of, their steps verified on
+ * this checkout as a fresh clone (`plan:verify` with no state file), the red runs of their behaviours, and the
+ * elements of those steps the overlay did not lift.
+ */
+export interface PlanEvidence {
   file: string
+  hash: string
+  standing: ChangeLaneReport['plans'][number]['standing']
   tasks: string[]
+  /** A fact of the change names the plan in `declaredBy`. */
+  declaresFacts: boolean
+  steps: Array<{ id: string; outcome: PlanStepRecord['outcome']; staleContext: boolean }>
   redRuns: RedRunObservation[]
+  open: Array<{ id: string; state: string }>
+  /** Why the steps were not verified, or the decision log did not read. */
+  unavailable?: string
 }
 
 /** Why a record holds no security records: a code, since the reason may carry an application's error text. */
@@ -113,17 +127,18 @@ export interface ChangeEvidenceOptions {
   baseRecord?: string
   /** Defaults to `change:lane`'s own judgement; `records` takes the head's security records, or why there are none. */
   lane?: (cwd: string, base: string, head: string, audit: boolean, deps: boolean, records?: HeadRecordsSink, baseRecord?: string) => Promise<ChangeLaneReport>
-  /** Defaults to {@link observePlanRedRuns}: asked only for a change under a plan. */
-  redRuns?: (cwd: string, lane: ChangeLaneReport) => Promise<PlanRedRunEvidence[]>
+  /** Defaults to {@link gatherPlanEvidence}: asked only while a plan at the head is not closed. */
+  planEvidence?: (cwd: string, lane: ChangeLaneReport) => Promise<PlanEvidence[]>
 }
 
 /**
- * For each plan at the head that is not closed, the tasks the change's commits name and the red runs of their
- * behaviours, the test run at the commit it first appears in and at the head (`observeRedRuns()`).
+ * For each plan at the head that is not closed, the tasks the change's commits name; for an approved, open one with
+ * tasks in the change, their behaviours' red runs (`observeRedRuns()`) and their steps run by `plan:verify` as on a
+ * fresh clone, those red runs carried, nothing read from or written to `.guren/plans/`.
  */
-export async function observePlanRedRuns(cwd: string, lane: ChangeLaneReport): Promise<PlanRedRunEvidence[]> {
-  const [{ parsePlanDocument }, { derivePlanTasks }, { changeBehaviours, changeCommits, changeTasks, observeRedRuns }] = await Promise.all([
-    import('../plan-render'), import('../plan/tasks'), import('./red-runs'),
+export async function gatherPlanEvidence(cwd: string, lane: ChangeLaneReport): Promise<PlanEvidence[]> {
+  const [{ parsePlanDocument }, { derivePlanTasks }, { changeBehaviours, changeCommits, changeTasks, observeRedRuns }, { planVerifyFile }, { loadPlanAppState }, { isConfirmedApiOnlyApp }] = await Promise.all([
+    import('../plan-render'), import('../plan/tasks'), import('./red-runs'), import('../plan-verify'), import('../plan/app-state'), import('../app-surface'),
   ])
   const change = await resolveChange(cwd, lane.base, lane.head)
   const commits = await changeCommits(cwd, change.base, change.head)
@@ -137,18 +152,65 @@ export async function observePlanRedRuns(cwd: string, lane: ChangeLaneReport): P
       return undefined
     }
   }
-  const observed: PlanRedRunEvidence[] = []
+  const apiOnly = await isConfirmedApiOnlyApp(cwd).catch(() => false)
+  const gathered: PlanEvidence[] = []
   for (const listed of lane.plans) {
-    if (listed.standing === 'closed' || listed.standing === 'unreadable') continue
+    if (listed.standing === 'closed') continue
+    const declaresFacts = lane.facts.some((fact) => fact.declaredBy?.startsWith(`${listed.file}#`) === true)
+    const evidence: PlanEvidence = { file: listed.file, hash: listed.hash, standing: listed.standing, tasks: [], declaresFacts, steps: [], redRuns: [], open: [] }
+    gathered.push(evidence)
     const plan = await planAt(change.head, listed.file)
-    if (plan === undefined) throw new Error(`${listed.file} does not read at the head`)
-    const derivation = derivePlanTasks(plan)
-    const tasks = changeTasks(derivation, commits)
-    const ids = changeBehaviours(derivation, tasks)
+    if (plan === undefined) {
+      evidence.unavailable = 'the plan does not read at the head'
+      continue
+    }
+    const derivation = derivePlanTasks(plan, { apiOnly })
+    evidence.tasks = changeTasks(derivation, commits)
+    if (evidence.tasks.length === 0 || listed.standing !== 'open') continue
     const basePlan = await planAt(change.mergeBase, listed.file)
-    observed.push({ file: listed.file, tasks, redRuns: ids.length === 0 ? [] : await observeRedRuns(cwd, change, plan, ids, commits, basePlan ? { basePlan } : {}) })
+    evidence.redRuns = await observeRedRuns(cwd, change, plan, changeBehaviours(derivation, evidence.tasks), commits, basePlan ? { basePlan } : {})
+    const stepIds = derivation.tasks.filter((task) => evidence.tasks.includes(task.id)).flatMap((task) => task.steps.map((step) => step.id))
+    try {
+      const report = await planVerifyFile(listed.file, {
+        cwd,
+        appRoot: cwd,
+        app: () => loadPlanAppState(cwd, { detail: true }),
+        fresh: { steps: stepIds, redRuns: evidence.redRuns.filter((run) => run.state === 'reproduced' || run.state === 'landed').map((run) => run.id) },
+      })
+      const stale = new Set((report.staleContext ?? []).map((context) => context.stepId))
+      evidence.steps = report.steps.map((step) => ({ id: step.stepId, outcome: step.record.outcome, staleContext: stale.has(step.stepId) }))
+      const owned = new Set(derivation.tasks.filter((task) => evidence.tasks.includes(task.id)).flatMap((task) => task.steps.flatMap((step) => step.elementIds)))
+      evidence.open = report.elements.filter((element) => owned.has(element.id) && element.change !== 'existing' && element.state !== 'verified' && element.state !== 'accepted').map((element) => ({ id: element.id, state: element.state }))
+      if (report.verification.decisionsUnreadable) evidence.unavailable = `its decision log did not read: ${report.verification.decisionsUnreadable}`
+    } catch (error) {
+      evidence.unavailable = `its steps could not be verified: ${firstLine(error)}`
+    }
   }
-  return observed
+  return gathered
+}
+
+/** The holds one plan's evidence gives, by the table of RFC 0040 §4; none for a plan the change has no part of. */
+export function planEvidenceHolds(evidence: PlanEvidence): ChangeHold[] {
+  const holds: ChangeHold[] = []
+  const hold = (code: string, message: string): void => { holds.push({ code, lane: 'medium', message: `${evidence.file}: ${message}` }) }
+  if (evidence.tasks.length === 0) {
+    if (evidence.unavailable) hold('plan-evidence-unavailable', evidence.unavailable)
+    else if (evidence.declaresFacts) hold('plan-tasks-unnamed', 'a fact of the change is declared by it, but no commit names a step of it, so its steps were not verified')
+    return holds
+  }
+  if (evidence.standing !== 'open') {
+    hold('plan-unapproved', `its standing is ${evidence.standing}, not approved at its current hash`)
+    return holds
+  }
+  if (evidence.unavailable) hold('plan-evidence-unavailable', evidence.unavailable)
+  const unverified = evidence.steps.filter((step) => step.outcome !== 'verified')
+  if (unverified.length > 0) hold('plan-step-unverified', `${unverified.map((step) => `${step.id} (${step.outcome})`).join(', ')} not verified`)
+  const stale = evidence.steps.filter((step) => step.staleContext)
+  if (stale.length > 0) hold('plan-stale-context', `${stale.map((step) => step.id).join(', ')} rest on what changed since the plan was approved`)
+  if (evidence.open.length > 0) hold('plan-element-open', `${evidence.open.map((element) => `${element.id} (${element.state})`).join(', ')} not verified or accepted`)
+  const unobserved = evidence.redRuns.filter((run) => run.state === 'unobserved' || run.state === 'passed-before')
+  if (unobserved.length > 0) hold('plan-red-run-unobserved', `no red run of ${unobserved.map((run) => `${run.id} (${run.state})`).join(', ')}`)
+  return holds
 }
 
 const runGitText = (cwd: string, args: string[]): Promise<string | undefined> =>
@@ -334,18 +396,16 @@ export async function collectChangeEvidence(options: ChangeEvidenceOptions): Pro
 
   const atHead = lane?.plans ?? []
   const openPlans = atHead.filter((plan) => plan.standing !== 'closed')
-  if (lane === undefined || openPlans.length > 0) {
-    const named = openPlans.map((plan) => `${plan.file} (${plan.standing})`).join(', ')
-    hold('plan-evidence-unavailable', `plan evidence is not gathered by this version, so a change under a plan is held${named ? `: ${named}` : ''}`)
-  }
-  let observed: PlanRedRunEvidence[] | { unavailable: string } = []
-  if (lane !== undefined && openPlans.length > 0 && !options.audit) {
-    observed = { unavailable: 'change:evidence ran with --no-audit, which runs no application code, so no test was run for its red runs' }
-  } else if (lane !== undefined && openPlans.length > 0) {
+  let planEvidence: PlanEvidence[] = []
+  if (lane === undefined) hold('plan-evidence-unavailable', 'the change could not be read, so the plans it is under could not be judged')
+  else if (openPlans.length > 0 && !options.audit) {
+    hold('plan-evidence-unavailable', `change:evidence ran with --no-audit, which runs no application code, so no step was verified: ${openPlans.map((plan) => `${plan.file} (${plan.standing})`).join(', ')}`)
+  } else if (openPlans.length > 0) {
     try {
-      observed = await (options.redRuns ?? observePlanRedRuns)(cwd, lane)
+      planEvidence = await (options.planEvidence ?? gatherPlanEvidence)(cwd, lane)
+      for (const evidence of planEvidence) for (const entry of planEvidenceHolds(evidence)) holds.push(entry)
     } catch (error) {
-      observed = { unavailable: `the red runs could not be observed: ${firstLine(error)}` }
+      hold('plan-evidence-unavailable', `the plans the change is under could not be judged: ${firstLine(error)}`)
     }
   }
 
@@ -388,7 +448,7 @@ export async function collectChangeEvidence(options: ChangeEvidenceOptions): Pro
     schemaVersion: 1,
     ...(lane ? { lane } : {}),
     gate,
-    plans: { report: 'unavailable', reason: 'no step of the change is verified on a fresh clone by this version; the red runs of its behaviours are observed', atHead, observed },
+    plans: { atHead, evidence: planEvidence },
     browser,
     migrationImpact,
     holds,
@@ -448,17 +508,14 @@ export function renderEvidenceMarkdown(evidence: ChangeEvidence): string {
     }
     if (lane.unjudged.length > 0) lines.push('', '### Not judged', '', ...lane.unjudged.map((entry) => `- \`${entry.reader}\` (${entry.lane}): ${entry.reason}`))
   }
-  const observed = evidence.plans.observed
-  if ('unavailable' in observed) lines.push('', '### Red runs', '', `- ${observed.unavailable}`)
-  else if (observed.length > 0) {
-    lines.push('', '### Red runs', '')
-    for (const plan of observed) {
-      if (plan.tasks.length === 0) {
-        lines.push(`- \`${plan.file}\`: no commit of the change names a step of it`)
-        continue
-      }
-      lines.push(`- \`${plan.file}\` (${plan.tasks.map((task) => `\`${task}\``).join(', ')})`)
-      for (const run of plan.redRuns) lines.push(`  - \`${run.id}\`: ${run.state}${run.commit ? ` at ${run.commit.slice(0, 12)}` : ''}${run.reason ? `: ${escapeCell(run.reason)}` : ''}`)
+  const planned = evidence.plans.evidence.filter((plan) => plan.tasks.length > 0)
+  if (planned.length > 0) {
+    lines.push('', '### Plans', '')
+    for (const plan of planned) {
+      lines.push(`- \`${plan.file}\` (${plan.standing}): ${plan.tasks.map((task) => `\`${task}\``).join(', ')}${plan.unavailable ? `; ${escapeCell(plan.unavailable)}` : ''}`)
+      for (const step of plan.steps) lines.push(`  - \`${step.id}\`: ${step.outcome}${step.staleContext ? ', on stale context' : ''}`)
+      for (const run of plan.redRuns) lines.push(`  - red run of \`${run.id}\`: ${run.state}${run.commit ? ` at ${run.commit.slice(0, 12)}` : ''}${run.reason ? `: ${escapeCell(run.reason)}` : ''}`)
+      for (const element of plan.open) lines.push(`  - \`${element.id}\`: ${element.state}`)
     }
   }
   // The person's judgement beside the floor is what the shadow comparison of RFC 0040 §8 reads.

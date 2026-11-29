@@ -1,0 +1,105 @@
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
+import { mkdir, rm, writeFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
+
+import { planEvidenceHolds, renderEvidenceMarkdown, type ChangeEvidence, type PlanEvidence } from '../src/change/evidence'
+import { observedRedRunRecord } from '../src/plan-verify'
+import { PlanSchema } from '../src/plan/schema'
+import { planDigest, planStatePath } from '../src/plan/state'
+import { judgePlan } from '../src/plan/status'
+import { derivePlanTasks } from '../src/plan/tasks'
+import { carriedRedRuns, overlayVerification } from '../src/plan/verification'
+import { createTempRoot } from './helpers'
+import { loadApprovedCommentsPlan, planAppState } from './plan-fixture'
+
+const PLAN = 'docs/plans/comments/plan.json'
+const TASK = 'task/entity/model.comment'
+const evidence = (overrides: Partial<PlanEvidence> = {}): PlanEvidence => ({
+  file: PLAN,
+  hash: 'h1',
+  standing: 'open',
+  tasks: [TASK],
+  declaresFacts: true,
+  steps: [{ id: `${TASK}/http`, outcome: 'verified', staleContext: false }],
+  redRuns: [{ id: 'AC-comments-1', state: 'reproduced', commit: 'abc' }, { id: 'AC-comments-2', state: 'landed' }, { id: 'AC-comments-3', state: 'exempt' }],
+  open: [],
+  ...overrides,
+})
+const codes = (value: PlanEvidence): string[] => planEvidenceHolds(value).map((hold) => hold.code)
+
+describe('planEvidenceHolds (RFC 0040 §4)', () => {
+  test('should hold nothing for an approved plan whose steps verified with every red run seen and no element open', () => {
+    expect(planEvidenceHolds(evidence())).toEqual([])
+    // An element accepted at approval leaves nothing; one waived is a person's to read.
+    expect(codes(evidence({ open: [] }))).toEqual([])
+    expect(codes(evidence({ open: [{ id: 'policy.comment', state: 'waived' }] }))).toEqual(['plan-element-open'])
+  })
+
+  test('should hold each row of the table that is short', () => {
+    expect(codes(evidence({ standing: 'unapproved' }))).toEqual(['plan-unapproved'])
+    expect(codes(evidence({ steps: [{ id: `${TASK}/http`, outcome: 'blocked', staleContext: false }] }))).toEqual(['plan-step-unverified'])
+    expect(codes(evidence({ steps: [{ id: `${TASK}/http`, outcome: 'verified', staleContext: true }] }))).toEqual(['plan-stale-context'])
+    expect(codes(evidence({ redRuns: [{ id: 'AC-comments-1', state: 'passed-before', commit: 'abc' }] }))).toEqual(['plan-red-run-unobserved'])
+    expect(codes(evidence({ redRuns: [{ id: 'AC-comments-1', state: 'unobserved', reason: 'no commit' }] }))).toEqual(['plan-red-run-unobserved'])
+    expect(codes(evidence({ unavailable: 'its decision log did not read: x' }))).toEqual(['plan-evidence-unavailable'])
+    expect(planEvidenceHolds(evidence({ standing: 'draft' }))[0]?.message).toBe(`${PLAN}: its standing is draft, not approved at its current hash`)
+  })
+
+  test('should hold a plan the change has no task of only where a fact of the change is declared by it', () => {
+    expect(codes(evidence({ tasks: [], steps: [], redRuns: [], declaresFacts: false }))).toEqual([])
+    expect(codes(evidence({ tasks: [], steps: [], redRuns: [], declaresFacts: true }))).toEqual(['plan-tasks-unnamed'])
+    expect(codes(evidence({ tasks: [], steps: [], redRuns: [], declaresFacts: false, unavailable: 'the plan does not read at the head' }))).toEqual(['plan-evidence-unavailable'])
+  })
+
+  test('should list each plan the change is under in the summary', () => {
+    const summary = renderEvidenceMarkdown({
+      schemaVersion: 1,
+      gate: { cwd: '.', ok: true, changed: false, stages: [] },
+      plans: { atHead: [], evidence: [evidence({ open: [{ id: 'policy.comment', state: 'waived' }] }), evidence({ file: 'docs/plans/other/plan.json', tasks: [] })] },
+      browser: { configured: false, report: 'unavailable', cases: { passed: 0, failed: 0, skipped: 0, fixme: 0 }, uncovered: [] },
+      migrationImpact: 'none',
+      holds: [],
+      eligible: false,
+      securityRecords: { unavailable: 'x', code: 'no-audit' },
+    } as ChangeEvidence)
+    expect(summary).toContain(`- \`${PLAN}\` (open): \`${TASK}\``)
+    expect(summary).toContain(`  - \`${TASK}/http\`: verified`)
+    expect(summary).toContain('  - red run of `AC-comments-1`: reproduced at abc')
+    expect(summary).toContain('  - `policy.comment`: waived')
+    expect(summary).not.toContain('docs/plans/other/plan.json')
+  })
+})
+
+describe('a fresh-clone plan:verify', () => {
+  let root: string
+  const plan = PlanSchema.parse(loadApprovedCommentsPlan())
+
+  beforeAll(async () => {
+    root = await createTempRoot('guren-plan-evidence-')
+  })
+
+  afterAll(async () => {
+    await rm(root, { recursive: true, force: true })
+  })
+
+  test('should carry the red runs a change showed as seen failing before, at the shape the plan states', () => {
+    const record = observedRedRunRecord(plan, ['AC-comments-1', 'AC-nobody-1'], planDigest(plan), '2026-11-29T00:00:00.000Z')
+    expect(record.acceptance.map((entry) => entry.id)).toEqual(['AC-comments-1'])
+    expect([...carriedRedRuns([record], plan, ['AC-comments-1', 'AC-comments-2']).keys()]).toEqual(['AC-comments-1'])
+  })
+
+  test('should lay its own records over the status, never the checkout state file', async () => {
+    const app = join(root, 'app')
+    const planPath = join(app, PLAN)
+    await mkdir(dirname(planPath), { recursive: true })
+    await writeFile(planPath, JSON.stringify(loadApprovedCommentsPlan()), 'utf8')
+    const state = planStatePath(app, 'comments')
+    await mkdir(dirname(state), { recursive: true })
+    await writeFile(state, '{ not json', 'utf8')
+    const status = judgePlan(plan, planAppState())
+    const derivation = derivePlanTasks(plan)
+
+    expect((await overlayVerification(app, planPath, plan, status, derivation, { approval: undefined })).verification.unreadable).toBeDefined()
+    expect((await overlayVerification(app, planPath, plan, status, derivation, { approval: undefined, records: {} })).verification.unreadable).toBeUndefined()
+  })
+})

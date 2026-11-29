@@ -142,10 +142,11 @@ What the evidence could not establish is a hold:
 - a checkout that is not at `--head`, moved while the gate ran, or has uncommitted changes to tracked files;
 - committed files the gate's codegen rewrote;
 - a change it could not read (a shallow clone) or that holds no commit (a head behind its base);
-- in this version, plan evidence while any plan at the head is not closed, and browser evidence for a change to a page, a routes file or a translation catalog;
+- a plan the change is under that falls short of the table below;
+- in this version, browser evidence for a change to a page, a routes file or a translation catalog;
 - where `REVIEW.md` exists, a block `change:policy --check` finds stale or an application it cannot read for that check.
 
-For a change under a plan that is not closed, `evidence.json` also records the red run of each behaviour of the tasks the change contains, which is what a fresh clone has no record of. A task is in the change when a commit of the change (one the head has and the base branch does not, merges aside) names one of its step ids in its message, as the `plan-implement` skill commits. With `--no-audit` nothing is run and the red runs are not observed. Each behaviour is one of:
+For each plan at the head that is not closed, `evidence.json` records the plan's evidence. The change's tasks have their steps run by `plan:verify` on the checkout as on a fresh clone: no `.guren/plans/` state file is read or written, and the red runs below are carried in its place. The evidence also records the red run of each behaviour of the tasks the change contains, which is what a fresh clone has no record of. A task is in the change when a commit of the change (one the head has and the base branch does not, merges aside) names one of its step ids in its message, as the `plan-implement` skill commits. With `--no-audit` nothing is run and the red runs are not observed. Each behaviour is one of:
 
 - `exempt`: the plan marks it `alreadyHolds`.
 - `landed`: at the merge base, a test titled with its id already requests its route, and the plan there states the same behaviour.
@@ -153,7 +154,18 @@ For a change under a plan that is not closed, `evidence.json` also records the r
 - `passed-before`: the cases passed at that commit, so the test never showed anything.
 - `unobserved`: anything else, with the reason: no commit has such a test, the test or its file was edited after it appeared, a test in the file has a title that is not literal, that commit also holds source (`app/`, `routes/`, `src/`, `config/`, `db/`, `resources/`), the file did not load there, codegen failed, the commit could not be prepared, or the head's run did not pass the same cases.
 
-`evidence.md` lists them under Red runs. No step is verified on a fresh clone yet, so a change under a plan is still held.
+Each plan is held where a row is short:
+
+| Condition | Hold |
+| --- | --- |
+| The plan is approved at its current hash and not closed | `plan-unapproved` |
+| Every step of the change's tasks is `verified` | `plan-step-unverified` |
+| No such step rests on context stale since approval | `plan-stale-context` |
+| No element of those steps is left other than `verified` or `accepted` (a `waived` one is a person's to read) | `plan-element-open` |
+| Every behaviour's red run is `reproduced`, `landed` or `exempt` | `plan-red-run-unobserved` |
+| The plan reads at the head, its steps could run, and its decision log reads | `plan-evidence-unavailable` |
+
+A plan the change has no task of holds nothing, unless a fact of the change is declared by it (`plan-tasks-unnamed`): its steps were not verified, since no commit names one. With `--no-audit`, no step runs and every plan that is not closed holds the change. `evidence.md` lists each plan with its tasks, steps, red runs and open elements under Plans.
 
 A change is eligible for low when its floor is low and nothing holds it. Credentials a failing command printed (a URL's user information, a secret-named `NAME=value`) are masked in every file.
 
