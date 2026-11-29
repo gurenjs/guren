@@ -1,25 +1,27 @@
 /**
  * `guren factory:status` (RFC 0040 §12, "Readiness"): per stage of the line (§2), whether the application has what
- * the line needs there, with the file or setting read and the command that fixes it. Read-only, and what the Dev
- * Center's line page renders. A stage it cannot judge is `unknown`, never `ready`.
+ * the line needs there, with the files or settings read and the command that fixes it. What the Dev Center's line
+ * page renders. A stage it cannot judge is `unknown`, never `ready`. The review stage introspects the application,
+ * as `change:policy --check` does, so the command runs the application's registration.
  */
-import { existsSync } from 'node:fs'
-import { readFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { readdir, readFile, stat } from 'node:fs/promises'
+import { join, relative, resolve } from 'node:path'
 
-import { runsBareGate } from './add-review'
-import { installedHarnessComponents } from './agent-harness'
+import { loadAgentTemplates, installedHarnessComponents } from './agent-harness'
+import { planComponents } from './agent-targets'
 import { REVIEW_DOC_FILE, syncReviewDoc, type ReviewDocResult } from './change/review-doc'
-import { REVIEW_POLICY_FILE } from './change/review-policy'
+import { readReviewPolicySource, REVIEW_POLICY_FILE } from './change/review-policy'
+import { toPosixRelative } from './discovery'
+import { discoverPlanFiles } from './plan-check'
 import { runCaptured } from './subprocess'
 
-export type FactoryStage = 'intake' | 'plan' | 'implement' | 'verify' | 'review' | 'merge' | 'release' | 'learn'
+export type FactoryStage = 'intake' | 'plan' | 'implement' | 'verify' | 'review' | 'merge' | 'release' | 'operate' | 'maintain' | 'learn'
 export type FactoryReadiness = 'ready' | 'partial' | 'missing' | 'unknown'
 
 export interface FactoryStageStatus {
   stage: FactoryStage
   status: FactoryReadiness
-  /** The files or settings read, app-relative. */
+  /** The files or settings read, relative to the application. */
   read: string[]
   /** What was found, in a sentence. */
   detail: string
@@ -34,140 +36,243 @@ export interface FactoryStatusReport {
   stages: FactoryStageStatus[]
 }
 
+export type GhResult = { ok: true; stdout: string } | { ok: false; stderr: string }
+
 export interface FactoryStatusOptions {
   /** Read the repository's rules through `gh` for the merge stage. */
   remote?: boolean
   /** Defaults to `change:policy --check`. */
   reviewDoc?: (cwd: string) => Promise<ReviewDocResult>
-  /** `gh` with these arguments, its stdout or `undefined` when it failed. Defaults to the `gh` on PATH. */
-  gh?: (args: readonly string[], cwd: string) => Promise<string | undefined>
+  /** `gh` with these arguments. Defaults to the `gh` on PATH. */
+  gh?: (args: readonly string[], cwd: string) => Promise<GhResult>
+  /** The repository's top-level directory, where GitHub reads `.github/` from. Defaults to `git rev-parse --show-toplevel`. */
+  repositoryRoot?: string
 }
 
-const ISSUE_TEMPLATES = ['.github/ISSUE_TEMPLATE/feature.md', '.github/ISSUE_TEMPLATE/defect.md']
-const CHANGE_WORKFLOW = '.github/workflows/change.yml'
-const CI_WORKFLOWS = ['.github/workflows/ci.yml', '.github/workflows/ci.yaml']
-// Claude Code installs skills under `.claude/`, every other target under `.agents/`.
-const FIX_SKILLS = ['.claude/skills/fix/SKILL.md', '.agents/skills/fix/SKILL.md']
+const ISSUE_TEMPLATES = ['feature', 'defect'] as const
+// GitHub reads a Markdown template and an issue form alike.
+const TEMPLATE_EXTENSIONS = ['.md', '.yml', '.yaml']
+const EVIDENCE_COMMAND = /\bguren\s+change:evidence\b/u
+const BARE_GATE = /\bguren\s+gate\b/u
 
-const read = (cwd: string, path: string): Promise<string | undefined> => readFile(join(cwd, path), 'utf8').catch(() => undefined)
+interface Layout {
+  cwd: string
+  root: string
+  nested: boolean
+  /** A path under the repository root, as the report names it. */
+  show: (path: string) => string
+}
 
-function intake(cwd: string): FactoryStageStatus {
-  const present = ISSUE_TEMPLATES.filter((path) => existsSync(join(cwd, path)))
-  const status: FactoryReadiness = present.length === ISSUE_TEMPLATES.length ? 'ready' : present.length > 0 ? 'partial' : 'missing'
+async function regularFile(path: string): Promise<boolean> {
+  return stat(path).then((info) => info.isFile() && info.size > 0, () => false)
+}
+
+async function intake(layout: Layout): Promise<FactoryStageStatus> {
+  const dir = join(layout.root, '.github/ISSUE_TEMPLATE')
+  const found: string[] = []
+  for (const name of ISSUE_TEMPLATES) {
+    for (const extension of TEMPLATE_EXTENSIONS) {
+      if (await regularFile(join(dir, `${name}${extension}`))) {
+        found.push(layout.show(join(dir, `${name}${extension}`)))
+        break
+      }
+    }
+  }
+  const status: FactoryReadiness = found.length === ISSUE_TEMPLATES.length ? 'ready' : found.length > 0 ? 'partial' : 'missing'
   return {
     stage: 'intake',
     status,
-    read: ISSUE_TEMPLATES,
-    detail: status === 'ready' ? 'the feature and defect issue templates exist' : status === 'partial' ? `only ${present.join(', ')} exists` : 'no feature or defect issue template',
-    ...(status === 'ready' ? {} : { fix: 'bunx guren add review' }),
+    read: [`${layout.show(dir)}/{feature,defect}.{md,yml,yaml}`],
+    detail: status === 'ready' ? 'the feature and defect issue templates exist' : status === 'partial' ? `only ${found.join(', ')} exists` : 'no feature or defect issue template',
+    ...(status === 'ready' ? {} : { fix: layout.nested ? `add the feature and defect templates under ${layout.show(dir)}` : 'bunx guren add review' }),
   }
 }
 
-function plan(cwd: string): FactoryStageStatus {
-  const ready = existsSync(join(cwd, 'docs/plans'))
-  return {
-    stage: 'plan',
-    status: ready ? 'ready' : 'missing',
-    read: ['docs/plans/'],
-    detail: ready ? 'docs/plans/ holds the plans' : 'no docs/plans/ directory, so no plan has been written here',
-    ...(ready ? {} : { fix: 'bunx guren plan "<request>" --print-prompt' }),
-  }
+async function plan(cwd: string): Promise<FactoryStageStatus> {
+  const discovery = await discoverPlanFiles(cwd)
+  const read = ['docs/plans/', '*.plan.json']
+  if (discovery.files.length > 0) return { stage: 'plan', status: 'ready', read, detail: `${discovery.files.length} plan file${discovery.files.length === 1 ? '' : 's'} found` }
+  if (discovery.unreadable.length > 0) return { stage: 'plan', status: 'unknown', read, detail: `${discovery.unreadable.map((entry) => toPosixRelative(cwd, entry.dir)).join(', ')} could not be listed` }
+  return { stage: 'plan', status: 'missing', read, detail: 'no plan has been written here', fix: 'bunx guren plan "<request>" --print-prompt' }
 }
 
 async function implement(cwd: string): Promise<FactoryStageStatus> {
   const components = await installedHarnessComponents(cwd).catch(() => [])
-  const fix = FIX_SKILLS.some((path) => existsSync(join(cwd, path)))
-  const status: FactoryReadiness = components.length === 0 ? 'missing' : fix ? 'ready' : 'partial'
-  return {
-    stage: 'implement',
-    status,
-    read: ['the agent harness', ...FIX_SKILLS],
-    detail: status === 'ready' ? `the harness (${components.join(', ')}) and its fix skill are installed` : status === 'partial' ? `the harness (${components.join(', ')}) is installed without the fix skill` : 'no agent harness is installed',
-    ...(status === 'ready' ? {} : { fix: status === 'partial' ? 'bunx guren agent:sync' : 'bunx guren agent:init' }),
-  }
+  if (components.length === 0) return { stage: 'implement', status: 'missing', read: ['the agent harness'], detail: 'no agent harness is installed', fix: 'bunx guren agent:init' }
+  // Each installed target reads its own copy of the skill: `.claude/` for Claude Code, `.agents/` for the rest.
+  const skills = planComponents(components, await loadAgentTemplates(), 'App').map((file) => file.path).filter((path) => path.endsWith('/skills/fix/SKILL.md'))
+  const absent: string[] = []
+  for (const path of skills) if (!(await regularFile(join(cwd, path)))) absent.push(path)
+  const read = ['the agent harness', ...skills]
+  if (skills.length > 0 && absent.length === 0) return { stage: 'implement', status: 'ready', read, detail: `the harness (${components.join(', ')}) and its fix skill are installed` }
+  return { stage: 'implement', status: 'partial', read, detail: `the harness (${components.join(', ')}) is installed without ${absent.length > 0 ? absent.join(', ') : 'the fix skill'}`, fix: 'bunx guren agent:sync' }
 }
 
-async function verify(cwd: string): Promise<FactoryStageStatus> {
-  const change = await read(cwd, CHANGE_WORKFLOW)
-  if (change !== undefined && /\bguren\s+change:evidence\b/u.test(change)) {
-    return { stage: 'verify', status: 'ready', read: [CHANGE_WORKFLOW], detail: `${CHANGE_WORKFLOW} runs change:evidence` }
+const disabled = (condition: unknown): boolean => condition === false || /^(?:\$\{\{\s*false\s*\}\}|false)$/u.test(String(condition ?? '').trim())
+
+/** The `run:` scripts of a workflow's enabled steps, their comment lines dropped; `undefined` when it does not parse as one. */
+function workflowScripts(text: string): string[] | undefined {
+  let parsed: unknown
+  try {
+    parsed = Bun.YAML.parse(text)
+  } catch {
+    return undefined
   }
-  const ci = (await Promise.all(CI_WORKFLOWS.map(async (path) => [path, await read(cwd, path)] as const))).find(([, text]) => text !== undefined && runsBareGate(text))
-  return {
-    stage: 'verify',
-    status: ci ? 'partial' : 'missing',
-    read: [CHANGE_WORKFLOW, ...CI_WORKFLOWS],
-    detail: ci ? `${ci[0]} runs the bare gate, which gathers no evidence` : 'no workflow runs change:evidence or the gate',
-    fix: 'bunx guren add review',
+  if (typeof parsed !== 'object' || parsed === null) return undefined
+  const workflow = parsed as Record<string, unknown>
+  // A YAML 1.1 reader takes the bare key `on` for `true`.
+  if (!('on' in workflow) && !('true' in workflow)) return undefined
+  const jobs = workflow.jobs
+  if (typeof jobs !== 'object' || jobs === null) return undefined
+  const scripts: string[] = []
+  for (const job of Object.values(jobs as Record<string, unknown>)) {
+    if (typeof job !== 'object' || job === null || disabled((job as { if?: unknown }).if)) continue
+    const steps = (job as { steps?: unknown }).steps
+    if (!Array.isArray(steps)) continue
+    for (const step of steps) {
+      if (typeof step !== 'object' || step === null || disabled((step as { if?: unknown }).if)) continue
+      const run = (step as { run?: unknown }).run
+      if (typeof run === 'string') scripts.push(run.split('\n').filter((line) => !line.trim().startsWith('#')).join('\n'))
+    }
   }
+  return scripts
+}
+
+async function verify(layout: Layout): Promise<FactoryStageStatus> {
+  const dir = join(layout.root, '.github/workflows')
+  const names = (await readdir(dir).catch(() => [] as string[])).filter((name) => name.endsWith('.yml') || name.endsWith('.yaml')).sort()
+  const read = [`${layout.show(dir)}/`]
+  const unparsed: string[] = []
+  let gate: string | undefined
+  for (const name of names) {
+    const scripts = workflowScripts(await readFile(join(dir, name), 'utf8').catch(() => ''))
+    const shown = layout.show(join(dir, name))
+    if (scripts === undefined) {
+      unparsed.push(shown)
+      continue
+    }
+    if (scripts.some((script) => EVIDENCE_COMMAND.test(script))) return { stage: 'verify', status: 'ready', read, detail: `${shown} runs change:evidence` }
+    if (gate === undefined && scripts.some((script) => BARE_GATE.test(script))) gate = shown
+  }
+  const fix = layout.nested
+    ? `add a workflow under ${layout.show(dir)} running bunx guren change:evidence --app ${toPosixRelative(layout.root, layout.cwd)}`
+    : names.includes('change.yml') ? 'bunx guren add review --force' : 'bunx guren add review'
+  const unread = unparsed.length > 0 ? `; ${unparsed.join(', ')} did not read as a workflow` : ''
+  if (gate) return { stage: 'verify', status: 'partial', read, detail: `${gate} runs the bare gate, which gathers no evidence${unread}`, fix }
+  return { stage: 'verify', status: unparsed.length > 0 ? 'unknown' : 'missing', read, detail: `no enabled workflow step runs change:evidence or the gate${unread}`, fix }
 }
 
 async function review(cwd: string, check: (cwd: string) => Promise<ReviewDocResult>): Promise<FactoryStageStatus> {
   const base = { stage: 'review' as const, read: [REVIEW_DOC_FILE] }
-  if (!existsSync(join(cwd, REVIEW_DOC_FILE))) return { ...base, status: 'missing', detail: `no ${REVIEW_DOC_FILE}`, fix: 'bunx guren change:policy' }
+  if (!(await regularFile(join(cwd, REVIEW_DOC_FILE)))) return { ...base, status: 'missing', detail: `no ${REVIEW_DOC_FILE}`, fix: 'bunx guren change:policy' }
   let result: ReviewDocResult
   try {
     result = await check(cwd)
   } catch (error) {
     return { ...base, status: 'unknown', detail: `${REVIEW_DOC_FILE} could not be checked: ${(error as Error).message.split('\n')[0]}` }
   }
-  if (result.state === 'unreadable') return { ...base, status: 'unknown', detail: `${REVIEW_DOC_FILE} could not be checked against the application, which did not read` }
+  if (result.state === 'unreadable') return { ...base, status: 'unknown', detail: `${REVIEW_DOC_FILE} could not be checked, since the application did not read: ${result.reasons.join('; ')}` }
+  const read = [...new Set([REVIEW_DOC_FILE, ...result.files.map((file) => file.file)])]
+  const refused = result.files.filter((file) => file.state === 'refused')
+  if (refused.length > 0) {
+    return { stage: 'review', read, status: 'partial', detail: refused.map((file) => `${file.file} refused: ${(file.problems ?? []).join('; ')}`).join('; '), fix: `repair ${refused.map((file) => file.file).join(', ')}, then bunx guren change:policy` }
+  }
   // A check writes nothing: a file reads `unchanged` when current.
   const stale = result.files.filter((file) => file.state !== 'unchanged')
-  if (stale.length === 0) return { ...base, status: 'ready', detail: `${REVIEW_DOC_FILE} describes the application as it is` }
-  return { ...base, status: 'partial', detail: `${stale.map((file) => `${file.file} is ${file.state}`).join(', ')}`, fix: 'bunx guren change:policy' }
+  if (stale.length > 0) return { stage: 'review', read, status: 'partial', detail: stale.map((file) => `${file.file} is ${file.state}`).join(', '), fix: 'bunx guren change:policy' }
+  const gaps = result.gaps.length > 0 ? `, though the graph did not read these whole: ${result.gaps.join('; ')}` : ''
+  return { stage: 'review', read, status: 'ready', detail: `the generated blocks are current${gaps}` }
 }
+
+function hostOf(url: string): string | undefined {
+  try {
+    return new URL(url).host
+  } catch {
+    return undefined
+  }
+}
+
+type Protection = 'requires-pull-request' | 'other' | 'none' | 'unreadable'
 
 async function merge(cwd: string, options: FactoryStatusOptions): Promise<FactoryStageStatus> {
-  const policy = existsSync(join(cwd, REVIEW_POLICY_FILE))
-  const base = { stage: 'merge' as const, read: [REVIEW_POLICY_FILE, ...(options.remote ? ['the default branch\'s rules on GitHub'] : [])] }
-  if (!options.remote) return { ...base, status: 'unknown', detail: `the repository's rules are read with --remote${policy ? '' : `; no ${REVIEW_POLICY_FILE}`}` }
+  const policySource = await readFile(join(cwd, REVIEW_POLICY_FILE), 'utf8').catch(() => undefined)
+  const policy = policySource === undefined ? `no ${REVIEW_POLICY_FILE}` : readReviewPolicySource(policySource).state === 'read' ? undefined : `${REVIEW_POLICY_FILE} does not read`
+  const base = { stage: 'merge' as const, read: [REVIEW_POLICY_FILE, ...(options.remote ? ["the default branch's rules and protection on GitHub"] : [])] }
+  if (!options.remote) return { ...base, status: 'unknown', detail: `the repository's rules are read with --remote${policy ? `; ${policy}` : ''}` }
   const gh = options.gh ?? defaultGh
-  const repository = await gh(['repo', 'view', '--json', 'nameWithOwner,defaultBranchRef', '--jq', '.nameWithOwner + " " + .defaultBranchRef.name'], cwd)
-  const [name, branch] = (repository ?? '').trim().split(' ')
-  if (!name || !branch) return { ...base, status: 'unknown', detail: 'gh could not name the repository and its default branch (no gh, no login, or no GitHub remote)' }
-  const rules = await gh(['api', `repos/${name}/rules/branches/${branch}`, '--jq', '[.[].type] | join(" ")'], cwd)
-  if (rules === undefined) return { ...base, status: 'unknown', detail: `gh could not read the rules of ${name}@${branch}` }
-  const types = rules.trim().split(' ').filter((type) => type.length > 0)
-  const protection = types.length === 0 ? await gh(['api', `repos/${name}/branches/${branch}/protection`, '--jq', '.url'], cwd) : undefined
-  if (types.includes('pull_request') || protection !== undefined) return { ...base, status: policy ? 'ready' : 'partial', detail: `${branch} needs a pull request to change${policy ? '' : `, and no ${REVIEW_POLICY_FILE} sets the review policy`}`, ...(policy ? {} : { fix: 'bunx guren add review' }) }
-  return { ...base, status: types.length > 0 ? 'partial' : 'missing', detail: types.length > 0 ? `${branch} has rules (${types.join(', ')}) but none requires a pull request` : `${branch} has no ruleset or branch protection`, fix: `add a ruleset on ${name} requiring a pull request to ${branch}` }
+  const repository = await gh(['repo', 'view', '--json', 'url,nameWithOwner,defaultBranchRef', '--jq', '.url + " " + .nameWithOwner + " " + .defaultBranchRef.name'], cwd)
+  const [url, name, branch] = repository.ok ? repository.stdout.trim().split(' ') : []
+  const host = url ? hostOf(url) : undefined
+  if (!host || !name || !branch) return { ...base, status: 'unknown', detail: 'gh could not name the repository and its default branch (no gh, no login, or no GitHub remote)' }
+  const [owner, repo] = name.split('/').map(encodeURIComponent)
+  const path = `repos/${owner}/${repo}`
+  const target = `${name}@${branch}`
+  const rules = await gh(['api', '--hostname', host, '--paginate', `${path}/rules/branches/${encodeURIComponent(branch)}`, '--jq', '.[].type'], cwd)
+  if (!rules.ok) return { ...base, status: 'unknown', detail: `gh could not read the rules of ${target}` }
+  const types = [...new Set(rules.stdout.split('\n').map((type) => type.trim()).filter((type) => type.length > 0))]
+  const legacy = await gh(['api', '--hostname', host, `${path}/branches/${encodeURIComponent(branch)}/protection`, '--jq', '.required_pull_request_reviews != null'], cwd)
+  // Reading branch protection takes the Administration permission; an unprotected branch answers 404 "Branch not protected".
+  const protection: Protection = legacy.ok ? (legacy.stdout.trim() === 'true' ? 'requires-pull-request' : 'other') : /not protected/iu.test(legacy.stderr) ? 'none' : 'unreadable'
+  if (types.includes('pull_request') || protection === 'requires-pull-request') {
+    // Bypass actors, and whether agents open pull requests under an owner's login (§8), are not read.
+    const limits = 'bypass actors and the identity agents open pull requests under are not read'
+    if (policy) return { ...base, status: 'partial', detail: `${branch} needs a pull request to change, but ${policy}; ${limits}`, fix: policySource === undefined ? 'bunx guren add review' : `fix ${REVIEW_POLICY_FILE}` }
+    return { ...base, status: 'ready', detail: `${branch} needs a pull request to change; ${limits}` }
+  }
+  const fix = `add a ruleset on ${name} requiring a pull request to ${branch}`
+  if (types.length > 0 || protection === 'other') return { ...base, status: 'partial', detail: `${branch} has ${types.length > 0 ? `rules (${types.join(', ')})` : 'branch protection'} but none requires a pull request`, fix }
+  if (protection === 'unreadable') return { ...base, status: 'unknown', detail: `${branch} has no ruleset, and its branch protection could not be read (it needs the Administration permission)` }
+  return { ...base, status: 'missing', detail: `${branch} has no ruleset or branch protection`, fix }
 }
 
-const defaultGh = async (args: readonly string[], cwd: string): Promise<string | undefined> => {
-  const result = await runCaptured(['gh', ...args], cwd, { timeoutMs: 30_000 }).catch(() => undefined)
-  return result && result.exitCode === 0 && !result.timedOut ? result.stdout : undefined
+const defaultGh = async (args: readonly string[], cwd: string): Promise<GhResult> => {
+  const result = await runCaptured(['gh', ...args], cwd, { timeoutMs: 30_000 }).catch((error: Error) => ({ exitCode: 1, timedOut: false, stdout: '', stderr: error.message }))
+  return result.exitCode === 0 && !result.timedOut ? { ok: true, stdout: result.stdout } : { ok: false, stderr: result.stderr }
 }
 
-function learn(cwd: string): FactoryStageStatus {
-  const ready = existsSync(join(cwd, 'docs/lessons'))
+async function learn(cwd: string): Promise<FactoryStageStatus> {
+  const lessons = (await readdir(join(cwd, 'docs/lessons')).catch(() => [] as string[])).filter((name) => name.endsWith('.md'))
   return {
     stage: 'learn',
-    status: ready ? 'ready' : 'missing',
+    status: lessons.length > 0 ? 'ready' : 'missing',
     read: ['docs/lessons/'],
-    detail: ready ? 'docs/lessons/ holds the lessons' : 'no docs/lessons/ directory, so no lesson has been kept',
-    ...(ready ? {} : { fix: 'bunx guren make:lesson "<rule>" --from <commit>' }),
+    detail: lessons.length > 0 ? `${lessons.length} lesson${lessons.length === 1 ? '' : 's'} kept under docs/lessons/` : 'no lesson has been kept under docs/lessons/',
+    ...(lessons.length > 0 ? {} : { fix: 'bunx guren make:lesson "<rule>" --from <commit>' }),
   }
+}
+
+async function repositoryRoot(cwd: string): Promise<string> {
+  const result = await runCaptured(['git', 'rev-parse', '--show-toplevel'], cwd, { timeoutMs: 10_000 }).catch(() => undefined)
+  return result && result.exitCode === 0 ? result.stdout.trim() : cwd
 }
 
 /** Every stage in the order of the line. */
 export async function factoryStatus(cwd: string, options: FactoryStatusOptions = {}): Promise<FactoryStatusReport> {
+  const root = resolve(options.repositoryRoot ?? (await repositoryRoot(cwd)))
+  const layout: Layout = { cwd, root, nested: relative(root, resolve(cwd)) !== '', show: (path) => toPosixRelative(cwd, path) }
   return {
     reportVersion: FACTORY_STATUS_REPORT_VERSION,
     stages: [
-      intake(cwd),
-      plan(cwd),
+      await intake(layout),
+      await plan(cwd),
       await implement(cwd),
-      await verify(cwd),
-      await review(cwd, options.reviewDoc ?? ((root) => syncReviewDoc(root, { check: true }))),
+      await verify(layout),
+      await review(cwd, options.reviewDoc ?? ((dir) => syncReviewDoc(dir, { check: true }))),
       await merge(cwd, options),
       { stage: 'release', status: 'unknown', read: [], detail: 'release records are not written by this version (RFC 0040 deliverable 7)' },
-      learn(cwd),
+      { stage: 'operate', status: 'unknown', read: [], detail: 'escaped-defect records are not written by this version (RFC 0040 deliverable 7)' },
+      { stage: 'maintain', status: 'unknown', read: [], detail: 'sweeps are not written by this version (RFC 0040 deliverable 7)' },
+      await learn(cwd),
     ],
   }
 }
 
 export function formatFactoryStatus(report: FactoryStatusReport): string {
   const width = Math.max(...report.stages.map((stage) => stage.stage.length))
-  return report.stages.map((stage) => `${stage.stage.padEnd(width)}  ${stage.status.padEnd(7)}  ${stage.detail}${stage.fix ? ` (${stage.fix})` : ''}`).join('\n')
+  return report.stages
+    .flatMap((stage) => [
+      `${stage.stage.padEnd(width)}  ${stage.status.padEnd(7)}  ${stage.detail}${stage.fix ? ` (${stage.fix})` : ''}`,
+      ...(stage.read.length > 0 ? [`${' '.repeat(width)}  read: ${stage.read.join(', ')}`] : []),
+    ])
+    .join('\n')
 }

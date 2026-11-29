@@ -187,18 +187,20 @@ head にある閉じていない計画ごとに、`evidence.json` に計画の�
 bunx guren factory:status
 ```
 
-`factory:status` は、line の段階ごとに、その段階に要るものをアプリが持っているかを報告します。結果は `ready`、`partial`、`missing`、`unknown` のどれかで、読んだものと、その段階を進めるコマンドも示します。何も変えず、結果にかかわらず 0 で終わります。
+`factory:status` は、line の段階ごとに、その段階に要るものをアプリが持っているかを報告します。結果は `ready`、`partial`、`missing`、`unknown` のどれかで、読んだものと、その段階を進めるコマンドも示します。ファイルは書かず、結果にかかわらず 0 で終わります。review の段階では `change:policy --check` と同じくアプリを読み込むので、アプリの登録処理が動きます。
 
 | 段階 | 読むもの | ready になる条件 |
 | --- | --- | --- |
-| intake | `.github/ISSUE_TEMPLATE/feature.md` と `defect.md` | 両方ある（`guren add review` が書きます） |
-| plan | `docs/plans/` | ある |
-| implement | エージェントのハーネスと `fix` スキル | 両方入っている（`agent:init`、`agent:sync`） |
-| verify | `.github/workflows/change.yml` | `change:evidence` を実行している。gate だけを実行する `ci.yml` は `partial` |
-| review | `REVIEW.md` | `change:policy --check` が最新と判定する。アプリを読むので、読めないときは `unknown` |
-| merge | `guren.review.ts`。`--remote` では既定のブランチのルールを `gh` で読む | ブランチへの変更に PR が要り、レビューのポリシーがある。`--remote` が無いとき、`gh` やログインが無いときは `unknown` |
-| release | まだ読むものが無い | このバージョンでは常に `unknown` |
-| learn | `docs/lessons/` | ある |
+| intake | リポジトリの `.github/ISSUE_TEMPLATE/` にある `feature` と `defect`(Markdown でも issue form でもよい) | 両方あり、空でない(`guren add review` が書きます) |
+| plan | `docs/plans/` と、ルートの `*.plan.json` | 計画のファイルがある |
+| implement | エージェントのハーネスと、入っているエージェントそれぞれの `fix` スキル | 入っているどのエージェントにも `fix` スキルがある(`agent:init`、`agent:sync`) |
+| verify | リポジトリの `.github/workflows/` にあるすべてのワークフロー | 有効なステップの `run:` が `change:evidence` を呼んでいる。gate だけを呼ぶものは `partial` |
+| review | `REVIEW.md` と、`change:policy` がその横で管理するファイル | `change:policy --check` が、生成ブロックをすべて最新と判定する。アプリが読めないときは `unknown` |
+| merge | `guren.review.ts`。`--remote` では既定のブランチの ruleset とブランチ保護を `gh` で読む | ブランチへの変更に PR が要り、レビューのポリシーが読める。`--remote` が無いとき、`gh` やログインが無いとき、トークンでブランチ保護を読めないときは `unknown` |
+| release、operate、maintain | まだ読むものが無い | このバージョンでは常に `unknown` |
+| learn | `docs/lessons/` | 教訓が 1 つ以上ある |
+
+merge の段階では、ruleset を迂回できる人と、エージェントがオーナーのログインで PR を開いているかは読みません。オーナーのログインで開いた PR は、GitHub のネイティブな下限では止まりません。リポジトリのルートより下にあるアプリでは、GitHub が `.github/` をルートでしか読まないので、ルートに足すファイルを案内します。
 
 `--json` で報告を JSON で出し、`--app` で、今のディレクトリ以外のアプリを指定します。
 
