@@ -2,13 +2,22 @@
  * `@guren/plugin-ai/client`: the browser half of `stream()` (RFC 0029 §4). Imports only `ai` and the
  * protocol constant, so a page bundle pulls in no server module.
  */
-import { DefaultChatTransport, type ChatTransport, type HttpChatTransportInitOptions, type UIMessage, type UIMessageChunk } from 'ai'
+import {
+  DefaultChatTransport,
+  lastAssistantMessageIsCompleteWithApprovalResponses,
+  type ChatTransport,
+  type HttpChatTransportInitOptions,
+  type UIMessage,
+  type UIMessageChunk,
+} from 'ai'
 
-import type { ChatTurn } from './chat'
+import type { ChatAnswerTurn, ChatTurn } from './chat'
 import { CONVERSATION_HEADER } from './protocol'
 
 export { AGENT_CHUNK_EVENT } from './protocol'
 export type { UIMessage } from 'ai'
+/** `useChat({ sendAutomaticallyWhen })`: send once every question of the last step has an answer. */
+export { lastAssistantMessageIsCompleteWithApprovalResponses }
 
 // `XSRF_COOKIE_NAME` and `XSRF_HEADER_NAME` in @guren/server's CSRF middleware, which this entry cannot import;
 // `readXsrfToken()` in @guren/plugin-webmcp's client reads the same cookie.
@@ -57,6 +66,14 @@ export function createChatTransport<M extends UIMessage = UIMessage>(
       if (trigger === 'regenerate-message') {
         throw new Error('createChatTransport() cannot regenerate a message: the server keeps the history, and it has no turn to replace.')
       }
+      const answers = approvalAnswers(messages)
+      if (answers) {
+        if (conversation === null) {
+          throw new Error('createChatTransport() has answers to send and no conversation they wait in.')
+        }
+        const body: ChatAnswerTurn = { conversation, answers }
+        return { body }
+      }
       const body: ChatTurn = { conversation, message: lastUserText(messages) }
       return { body }
     },
@@ -99,6 +116,25 @@ function adoptOnFinish(adopt: () => void): TransformStream<UIMessageChunk, UIMes
       if (finished && !failed) adopt()
     },
   })
+}
+
+/**
+ * The answers `addToolApprovalResponse()` recorded on the last assistant message, one per question,
+ * or `undefined` when that message holds none: then the turn is the user's new message.
+ */
+function approvalAnswers(messages: readonly UIMessage[]): ChatAnswerTurn['answers'] | undefined {
+  const last = messages.at(-1)
+  if (last?.role !== 'assistant') return undefined
+  const answers: ChatAnswerTurn['answers'] = []
+  for (const part of last.parts) {
+    if (!('toolCallId' in part) || part.state !== 'approval-responded') continue
+    answers.push({
+      approval: part.approval.id,
+      approved: part.approval.approved,
+      ...(part.approval.reason !== undefined ? { reason: part.approval.reason } : {}),
+    })
+  }
+  return answers.length > 0 ? answers : undefined
 }
 
 function lastUserText(messages: readonly UIMessage[]): string {

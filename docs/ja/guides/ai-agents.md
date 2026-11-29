@@ -381,7 +381,7 @@ const next = await ai.agent(SupportTriager).as(user).continue(first.conversation
 ```ts
 // app/Http/Controllers/SupportChatController.ts
 import { Controller } from '@guren/core'
-import { ChatTurnSchema } from '@guren/plugin-ai'
+import { ChatRequestSchema } from '@guren/plugin-ai'
 import { z } from 'zod'
 import { pages } from '@/.guren/pages.gen'
 import { SupportTriager } from '../../Ai/Agents/SupportTriager'
@@ -401,13 +401,16 @@ export default class SupportChatController extends Controller {
   }
 
   async chat(): Promise<Response> {
-    const { conversation, message } = await this.validateBody(ChatTurnSchema)
+    const turn = await this.validateBody(ChatRequestSchema)
     const user = await this.auth.userOrFail<{ id: number }>()
 
     return this.make('ai')
       .agent(SupportTriager)
       .as(user)
-      .stream(message, { conversation: conversation ?? true, signal: this.request.raw.signal })
+      .stream('answers' in turn ? turn.answers : turn.message, {
+        conversation: turn.conversation ?? true,
+        signal: this.request.raw.signal,
+      })
   }
 }
 ```
@@ -419,6 +422,8 @@ export default class SupportChatController extends Controller {
 最初のターンでは `conversation: null` を送ります。コントローラが会話を始め、レスポンスの `X-Guren-Conversation` ヘッダでその id を返します。トランスポートは答えが最後まで届いてからその id を覚え、以降のターンで送ります。最初のターンを止めたときや、モデルが答える前に失敗したときは会話が保存されないので、トランスポートは id を覚えず、次のターンで新しい会話が始まります。
 
 トランスポートは `XSRF-TOKEN` クッキーを `X-XSRF-TOKEN` ヘッダに入れて送り返すので、ルートは CSRF 保護の内側に置いたままで構いません。
+
+`ChatRequestSchema` は、このターンのほかに、ユーザーの答えも受け付けます。答えが送られてくるのは、`confirm` を宣言したルートのツールを実行する前に、エージェントが確認を求めた場合です。そのターンは質問で終わり、`useChat` では状態が `approval-requested` のツールの部品として表示されます。答えは `addToolApprovalResponse()` で記録し、`sendAutomaticallyWhen: lastAssistantMessageIsCompleteWithApprovalResponses`(`@guren/plugin-ai/client` から読み込む)を指定すると、そのステップの質問すべてに答えが付いた時点でチャットが送信します。トランスポートは `{ conversation, answers }` を送り、`stream()` がターンを再開します。答えで何が許されるかは、[会話の中で確認する](./agent-tool-governance.md#会話の中で確認する)を参照してください。
 
 URL に `?conversation=<id>` が付いていれば、ページは保存済みの履歴から始まります。`useChat({ id, messages })` は履歴を表示するだけで、次のターンで送るのは `{ conversation, message }` だけです。トランスポートはマウントごとに一度だけ作るので、Inertia の遷移で別の会話を開いたときは `key` でチャットを作り直します。このページは新しい会話の id をトランスポートにしか持たないので、再読み込みすると空のチャットが開きます。`make:ai-agent --chat` が書き出すページ([後述](#チャットのページを生成する))は、id とターンを URL と Inertia の履歴にも記録するので、再読み込みでもブラウザの戻る操作でも会話に戻れます。
 
@@ -471,7 +476,7 @@ function Conversation({ conversationId, messages: initialMessages }: Props) {
 bunx guren make:ai-agent SupportBot --chat
 ```
 
-エージェントのほかに、`show()` と `chat()` を持つ `SupportBotChatController`、ログインを必須にした `GET` と `POST /support-bot/chat`（名前はリソースと重ならない `support-bot.chat` と `support-bot.send`）を登録する `routes/support-bot-chat.ts`（`routes/web.ts` に組み込まれます）、ページの `resources/js/pages/support-bot/Chat.tsx` が書き出されます。ページが描画する `resources/js/components/ai/AgentChat.tsx` は、ストリーミング中の回答、エラー、ツール呼び出しの入力と出力、再読み込み後に戻した履歴を表示します。送信と停止は、入力欄の中にある 1 つのアイコンボタンで切り替わります。見た目は Guren UI のトークンで整えてあり、`guren add ui` の `Alert` を使います。アプリに無ければ、コマンドがコピーします。
+エージェントのほかに、`show()` と `chat()` を持つ `SupportBotChatController`、ログインを必須にした `GET` と `POST /support-bot/chat`（名前はリソースと重ならない `support-bot.chat` と `support-bot.send`）を登録する `routes/support-bot-chat.ts`（`routes/web.ts` に組み込まれます）、ページの `resources/js/pages/support-bot/Chat.tsx` が書き出されます。ページが描画する `resources/js/components/ai/AgentChat.tsx` は、ストリーミング中の回答、エラー、ツール呼び出しの入力と出力、再読み込み後に戻した履歴を表示します。`confirm` を付けたツールを実行する前にエージェントが確認を求めたときは、そのメッセージと引数に **Run it** と **Cancel** のボタンを添えて表示し、押したボタンが答えを送ります。送信と停止は、入力欄の中にある 1 つのアイコンボタンで切り替わります。見た目は Guren UI のトークンで整えてあり、`guren add ui` の `Alert` を使います。アプリに無ければ、コマンドがコピーします。
 
 `AgentChat.tsx` はアプリにコピーされ、その後はアプリのファイルとして扱います。2 つ目のエージェントに `--chat` を付けたときは既存のコピーをそのまま使い、`--force` を付けたときだけ置き換えます。`guren upgrade` は書き換えません。`@ai-sdk/react` が無いと表示されたら 4.x をインストールし、チャットには会話ストアが必要なので `config/ai.ts` に `conversations` を設定してください。このフラグは `--output` や `--module` と一緒には使えません。
 

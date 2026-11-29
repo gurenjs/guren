@@ -1,12 +1,17 @@
 // Written by `guren make:ai-agent --chat`, then the app's own: edit it freely.
 import { useChat } from '@ai-sdk/react'
 import { router } from '@inertiajs/react'
-import { createChatTransport, type UIMessage } from '@guren/plugin-ai/client'
-import { memo, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
+import {
+  createChatTransport,
+  lastAssistantMessageIsCompleteWithApprovalResponses,
+  type UIMessage,
+} from '@guren/plugin-ai/client'
+import { memo, useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { Alert } from '@/resources/js/components/ui/Alert'
 
 type Part = UIMessage['parts'][number]
 type ToolPart = Extract<Part, { toolCallId: string }>
+type Answer = (approval: string, approved: boolean) => void
 
 export interface AgentChatProps {
   /** The route whose action returns `stream()`. */
@@ -49,10 +54,12 @@ function Conversation({ api, conversationId, messages: initialMessages, placehol
         started.current = id
       },
     }))
-  const { messages, sendMessage, status, stop, error, clearError } = useChat({
+  const { messages, sendMessage, addToolApprovalResponse, status, stop, error, clearError } = useChat({
     id: chatId,
     messages: initialMessages,
     transport,
+    // A question the agent asked before running a tool: the answers go back once each one is given.
+    sendAutomaticallyWhen: lastAssistantMessageIsCompleteWithApprovalResponses,
     // At most one render per 50 ms while the answer streams, rather than one per token.
     throttle: 50,
     onFinish: ({ messages: shown, isAbort, isError }) => {
@@ -72,6 +79,11 @@ function Conversation({ api, conversationId, messages: initialMessages, placehol
       })
     },
   })
+  // Stable, so answering keeps the memoized messages.
+  const answer = useCallback<Answer>((approval, approved) => {
+    clearError()
+    void addToolApprovalResponse({ id: approval, approved })
+  }, [addToolApprovalResponse, clearError])
   const [draft, setDraft] = useState('')
   const end = useRef<HTMLDivElement>(null)
   const busy = status === 'submitted' || status === 'streaming'
@@ -101,7 +113,7 @@ function Conversation({ api, conversationId, messages: initialMessages, placehol
       <div className="space-y-4">
         {messages.length === 0 ? <p className="text-sm text-g-muted">No messages yet.</p> : null}
         {messages.map((message) => (
-          <Message key={message.id} message={message} />
+          <Message key={message.id} message={message} answer={answer} />
         ))}
         {status === 'submitted' ? <p className="font-mono text-xs text-g-muted">Thinking…</p> : null}
         <div ref={end} />
@@ -142,21 +154,21 @@ function Conversation({ api, conversationId, messages: initialMessages, placehol
 }
 
 // Memoized: a streamed update keeps every earlier message's identity, so only the last one renders.
-const Message = memo(function Message({ message }: { message: UIMessage }) {
+const Message = memo(function Message({ message, answer }: { message: UIMessage; answer: Answer }) {
   const user = message.role === 'user'
   return (
     <article className={user ? 'ml-auto max-w-[85%]' : 'max-w-[85%]'}>
       <p className={`mb-1 font-mono text-xs text-g-muted${user ? ' text-right' : ''}`}>{user ? 'You' : 'Agent'}</p>
       <div className={`space-y-2 rounded-g-card px-4 py-3 text-g-text ${user ? 'bg-g-accent-tint' : 'border border-g-line bg-g-panel'}`}>
         {message.parts.map((part, index) => (
-          <MessagePart key={index} part={part} />
+          <MessagePart key={index} part={part} answer={answer} />
         ))}
       </div>
     </article>
   )
 })
 
-function MessagePart({ part }: { part: Part }) {
+function MessagePart({ part, answer }: { part: Part; answer: Answer }) {
   if (part.type === 'text') return <p className="whitespace-pre-wrap">{part.text}</p>
   if (part.type === 'reasoning') {
     return (
@@ -176,7 +188,7 @@ function MessagePart({ part }: { part: Part }) {
       </a>
     )
   }
-  if ('toolCallId' in part) return <ToolCall part={part} />
+  if ('toolCallId' in part) return <ToolCall part={part} answer={answer} />
   return null
 }
 
@@ -190,9 +202,34 @@ const TOOL_STATES: Record<ToolPart['state'], { label: string; tone: string }> = 
   'output-denied': { label: 'denied', tone: 'text-g-danger' },
 }
 
-function ToolCall({ part }: { part: ToolPart }) {
+function ToolCall({ part, answer }: { part: ToolPart; answer: Answer }) {
   const name = part.type === 'dynamic-tool' ? part.toolName : part.type.slice('tool-'.length)
   const state = TOOL_STATES[part.state]
+  // Asked by a tool whose route declares `confirm`: nothing runs until the user answers here.
+  if (part.state === 'approval-requested' && !part.approval.isAutomatic) {
+    return (
+      <div className="space-y-2 rounded-g-ctl border border-g-line-strong px-3 py-2 text-sm">
+        <p className="text-g-heading">{part.approval.requestReason ?? `Run ${name}?`}</p>
+        <pre className="overflow-x-auto font-mono text-xs whitespace-pre-wrap text-g-text-2">{json(part.input)}</pre>
+        <div className="flex gap-2">
+          <button
+            type="button"
+            onClick={() => answer(part.approval.id, true)}
+            className="rounded-full bg-g-accent px-3 py-1 text-g-on-accent hover:bg-g-accent-down"
+          >
+            Run it
+          </button>
+          <button
+            type="button"
+            onClick={() => answer(part.approval.id, false)}
+            className="rounded-full border border-g-line-strong px-3 py-1 text-g-text hover:bg-g-accent-tint"
+          >
+            Cancel
+          </button>
+        </div>
+      </div>
+    )
+  }
   return (
     <details className="rounded-g-ctl border border-g-line px-3 py-2 text-sm">
       <summary className="cursor-pointer font-mono text-xs">

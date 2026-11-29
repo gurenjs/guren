@@ -10,3 +10,21 @@ export const ChatTurnSchema = z.object({
 })
 
 export type ChatTurn = z.infer<typeof ChatTurnSchema>
+
+/**
+ * The body `createChatTransport()` posts once the user answered the confirmations a step asked
+ * (RFC 0043 §1.2): the conversation they wait in and one answer per question, passed to `stream()`.
+ */
+export const ChatAnswerSchema = z.object({
+  conversation: z.string().min(1),
+  answers: z
+    .array(z.object({ approval: z.string().min(1), approved: z.boolean(), reason: z.string().max(1000).optional() }))
+    .min(1),
+})
+
+export type ChatAnswerTurn = z.infer<typeof ChatAnswerSchema>
+
+/** Either body: a chat route validates with this and passes `turn.message` or `turn.answers` to `stream()`. */
+export const ChatRequestSchema = z.union([ChatTurnSchema, ChatAnswerSchema])
+
+export type ChatRequest = z.infer<typeof ChatRequestSchema>

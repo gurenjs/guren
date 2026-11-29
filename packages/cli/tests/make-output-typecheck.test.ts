@@ -252,7 +252,7 @@ describe('rendered make:ai-agent --chat output typechecks', () => {
       try {
         await seedInertiaApp(workspace.dir)
         await prepareRenderedApp(workspace.dir)
-        // Route codegen imports the chat routes, which import the plugin's ChatTurnSchema.
+        // Route codegen imports the chat routes, which import the plugin's ChatRequestSchema.
         await linkWorkspacePackage('plugin-ai', workspace.dir)
 
         const { files } = await makeAiAgent('SupportBot', { chat: true, force: true })

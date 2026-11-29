@@ -145,10 +145,18 @@ Given an `AgentAnswer`, `run()`:
 The chat scaffold's `ChatTurnSchema` becomes a union of
 `{ conversation, message }` and `{ conversation, answer: { approval, approved } }`,
 and `AgentChat` renders **Run it** and **Cancel** on a tool part in
-`approval-requested` state, sending the answer through the same route. `useChat`'s
+`approval-requested` state, sending the answer through the same route. ~~`useChat`'s
 `addToolApprovalResponse` is not used: the transport sends one new message per
 turn because the server replays the stored history, and an answer is one more
-such message.
+such message.~~
+**Amended in implementation:** `AgentChat` records the answer with
+`addToolApprovalResponse()` and sends once every question of the step has one
+(`sendAutomaticallyWhen: lastAssistantMessageIsCompleteWithApprovalResponses`,
+re-exported from `@guren/plugin-ai/client`). The transport still sends no
+history: it reads the answers off the last assistant message and posts
+`{ conversation, answers }`. The body schema is `ChatRequestSchema`, a union of
+`ChatTurnSchema` and the new `ChatAnswerSchema`, so a controller written
+against `ChatTurnSchema` keeps compiling.
 
 #### 1.3 Executing an approved call
 
@@ -301,7 +309,7 @@ two stores share a table (Open Question 3). `notify` receives the record, whose
 | `@guren/server` (and `@guren/core`) | `gateConfirmation()`, `AGENT_CONFIRMATION_KEY_PURPOSE`, `agentConfirmationAnswerableBy()`, the `confirmations` pipeline option (minor) |
 | `@guren/plugin-ai` | `toolApproval` for marked tools, `AgentAnswer`, `confirmations` (minor) |
 | ~~`@guren/plugin-agents`~~ | ~~`confirmations`, the ledger's second store, `kind` on the settled event (minor)~~ No change: durable agents stay refused |
-| `@guren/cli` | The chat scaffold's answer schema and buttons, and a `guren check` warning when one plugin call passes the same identifier as `approvals.store` and `confirmations.store` (minor) |
+| `@guren/cli` | The chat scaffold's answer schema and buttons (minor). ~~A `guren check` warning when one plugin call passes the same identifier as `approvals.store` and `confirmations.store`~~ **Amended in implementation:** not built. Both plugins refuse one store object at boot, and a static reading cannot tell two instances over one table apart, which the record kind and fingerprints already keep apart |
 
 ## Alternatives Considered
 
