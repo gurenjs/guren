@@ -181,15 +181,15 @@ Where the application also has `e2e.browser.config.ts` (`guren add browser-tests
 
 | Fact | What the list shows | The question |
 | --- | --- | --- |
-| An edit to existing source | The changed hunks, each with the declaration it falls in at the head (`DashboardController.index`) | Is this edit part of the work? |
-| A schema or migration change | The hunks of the schema and the migration; never a drizzle-kit snapshot | Did the plan leave this out, or did the change add it? |
+| An edit to existing source | Where each hunk is, with the declaration it falls in at the head (`DashboardController.index`) | Is this edit part of the work? |
+| A schema or migration change | Where the schema's and the migration's hunks are; never a drizzle-kit snapshot | Did the plan leave this out, or did the change add it? |
 | An added file | Its path, size, exports and the files that import it | Is this a helper of declared work? |
 | A deleted file | Its name and the files that imported it at the base | Is anything left that needed it? |
 | A changed policy | The abilities added, removed and rewritten | Who can do what now? |
-| A changed dependency file | Each package whose range moved, with both sides | Is this one meant? |
-| A high fact | The hunks, with the acceptance ids the file carries | These are high: two people read them. |
+| A changed dependency file | Each package whose range (`package.json`, overrides included) or locked version (`bun.lock`) moved, with both sides | Is this one meant? |
+| A high fact | Where its hunks are, a deleted file's on the base side, with the acceptance ids the file carries | These are high: two people read them. |
 
-Items come by lane, then edits outside the plan before those a declaration lowered, then server code, schema, added files, deletions, policies and dependencies. The list ends with how many facts at low it left out. In GitHub Actions each location links to its lines at the head; elsewhere it is the path and lines. `record.json` does not carry the list. A list that could not be built is named in its place.
+Items come by lane, then edits outside the plan before those a declaration lowered, then server code, schema, added files, deletions, policies and dependencies; a file named by facts of two kinds gets an item for each. The list holds locations, never a changed line, so a secret a change removes does not reach the evidence files, and every text from the change is written to `evidence.md` as text. It shows 8 hunks a file and 200 items, counting what it leaves past them, and ends with how many facts at low it left out. In GitHub Actions each location links to its lines at the head, or at the merge base for a deleted file; elsewhere it is the path and lines. `record.json` does not carry the list. A list that could not be built is named in its place.
 
 A change is eligible for low when its floor is low and nothing holds it. Credentials a failing command printed (a URL's user information, a secret-named `NAME=value`) are masked in every file.
 

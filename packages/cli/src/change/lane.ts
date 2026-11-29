@@ -111,7 +111,7 @@ export const GATE_FILES = new Set([
 // Wherever they sit: `.npmrc` names the registry an install asks; Cursor reads `BUGBOT.md` and `APPROVAL_POLICY.md` per directory.
 export const GATE_BASENAMES = new Set(['.npmrc', 'BUGBOT.md', 'APPROVAL_POLICY.md'])
 export const GATE_PREFIXES = ['scripts/', 'bin/', '.github/', '.claude/hooks/', '.codex/hooks/', '.codex/rules/', '.cursor/hooks/', '.cursor/approval-policies/']
-const DEPENDENCY_FIELDS = ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies', 'overrides', 'resolutions', 'trustedDependencies', 'patchedDependencies']
+export const DEPENDENCY_FIELDS = ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies', 'overrides', 'resolutions', 'trustedDependencies', 'patchedDependencies']
 const LOCKFILES = new Set(['bun.lock', 'bun.lockb'])
 const AMBIENT: ReadonlyArray<{ target: string; test: (path: string) => boolean }> = [
   { target: 'generated files', test: (path) => path.startsWith('.guren/') || path === '.env.example' || path.startsWith('tests/browser/generated/') || path.startsWith('tests/browser/behaviours/generated/') || path.startsWith('docs/spec/') || path.startsWith('.e2e/cache/') },
