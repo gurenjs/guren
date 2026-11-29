@@ -105,4 +105,46 @@ describe('judgeBoardArrows', () => {
       { arrow: 'changed>published', state: 'unknown' },
     ])
   })
+
+  test('should find the emit of a module controller a root route runs', () => {
+    const BILLING = target('event', 'InvoicePaid', 'Events')
+    const owner: EventFlowOwner = { kind: 'controller', file: 'modules/billing/app/Http/Controllers/InvoiceController.ts', className: 'InvoiceController', member: 'pay' }
+    const flow: EventFlow = { sites: [{ form: 'emit', strength: 'use', target: BILLING, owner, file: owner.file, line: 4 }], listens: [], unread: [], unparsed: [] }
+    const entry = { className: BILLING.className, module: null, file: BILLING.file, usedIn: [], unprovenIn: [], mentionedIn: [] }
+    const detail = {
+      routes: [{ name: 'invoices.pay', method: 'POST', path: '/invoices/:id/pay', action: 'InvoiceController.pay', module: null, middleware: [], hasInlineMiddleware: false, bindings: {} }],
+      sideEffects: { event: [entry], listener: [], job: [], mail: [], notification: [] },
+      eventFlow: flow,
+    }
+    const reading = planAppState({ actions: [{ name: 'InvoiceController.pay', module: 'billing' }], detail: detail as unknown as PlanAppDetail })
+    const notes = [note('pay', 'command', { kind: 'route', name: 'invoices.pay' }), note('paid', 'event', { kind: 'event', name: 'InvoicePaid' })]
+    expect(judgeBoardArrows([{ from: 'pay', to: 'paid' }], notes, reading).map((arrow) => arrow.state)).toEqual(['present'])
+  })
+
+  test('should read an event arrow unknown while a listener file did not parse', () => {
+    const LATE = target('listener', 'ArchivePost', 'Listeners')
+    const flow: EventFlow = { ...FLOW, unparsed: [LATE.file] }
+    const reading = app(flow)
+    const sideEffects = (reading.detail as unknown as { sideEffects: Record<string, unknown[]> }).sideEffects
+    sideEffects.listener = [...sideEffects.listener!, { className: LATE.className, module: null, file: LATE.file, usedIn: [], unprovenIn: [], mentionedIn: [] }]
+    expect(judge([['changed', 'notify'], ['changed', 'published'], ['store', 'created']], reading)).toEqual([
+      { arrow: 'changed>notify', state: 'unknown' },
+      { arrow: 'changed>published', state: 'unknown' },
+      { arrow: 'store>created', state: 'present' },
+    ])
+  })
+
+  test('should bind a link to the source file, not its emitted twin listed first', () => {
+    const twin = { className: 'PostCreated', module: null, file: 'app/Events/PostCreated.js', usedIn: [], unprovenIn: [], mentionedIn: [] }
+    const reading = app()
+    const sideEffects = (reading.detail as unknown as { sideEffects: Record<string, unknown[]> }).sideEffects
+    sideEffects.event = [twin, ...sideEffects.event!]
+    expect(judge([['store', 'created']], reading)).toEqual([{ arrow: 'store>created', state: 'present' }])
+  })
+
+  test('should leave unjudged an arrow to a link the app lacks even while the flow could not be read', () => {
+    expect(judge([['ghost', 'created']], app({ unreadable: 'app/Http/Controllers/PostController.ts could not be parsed' }))).toEqual([
+      { arrow: 'ghost>created', state: 'unjudged' },
+    ])
+  })
 })

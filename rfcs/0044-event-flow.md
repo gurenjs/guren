@@ -242,10 +242,12 @@ resolve in the application is read as follows:
 **Amended in implementation (M2b):** a job is a source as a listener is (a
 job's `handle()` emits, dispatches and sends), and a source's call to an event
 counts `broadcast` as well as `emit`. `unknown` also covers a source whose own
-file did not parse, an unread listener registration for an event arrow, and a
-link whose section would not read; a link the app does not have is
-`unjudged`, as is an arrow from an unreadable app whose pair the table does not
-hold.
+file did not parse, an unread listener registration or an unparsed listener
+file for an event arrow, and a link whose section would not read; a link the
+app does not have is `unjudged`, even when the flow would not read, as is an
+arrow from an unreadable app whose pair the table does not hold. A route's
+action is matched to the controller of that name in any module, since a root
+registrar may mount a module's controller.
 
 An arrow is one of four states:
 

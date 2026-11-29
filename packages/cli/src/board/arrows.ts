@@ -8,6 +8,7 @@
 import { classNameFromPath, moduleNameFromRelPath } from '../discovery'
 import type { EventFlow, EventFlowForm, EventFlowOwner } from '../event-flow'
 import { isUnreadable, type PlanAppState, type PlanAppUnreadable } from '../plan/app-state'
+import { withoutSourceTwins } from '../source-class-identities'
 import type { BoardArrow, BoardLink, BoardNote } from './schema'
 
 export const BOARD_ARROW_STATES = ['present', 'missing', 'unknown', 'unjudged'] as const
@@ -42,7 +43,8 @@ function judgedPair(from: BoardLink['kind'], to: BoardLink['kind']): boolean {
 
 /** A note's link as the application holds it: the action a route runs, the file of a side-effect class. */
 type Resolved =
-  | { kind: 'action'; action: string; module: string | null }
+  /** `module` absent for a route's action two modules' classes share: any of them may be the one it runs. */
+  | { kind: 'action'; action: string; module?: string | null }
   | { kind: SideEffectKind; file: string; className: string }
 
 /** The link resolved, `absent` where the app has no such element, or why the section could not say. */
@@ -56,20 +58,26 @@ function resolve(link: BoardLink, app: PlanAppState): Resolved | 'absent' | { un
   if (link.kind === 'route') {
     if (isUnreadable(detail.routes)) return { unread: detail.routes.unreadable }
     const route = detail.routes.find((entry) => entry.name === link.name)
-    if (route?.action !== undefined) return { kind: 'action', action: route.action, module: route.module }
+    if (route?.action !== undefined) {
+      // The route's module is its registrar's; the action's own is the one class of that name the app has.
+      const named = isUnreadable(app.actions) ? [] : app.actions.filter((entry) => entry.name === route.action)
+      return { kind: 'action', action: route.action, ...(named.length === 1 ? { module: named[0]!.module } : {}) }
+    }
     if (route) return 'absent'
     return detail.routesIncomplete ? { unread: detail.routesIncomplete } : 'absent'
   }
   if (link.kind === 'model' || link.kind === 'page') return 'absent'
   const section = detail.sideEffects[link.kind]
   if (isUnreadable(section)) return { unread: section.unreadable }
-  const found = section.find((entry) => entry.className === link.name && entry.module === (link.module ?? null))
+  // The source ahead of its emitted twin, as the reader scans it, so a link binds the file the flow read.
+  const found = withoutSourceTwins(section).kept.find((entry) => entry.className === link.name && entry.module === (link.module ?? null))
   return found ? { kind: link.kind, file: found.file, className: found.className } : 'absent'
 }
 
 function isOwner(owner: EventFlowOwner, source: Resolved): boolean {
   if (source.kind === 'action') {
-    return owner.kind === 'controller' && `${owner.className}.${owner.member}` === source.action && moduleNameFromRelPath(owner.file) === source.module
+    return owner.kind === 'controller' && `${owner.className}.${owner.member}` === source.action
+      && (source.module === undefined || moduleNameFromRelPath(owner.file) === source.module)
   }
   return (source.kind === 'job' || source.kind === 'listener') && owner.kind === source.kind && owner.file === source.file
 }
@@ -85,10 +93,15 @@ function uncertain(flow: EventFlow, source: Resolved): string | undefined {
   return unparsed ? `${unparsed} did not parse` : undefined
 }
 
-/** Why an event's listeners may be more than the flow paired: a registration it could not read, or a listener's own doubt. */
-function uncertainListeners(flow: EventFlow, event: Extract<Resolved, { file: string }>, also?: (listener: Resolved) => string | undefined): string | undefined {
+/**
+ * Why an event's listeners may be more than the flow paired: a registration it could not read, a
+ * listener file that did not parse (its `static event` unread), or a listener's own doubt.
+ */
+function uncertainListeners(flow: EventFlow, listenerFiles: ReadonlySet<string>, event: Extract<Resolved, { file: string }>, also?: (listener: Resolved) => string | undefined): string | undefined {
   const registration = flow.unread.find((entry) => entry.form === 'listen')
   if (registration) return `a listener registration in ${registration.file} could not be followed to its event`
+  const unparsed = flow.unparsed.find((file) => listenerFiles.has(file))
+  if (unparsed) return `${unparsed} did not parse`
   for (const listen of flow.listens.filter((entry) => entry.event.file === event.file)) {
     const why = also?.({ kind: 'listener', file: listen.listener.file, className: listen.listener.className })
     if (why) return why
@@ -100,19 +113,19 @@ function sends(flow: EventFlow, source: Resolved, target: SentKind, file: string
   return flow.sites.some((site) => SENT[target].includes(site.form) && site.target.file === file && isOwner(site.owner, source))
 }
 
-function judge(flow: EventFlow, source: Resolved, target: Extract<Resolved, { file: string }>): Pick<BoardArrowStatus, 'state' | 'through' | 'reason'> {
+function judge(flow: EventFlow, listenerFiles: ReadonlySet<string>, source: Resolved, target: Extract<Resolved, { file: string }>): Pick<BoardArrowStatus, 'state' | 'through' | 'reason'> {
   const unknownOr = (why: string | undefined): Pick<BoardArrowStatus, 'state' | 'reason'> => (why ? { state: 'unknown', reason: why } : { state: 'missing' })
   if (source.kind === 'event') {
     if (target.kind === 'listener') {
       const paired = flow.listens.some((listen) => listen.event.file === source.file && listen.listener.file === target.file)
-      return paired ? { state: 'present' } : unknownOr(uncertainListeners(flow, source))
+      return paired ? { state: 'present' } : unknownOr(uncertainListeners(flow, listenerFiles, source))
     }
     const sentKind = target.kind as SentKind
     for (const listen of flow.listens.filter((entry) => entry.event.file === source.file)) {
       const listener: Resolved = { kind: 'listener', file: listen.listener.file, className: listen.listener.className }
       if (sends(flow, listener, sentKind, target.file)) return { state: 'present', through: listen.listener.className }
     }
-    return unknownOr(uncertainListeners(flow, source, (listener) => uncertain(flow, listener)))
+    return unknownOr(uncertainListeners(flow, listenerFiles, source, (listener) => uncertain(flow, listener)))
   }
   if (sends(flow, source, target.kind as SentKind, target.file)) return { state: 'present' }
   return unknownOr(uncertain(flow, source))
@@ -130,12 +143,15 @@ export function judgeBoardArrows(arrows: readonly BoardArrow[], notes: readonly 
     const to = byId.get(arrow.to)?.link
     if (!from || !to) return { ...ends, state: 'unjudged', reason: 'a note it joins has no link' }
     if (!judgedPair(from.kind, to.kind)) return { ...ends, state: 'unjudged', reason: `the flow shows no ${from.kind} → ${to.kind} arrow` }
-    if (unreadApp !== undefined || 'unreadable' in app) return { ...ends, state: 'unknown', reason: unreadApp ?? 'the application could not be read' }
-    const flow = app.detail!.eventFlow as EventFlow
+    if ('unreadable' in app || !app.detail) return { ...ends, state: 'unknown', reason: unreadApp ?? 'the application could not be read' }
+    // An end the app is known not to have leaves the arrow out of judgement before any doubt counts.
     const source = resolve(from, app)
     const target = resolve(to, app)
-    for (const end of [source, target]) if (typeof end === 'object' && 'unread' in end) return { ...ends, state: 'unknown', reason: end.unread }
     if (source === 'absent' || target === 'absent') return { ...ends, state: 'unjudged', reason: 'a note it joins links nothing the application has yet' }
-    return { ...ends, ...judge(flow, source as Resolved, target as Extract<Resolved, { file: string }>) }
+    for (const end of [source, target]) if ('unread' in end) return { ...ends, state: 'unknown', reason: end.unread }
+    if (unreadApp !== undefined) return { ...ends, state: 'unknown', reason: unreadApp }
+    const listeners = app.detail.sideEffects.listener
+    const listenerFiles = new Set(isUnreadable(listeners) ? [] : listeners.map((entry) => entry.file))
+    return { ...ends, ...judge(app.detail.eventFlow as EventFlow, listenerFiles, source as Resolved, target as Extract<Resolved, { file: string }>) }
   })
 }
