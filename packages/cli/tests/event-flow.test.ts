@@ -164,7 +164,7 @@ describe('the event-flow reader', () => {
     expect(flow.listens).toEqual(expect.arrayContaining([
       expect.objectContaining({ listener: expect.objectContaining({ className: 'LogLogin' }), event: expect.objectContaining({ className: 'UserLoggedIn' }), via: 'registered', file: 'app/Providers/EventServiceProvider.ts' }),
     ]))
-    const registration = sitesOf('LogLogin').find((site) => site.form === 'listen')
+    const registration = sitesOf('LogLogin').find((site) => site.form === 'listen' && site.file === 'app/Providers/EventServiceProvider.ts')
     expect(registration?.owner).toEqual({ kind: 'other', file: 'app/Providers/EventServiceProvider.ts', className: 'EventServiceProvider', member: 'boot' })
   })
 
