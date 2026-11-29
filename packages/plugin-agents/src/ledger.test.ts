@@ -49,6 +49,7 @@ beforeEach(() => {
 function park(requestId: string, overrides: Partial<Parameters<PendingCallLedger['record']>[0]> = {}): void {
   ledger.record({
     requestId,
+    kind: 'approval',
     tool: 'posts.destroy',
     args: { id: 7 },
     requestedAt: NOW.toISOString(),
@@ -68,6 +69,7 @@ describe('PendingCallLedger: rows', () => {
     expect(ledger.all()).toEqual([
       {
         requestId: 'req-1',
+        kind: 'approval',
         tool: 'posts.destroy',
         args: { id: 7, reason: 'stale' },
         requestedAt: NOW.toISOString(),
@@ -210,7 +212,7 @@ describe('PendingCallLedger: rows no key can open', () => {
 
     const unreadable = ledgerWithRotation.pruneUnreadable()
 
-    expect(unreadable).toEqual([{ requestId: 'rotated', tool: 'posts.destroy' }])
+    expect(unreadable).toEqual([{ requestId: 'rotated', tool: 'posts.destroy', kind: 'approval' }])
     expect(ledgerWithRotation.all().map((call) => call.requestId)).toEqual(['readable'])
     // Gone from the table, not merely filtered out of the read.
     expect(db.query('SELECT request_id FROM guren_pending_tool_calls').all()).toEqual([

@@ -352,7 +352,7 @@ makes pending questions be asked again.
 | MCP client on protocol `2026-07-28` that declares form elicitation | Asked |
 | MCP client on an earlier protocol version, or without form elicitation | Refused, with a message naming the reason |
 | A view in an [MCP Apps](./mcp-apps.md) host | As the endpoint: asked or refused through the host |
-| [In-process agents](./ai-agents.md) and [durable agents](./durable-agents.md) | Refused: there is no person to ask |
+| [In-process agents](./ai-agents.md) and [durable agents](./durable-agents.md) | Asked later through a confirmation store when one is configured, else refused (see [Asking later](#asking-later)) |
 | WebMCP (`@guren/plugin-webmcp`) | The tool is not registered, whatever `expose` says |
 | `bunx guren tool:call` | Asked in a terminal. Elsewhere refused unless you pass `--confirm` |
 | `app.agent().call()` in tests | Throws unless the test passes `{ confirm: true }` |
@@ -363,6 +363,37 @@ reach matters more than the question, leave `confirm` off.
 
 An app with no valid `APP_KEY` cannot sign the question. It warns at boot and
 refuses every call to a `confirm` tool.
+
+### Asking later
+
+An in-process or durable agent has nobody to show a form to. Give its plugin a
+confirmation store, and a call to a `confirm` tool waits for the user the agent
+acts for instead of being refused:
+
+```ts manual
+aiPlugin({ confirmations: { store: confirmationStore, notify: tellTheUser } })
+```
+
+For durable agents, the same `confirmations` key goes in `config/agents.ts`.
+
+The store has the shape of an [approval queue](#approval-gated-tools) store,
+and the flow is the same: the call files a record and `notify` tells the user.
+The user then answers in your app, and the next identical call runs once. A
+durable agent parks the call and retries it on its own, and
+`onToolApprovalSettled` reports it with `kind: 'confirmation'`.
+
+Three rules keep the two kinds of record apart:
+
+- Give confirmations their own store. Passing the approval store fails at boot,
+  since one store would let users approve their own calls.
+- A confirmation record carries `kind: 'confirmation'`, and your store must
+  persist it.
+- In the route that records the answer, check
+  `agentConfirmationAnswerableBy(record, user)` first. It accepts only a
+  confirmation record that was asked of that user.
+
+For a tool that also needs approval, the user is asked first. Their answer is
+used only once the approver has answered too.
 
 In the [audit trail](#the-audit-trail), the question and a declined answer are
 each a denial with reason `confirmation`. `guren_preflight` reports

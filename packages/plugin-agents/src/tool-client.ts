@@ -12,6 +12,7 @@ import {
   APPROVAL_STATUS_TOOL_NAME,
   createAgentApprovalContext,
   createAgentAuditRecorder,
+  createAgentConfirmationContext,
   createAgentCallBudget,
   createAgentInvocationPipeline,
   toApprovalStatusReport,
@@ -47,6 +48,11 @@ export interface AgentToolCallOk {
  */
 export interface AgentToolCallPending {
   pending: true
+  /**
+   * Who was asked: an approver (`approval: 'required'`), or the user the agent acts
+   * for (`confirm`, RFC 0043 §2). Names the store {@link AgentToolClient.status} reads.
+   */
+  kind: AgentToolRequestKind
   requestId: string
   tool: string
   /** ISO 8601, from the queue's record. */
@@ -126,9 +132,14 @@ export type AgentApprovalStatusResult =
   | AgentApprovalStatusMissing
   | AgentApprovalStatusUnavailable
 
+/** Which store a parked call's request lives in. */
+export type AgentToolRequestKind = 'approval' | 'confirmation'
+
 /** What became of one parked call, as `onToolApprovalSettled` receives it. */
 export interface AgentToolApprovalSettled {
   requestId: string
+  /** An approver's answer, or the user's confirmation (RFC 0043 §2.4). */
+  kind: AgentToolRequestKind
   /** The tool the parked call addressed. */
   tool: string
   /**
@@ -163,7 +174,7 @@ export interface AgentToolClient {
    * same rule and audited under the same tool name: a status check reaches the
    * application's storage, so it spends the budget and leaves a record.
    */
-  status(requestId: string): Promise<AgentApprovalStatusResult>
+  status(requestId: string, kind?: AgentToolRequestKind): Promise<AgentApprovalStatusResult>
   /**
    * Ask the route for a verdict instead of an execution (RFC 0016 §5.4).
    *
@@ -240,6 +251,7 @@ export function createAgentToolClient(options: AgentToolClientOptions): AgentToo
   // emitter below: a Durable Object finishes work its handler left running, which
   // a fetch handler drops (@guren/server tests/agent/durable-object.workerd.test.ts).
   const approvals = createAgentApprovalContext(runtime.approvals, principal)
+  const confirmations = createAgentConfirmationContext(runtime.confirmations, principal, approvals ? { approvals } : {})
 
   // Forwarded per event, not resolved here: the binding behind
   // `AgentRuntime.audit` is published by another plugin's `boot`, so an emitter
@@ -257,6 +269,8 @@ export function createAgentToolClient(options: AgentToolClientOptions): AgentToo
     ...(audit ? { audit } : {}),
     ...(approvals ? { approvals } : {}),
     approvalConfigureHint: 'agentsPlugin({ approvals: { store, notify } })',
+    ...(confirmations ? { confirmations } : {}),
+    confirmationConfigureHint: 'confirmations: { store, notify } in config/agents.ts',
     // The per-instance meter, at the pipeline's one seam — after the scope
     // gate, before the approval gate. That gate writes a record and pages a
     // human, and deduplicates only on identical arguments, so an unattended
@@ -306,13 +320,19 @@ export function createAgentToolClient(options: AgentToolClientOptions): AgentToo
     surface: 'durable',
   })
 
-  const status = async (requestId: string): Promise<AgentApprovalStatusResult> => {
-    if (!approvals) {
+  const status = async (
+    requestId: string,
+    kind: AgentToolRequestKind = 'approval',
+  ): Promise<AgentApprovalStatusResult> => {
+    const queue = kind === 'confirmation' ? confirmations : approvals
+    if (!queue) {
       return {
         unavailable: true,
-        message:
-          'This application has no approval queue, so no request can be looked up. Configure one '
-          + 'with agentsPlugin({ approvals: { store, notify } }).',
+        message: kind === 'confirmation'
+          ? 'This application has no confirmation store, so no request can be looked up. Configure one '
+            + 'with confirmations: { store, notify } in config/agents.ts.'
+          : 'This application has no approval queue, so no request can be looked up. Configure one '
+            + 'with agentsPlugin({ approvals: { store, notify } }).',
       }
     }
 
@@ -332,9 +352,9 @@ export function createAgentToolClient(options: AgentToolClientOptions): AgentToo
     try {
       const outcome = toApprovalStatusReport(
         requestId,
-        await approvals.store.find(requestId),
+        await queue.store.find(requestId),
         principal,
-        approvals.now(),
+        queue.now(),
       )
 
       if ('notFound' in outcome) {
@@ -351,7 +371,7 @@ export function createAgentToolClient(options: AgentToolClientOptions): AgentToo
       record.invoked(audited, args, 500, elapsed(startedAt))
       return {
         unavailable: true,
-        message: `The approval queue could not be reached: ${describe(error)}`,
+        message: `The ${kind === 'confirmation' ? 'confirmation store' : 'approval queue'} could not be reached: ${describe(error)}`,
       }
     }
   }
@@ -381,9 +401,11 @@ function elapsed(startedAt: number): number {
  */
 function fromDenial(denial: AgentInvocationDenial, toolName: string): AgentToolCallResult {
   const body = denial.body
-  if (denial.reason === 'approval' && body?.status === 'pending' && typeof body.requestId === 'string') {
+  const kind = denial.reason === 'approval' || denial.reason === 'confirmation' ? denial.reason : undefined
+  if (kind && body?.status === 'pending' && typeof body.requestId === 'string') {
     return {
       pending: true,
+      kind,
       requestId: body.requestId,
       tool: typeof body.tool === 'string' ? body.tool : toolName,
       ...(typeof body.requestedAt === 'string' ? { requestedAt: body.requestedAt } : {}),

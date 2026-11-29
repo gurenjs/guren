@@ -10,6 +10,7 @@
  */
 import {
   AGENT_AUDIT_BINDING,
+  createAgentConfirmationContext,
   createAuditEmitter,
   definePlugin,
   deriveAgentTools,
@@ -46,6 +47,8 @@ const factory = definePlugin<AgentsPluginConfig>({
     // may have published.
   },
   async boot(container, config): Promise<void> {
+    // At boot, so a shared store never reaches an agent's first call.
+    createAgentConfirmationContext(config.confirmations, null, config.approvals ? { approvals: config.approvals } : {})
     const problems = validateAgentsConfig(config)
     if (problems.length > 0) {
       throw new Error(
@@ -162,6 +165,7 @@ const factory = definePlugin<AgentsPluginConfig>({
       registrations: freezeAgentRegistrations(registrations),
       audit,
       ...(config.approvals ? { approvals: config.approvals } : {}),
+      ...(config.confirmations ? { confirmations: config.confirmations } : {}),
       ...(cipher ? { cipher } : {}),
     })
   },

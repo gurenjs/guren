@@ -8,6 +8,7 @@ import {
   PORTABLE_AGENT_TOOL_NAME_PATTERN,
   createAgentApprovalContext,
   createAgentCallBudget,
+  createAgentConfirmationContext,
   createAgentInvocationPipeline,
   expandToolScopes,
   parseToolScope,
@@ -156,6 +157,7 @@ function buildPipeline(
   const { container, principal } = context
   const app = container.make<Application>('app')
   const approvals = createAgentApprovalContext(runtime.approvals, principal)
+  const confirmations = createAgentConfirmationContext(runtime.confirmations, principal, approvals ? { approvals } : {})
   // Per bound instance: a floor on one run's burst rate, bounding a model that
   // loops on a failing tool. Same meter as `@guren/plugin-agents`' (RFC 0017 §4).
   const budget = createAgentCallBudget({
@@ -180,6 +182,8 @@ function buildPipeline(
     audit: runtime.audit(),
     ...(approvals ? { approvals } : {}),
     approvalConfigureHint: 'aiPlugin({ approvals: { store, notify } })',
+    ...(confirmations ? { confirmations } : {}),
+    confirmationConfigureHint: 'aiPlugin({ confirmations: { store, notify } })',
     scopeSubject: "The agent's scopes",
     interpose: budget,
     origin: applicationOrigin(context),

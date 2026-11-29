@@ -53,6 +53,7 @@ export interface AgentRuntime {
    */
   audit?: () => AgentAuditEmitter
   approvals?: AgentsApprovalsConfig
+  confirmations?: AgentsApprovalsConfig
   /**
    * The app key's encryption, for the ledger's arguments (RFC 0017 §5).
    *

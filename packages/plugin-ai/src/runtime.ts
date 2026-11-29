@@ -31,6 +31,16 @@ export interface AiPluginConfig {
     ttlMs?: number
   }
   /**
+   * Where a `confirm` tool's call waits for the user it acts for (RFC 0043 §2): the
+   * record names the principal, `notify` tells them, and the next identical call runs
+   * once they confirm. Absent, such a call is refused. Never the approval store.
+   */
+  confirmations?: {
+    store: AgentApprovalStore
+    notify: (request: AgentApprovalRequest) => void | Promise<void>
+    ttlMs?: number
+  }
+  /**
    * The agents a worker may run: `queue()` resolves the class back from its `agentName`,
    * never from the class name, which a deploy may rename or a minifier mangle (RFC 0029 §6).
    */
@@ -42,6 +52,7 @@ export interface AiRuntime {
   tools(): readonly DerivedAgentTool[]
   audit(): AgentAuditEmitter
   approvals?: AiPluginConfig['approvals']
+  confirmations?: AiPluginConfig['confirmations']
   /** `aiPlugin({ agents })`, keyed by `agentName`. */
   agents: ReadonlyMap<string, AgentClass>
 }
