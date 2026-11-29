@@ -21,6 +21,7 @@ import { loadBaseRecord } from './base-record'
 import { auditChangeRevisions, readHeadRecords, type HeadRecords } from './revision-audit'
 import type { SecurityRecords } from './security-records'
 import type { RedRunObservation } from './red-runs'
+import { PLAYWRIGHT_CONFIG, runBrowserEvidence, type BrowserRunResult } from './browser-evidence'
 import type { PlanStepRecord } from '../plan/state'
 import type { PlanTaskDerivation } from '../plan/tasks'
 import { TEST_FILE_PATTERN } from '../discovery'
@@ -42,6 +43,8 @@ export interface BrowserEvidence {
   cases: { passed: number; failed: number; skipped: number; fixme: number }
   /** Features the change touches (by the browser map) with no passing case. */
   uncovered: string[]
+  /** Why the specs were not run or their report not read, when `report` is `unavailable`. */
+  reason?: string
 }
 
 export interface ChangeEvidence {
@@ -133,6 +136,8 @@ export interface ChangeEvidenceOptions {
   baseRecord?: string
   /** Defaults to `change:lane`'s own judgement; `records` takes the head's security records, or why there are none. */
   lane?: (cwd: string, base: string, head: string, audit: boolean, deps: boolean, records?: HeadRecordsSink, baseRecord?: string) => Promise<ChangeLaneReport>
+  /** Defaults to `runBrowserEvidence()`: asked only for a change a page renders from, in an app with the Playwright config. */
+  browserRun?: (cwd: string, paths: readonly string[], routesOrCatalogs: boolean) => Promise<(BrowserRunResult & { uncovered: string[] }) | { unavailable: string }>
   /** Defaults to {@link gatherPlanEvidence}: asked only while a plan at the head is not closed. */
   planEvidence?: (cwd: string, lane: ChangeLaneReport) => Promise<PlanEvidence[]>
 }
@@ -432,6 +437,15 @@ export async function collectChangeEvidence(options: ChangeEvidenceOptions): Pro
     hold('change-empty', behind ? 'the head is an ancestor of the base, so no commit of the change was read: were --base and --head swapped, or did the base branch move past the head?' : 'no path changed between the base and the head, so there is no change to judge')
   }
 
+  /** What runs after the gate (the plans' steps, the browser specs) may move or rewrite the checkout the gate judged. */
+  const recheckCheckout = async (what: string, code: 'plan-rewrote-tree' | 'browser-rewrote-tree'): Promise<void> => {
+    const moved = (await runGit(cwd, ['rev-parse', 'HEAD']))?.[0]
+    const rewritten = await trackedChanges(cwd)
+    if (moved !== checkout) hold('checkout-moved', `the checkout moved from ${checkout?.slice(0, 12) ?? 'no commit'} to ${moved?.slice(0, 12) ?? 'no commit'} while ${what} ran, so they may have judged code the change does not hold`)
+    else if (rewritten === null) hold('checkout-unreadable', `git status did not answer after ${what} ran, so what they rewrote could not be ruled out`)
+    else if (rewritten.length > 0 && dirty !== null && dirty.length === 0) hold(code, `${what} rewrote ${rewritten.length} committed ${rewritten.length === 1 ? 'file' : 'files'}, so they judged their own output rather than the commit: ${rewritten.slice(0, 5).map((line) => statusPath(line)).join(', ')}`)
+  }
+
   const atHead = lane?.plans ?? []
   const openPlans = atHead.filter((plan) => plan.standing !== 'closed')
   let planEvidence: PlanEvidence[] = []
@@ -446,13 +460,7 @@ export async function collectChangeEvidence(options: ChangeEvidenceOptions): Pro
       hold('plan-evidence-unavailable', `the plans the change is under could not be judged: ${firstLine(error)}`)
     }
     // plan:verify runs codegen and the app's scripts in the checkout again, after the gate's checks of it.
-    if (planEvidence.some((evidence) => evidence.steps.length > 0)) {
-      const moved = (await runGit(cwd, ['rev-parse', 'HEAD']))?.[0]
-      const rewritten = await trackedChanges(cwd)
-      if (moved !== checkout) hold('checkout-moved', `the checkout moved from ${checkout?.slice(0, 12) ?? 'no commit'} to ${moved?.slice(0, 12) ?? 'no commit'} while the plans' steps ran, so they may have judged code the change does not hold`)
-      else if (rewritten === null) hold('checkout-unreadable', 'git status did not answer after the plans\' steps ran, so what they rewrote could not be ruled out')
-      else if (rewritten.length > 0 && dirty !== null && dirty.length === 0) hold('plan-rewrote-tree', `the plans' steps rewrote ${rewritten.length} committed ${rewritten.length === 1 ? 'file' : 'files'}, so they judged their own output rather than the commit: ${rewritten.slice(0, 5).map((line) => statusPath(line)).join(', ')}`)
-    }
+    if (planEvidence.some((evidence) => evidence.steps.length > 0)) await recheckCheckout('the plans\' steps', 'plan-rewrote-tree')
   }
 
   const browser: BrowserEvidence = {
@@ -467,8 +475,33 @@ export async function collectChangeEvidence(options: ChangeEvidenceOptions): Pro
   // Both sides of each path, since a page moved out of `resources/js/pages/` is a page the change removed.
   const touched = lane === undefined ? [] : await changedPaths(cwd, lane).catch(() => lane.facts.flatMap((fact) => fact.files))
   const pages = [...new Set(touched.filter(rendered))]
-  if (lane === undefined || pages.length > 0) {
-    hold('browser-evidence-unavailable', `browser evidence is not gathered by this version${pages.length > 0 ? `, and the change edits what a page renders: ${pages.slice(0, 5).join(', ')}${pages.length > 5 ? ', …' : ''}` : ''}`)
+  const listed = `${pages.slice(0, 5).join(', ')}${pages.length > 5 ? ', …' : ''}`
+  if (lane === undefined) hold('browser-evidence-unavailable', 'the change could not be read, so what it does to a page could not be judged')
+  else if (pages.length > 0 && !options.audit) {
+    browser.reason = 'change:evidence ran with --no-audit, which runs no application code'
+    hold('browser-evidence-unavailable', `with --no-audit no browser spec runs, and the change edits what a page renders: ${listed}`)
+  } else if (pages.length > 0 && !existsSync(join(cwd, PLAYWRIGHT_CONFIG))) {
+    browser.uncovered = pages
+    hold('browser-uncovered', `the application has no browser configuration (${PLAYWRIGHT_CONFIG}), and the change edits what a page renders: ${listed}`)
+  } else if (pages.length > 0) {
+    const everything = pages.some((path) => !/(?:^|\/)resources\/js\/pages\//u.test(path))
+    let ran: Awaited<ReturnType<NonNullable<ChangeEvidenceOptions['browserRun']>>>
+    try {
+      ran = await (options.browserRun ?? runBrowserEvidence)(cwd, pages, everything)
+    } catch (error) {
+      ran = { unavailable: `the browser specs could not run: ${firstLine(error)}` }
+    }
+    if ('unavailable' in ran) {
+      browser.reason = ran.unavailable
+      hold('browser-report-unavailable', `${ran.unavailable}, and the change edits what a page renders: ${listed}`)
+    } else {
+      browser.report = 'read'
+      browser.cases = ran.cases
+      browser.uncovered = ran.uncovered
+      if (ran.cases.failed > 0) hold('browser-failed', `${ran.cases.failed} browser ${ran.cases.failed === 1 ? 'case' : 'cases'} did not pass`)
+      if (ran.uncovered.length > 0) hold('browser-uncovered', `no passing browser case covers ${ran.uncovered.slice(0, 5).join(', ')}${ran.uncovered.length > 5 ? ', …' : ''}`)
+    }
+    await recheckCheckout('the browser specs', 'browser-rewrote-tree')
   }
 
   // `change:policy --check`, run here so the workflow fails on the gate alone: a stale block misleads the reviewer, not the gate.
