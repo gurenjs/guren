@@ -3,15 +3,16 @@ import { resolve, extname } from 'node:path'
 import type { AppManifest, MiddlewareEntry } from '@guren/server'
 
 import {
-  buildApplicationGraph, controllerActionSource, graphDigest, graphId, packageControllerSource,
+  buildApplicationGraph, controllerActionSource, EVENT_FLOW_KINDS, EVENT_FLOW_RELATIONS, graphDigest, graphId, packageControllerSource,
   type ApplicationGraphInputs, type GRAPH_RELATIONS, type GraphCoverage, type GraphEvidence, type GraphNode, type GurenApplicationGraph,
 } from './application-graph'
+import { scanEventFlow, type EventFlow, type EventFlowForm, type EventFlowOwner, type SideEffectTarget } from './event-flow'
 import { importReferencePatterns, modelPatterns, policyBindings, type PolicyBinding } from './authorization-audit'
 import { CONTRACT_SEGMENTS } from './contract-segments'
 import { readControllerGraph } from './application-graph-controllers'
 import { consultsAuthorization, VALIDATE_CALL_PATTERN, VALIDATE_MEMBER_CALL_PATTERN, type ControllerDeclaration } from './controller-methods'
 import {
-  discoverPolicyFiles, discoverTestFiles,
+  discoverPolicyFiles, discoverSideEffectFiles, discoverTestFiles,
   FileDiscoveryError, moduleNameFromRelPath, NON_SOURCE_DIR_NAMES, toPosixRelative,
 } from './discovery'
 import { readModelGraph } from './application-graph-models'
@@ -47,7 +48,23 @@ const RELATIONS: Record<Relation, { routes: 'none' | 'half' | 'only'; inputs: re
   binds: { routes: 'only', inputs: ['model'] },
   usesMiddleware: { routes: 'only', inputs: [] },
   tests: { routes: 'only', inputs: ['test'] },
+  emits: { routes: 'none', inputs: ['controller', 'job', 'listener', 'event'] },
+  listensTo: { routes: 'none', inputs: ['listener', 'event'] },
+  dispatches: { routes: 'none', inputs: ['controller', 'job', 'listener'] },
+  sends: { routes: 'none', inputs: ['controller', 'job', 'listener', 'mail', 'notification'] },
 }
+
+/** The relation each site form is an edge of; a registration (`listen`) is paired by `listensTo` instead. */
+const FORM_RELATION: Record<EventFlowForm, Relation | null> = {
+  emit: 'emits',
+  broadcast: 'emits',
+  dispatch: 'dispatches',
+  schedule: 'dispatches',
+  send: 'sends',
+  listen: null,
+}
+/** The relation an unread call of each form leaves partial. */
+const UNREAD_RELATION: Record<EventFlowForm, Relation> = { ...FORM_RELATION, listen: 'listensTo' } as Record<EventFlowForm, Relation>
 const RELATION_KEYS = Object.keys(RELATIONS) as Relation[]
 /** Middleware nodes are the router's registered aliases and groups, so they need routes too. */
 const ROUTE_ONLY_SECTIONS = ['middleware', ...RELATION_KEYS.filter((key) => RELATIONS[key].routes === 'only')]
@@ -216,6 +233,19 @@ export async function loadApplicationGraph(options: { cwd: string; introspect?: 
     }
     testScan = await scanTestRequests(cwd, testFiles, cache)
   })
+  const eventFlowTargets: SideEffectTarget[] = []
+  for (const kind of EVENT_FLOW_KINDS) {
+    await section(kind, async () => {
+      for (const { file, className } of await readSourceClassIdentities(cwd, (appRoot) => discoverSideEffectFiles(appRoot, kind))) {
+        add(kind, file, className)
+        eventFlowTargets.push({ kind, file, className })
+      }
+    })
+  }
+  for (const relation of EVENT_FLOW_RELATIONS) input.coverage[relation] = complete()
+  try { addEventFlow((await scanEventFlow(cwd, cache, eventFlowTargets)).flow) } catch {
+    for (const relation of EVENT_FLOW_RELATIONS) failure(relation, 'read-failed')
+  }
 
   input.coverage.renders = complete()
   for (const declaration of controllers) {
@@ -322,6 +352,39 @@ export async function loadApplicationGraph(options: { cwd: string; introspect?: 
   input.fingerprints = before
   if (input.coverage.source?.status !== 'complete' || input.coverage.freshness?.status !== 'complete') input.changed = true
   return buildApplicationGraph(input)
+
+  /**
+   * The event flow's edges (RFC 0044 §2). An edge starts at a controller, job or listener node;
+   * a site in any other file is read but adds nothing, since no node stands for it, and is not
+   * listed as unresolved, which is for what the reader could not read. An unread call is.
+   */
+  function addEventFlow(flow: EventFlow): void {
+    const ids = new Set(input.nodes.map((entry) => entry.id))
+    const ownerId = (owner: EventFlowOwner): string | undefined => {
+      if (owner.kind === 'other') return undefined
+      const id = graphId(owner.kind, owner.file, owner.className)
+      // A helper class in a controller file is no controller node.
+      return ids.has(id) ? id : undefined
+    }
+    const targetId = (target: SideEffectTarget): string => graphId(target.kind, target.file, target.className)
+    for (const site of flow.sites) {
+      const relation = FORM_RELATION[site.form]
+      const from = ownerId(site.owner)
+      if (relation === null || from === undefined || site.owner.kind === 'other') continue
+      const member = site.owner.kind === 'controller' ? controllerActionSource(site.owner.member) : `member:${site.owner.member}`
+      link(from, targetId(site.target), relation, { kind: 'static', source: member, file: site.file, line: site.line })
+      link(from, targetId(site.target), relation, { kind: 'static', source: `form:${site.form}`, file: site.file, line: site.line })
+    }
+    for (const listen of flow.listens) {
+      link(targetId(listen.listener), targetId(listen.event), 'listensTo', { kind: 'static', source: `via:${listen.via}`, file: listen.file, line: listen.line })
+    }
+    for (const entry of flow.unread) {
+      const from = ownerId(entry.owner)
+      unresolve({ ...(from ? { from } : {}), relation: UNREAD_RELATION[entry.form], target: `${entry.file}:${entry.line}`,
+        reason: `A ${entry.form} call whose subject the reader cannot follow to an app class.` }, 'unread-subject', entry.file)
+    }
+    for (const file of flow.unparsed) for (const relation of EVENT_FLOW_RELATIONS) failure(relation, 'unparsed', file)
+  }
 
   /** The node an import-resolved identifier (or `namespace.name`) names, never one matched by name alone. */
   function importedSymbol(file: string, imported: Map<string, ImportEntry>, chain: string, symbols: Map<string, GraphNode>): GraphNode | undefined {

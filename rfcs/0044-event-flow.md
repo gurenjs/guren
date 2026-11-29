@@ -513,11 +513,13 @@ gains `arrows` within its version.
 
 ## Open Questions
 
-1. **Does `schemaVersion: 2` need a major of `@guren/cli`?** The repository's
+1. ~~**Does `schemaVersion: 2` need a major of `@guren/cli`?** The repository's
    rule is breaking changes in majors. The version field exists so a consumer
    can refuse what it does not know, and the CLI is the only producer, which
    argues for a minor. A consumer that never checked the field would break
-   silently.
+   silently.~~ **Resolved (M1b), a minor.** The deciding maintainer chose a
+   minor of `@guren/cli`: the field is the signal, and the guide tells a
+   consumer to check it before reading the rest.
 2. **An emit from a service class.** It is read but adds no edge, which leaves
    an application that dispatches from services with few edges and its board
    arrows `missing`. A `service` node kind for a class under `app/Services/`

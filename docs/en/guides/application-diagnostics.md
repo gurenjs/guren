@@ -1,6 +1,6 @@
 # Application Graph and Runtime Errors
 
-`bunx guren graph` reports how your app is wired: its routes, controllers, models, Inertia pages, middleware, validators, policies and tests, and the evidence that links them. `bunx guren runtime:errors` lists the server errors the running development app hit recently. Coding agents read the same data over MCP, and the Dev Center shows both in a browser.
+`bunx guren graph` reports how your app is wired: its routes, controllers, models, Inertia pages, middleware, validators, policies and tests, its events, listeners, jobs, mail and notifications, and the evidence that links them. `bunx guren runtime:errors` lists the server errors the running development app hit recently. Coding agents read the same data over MCP, and the Dev Center shows both in a browser.
 
 | Tool | Needs the dev server | Section |
 |---|---|---|
@@ -23,6 +23,10 @@ and `coverage`. The schema ships at
 `node_modules/@guren/cli/assets/application-graph.schema.json`. IDs distinguish
 source files and modules. Duplicate routes keep separate IDs and registration
 order. A relationship based only on a matching name stays unresolved.
+
+The current `schemaVersion` is 2, which added the event flow's node kinds and
+relations. A consumer that validates against the published schema refuses a
+version it does not know, so check the field before reading the rest.
 
 ### How the graph is collected
 
@@ -60,6 +64,22 @@ Each relationship comes from a reader other commands already use:
   [Impact section](./implementation-plan-verification.md#impact). A request
   found is not a test passed. A request no registered route answers is listed as
   unresolved without making the section partial.
+- `emits`, `dispatches` and `sends` link the controller, job or listener whose
+  method makes the call to the event, job, mail or notification it names:
+  `emit()`/`emitParallel()` and `broadcastEvent()` for `emits`,
+  `Job.dispatch()`, `dispatchAfter()`, `queue.dispatch()` and `schedule.job()`
+  for `dispatches`, a mail's `send()` or a mail function and a notification's
+  `send*()` for `sends`. The evidence names the action (`controller:store`) or
+  the member (`member:handle`) and the form (`form:broadcast`). A call in any
+  other file, a provider or a service, is read but draws no edge, since no node
+  stands for that file.
+- `listensTo` links a listener to its event, from its `static event` or from an
+  `on()`/`once()` handler that runs it (`via:declared`, `via:registered`). A
+  listener `AutoDiscovery` registers is paired from its `static event` as any
+  other.
+- A call in the framework's own shape whose subject the reader cannot follow to
+  a class (`events.emit(event)` with `event` a parameter) is listed as
+  unresolved and leaves its relation partial.
 
 An absent optional directory is empty; unreadable or unsupported source is
 reported as partial coverage. With an older server, model bindings without
@@ -71,8 +91,10 @@ A complete, stable graph exits 0. Partial coverage, unavailable sections or sour
 changes during collection exit 1 **with the graph still on stdout**. An
 application that authorizes through the gate or uses inline middleware exits 1
 for that reason, so consumers should parse the JSON even then.
+`deps:exposure` judges only the sections it reads, so an event-flow section
+left partial does not fail it.
 A collection or output-limit failure instead returns
-`{ "schemaVersion": 1, "error": { "code": "…", "message": "…" } }`.
+`{ "schemaVersion": 2, "error": { "code": "…", "message": "…" } }`.
 Graph output is limited to 8 MiB.
 
 The snapshot hash includes graph content and source fingerprints, excluding the

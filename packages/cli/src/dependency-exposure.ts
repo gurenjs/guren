@@ -7,7 +7,7 @@
  * `importedBy` means an import exists on that path, not that vulnerable code runs.
  */
 import { builtinModules } from 'node:module'
-import type { GraphCoverage, GraphNode, GurenApplicationGraph } from './application-graph'
+import { withoutEventFlow, type GraphCoverage, type GraphNode, type GurenApplicationGraph } from './application-graph'
 import type { DependencyInstance, DependencyTree } from './dependency-tree'
 import type { ImportScan } from './import-scan'
 
@@ -191,7 +191,8 @@ export function joinExposure(input: ExposureInput): ExposureJoin {
     }
   }
 
-  const nodeFiles = (graph?.nodes ?? []).filter((node) => node.file !== undefined)
+  // The event flow's nodes are left out: their routes are not read yet, so a file one of them owns would stop attribution here.
+  const nodeFiles = (graph?.nodes ?? []).filter((node) => node.file !== undefined && withoutEventFlow(node.kind))
   const reachByNode = new Map(nodeFiles.map((node) => [node.id, reach(imports, node.file!)]))
   const routes = graph ? routesByNode(graph) : new Map<string, ExposedRoute[]>()
   const allRoutes = (graph?.nodes ?? []).flatMap((node) => {
@@ -230,7 +231,8 @@ export function joinExposure(input: ExposureInput): ExposureJoin {
 
   // Whether an import exists rests on the tree and the scan; which route it reaches rests on the graph too.
   const importsComplete = tree.coverage.status === 'complete' && importReasons.length === 0
-  const graphComplete = graph !== null && Object.entries(graph.coverage).every(([key, coverage]) => coverage.status === 'complete' || middlewareGapCovered(key, coverage))
+  const graphComplete = graph !== null && Object.entries(graph.coverage)
+    .every(([key, coverage]) => !withoutEventFlow(key) || coverage.status === 'complete' || middlewareGapCovered(key, coverage))
 
   const byId = new Map(tree.packages.map((instance) => [instance.id, instance]))
   const packages = tree.packages.map((instance): ExposedPackage => {

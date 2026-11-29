@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { freshApplicationGraph } from './application-graph-fresh'
-import type { GraphResult } from './application-graph'
+import { GRAPH_SCHEMA_VERSION, type GraphResult } from './application-graph'
 import type { BoardOverview } from './board/store'
 import { handleBoardListRequest, handleBoardRequest } from './dev-center-board'
 import { handleEvidenceRequest, serveBrowserScreenshot } from './dev-center-evidence'
@@ -64,7 +64,7 @@ export function createDevCenterHandler(options: {
       if (path === MCP_APPS_SANDBOX_PATH) return serveMcpAppsSandbox(request)
       if (path === '/_guren/graph.json') {
         try { return Response.json(await scanAfterArrival(), { headers }) }
-        catch { return Response.json({ schemaVersion: 1, error: { code: 'collection-failed', message: 'Graph collection failed.' } }, { headers, status: 503 }) }
+        catch { return Response.json({ schemaVersion: GRAPH_SCHEMA_VERSION, error: { code: 'collection-failed', message: 'Graph collection failed.' } }, { headers, status: 503 }) }
       }
       const evidence = planEvidenceSlug(path)
       if (evidence !== undefined) return handleEvidenceRequest(options.cwd, evidence)

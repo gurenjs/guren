@@ -49,7 +49,7 @@ const route = (id: string, method: string, path: string, action: string, authent
 
 function graph(complete = true): GurenApplicationGraph {
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     snapshot: { id: 'graph-1', capturedAt: '2026-11-04T00:00:00.000Z', consistency: 'stable' },
     coverage: complete ? { handles: { status: 'complete', reasons: [] } } : { handles: { status: 'partial', reasons: [{ code: 'x', message: 'inline middleware' }] } },
     nodes: [
