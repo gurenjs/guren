@@ -11,7 +11,7 @@
 import { dirname, join, resolve } from 'node:path'
 import type { File } from '@babel/types'
 
-import { topLevelDeclaration, unwrapTypeAssertion, walk, type BabelNode } from './ast-walk'
+import { memberKeyName, topLevelDeclaration, unwrapTypeAssertion, walk, type BabelNode } from './ast-walk'
 import { applicationSources, discoverControllerFiles, toPosixRelative } from './discovery'
 import { extractClassDeclaration } from './model-parser'
 import type { ParseCache } from './parse-cache'
@@ -42,7 +42,7 @@ export interface SideEffectUses {
 /**
  * How a site causes its target. `broadcast` is `broadcastEvent()`, kept apart from `emit` because
  * the broadcast manager publishes to channels and runs no listener, and never counted towards
- * {@link SideEffectUses}, whose `wired` predates it.
+ * {@link SideEffectUses}, so `plan:status` reads `wired` as it did.
  */
 export type EventFlowForm = 'emit' | 'broadcast' | 'listen' | 'dispatch' | 'schedule' | 'send'
 
@@ -93,6 +93,7 @@ const EMITS = new Set(['emit', 'emitParallel'])
 const LISTENS_WITH_HANDLER = new Set(['on', 'once'])
 const MAIL_SENDS = new Set(['send', 'queue'])
 const NOTIFICATION_SENDS = new Set(['send', 'sendNow', 'sendToMany', 'sendNowToMany'])
+const LITERALS = new Set(['StringLiteral', 'NumericLiteral', 'BooleanLiteral', 'NullLiteral', 'BigIntLiteral', 'TemplateLiteral', 'RegExpLiteral'])
 
 /** TypeScript nodes wrapping a value, whose `expression` is walked; every other `TS*` node is a type. */
 const TS_VALUE_WRAPPERS = new Set(['TSAsExpression', 'TSSatisfiesExpression', 'TSNonNullExpression', 'TSTypeAssertion', 'TSInstantiationExpression', 'TSExportAssignment'])
@@ -340,14 +341,24 @@ function scanFile(root: string, filePath: string, file: string, ast: File, targe
       for (const event of registeringEvents) scan.listens.push({ listener, event, via: 'registered', file, line: lineOf(node) })
     }
   }
-  /** A subject the reader cannot follow to a class: a name or an expression, never a literal or a `new` of a class it does not track. */
+  /**
+   * Whether a subject that resolved to no app class could still be one. Read are only a `new`
+   * (of a class the reader does not track, a framework event) and a literal, which name no app
+   * class; anything else (a name, a conditional, a spread, a call) could hold one.
+   */
   const unresolvedSubject = (node: BabelNode | undefined): boolean => {
     if (!node) return false
     const value = unwrapTypeAssertion(node)
-    return value.type === 'Identifier' || isMember(value) || value.type === 'CallExpression' || value.type === 'AwaitExpression'
+    return value.type !== 'NewExpression' && !LITERALS.has(value.type)
   }
   const unreadAt = (form: EventFlowForm, node: BabelNode): void => {
     scan.unread.push({ form, owner: members.at(-1), file, line: lineOf(node) })
+  }
+  /** `export default class extends Listener`: named by the target this file declares, the name discovery gave it. */
+  const defaultExportedClass = (node: BabelNode): string | undefined => {
+    const exported = ast.program.body.some((statement) => statement.type === 'ExportDefaultDeclaration' && (statement.declaration as unknown) === node)
+    const own = targets.filter((target) => target.file === file)
+    return exported && own.length === 1 ? own[0]!.className : undefined
   }
   const withMember = (name: string, read: () => void): void => {
     members.push({ className: classes.at(-1), member: name })
@@ -460,7 +471,10 @@ function scanFile(root: string, filePath: string, file: string, ast: File, targe
     const className = classes.at(-1)
     const listener = targets.find((target) => target.kind === 'listener' && target.file === file && target.className === className)
     if (!value || !listener) return
-    for (const event of ofKind(classesNamed(value, scopes), 'event')) scan.listens.push({ listener, event, via: 'declared', file, line: lineOf(node) })
+    const events = ofKind(classesNamed(value, scopes), 'event')
+    for (const event of events) scan.listens.push({ listener, event, via: 'declared', file, line: lineOf(node) })
+    // An event declared in this file or read through a local: the pair is unread, never absent. A framework event is no app class.
+    if (events.length === 0 && unresolvedSubject(value) && !namesAnEventClass(value, scopes)) unreadAt('listen', node)
   }
 
   /** The uses a call makes, each with the form it takes. */
@@ -604,15 +618,19 @@ function scanFile(root: string, filePath: string, file: string, ast: File, targe
       const callee = unwrapTypeAssertion(node.callee as BabelNode)
       const method = isMember(callee) ? memberName(callee) : undefined
       const args = node.arguments as BabelNode[]
+      const resolved = new Set<EventFlowForm>()
       for (const { hits, form } of uses(node, scopes)) {
         site(hits, form, 'use', node)
-        if (form === 'emit' && hits.length === 0 && unresolvedSubject(args[0])) unreadAt('emit', node)
+        if (hits.length > 0) resolved.add(form)
       }
       if (method === 'broadcastEvent') {
         const events = ofKind(instancesOf(args[0], scopes), 'event')
-        // Recorded as a site and never noted: `wired` counts no broadcast (see EventFlowForm).
+        // Recorded as a site and never noted: a broadcast runs no listener, and `wired` must read as it did.
         for (const target of events) scan.sites.push({ form: 'broadcast', strength: 'use', target, owner: members.at(-1), file, line: lineOf(node) })
-        if (events.length === 0 && unresolvedSubject(args[0])) unreadAt('broadcast', node)
+        if (events.length > 0) resolved.add('broadcast')
+      }
+      if (method !== undefined) {
+        for (const [form, subject] of unreadSubjects(method, args)) if (!resolved.has(form) && unresolvedSubject(subject)) unreadAt(form, node)
       }
       if (registering) {
         const hits = isMember(callee) ? calledOn(callee, scopes) : boundHandler(callee, scopes)
@@ -656,6 +674,8 @@ function scanFile(root: string, filePath: string, file: string, ast: File, targe
     }
     if (type === 'ClassProperty' || type === 'ClassAccessorProperty' || type === 'ClassPrivateProperty') {
       if (node.computed) visit(node.key, scopes, registering)
+      // A private property's decorators can name a class, which `mentionedIn` counts.
+      if (type === 'ClassPrivateProperty') visit(node.decorators, scopes, registering)
       const name = keyName(node)
       if (node.static && name === 'event') declaredEvent(node.value as BabelNode | null | undefined, scopes, node)
       withMember(name, () => visit(node.value, scopes, registering))
@@ -664,7 +684,7 @@ function scanFile(root: string, filePath: string, file: string, ast: File, targe
     if (type === 'ClassDeclaration' || type === 'ClassExpression') {
       visit(node.superClass, scopes, registering)
       visit(node.decorators, scopes, registering)
-      classes.push((node.id as BabelNode | null)?.name as string | undefined)
+      classes.push(((node.id as BabelNode | null)?.name as string | undefined) ?? defaultExportedClass(node))
       visit(node.body, scopes, registering)
       classes.pop()
       return
@@ -701,10 +721,23 @@ function scanFile(root: string, filePath: string, file: string, ast: File, targe
 /** A class member's name as written; a computed key is read as `<computed>`, since no value names it. */
 function keyName(node: BabelNode): string {
   const key = node.key as BabelNode
-  if (!node.computed && key.type === 'Identifier') return key.name as string
   if (key.type === 'PrivateName') return `#${(key.id as BabelNode).name as string}`
-  if (key.type === 'StringLiteral') return key.value as string
-  return '<computed>'
+  return memberKeyName({ computed: node.computed === true, key: { type: key.type, name: key.name as string | undefined, value: key.value } }) ?? '<computed>'
+}
+
+/**
+ * The subject of each event-flow call whose shape is the framework's own, by arity, so that
+ * `socket.emit(name, data)` or `store.dispatch(action)` is not read as one: `emit(event)`,
+ * `broadcastEvent(event)`, `queue.dispatch(Job, payload)`, `schedule.job(Job)` and
+ * `notifications.send(to, notification)`. A mail is built by a chain the call does not name.
+ */
+function unreadSubjects(method: string, args: BabelNode[]): Array<[EventFlowForm, BabelNode | undefined]> {
+  if (EMITS.has(method) && args.length === 1) return [['emit', args[0]]]
+  if (method === 'broadcastEvent') return [['broadcast', args[0]]]
+  if (method === 'dispatch' && args.length >= 2) return [['dispatch', args[0]]]
+  if (method === 'job' && args.length === 1) return [['schedule', args[0]]]
+  if (NOTIFICATION_SENDS.has(method) && args.length === 2) return [['send', args[1]]]
+  return []
 }
 
 /** The expression a builder chain starts from: `new M(manager).to(x).subject(y)` → `new M(manager)`. */

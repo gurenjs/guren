@@ -64,6 +64,14 @@ export class EventServiceProvider extends ServiceProvider {
   }
 }
 `,
+  'app/Services/Relay.ts': `import type { EventManager } from '@guren/core'
+import { PostCreated } from '../Events/PostCreated.js'
+
+export async function relay(events: EventManager, socket: { emit(name: string, data: unknown): void }, fresh: boolean, old: PostCreated): Promise<void> {
+  await events.emit(fresh ? new PostCreated() : old)
+  socket.emit('post.created', { id: 1 })
+}
+`,
   'app/Http/Controllers/PostController.ts': `import { Controller, type BroadcastManager } from '@guren/core'
 import { PostCreated } from '../../Events/PostCreated.js'
 import { PostsChanged } from '../../Events/PostsChanged.js'
@@ -147,9 +155,11 @@ describe('the event-flow reader', () => {
     ])
   })
 
-  test('should list an emit whose subject it cannot follow, under the member holding it', () => {
-    expect(flow.unread).toEqual([
+  test('should list an emit whose subject it cannot follow, a conditional included, and no call of another shape', () => {
+    expect(flow.unread).toHaveLength(2)
+    expect(flow.unread).toEqual(expect.arrayContaining([
+      expect.objectContaining({ form: 'emit', owner: { kind: 'other', file: 'app/Services/Relay.ts' } }),
       expect.objectContaining({ form: 'emit', owner: { kind: 'controller', file: 'app/Http/Controllers/PostController.ts', className: 'PostController', member: 'relay' } }),
-    ])
+    ]))
   })
 })
