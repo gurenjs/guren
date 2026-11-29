@@ -8,17 +8,18 @@
  */
 import { posix } from 'node:path'
 import { scanDocs, type DocRef } from './docs-index'
-import { resolveDocLink, runDocsCheck } from './docs-check'
+import { readModelNames, resolveDocLink, runDocsCheck } from './docs-check'
 import { matchesGlob } from './glob-match'
 import type { CheckResult, CheckStatus } from './check-result'
 import { SPEC_VIEWS } from './spec-generate'
 import { SPEC_DIR } from './spec-artifact'
 import { acceptanceIdEntity, acceptanceTestsLoader, type AcceptanceTestRef } from './docs-acceptance'
+import { readAllBoards } from './board/store'
 
 export interface DocsGraphNode {
-  /** Doc path, `entity:<Name>`, `test:<acceptance id>`, or a code path/label. */
+  /** Doc path, `entity:<Name>`, `test:<acceptance id>`, a board file, or a code path/label. */
   id: string
-  kind: 'doc' | 'entity' | 'code' | 'test'
+  kind: 'doc' | 'entity' | 'code' | 'test' | 'board'
   label: string
   /** OKF `type`, doc nodes only — the viewer colors by it. */
   docType?: string
@@ -29,10 +30,11 @@ export interface DocsGraphEdge {
   to: string
   /**
    * governs = frontmatter declaration, links = body markdown link, derives = spec-view source,
-   * verifies = a test carrying an acceptance id a doc cites, or whose id names an entity (RFC 0030 §7).
+   * verifies = a test carrying an acceptance id a doc cites, or whose id names an entity (RFC 0030 §7),
+   * names = an event-storming board with a note linked to the entity's model (RFC 0044 §3).
    */
-  relation: 'governs' | 'links' | 'derives' | 'verifies'
-  /** The verdict `runDocsCheck` recorded for this relation. */
+  relation: 'governs' | 'links' | 'derives' | 'verifies' | 'names'
+  /** The verdict `runDocsCheck` recorded for this relation; for `names`, whether the model exists (`warn` when not). */
   verdict: CheckStatus
 }
 
@@ -54,8 +56,19 @@ function verdictOf(byKey: Map<string, CheckResult>, key: string): CheckStatus {
   return byKey.get(key)?.status ?? 'pass'
 }
 
-/** `tests` are the acceptance ids test titles carry; a cited id no test carries is still a node. */
-export function buildDocsGraph(refs: DocRef[], checks: CheckResult[], tests: AcceptanceTestRef[] = []): DocsGraph {
+/** A board as the graph draws it: its file, its title, and the models its notes link to. */
+export interface DocsGraphBoard {
+  file: string
+  title: string
+  /** Each linked model once, under its class name where the app has it, with whether it does. */
+  models: Array<{ name: string; exists: boolean }>
+}
+
+/**
+ * `tests` are the acceptance ids test titles carry; a cited id no test carries is still a node.
+ * No edge joins a board and a plan: neither file records the other (RFC 0041 §3).
+ */
+export function buildDocsGraph(refs: DocRef[], checks: CheckResult[], tests: AcceptanceTestRef[] = [], boards: DocsGraphBoard[] = []): DocsGraph {
   const byKey = new Map(checks.map((check) => [check.key, check]))
   const nodes: DocsGraphNode[] = []
   const edges: DocsGraphEdge[] = []
@@ -133,6 +146,16 @@ export function buildDocsGraph(refs: DocRef[], checks: CheckResult[], tests: Acc
     }
   }
 
+  // Advisory, as a board is: a model the app lacks is a `warn`, never a `fail`.
+  for (const board of boards) {
+    addNode({ id: board.file, kind: 'board', label: board.title })
+    for (const model of board.models) {
+      const id = `entity:${model.name}`
+      addNode({ id, kind: 'entity', label: model.name })
+      edges.push({ from: board.file, to: id, relation: 'names', verdict: model.exists ? 'pass' : 'warn' })
+    }
+  }
+
   // Only the app-root bundle carries these: spec:generate writes to
   // <root>/docs/spec.
   for (const view of SPEC_VIEWS) {
@@ -159,13 +182,40 @@ export interface LoadedDocsGraph {
   graph: DocsGraph
 }
 
+/**
+ * The boards under `docs/boards/` with the models their notes link to, judged against the
+ * models the app has by the rule an `entities` entry is. A file that is not a board is left out,
+ * as `board:show` refuses it; the models are read only once some note links one.
+ */
+export async function loadDocsGraphBoards(cwd: string): Promise<DocsGraphBoard[]> {
+  // A `docs/boards` that will not list (a file of that name) holds no board for the graph, as for `board:show`'s listing.
+  const readings = await readAllBoards(cwd).catch(() => [])
+  const boards = readings.flatMap((reading) => ('board' in reading ? [{ file: reading.file, board: reading.board }] : []))
+  const linked = boards.map(({ file, board }) => ({
+    file,
+    title: board.title,
+    names: [...new Set(board.notes.flatMap((note) => (note.link?.kind === 'model' ? [note.link.name] : [])))],
+  }))
+  if (linked.every((board) => board.names.length === 0)) return linked.map(({ file, title }) => ({ file, title, models: [] }))
+  const models = await readModelNames(cwd)
+  return linked.map(({ file, title, names }) => {
+    const byName = new Map<string, { name: string; exists: boolean }>()
+    for (const name of names) {
+      const canonical = models.get(name.toLowerCase())
+      const key = (canonical ?? name).toLowerCase()
+      if (!byName.has(key)) byName.set(key, { name: canonical ?? name, exists: canonical !== undefined })
+    }
+    return { file, title, models: [...byName.values()] }
+  })
+}
+
 /** One filesystem pass behind every graph consumer. Tests are read only once a doc cites an id. */
 export async function loadDocsGraph(cwd: string): Promise<LoadedDocsGraph> {
   const refs = await scanDocs(cwd)
   const tests = acceptanceTestsLoader(cwd, refs)
-  const checks = await runDocsCheck({ cwd, refs, tests })
+  const [checks, boards] = await Promise.all([runDocsCheck({ cwd, refs, tests }), loadDocsGraphBoards(cwd)])
   const carried = await tests()
-  return { refs, checks, tests: carried, graph: buildDocsGraph(refs, checks, carried) }
+  return { refs, checks, tests: carried, graph: buildDocsGraph(refs, checks, carried, boards) }
 }
 
 export interface DocsGraphReportOptions {
@@ -271,6 +321,7 @@ const VERDICT_GLYPH: Record<Exclude<CheckStatus, 'pass'>, string> = { warn: 'war
 
 const KIND_TITLES: Array<[DocsGraphNode['kind'], string]> = [
   ['doc', 'Documents'],
+  ['board', 'Boards'],
   ['entity', 'Entities'],
   ['test', 'Tests'],
   ['code', 'Code'],
@@ -300,7 +351,7 @@ export function renderDocsGraphMarkdown(report: DocsGraphReport): string {
     lines.push(`## ${title} (${nodes.length})`)
     for (const node of nodes) {
       const type = node.docType ? ` (${node.docType})` : ''
-      lines.push(`- ${node.id}${node.kind === 'doc' && node.label !== node.id ? ` — ${node.label}` : ''}${type}`)
+      lines.push(`- ${node.id}${(node.kind === 'doc' || node.kind === 'board') && node.label !== node.id ? ` — ${node.label}` : ''}${type}`)
     }
     lines.push('')
   }

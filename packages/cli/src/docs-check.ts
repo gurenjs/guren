@@ -95,6 +95,23 @@ export function resolveDocLink(docPath: string, target: string): string | null {
 }
 
 /**
+ * Lowercased name → canonical class name, parsed from model sources (the same identity
+ * `guren context <Entity>` resolves against); the file name stands in for an unparsable file.
+ * What an `entities` entry, and a board note's `model` link in the docs graph, is judged by.
+ */
+async function modelNamesOf(modelFiles: string[]): Promise<Map<string, string>> {
+  const parsedModels = await Promise.all(modelFiles.map((file) => parseModelFile(file)))
+  return new Map(parsedModels.map((info, index) => {
+    const className = info?.className ?? classNameFromPath(modelFiles[index])
+    return [className.toLowerCase(), className] as const
+  }))
+}
+
+export async function readModelNames(cwd: string): Promise<Map<string, string>> {
+  return modelNamesOf(await discoverModelFiles(cwd))
+}
+
+/**
  * Doc-link validation (RFC 0004): frontmatter carries `type`, body markdown
  * links and `related` paths/globs resolve, `entities` name real models, `@docs`
  * tags point at existing files, and entities whose only linked docs are
@@ -109,17 +126,7 @@ export async function runDocsCheck(options: DocsCheckOptions): Promise<CheckResu
     discoverModelFiles(cwd),
     discoverControllerFiles(cwd),
   ])
-
-  // Lowercased name → canonical class name, parsed from model sources (the
-  // same identity `guren context <Entity>` resolves against); filename is
-  // the fallback for unparsable files.
-  const parsedModels = await Promise.all(modelFiles.map((file) => parseModelFile(file)))
-  const modelNames = new Map(
-    parsedModels.map((info, index) => {
-      const className = info?.className ?? classNameFromPath(modelFiles[index])
-      return [className.toLowerCase(), className] as const
-    }),
-  )
+  const modelNames = await modelNamesOf(modelFiles)
 
   const probes = createPathProbes(cwd)
   const docsWithFrontmatter = refs.filter((ref) => ref.hasFrontmatter)

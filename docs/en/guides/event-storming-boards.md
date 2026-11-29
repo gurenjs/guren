@@ -188,6 +188,10 @@ The command also reads each arrow against your app's event flow, the one `guren 
 
 The board page in the Dev Center shows the same result on the notes. Each linked note carries a badge, **In the app**, **Planned**, **Missing** or **Unknown**, and the line under the canvas counts them and names the plans it read. The page checks when you open the board and when you press **Refresh board**. It also checks when you come back to the window, if 15 seconds have passed since the last check. It reads the approved plans that are not yet closed, as `board:status` does without `--plan`. A note whose link changed since the last check shows no badge until the next one. An arrow the code does not show is drawn dotted in the warning colour, and one that could not be checked dotted in grey; hovering either says why, and the line under the canvas counts the missing ones. An arrow whose notes were relinked since the check is drawn as usual until the next one.
 
+### In the docs graph
+
+`guren docs:graph` and the docs viewer draw each board as a node of its own, joined to every model a note links to. An edge to a model your app does not have yet is marked as a warning, which fails nothing. `bunx guren docs:graph --entity Post` therefore lists the boards that name `Post` beside the documents that govern it. No edge joins a board and a plan, since neither file records the other.
+
 ## Limits
 
 A board holds at most 500 notes, 2,000 arrows and 100 sections, and a note's text is one line of at most 280 characters. The canvas stays responsive at 500 notes: dragging a note moves it without delay, and releasing it redraws the board in about 15 milliseconds, before the save reaches the server.

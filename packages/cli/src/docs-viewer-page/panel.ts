@@ -158,7 +158,7 @@ function buildSatelliteDetail(node: ViewNode): HTMLElement {
   const head = el('div', 'doc-head')
   const kindLabel = node.members
     ? `${node.members.length} acceptance tests`
-    : node.kind === 'entity' ? 'Model entity' : node.kind === 'test' ? 'Acceptance test' : 'Code'
+    : node.kind === 'entity' ? 'Model entity' : node.kind === 'test' ? 'Acceptance test' : node.kind === 'board' ? 'Event-storming board' : 'Code'
   head.append(el('p', 'path', kindLabel), el('h1', 'mono-title', node.label))
   const page = node.kind === 'code' ? state.data.planPages.find((entry) => entry.plan === node.id) : undefined
   if (page) appendPageLink(head, page)
@@ -168,7 +168,9 @@ function buildSatelliteDetail(node: ViewNode): HTMLElement {
     const from = state.byId.get(edge.from)
     return from !== undefined && kindOf(from) === 'plan'
   }
-  const incoming = state.edges.filter((edge) => edge.to === node.id && edge.relation !== 'derives' && edge.relation !== 'verifies')
+  const incoming = state.edges.filter((edge) => edge.to === node.id && edge.relation !== 'derives' && edge.relation !== 'verifies' && edge.relation !== 'names')
+  const namedOn = state.edges.filter((edge) => edge.to === node.id && edge.relation === 'names')
+  const names = state.edges.filter((edge) => edge.from === node.id && edge.relation === 'names')
   const plans = incoming.filter(isPlan)
   const governedBy = incoming.filter((edge) => !isPlan(edge))
   const feeds = state.edges.filter((edge) => edge.from === node.id && edge.relation === 'derives')
@@ -181,8 +183,10 @@ function buildSatelliteDetail(node: ViewNode): HTMLElement {
   if (plans.length > 0) relationSection(front, 'Plans', governedBy.length + feeds.length > 0, plans, 'from')
   if (verifiedBy.length > 0) relationSection(front, 'Verified by', incoming.length + feeds.length > 0, verifiedBy, 'from')
   if (verifies.length > 0) relationSection(front, 'Verifies', false, verifies, 'to')
+  if (namedOn.length > 0) relationSection(front, 'On boards', incoming.length + feeds.length + verifiedBy.length > 0, namedOn, 'from')
+  if (names.length > 0) relationSection(front, 'Names', false, names, 'to')
   if (node.kind === 'test') testSection(front, node, verifies.length > 0)
-  if (node.kind !== 'test' && incoming.length === 0 && feeds.length === 0 && verifiedBy.length === 0) {
+  if (node.kind !== 'test' && incoming.length === 0 && feeds.length === 0 && verifiedBy.length === 0 && namedOn.length === 0 && names.length === 0) {
     relationSection(front, 'Unlinked', false, [], 'from')
   }
   root.append(front)
@@ -194,6 +198,16 @@ function buildSatelliteDetail(node: ViewNode): HTMLElement {
       { code: 'guren check --docs' },
       '.',
     ]))
+  } else if (node.kind === 'board') {
+    root.append(noteWith([
+      'An event-storming board under docs/boards/. It names each model a note links to, marked when the app has no such model. Read it with ',
+      { code: `guren board:show ${node.id.split('/').pop()!.replace(/\.board\.json$/u, '')}` },
+      '.',
+    ]))
+  } else if (node.kind === 'entity' && governedBy.length === 0 && plans.length === 0 && namedOn.length > 0) {
+    root.append(noteWith([namedOn.every((edge) => edge.verdict !== 'pass')
+      ? 'A model the boards above name, which the app does not have yet.'
+      : 'A model the boards above name. No document names it yet.']))
   } else if (node.kind === 'entity' && governedBy.length === 0 && plans.length > 0) {
     root.append(noteWith(['A model the plans above change. No document names it yet; plan:close writes its entity document.']))
   } else if (node.kind === 'entity') {

@@ -39,8 +39,8 @@ export interface GraphView {
 }
 
 /** The kinds the filter toggles name; a spec or plan doc and an open plan are told apart from other docs. */
-export type ToggleKind = 'doc' | 'spec' | 'plan' | 'entity' | 'code' | 'test'
-export const TOGGLE_KINDS: readonly ToggleKind[] = ['doc', 'spec', 'plan', 'entity', 'code', 'test']
+export type ToggleKind = 'doc' | 'spec' | 'plan' | 'board' | 'entity' | 'code' | 'test'
+export const TOGGLE_KINDS: readonly ToggleKind[] = ['doc', 'spec', 'plan', 'board', 'entity', 'code', 'test']
 
 export function kindOf(node: ViewNode): ToggleKind {
   if (node.kind === 'openplan') return 'plan'
