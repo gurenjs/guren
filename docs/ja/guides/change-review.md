@@ -181,6 +181,27 @@ head にある閉じていない計画ごとに、`evidence.json` に計画の�
 
 `--routes` は gate に、`--base-record` は `change:lane` に渡し、`--no-deps` と `--no-audit` で依存の走査(gate のものと両側の脆弱性情報)と両側の audit を省けます。audit を省かなければ、変更がどこに触れていても `record.json` に head のセキュリティ記録が入り、後の変更はこれを基準の記録として読みます。`guren add review` が書くワークフローは、既定のブランチへの push で走った実行がマージベースについて保存した記録だけを取ってきて渡すので、別のブランチに積んだプルリクエストには読める記録がありません。`record.json` には、計画ごとの証拠とブラウザの集計も、id、状態、件数、コードだけで入ります。理由の文面やテストの題は入れません。`plans.status` は証拠を集めたかどうかを表します。集めたときは、変更が触れた計画ごとに、タスク、ステップの結果、red run の状態、残った要素、名前の出ないタスクへの接触の件数、証拠を集められなかったかどうかを記録し、ほかの計画は `untouched` に件数だけを残します。集めなかったとき（変更を読めない、`--no-audit`）は、閉じていない計画をすべて、集められなかったものとして並べます。`browser.coverage` は、`uncovered` の件数が何を数えたものか（マップで判定した機能、ブラウザテストの設定が無いアプリで変えたパス、何も判定していない）を表します。behaviour spec の失敗はランナーのコードごとに数え、それ以外の文字列は `UNKNOWN` として記録します。JSON のファイルは値ごとに伏せ字にするので、必ず JSON として読めます。変更をまたいで `unobserved` の red run や `unjudged` の読み手の割合を数えるときは、この記録を使います。
 
+## `factory:status`
+
+```bash
+bunx guren factory:status
+```
+
+`factory:status` は、line の段階ごとに、その段階に要るものをアプリが持っているかを報告します。結果は `ready`、`partial`、`missing`、`unknown` のどれかで、読んだものと、その段階を進めるコマンドも示します。何も変えず、結果にかかわらず 0 で終わります。
+
+| 段階 | 読むもの | ready になる条件 |
+| --- | --- | --- |
+| intake | `.github/ISSUE_TEMPLATE/feature.md` と `defect.md` | 両方ある（`guren add review` が書きます） |
+| plan | `docs/plans/` | ある |
+| implement | エージェントのハーネスと `fix` スキル | 両方入っている（`agent:init`、`agent:sync`） |
+| verify | `.github/workflows/change.yml` | `change:evidence` を実行している。gate だけを実行する `ci.yml` は `partial` |
+| review | `REVIEW.md` | `change:policy --check` が最新と判定する。アプリを読むので、読めないときは `unknown` |
+| merge | `guren.review.ts`。`--remote` では既定のブランチのルールを `gh` で読む | ブランチへの変更に PR が要り、レビューのポリシーがある。`--remote` が無いとき、`gh` やログインが無いときは `unknown` |
+| release | まだ読むものが無い | このバージョンでは常に `unknown` |
+| learn | `docs/lessons/` | ある |
+
+`--json` で報告を JSON で出し、`--app` で、今のディレクトリ以外のアプリを指定します。
+
 ## `change:records`
 
 ```bash
