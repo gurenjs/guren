@@ -11,6 +11,7 @@ import { isUnreadable, type PlanAppName, type PlanAppState, type PlanAppUnreadab
 import { readOpenPlan } from '../plan/open-plan'
 import type { PlanChange, PlanDraft } from '../plan/schema'
 import { toPosixRelative } from '../discovery'
+import { judgeBoardArrows, type BoardArrowStatus } from './arrows'
 import { boardFile, compareIds, type Board, type BoardLink, type BoardNote } from './schema'
 import { readBoard } from './store'
 
@@ -48,6 +49,8 @@ export interface BoardStatusReport {
   notes: BoardNoteStatus[]
   /** A note no element answers: a `missing` link, or no link on a note of a kind an element can stand for. */
   leadsNowhere: string[]
+  /** Each arrow read against the application's event flow (RFC 0044 §3), in the board's order. */
+  arrows: BoardArrowStatus[]
 }
 
 /** A question becomes a plan question and an actor is context: no link kind names either. */
@@ -159,6 +162,7 @@ export function judgeBoardStatus(input: {
     unreadPlans: input.unreadPlans,
     notes,
     leadsNowhere: notes.filter((note) => note.state === 'missing' || (note.state === 'unlinked' && !UNLINKABLE_KINDS.has(note.kind))).map((note) => note.id),
+    arrows: judgeBoardArrows(input.board.arrows, input.board.notes, input.app),
   }
 }
 
@@ -221,6 +225,15 @@ export function formatBoardStatus(report: BoardStatusReport): string {
   for (const id of report.leadsNowhere) {
     const note = byId.get(id)!
     lines.push(`  [${note.kind} ${note.id}] ${note.text}  ${note.link ? `${linkLabel(note.link)} (missing)` : '(no link)'}`)
+  }
+
+  const judged = report.arrows.filter((arrow) => arrow.state !== 'unjudged')
+  if (judged.length > 0) {
+    lines.push('', 'Arrows against the code:')
+    for (const arrow of judged) {
+      const note = arrow.through ? `  (through ${arrow.through})` : arrow.reason ? `  (${arrow.reason})` : ''
+      lines.push(`  ${arrow.state.padEnd(width)}  ${arrow.from} -> ${arrow.to}${note}`)
+    }
   }
   return lines.join('\n')
 }
