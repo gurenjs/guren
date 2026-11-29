@@ -309,15 +309,19 @@ flow, refuses as a board past a limit does.
 - No edge joins a board and a plan: neither file records the other (RFC 0041
   §3), and this RFC keeps it so.
 
-**Amended in implementation (M2d):** "whether the entity exists" is judged by
-the model scan `check --docs` judges an `entities` entry by (`readModelNames()`
-in `docs-check.ts`, case-insensitive, the class name kept), and a model the app
-lacks is a `warn`, never a `fail`, since a board fails nothing (RFC 0041). A
-model two notes link under one name in two spellings is one edge, and a board
-file that is not a board is left out, as `board:show` refuses it. The node's id
-is its file (`docs/boards/<slug>.board.json`), so `--path` narrows to it; the
-viewer draws it among the documents and names its models under "Names", and an
-entity lists its boards under "On boards".
+**Amended in implementation (M2d):** "whether the entity exists" is judged as
+`board:status` judges a model link: a model of that exact name in the link's
+module, the root without one (`modelSection()` in `plan/app-state.ts`, the
+static scan), so the graph and the canvas badge agree. A link the app lacks is a
+`warn`, never a `fail`, since a board fails nothing (RFC 0041). An entity is one
+node whatever its spelling: a board reuses the entity a document or another
+board drew, and its edge carries the worst verdict of the links behind it. A
+board file that does not read, a `docs/boards` that will not list, and models
+that will not read are reported as `unread` on the graph (and its markdown and
+the viewer), never read as no board. The node's id is its file
+(`docs/boards/<slug>.board.json`), so `--path` narrows to it; the viewer draws
+it among the documents and names its models under "Names", and an entity lists
+its boards under "On boards".
 
 ### 4. The plan states the event flow
 

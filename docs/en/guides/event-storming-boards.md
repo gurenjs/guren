@@ -190,7 +190,7 @@ The board page in the Dev Center shows the same result on the notes. Each linked
 
 ### In the docs graph
 
-`guren docs:graph` and the docs viewer draw each board as a node of its own, joined to every model a note links to. An edge to a model your app does not have yet is marked as a warning, which fails nothing. `bunx guren docs:graph --entity Post` therefore lists the boards that name `Post` beside the documents that govern it. No edge joins a board and a plan, since neither file records the other.
+`guren docs:graph` and the docs viewer draw each board as a node of its own, joined to every model a note links to. An edge to a model your app does not have yet, judged as `board:status` judges a link (the exact class name, in the note's module), is marked as a warning, which fails nothing. A board file that does not read is listed under **Not read** rather than left out silently. `bunx guren docs:graph --entity Post` therefore lists the boards that name `Post` beside the documents that govern it. No edge joins a board and a plan, since neither file records the other.
 
 ## Limits
 

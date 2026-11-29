@@ -141,11 +141,12 @@ export function withOpenPlans(view: GraphView, plans: readonly DocsViewerOpenPla
 }
 
 /** What the payload could not read, shown above the plan list: a scan that stopped leaves the graph or the list short. */
-export function scanWarnings(data: Pick<DocsViewerData, 'docsScanFailure' | 'unreadablePlanDirs'>): string[] {
+export function scanWarnings(data: Pick<DocsViewerData, 'docsScanFailure' | 'unreadablePlanDirs' | 'graphUnread'>): string[] {
   const failure = data.docsScanFailure
   return [
     ...(failure ? [`Docs could not be scanned: ${failure.dir} (${failure.reason}). No document is shown until it can be.`] : []),
     ...data.unreadablePlanDirs.map(({ dir, reason }) => `Plan directory could not be listed: ${dir} (${reason})`),
+    ...(data.graphUnread ?? []).map((reason) => `Not in the graph: ${reason}`),
   ]
 }
 
