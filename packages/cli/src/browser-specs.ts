@@ -102,10 +102,16 @@ function spec(cases: readonly SpecCase[], supportImport: string, prelude?: SpecP
   return `${GENERATED_HEADER}${imports.join('\n')}\n\n${blocks.join('\n\n')}\n`
 }
 
-function landmarkTarget(feature: BrowserMap['features'][number]): Target {
+function landmarkTarget(feature: Pick<BrowserMap['features'][number], 'name' | 'landmark'>): Target {
   const { landmark } = feature
   if (!landmark) return { fixme: `${feature.name}: every route rendering it takes a path parameter` }
   return { title: `${feature.name}: ${describeRoute(landmark)} renders ${landmark.pages.join(' or ')}`, route: landmark, pages: landmark.pages }
+}
+
+/** The title of a feature's smoke case when it visits a landmark, which `change:evidence` reads a passing case by. */
+export function smokeCaseTitle(feature: Pick<BrowserMap['features'][number], 'name' | 'landmark'>): string | undefined {
+  const target = landmarkTarget(feature)
+  return 'fixme' in target ? undefined : target.title
 }
 
 /** One test per mapped landmark: it answers 200 with the page the graph says it renders, as `browser:doctor` checks. */
