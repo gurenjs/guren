@@ -56,14 +56,26 @@ export class Post extends defineModel(posts) {}
 
     const results = await runSpecCheck({ cwd: workspace.dir })
 
-    expect(results).toHaveLength(4)
+    expect(results).toHaveLength(5)
     expect(results.every((r) => r.status === 'pass')).toBe(true)
     expect(results.map((r) => r.key).sort()).toEqual([
       'spec-drift:domain.md',
       'spec-drift:er.md',
+      'spec-drift:events.md',
       'spec-drift:modules.md',
       'spec-drift:screens.md',
     ])
+  })
+
+  it('warns, advisory, on a missing view added within this major, and still fails one that is stale', async () => {
+    await rm(join(workspace.dir, 'docs/spec/events.md'))
+
+    const missing = (await runSpecCheck({ cwd: workspace.dir })).find((r) => r.key === 'spec-view-missing:events.md')
+    expect(missing).toMatchObject({ status: 'warn', advisory: true, fix: { kind: 'command', args: ['spec:generate'] } })
+
+    await writeFile(join(workspace.dir, 'docs/spec/events.md'), '# stale\n', 'utf8')
+    const stale = (await runSpecCheck({ cwd: workspace.dir })).find((r) => r.key === 'spec-drift:events.md')
+    expect(stale?.status).toBe('fail')
   })
 
   it('fails when the schema changes without regenerating', async () => {

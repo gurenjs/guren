@@ -5,6 +5,7 @@ import { generateErSpec } from './spec-er'
 import { generateDomainSpec } from './spec-domain'
 import { generateScreensSpec } from './spec-screens'
 import { generateModulesSpec } from './spec-modules'
+import { generateEventsSpec } from './spec-events'
 import { SPEC_DIR, type SpecArtifact } from './spec-artifact'
 
 export { SPEC_DIR, SPEC_BANNER, compareStrings, type SpecArtifact } from './spec-artifact'
@@ -28,6 +29,12 @@ export interface SpecViewDescriptor {
   fileName: string
   sources: SpecViewSource[]
   generate: (cwd: string, routesFile?: string) => Promise<SpecArtifact>
+  /**
+   * `false` for a view added within a major: its absence from a committed `docs/spec/` is an
+   * advisory warning, since the gate does not regenerate views and every app that commits
+   * them would turn red on upgrade. A present, stale copy fails like any other view.
+   */
+  required?: boolean
 }
 
 const SCHEMA_SOURCES: SpecViewSource[] = [
@@ -67,6 +74,18 @@ export const SPEC_VIEWS: SpecViewDescriptor[] = [
     fileName: 'modules.md',
     sources: [{ pattern: /\.(ts|tsx|mts|js|jsx|mjs)$/, label: '(all source files)' }],
     generate: (cwd) => generateModulesSpec(cwd),
+  },
+  {
+    // Every file the event-flow reader scans can hold a call (RFC 0044 §3); required in the next major.
+    fileName: 'events.md',
+    sources: [
+      { pattern: /(^|\/)app\//, label: 'app/' },
+      { pattern: /^routes\//, label: 'routes/' },
+      { pattern: /^src\//, label: 'src/' },
+      { pattern: /^modules\/[^/]+\//, label: 'modules/' },
+    ],
+    generate: (cwd) => generateEventsSpec(cwd),
+    required: false,
   },
 ]
 
