@@ -130,6 +130,18 @@ describe('guren add review', () => {
     expect(workflow).toContain('name: guren-record-${{ env.HEAD }}')
   })
 
+  test('should install a browser for each kind of browser spec the app has, and only then', () => {
+    const workflow = reviewFileEntries().find((entry) => entry.path === '.github/workflows/change.yml')!.contents
+    const install = workflow.indexOf('run: bun install --frozen-lockfile')
+    const evidence = workflow.indexOf('bunx guren change:evidence')
+
+    for (const [config, command] of [['playwright.browser.config.ts', 'run: bunx playwright install --with-deps chromium'], ['e2e.browser.config.ts', 'run: bunx e2e-web install chromium --with-deps']] as const) {
+      const step = workflow.indexOf(command)
+      expect([config, step > install && step < evidence]).toEqual([config, true])
+      expect(workflow.slice(workflow.lastIndexOf('- name:', step), step)).toContain(`if: \${{ hashFiles('${config}') != '' }}`)
+    }
+  })
+
   test('should read the base record only from a push run on the default branch', () => {
     const workflow = reviewFileEntries().find((entry) => entry.path === '.github/workflows/change.yml')!.contents
 
