@@ -28,7 +28,8 @@ import type { FakeNotifications } from './notifications'
 /**
  * The managers `TestApp`'s `fake*()` methods bind in place of the app's (RFC 0044 §4).
  * Each is the real class, so every method code may call still exists; only the one
- * that delivers is replaced by a recording.
+ * that delivers is replaced by a recording. `fromApp()` imports this module, never the
+ * barrel, since a suite mocking `@guren/server` has no classes to extend.
  */
 
 /** Records `emit()`/`emitParallel()` and runs no listener. */
@@ -76,7 +77,11 @@ export class RecordingMailManager extends MailManager {
   }
 }
 
-/** Honours `shouldSend()`, as delivery would, and records instead of calling a channel. */
+/**
+ * Records instead of calling a channel. A notification sent now is recorded only when
+ * `shouldSend()` allows it, as delivery would; a queued one is recorded as queued, since the
+ * real manager queues it without asking and its worker asks at delivery.
+ */
 export class RecordingNotificationManager extends NotificationManager {
   constructor(private readonly fake: FakeNotifications) {
     super()
@@ -84,15 +89,15 @@ export class RecordingNotificationManager extends NotificationManager {
 
   override async send(notifiable: Notifiable, notification: Notification): Promise<void> {
     const queueConfig = (notification.constructor as NotificationClass).getQueueConfig?.()
-    await this.capture(notifiable, notification, queueConfig?.shouldQueue ?? false)
+    if (queueConfig?.shouldQueue) this.record(notifiable, notification, true)
+    else await this.sendNow(notifiable, notification)
   }
 
   override async sendNow(notifiable: Notifiable, notification: Notification): Promise<void> {
-    await this.capture(notifiable, notification, false)
+    if (await notification.shouldSend(notifiable)) this.record(notifiable, notification, false)
   }
 
-  private async capture(notifiable: Notifiable, notification: Notification, queued: boolean): Promise<void> {
-    if (!(await notification.shouldSend(notifiable))) return
+  private record(notifiable: Notifiable, notification: Notification, queued: boolean): void {
     this.fake.record({ notifiable, notification, channels: notification.via(notifiable), queued })
   }
 }
@@ -126,6 +131,9 @@ export class RecordingBroadcastManager extends BroadcastManager {
   }
 
   override async broadcastEvent(event: BroadcastableEvent, _options: BroadcastEventOptions = {}): Promise<void> {
-    this.fake.record({ name: broadcastNameOf(event), channels: broadcastChannelsOf(event), data: event.broadcastWith?.() ?? {}, event })
+    const channels = broadcastChannelsOf(event)
+    // The real manager publishes once per channel, so an event with none reaches no client.
+    if (channels.length === 0) return
+    this.fake.record({ name: broadcastNameOf(event), channels, data: event.broadcastWith?.() ?? {}, event })
   }
 }

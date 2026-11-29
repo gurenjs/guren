@@ -297,10 +297,10 @@ Tests should not send real mail, run real listeners, push real jobs or publish r
 | Method | Replaces | What is recorded |
 |--------|----------|------------------|
 | `fakeEvents()` | `events` | `emit()` and `emitParallel()`; no listener runs |
-| `fakeQueue()` | `queue` | every push through `QueueManager.dispatch()`, and `Job.dispatch()` and `dispatchAfter()` while this app is the default application (the last one created); a delayed job counts when it is pushed |
+| `fakeQueue()` | `queue` | every push, `Job.dispatch()`, `dispatchAfter()` and `QueueManager.dispatch()` included; a delayed job counts when it is pushed. `Job.dispatch()` resolves the default application (the last one created), so when that is another app the fake is bound there too |
 | `fakeMail()` | `mail` | every mail sent through the `mail` binding, with the app's default `from`; a mail sent with `queue()` is a queued job, which `fakeQueue()` records, and a notification's mail goes through the manager its channel holds |
-| `fakeNotifications()` | `notifications` | `send()`, `sendNow()` and the `*ToMany()` forms, with the channels `via()` named; `shouldSend()` is honoured and no channel is called |
-| `fakeBroadcasts()` | `broadcast` | `broadcastEvent()` under the name and channels a client subscribes to, and every publish through `broadcast()`, `toChannel()`, `toPrivate()` and `toPresence()` |
+| `fakeNotifications()` | `notifications` | `send()`, `sendNow()` and the `*ToMany()` forms, with the channels `via()` named, and no channel is called; one sent now is recorded only when `shouldSend()` allows it, a queued one is recorded as queued, since its worker asks at delivery |
+| `fakeBroadcasts()` | `broadcast` | `broadcastEvent()` under the name and channels a client subscribes to (an event whose `broadcastOn()` names no channel reaches no client and is not recorded), and every publish through `broadcast()`, `toChannel()`, `toPrivate()` and `toPresence()` |
 
 Each returns the fake with its assertions. Bind it with `using` inside the test that needs it, so the app's own service comes back when the test ends:
 
@@ -348,7 +348,7 @@ test('placing an order queues the processing job', async () => {
 
 The example assumes an app created with `createApp({ auth })`, which checks CSRF tokens. `http.withCsrf()` fetches `/` once and returns a `TestApp` that sends the session cookie and CSRF token on every later request, so a `POST` passes the check the way a browser's would. In an app without `auth` nothing checks CSRF, `withCsrf()` throws because no token is issued, and you call `http.post()` directly.
 
-A fake replaces the binding, so code that resolved the service before the test bound it keeps the real one. A controller that calls `this.make('events')` in its action sees the fake; a provider that took the manager in `boot()` does not. `TestApp.fromFetch()` and `fromWorkers()` have no container, and these methods throw there.
+A fake replaces the binding, so code that resolved the service before the test bound it keeps the real one. A controller that calls `this.make('events')` in its action sees the fake; a provider that took the manager in `boot()` does not. `TestApp.fromFetch()` and `fromWorkers()` have no container, and these methods throw there. A second fake of the same service throws until the first is disposed, so tests that share an app and fake one service run one at a time.
 
 ### Binding a fake by hand
 

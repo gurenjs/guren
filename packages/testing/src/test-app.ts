@@ -17,13 +17,19 @@ import { fakeEvent, type FakeEvent } from './event'
 import { fakeMail, type FakeMail } from './mail'
 import { fakeNotifications, type FakeNotifications } from './notifications'
 import { fakeQueue, type FakeQueue } from './queue'
-import {
-  RecordingBroadcastManager,
-  RecordingEventManager,
-  RecordingMailManager,
-  RecordingNotificationManager,
-  RecordingQueueManager,
-} from './side-effect-managers'
+import { ambientContainer } from '@guren/server'
+
+type SideEffectManagers = typeof import('./side-effect-managers')
+type FakedKey = 'events' | 'queue' | 'mail' | 'notifications' | 'broadcast'
+
+/**
+ * Loaded by `fromApp()`, never at import: the recording managers extend the server's classes,
+ * which a suite that mocks `@guren/server` with `createControllerModuleMock()` does not export.
+ */
+let sideEffectManagers: SideEffectManagers | undefined
+
+/** The keys a `fake*()` method has bound on each container and not yet disposed. */
+const activeFakes = new WeakMap<Container, Set<FakedKey>>()
 
 type BootCallback = (app: Hono) => void | Promise<void>
 type ProviderLike = { register?(): unknown; boot?(): unknown }
@@ -618,18 +624,19 @@ export class TestApp {
    */
   fakeEvents(): FakeEvent & Disposable {
     const fake = fakeEvent()
-    return this.bindFake('events', 'fakeEvents', fake, new RecordingEventManager(fake))
+    return this.bindFake('events', 'fakeEvents', fake, (managers) => new managers.RecordingEventManager(fake))
   }
 
   /**
-   * Replace the app's `queue` binding: `QueueManager.dispatch()` pushes to a recording
-   * driver, a delayed push counted when it is pushed. `Job.dispatch()` resolves the default
-   * application's binding, so it is recorded while that is this app; a driver pinned with
-   * the deprecated `setQueueDriver()` still wins.
+   * Replace the app's `queue` binding: every push is recorded, a delayed one counted when it
+   * is pushed. `Job.dispatch()` resolves the default application's binding, so when that is
+   * another app the fake is bound there too; a driver pinned with the deprecated
+   * `setQueueDriver()` still wins.
    */
   fakeQueue(): FakeQueue & Disposable {
     const fake = fakeQueue()
-    return this.bindFake('queue', 'fakeQueue', fake, new RecordingQueueManager(fake.getDriver()))
+    const build = (managers: SideEffectManagers) => new managers.RecordingQueueManager(fake.getDriver())
+    return this.bindFake('queue', 'fakeQueue', fake, build, { alsoAmbient: true })
   }
 
   /**
@@ -639,44 +646,73 @@ export class TestApp {
    */
   fakeMail(): FakeMail & Disposable {
     const fake = fakeMail()
-    const real = this.container?.makeOptional('mail')
-    const config = { default: real?.getDefaultTransportName(), from: real?.getDefaultFrom() }
-    return this.bindFake('mail', 'fakeMail', fake, new RecordingMailManager(fake.getTransport(), config, this.container))
+    return this.bindFake('mail', 'fakeMail', fake, (managers, container) => {
+      const real = container.makeOptional('mail')
+      const config = { default: real?.getDefaultTransportName(), from: real?.getDefaultFrom() }
+      return new managers.RecordingMailManager(fake.getTransport(), config, container)
+    })
   }
 
-  /** Replace the app's `notifications` binding: `send*()` is recorded, `shouldSend()` honoured, no channel called. */
+  /**
+   * Replace the app's `notifications` binding: `send*()` is recorded and no channel called.
+   * `shouldSend()` is honoured for a notification sent now; a queued one is recorded as
+   * queued, since its worker asks `shouldSend()` at delivery.
+   */
   fakeNotifications(): FakeNotifications & Disposable {
     const fake = fakeNotifications()
-    return this.bindFake('notifications', 'fakeNotifications', fake, new RecordingNotificationManager(fake))
+    return this.bindFake('notifications', 'fakeNotifications', fake, (managers) => new managers.RecordingNotificationManager(fake))
   }
 
   /** Replace the app's `broadcast` binding: `broadcastEvent()` and every publish through a channel are recorded, nothing delivered. */
   fakeBroadcasts(): FakeBroadcasts & Disposable {
     const fake = fakeBroadcasts()
-    return this.bindFake('broadcast', 'fakeBroadcasts', fake, new RecordingBroadcastManager(fake))
+    return this.bindFake('broadcast', 'fakeBroadcasts', fake, (managers) => new managers.RecordingBroadcastManager(fake))
   }
 
-  private bindFake<K extends 'events' | 'queue' | 'mail' | 'notifications' | 'broadcast', F extends object>(
+  private bindFake<K extends FakedKey, F extends object>(
     key: K,
     method: string,
     fake: F,
-    manager: ServiceBindings[K],
+    build: (managers: SideEffectManagers, container: Container) => ServiceBindings[K],
+    options: { alsoAmbient?: boolean } = {},
   ): F & Disposable {
-    if (!this.container) {
+    const container = this.container
+    if (!container || !sideEffectManagers) {
       throw new Error(
         `This TestApp has no application container, so it has no \`${key}\` binding to fake. `
           + `${method}() needs TestApp.fromApp(app); TestApp.fromFetch()/fromWorkers() `
           + 'are handed a bare fetch function.',
       )
     }
-    const binding = this.container.fake(key, manager)
-    return Object.assign(fake, { [Symbol.dispose]: () => binding[Symbol.dispose]() })
+    const ambient = options.alsoAmbient ? ambientContainer() : null
+    const targets = ambient && ambient !== container ? [container, ambient] : [container]
+    if (targets.some((target) => activeFakes.get(target)?.has(key))) {
+      throw new Error(
+        `${method}() is already bound on this app. Dispose the first one before binding another: `
+          + 'tests that share an app and fake the same service must run one at a time.',
+      )
+    }
+    const manager = build(sideEffectManagers, container)
+    const bindings = targets.map((target) => {
+      const active = activeFakes.get(target) ?? new Set<FakedKey>()
+      activeFakes.set(target, active.add(key))
+      return { target, binding: target.fake(key, manager) }
+    })
+    return Object.assign(fake, {
+      [Symbol.dispose]: () => {
+        for (const { target, binding } of bindings) {
+          binding[Symbol.dispose]()
+          activeFakes.get(target)?.delete(key)
+        }
+      },
+    })
   }
 
   private async attachContainer(container: Container | undefined): Promise<void> {
     this.container = container
     // Only for an app that binds `ai`: the import is what keeps `fakeAi()` synchronous.
     if (container?.has('ai')) await preloadFakeAiRuntime()
+    if (container) sideEffectManagers ??= await import('./side-effect-managers')
   }
 
   private agentBridge(): AgentTestBridge {

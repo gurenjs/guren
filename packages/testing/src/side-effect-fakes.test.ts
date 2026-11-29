@@ -60,6 +60,26 @@ class QueuedWelcome extends Notification {
   }
 }
 
+class QueuedMuted extends Notification {
+  static override shouldQueue = true
+
+  via(): string[] {
+    return ['mail']
+  }
+
+  override shouldSend(): boolean {
+    return false
+  }
+}
+
+class Unrouted extends Event {
+  static override eventName = 'unrouted'
+
+  broadcastOn(): string[] {
+    return []
+  }
+}
+
 const user: Notifiable = { routeNotificationFor: () => 'user@example.com' }
 
 class EffectsController extends Controller {
@@ -84,11 +104,13 @@ class EffectsController extends Controller {
     await notifications.send(user, new Welcome())
     await notifications.send(user, new Muted())
     await notifications.send(user, new QueuedWelcome())
+    await notifications.send(user, new QueuedMuted())
     return this.json({ ok: true })
   }
 
   async broadcast() {
     await this.make('broadcast').broadcastEvent(new PostsChanged())
+    await this.make('broadcast').broadcastEvent(new Unrouted())
     await this.make('broadcast').broadcast('posts', 'posts.raw', { id: 1 })
     await this.make('broadcast').toChannel('orders').broadcast('orders.shipped', { id: 7 })
     return this.json({ ok: true })
@@ -154,6 +176,17 @@ describe('TestApp side-effect fakes', () => {
     notifications.assertSent(Welcome, (entry) => entry.channels.join() === 'mail,database' && !entry.queued)
     notifications.assertNotSent(Muted)
     notifications.assertSent(QueuedWelcome, (entry) => entry.queued)
+    // Queued without asking, as the real manager does: its worker asks shouldSend() at delivery.
+    notifications.assertSent(QueuedMuted, (entry) => entry.queued)
+  })
+
+  it('should refuse a second fake of one service until the first is disposed', () => {
+    {
+      using _first = app.fakeEvents()
+      expect(() => app.fakeEvents()).toThrow(/fakeEvents\(\) is already bound/)
+    }
+    using second = app.fakeEvents()
+    second.assertNothingDispatched()
   })
 
   it('should record a broadcast event under the name and channels a client subscribes to', async () => {
@@ -165,6 +198,7 @@ describe('TestApp side-effect fakes', () => {
     broadcasts.assertBroadcast('posts.changed', (entry) => (entry.data as { count: number }).count === 3)
     broadcasts.assertBroadcastOn('posts', 'posts.raw')
     broadcasts.assertBroadcastOn('orders', 'orders.shipped')
+    broadcasts.assertNotBroadcast(Unrouted)
     expect(broadcasts.all()).toHaveLength(3)
   })
 

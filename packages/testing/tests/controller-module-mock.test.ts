@@ -23,6 +23,10 @@ describe('createControllerModuleMock with an application module', () => {
     expect(await response.text()).toBe('gauge')
   })
 
+  it('loads the testing barrel under the mock, whose server exports no manager classes', async () => {
+    await expect(import('../src/index')).resolves.toHaveProperty('TestApp')
+  })
+
   it('leaves a route registrar importable without mocking its call-time deps', () => {
     // The registrar reaches `requireAuthenticated`, which the mock does not carry:
     // only what a module index touches at import time has to be mocked.

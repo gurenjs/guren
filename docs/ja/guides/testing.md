@@ -297,10 +297,10 @@ interface DatabaseConnection {
 | メソッド | 差し替えるキー | 記録するもの |
 |--------|----------|------------------|
 | `fakeEvents()` | `events` | `emit()` と `emitParallel()`。リスナーは実行されない |
-| `fakeQueue()` | `queue` | `QueueManager.dispatch()` による積み込み。`Job.dispatch()` と `dispatchAfter()` は、このアプリが既定のアプリ（最後に作られたアプリ）である間だけ記録する。遅延つきのジョブも積んだ時点で数える |
+| `fakeQueue()` | `queue` | `Job.dispatch()`、`dispatchAfter()`、`QueueManager.dispatch()` を含むすべての積み込み。遅延つきのジョブも積んだ時点で数える。`Job.dispatch()` は既定のアプリ（最後に作られたアプリ）から解決するので、それが別のアプリならそちらにもフェイクをバインドする |
 | `fakeMail()` | `mail` | `mail` のバインディングを通して送ったメール。アプリに設定した既定の `from` も付く。`queue()` で送ったメールはキューに積まれたジョブなので `fakeQueue()` が記録し、通知のメールはチャネルが持つマネージャーを通る |
-| `fakeNotifications()` | `notifications` | `send()`、`sendNow()` と `*ToMany()` の各形、`via()` が返したチャネルも含む。`shouldSend()` は守られ、チャネルは呼ばれない |
-| `fakeBroadcasts()` | `broadcast` | `broadcastEvent()` をクライアントが購読する名前とチャネルで記録する。`broadcast()`、`toChannel()`、`toPrivate()`、`toPresence()` からの送信もすべて記録する |
+| `fakeNotifications()` | `notifications` | `send()`、`sendNow()` と `*ToMany()` の各形、`via()` が返したチャネルも含む。チャネルは呼ばれない。すぐ送る通知は `shouldSend()` が許したときだけ記録し、キューに積む通知は積んだものとして記録する（`shouldSend()` はワーカーが配信時に確かめるため） |
+| `fakeBroadcasts()` | `broadcast` | `broadcastEvent()` をクライアントが購読する名前とチャネルで記録する。`broadcastOn()` がチャネルを返さないイベントはどのクライアントにも届かないので記録しない。`broadcast()`、`toChannel()`、`toPrivate()`、`toPresence()` からの送信もすべて記録する |
 
 どのメソッドもアサーションを持つフェイクを返します。必要なテストの中で `using` を使って受け取っておけば、テストの終わりにアプリ本来のサービスに戻ります。
 
@@ -350,7 +350,7 @@ test('placing an order queues the processing job', async () => {
 
 `auth` を使わないアプリでは CSRF を検査しないうえ、トークンが発行されないので `withCsrf()` は例外を投げます。その場合は `http.post()` をそのまま呼んでください。
 
-フェイクはバインディングを差し替えるので、テストがバインドする前にサービスを解決したコードは本物を持ち続けます。アクションの中で `this.make('events')` を呼ぶコントローラーにはフェイクが渡りますが、`boot()` でマネージャーを受け取ったプロバイダーには渡りません。`TestApp.fromFetch()` と `fromWorkers()` にはコンテナがないので、これらのメソッドは例外を投げます。
+フェイクはバインディングを差し替えるので、テストがバインドする前にサービスを解決したコードは本物を持ち続けます。アクションの中で `this.make('events')` を呼ぶコントローラーにはフェイクが渡りますが、`boot()` でマネージャーを受け取ったプロバイダーには渡りません。`TestApp.fromFetch()` と `fromWorkers()` にはコンテナがないので、これらのメソッドは例外を投げます。同じサービスのフェイクは、先に作ったものを破棄するまで 2 つ目を作れません。アプリを共有して同じサービスをフェイクするテストは、1 つずつ順に実行してください。
 
 ### フェイクを自分でバインドする
 
