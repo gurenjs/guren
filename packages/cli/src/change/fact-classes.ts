@@ -44,6 +44,10 @@ export const FACT_CLASSES = {
   'provider-added': { kind: 'declarable', lowest: 'low' },
   'config-added': { kind: 'declarable', lowest: 'low' },
   'env-added': { kind: 'declarable', lowest: 'low' },
+  // An entry of `config/navigation.ts` added, changed or removed, with the `can` imports it needs and nothing else.
+  'nav-added': { kind: 'declarable', lowest: 'low' },
+  'nav-changed': { kind: 'declarable', lowest: 'low' },
+  'nav-removed': { kind: 'declarable', lowest: 'low' },
   // A source file the change deletes at the path one open plan's `drop` element owns: `source-removed`, declared.
   'file-removed': { kind: 'declarable', lowest: 'low' },
   'policy-changed': { kind: 'declarable', lowest: 'medium' },
