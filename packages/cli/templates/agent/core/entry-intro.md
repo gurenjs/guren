@@ -14,6 +14,6 @@ bunx guren context User    # everything about one entity: model, routes, pages, 
 bunx guren check           # validate route ↔ controller ↔ page consistency, doc links, and spec freshness — run after changes
 bunx guren docs:graph --path <file>  # which docs govern this file, which spec views derive from it — ask BEFORE renaming/moving
 bunx guren codegen         # regenerate .guren/*.gen.ts typed manifests (also runs via `bun run dev`)
-bunx guren spec:generate   # regenerate docs/spec/ views (ER, domain, screens, modules) after schema/model/route changes
+bunx guren spec:generate   # regenerate docs/spec/ views (ER, domain, screens, modules, events) after schema/model/route/event changes
 bunx guren make:adr "..."  # record an architecture decision under docs/adr/ (--entity <Model> links it)
 ```

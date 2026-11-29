@@ -9,7 +9,7 @@ generated: { by: process:guren-spec-generate }
 
 # Event Flow
 
-What each event, job, mail and notification is caused by, read from the source: a call in a controller action, a job or a listener names its class and member, any other call its file.
+What each event, job, mail and notification is caused by, read from the source: a controller action by its class and action, a job or listener by its class, any other call by its class and member, else its file.
 
 ## Application
 
@@ -39,6 +39,7 @@ flowchart LR
   ForgotPasswordController_store["ForgotPasswordController.store"]
   LogUserLogin["LogUserLogin"]
   LoginController_store["LoginController.store"]
+  NewPostMail["NewPostMail"]
   NewPostPublishedNotification["NewPostPublishedNotification"]
   PasswordResetMail["PasswordResetMail"]
   PostController_destroy["PostController.destroy"]

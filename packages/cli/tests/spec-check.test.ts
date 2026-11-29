@@ -67,6 +67,13 @@ export class Post extends defineModel(posts) {}
     ])
   })
 
+  it('regenerates events.md for a change to any file the event-flow reader scans', async () => {
+    for (const file of ['app/Jobs/SendDigest.ts', 'config/queue.ts', 'worker.ts']) {
+      const results = await runSpecCheck({ cwd: workspace.dir, changedFiles: new Set([file]) })
+      expect(results.map((r) => r.key)).toContain('spec-drift:events.md')
+    }
+  })
+
   it('warns, advisory, on a missing view added within this major, and still fails one that is stale', async () => {
     await rm(join(workspace.dir, 'docs/spec/events.md'))
 

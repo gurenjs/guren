@@ -73,6 +73,16 @@ describe('generateEventsSpec', () => {
     expect((await generateEventsSpec(workspace.dir)).content).toBe(first)
   })
 
+  it('should keep two classes of one name apart in the flowchart', async () => {
+    await writeWorkspaceFiles(workspace.dir, {
+      'app/Mail/PostCreated.ts': "import { Mail } from '@guren/core'\n\nexport class PostCreated extends Mail {}\n",
+    })
+    const { content } = await generateEventsSpec(workspace.dir)
+    expect(content).toContain('  PostCreated["PostCreated"]')
+    expect(content).toContain('  PostCreated_2["PostCreated"]')
+    expect(content).toContain('| `PostCreated` | Mail | — |')
+  })
+
   it('should list a call it cannot follow under Not read', async () => {
     await writeWorkspaceFiles(workspace.dir, {
       'app/Services/Relay.ts': "import type { EventManager } from '@guren/core'\n\nexport async function relay(events: EventManager, event: never): Promise<void> {\n  await events.emit(event)\n}\n",

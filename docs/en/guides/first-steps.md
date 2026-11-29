@@ -162,7 +162,7 @@ See the [Testing Guide](./testing.md) for fluent assertions, `actingAs`, and dat
 
 ## 8. Project knowledge
 
-The request path explains what the application does; project knowledge records why it works that way and keeps the overview current. `bunx guren spec:generate` derives ER, domain, screen, and module views from the code. ADRs created with `bunx guren make:adr` declare the entities and paths they govern, while `bunx guren check --docs` validates those relations.
+The request path explains what the application does; project knowledge records why it works that way and keeps the overview current. `bunx guren spec:generate` derives ER, domain, screen, module and event-flow views from the code. ADRs created with `bunx guren make:adr` declare the entities and paths they govern, while `bunx guren check --docs` validates those relations.
 
 With `bun run dev` running, open [http://localhost:3333/_guren/docs](http://localhost:3333/_guren/docs) to browse those documents, entities, and code paths as one interactive Docs Graph. The graph surrounds the request path above with its rationale and generated views; it does not replace the route-to-page flow. See [Spec-Anchored Development](./spec-anchored.md) for the full workflow.
 

@@ -76,12 +76,14 @@ export const SPEC_VIEWS: SpecViewDescriptor[] = [
     generate: (cwd) => generateModulesSpec(cwd),
   },
   {
-    // Every file the event-flow reader scans can hold a call (RFC 0044 §3); required in the next major.
+    // What `applicationSources()` scans, in every app root (RFC 0044 §3); required in the next major.
     fileName: 'events.md',
     sources: [
       { pattern: /(^|\/)app\//, label: 'app/' },
       { pattern: /^routes\//, label: 'routes/' },
       { pattern: /^src\//, label: 'src/' },
+      { pattern: /^config\//, label: 'config/' },
+      { pattern: /^[^/]+\.(ts|tsx|mts|js|jsx|mjs)$/, label: '(top-level source files)' },
       { pattern: /^modules\/[^/]+\//, label: 'modules/' },
     ],
     generate: (cwd) => generateEventsSpec(cwd),
