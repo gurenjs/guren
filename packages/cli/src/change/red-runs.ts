@@ -263,7 +263,14 @@ export async function observeRedRuns(
     const basePlan = options.basePlan
     const sameAtBase = (id: string): boolean => basePlan !== undefined && behaviourShape(basePlan, id) !== undefined && behaviourShape(basePlan, id) === behaviourShape(plan, id)
     const atBase = await carriersAt(change.mergeBase, pending.filter(sameAtBase))
-    for (const id of await requesting(change.mergeBase, atBase.carriers)) observations.set(id, { id, state: 'landed' })
+    const requestedAtBase = await requesting(change.mergeBase, atBase.carriers)
+    // A test the change rewrites is not the one whose red run landed with it.
+    const keptAtHead = await carriersAt(change.head, [...requestedAtBase])
+    for (const id of requestedAtBase) {
+      const before = caseFingerprint(new Map(atBase.carriers.get(id)!.map((file) => [file, atBase.sources.get(file)!])), id)
+      const after = caseFingerprint(new Map((keptAtHead.carriers.get(id) ?? []).map((file) => [file, keptAtHead.sources.get(file)!])), id)
+      if (before !== undefined && before === after) observations.set(id, { id, state: 'landed' })
+    }
     pending = pending.filter((id) => !observations.has(id))
 
     const first = new Map<string, FirstAppearance>()

@@ -130,6 +130,16 @@ describe('observeRedRuns (RFC 0040 §4)', () => {
       .toEqual([{ id: 'AC-comments-1', state: 'unobserved', commit: head, reason: 'the commit its test first appears in also holds source, so the test never ran without its implementation' }])
   })
 
+  test('should not read a behaviour as landed when the change rewrites its test', async () => {
+    const { dir, commit } = await repo()
+    const base = await commit('init', { 'tests/comments.test.ts': testFile(testCase('AC-comments-1')) })
+    const rewritten = await commit('test: tighten (task/entity/model.comment/tests)', { 'tests/comments.test.ts': testFile(testCase('AC-comments-1', '\n  void 2')) })
+    const head = await commit('docs: note', { 'README.md': '# app\n' })
+
+    expect(await observeRedRuns(dir, { mergeBase: base, head, appPrefix: '' }, plan, ['AC-comments-1'], await changeCommits(dir, base, head), { ...runner(head, { 'AC-comments-1': 'failed' }), basePlan: plan }))
+      .toEqual([{ id: 'AC-comments-1', state: 'reproduced', commit: rewritten }])
+  })
+
   test('should leave unobserved a test edited after it appears, one beside its implementation, one that did not load, and one failing at the head', async () => {
     const { dir, commit } = await repo()
     const base = await commit('init', { 'README.md': '# app\n' })
