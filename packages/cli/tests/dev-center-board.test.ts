@@ -7,7 +7,7 @@ import { applyBoardOpsFile, boardPath, createBoard } from '../src/board/store'
 import type { BoardStatusReport } from '../src/board/status'
 import { createDevCenterHandler } from '../src/dev-center'
 import type { BoardStatusReading } from '../src/dev-center-board'
-import { linkCounts, linkStateOf, noteLinkStates } from '../src/dev-center-page/board-links'
+import { arrowStateOf, arrowStates, linkCounts, linkStateOf, noteLinkStates } from '../src/dev-center-page/board-links'
 import { describeBoard, readBoardLinks, readBoards } from '../src/dev-center-page/boards'
 import { boardJsonPath, boardOpsPath, boardPagePath, boardRoute, boardSlugFromPath, boardStatusPath } from '../src/dev-center-links'
 import { runReadinessChild, type ReadinessRunner } from '../src/dev-center-readiness'
@@ -201,6 +201,10 @@ const REPORT: BoardStatusReport = {
     { id: 'dd', kind: 'reaction', text: 'Tell', state: 'unlinked' },
   ],
   leadsNowhere: ['cc', 'dd'],
+  arrows: [
+    { from: 'cc', to: 'bb', state: 'missing' },
+    { from: 'aa', to: 'bb', state: 'unjudged', reason: 'a note it joins links nothing the application has that the flow can show' },
+  ],
 }
 
 type Call = { argv: string[]; cwd: string; env: NodeJS.ProcessEnv }
@@ -302,7 +306,20 @@ describe('the link overlay on the page', () => {
     expect(linkStateOf(note('zz', { kind: 'model', name: 'Post' }), states)).toBeUndefined()
   })
 
-  test('should count each state and the notes that lead nowhere', () => {
-    expect(linkCounts(REPORT)).toEqual({ present: 1, planned: 1, missing: 1, unknown: 0, leadNowhere: 2 })
+  test('should count each state, the notes that lead nowhere and the arrows the code does not show', () => {
+    expect(linkCounts(REPORT)).toEqual({ present: 1, planned: 1, missing: 1, unknown: 0, leadNowhere: 2, arrowsMissing: 1 })
+    // An older CLI's report carries no arrows.
+    const { arrows: _arrows, ...older } = REPORT
+    expect(linkCounts(older as BoardStatusReport).arrowsMissing).toBe(0)
+  })
+
+  test('should draw an arrow state only while both notes carry the links the report judged', () => {
+    const note = (id: string, link: { kind: 'model' | 'event' | 'route'; name: string }) => ({ id, kind: 'event' as const, text: 'x', x: 0, y: 0, link })
+    const cc = note('cc', { kind: 'route', name: 'posts.publish' })
+    const bb = note('bb', { kind: 'event', name: 'PostPublished' })
+    const states = arrowStates(REPORT)
+    expect([...states.keys()]).toEqual(['cc>bb'])
+    expect(arrowStateOf('cc>bb', cc, bb, states)?.state).toBe('missing')
+    expect(arrowStateOf('cc>bb', cc, note('bb', { kind: 'event', name: 'PostArchived' }), states)).toBeUndefined()
   })
 })
