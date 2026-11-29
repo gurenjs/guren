@@ -236,8 +236,9 @@ export async function exportRevisions<Side extends string>(cwd: string, appPrefi
 
 /** Installs each directory of an export that carries a lockfile from that lockfile, or says why it did not install. */
 async function installFrozen(tree: string, directories: readonly string[]): Promise<string | undefined> {
-  for (const directory of directories) {
-    if (!LOCKFILES.some((lockfile) => existsSync(join(tree, directory, lockfile)))) continue
+  const locked = directories.filter((directory) => LOCKFILES.some((lockfile) => existsSync(join(tree, directory, lockfile))))
+  if (locked.length === 0) return 'it has no lockfile to install from'
+  for (const directory of locked) {
     try {
       await execute(bunExecutable(), ['install', '--frozen-lockfile'], { cwd: join(tree, directory), timeout: INSTALL_TIMEOUT_MS, maxBuffer: OUTPUT_LIMIT })
     } catch (error) {

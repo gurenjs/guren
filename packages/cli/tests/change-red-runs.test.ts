@@ -67,21 +67,29 @@ describe('observeRedRuns (RFC 0040 §4)', () => {
 
   const testCase = (id: string, extra = ''): string => `test('[${id}] behaves', () => {\n  ${requestsRoute(id)}${extra}\n})\n`
   const testFile = (...cases: string[]): string => `${TEST_APP_TYPE_IMPORT}import { test } from 'bun:test'\n\n${cases.join('\n')}`
-  const junit = (outcomes: Record<string, 'passed' | 'failed'>): string =>
-    `<?xml version="1.0" encoding="UTF-8"?>\n<testsuites name="bun test"><testsuite name="t.test.ts" file="tests/comments.test.ts">${Object.entries(outcomes).map(([id, outcome]) => `<testcase name="[${id}] behaves" file="tests/comments.test.ts">${outcome === 'failed' ? '<failure type="AssertionError" />' : ''}</testcase>`).join('')}</testsuite></testsuites>`
+  const junit = (outcomes: Record<string, 'passed' | 'failed'>, title = 'behaves'): string =>
+    `<?xml version="1.0" encoding="UTF-8"?>\n<testsuites name="bun test"><testsuite name="t.test.ts" file="tests/comments.test.ts">${Object.entries(outcomes).map(([id, outcome]) => `<testcase name="[${id}] ${title}" file="tests/comments.test.ts">${outcome === 'failed' ? '<failure type="AssertionError" />' : ''}</testcase>`).join('')}</testsuite></testsuites>`
 
-  /** A fake runner: at the prepared commit each behaviour has `atCommit`, at the head every one passes unless `atHead` says. */
-  function runner(atCommit: Record<string, 'passed' | 'failed'>, atHead: Record<string, 'passed' | 'failed'> = {}, output = '') {
+  interface Control {
+    outcomes?: Record<string, 'passed' | 'failed'>
+    exitCode?: number
+    title?: string
+  }
+
+  /** A fake preparer and runner: at a commit each behaviour has `atCommit`; at the head (the control) every one passes unless `control` says. */
+  function runner(head: string, atCommit: Record<string, 'passed' | 'failed'>, control: Control = {}, output = '') {
     const runs: string[] = []
-    const run = async (dir: string, files: readonly string[]): Promise<RedRunTestRun> => {
-      runs.push(`${dir.endsWith('prepared') ? 'commit' : 'head'}:${files.join(',')}`)
-      if (dir.endsWith('prepared')) return { junit: junit(atCommit), output }
-      return { junit: junit({ ...Object.fromEntries(Object.keys(atCommit).map((id) => [id, 'passed' as const])), ...atHead }), output: '' }
-    }
     const prepared: string[] = []
     const prepare = async (sha: string) => {
       prepared.push(sha)
-      return { dir: join(root, 'prepared'), dispose: async () => {} }
+      return { dir: join(root, `prepared-${sha}`), dispose: async () => {} }
+    }
+    const run = async (dir: string, files: readonly string[]): Promise<RedRunTestRun> => {
+      const atHead = dir.endsWith(head)
+      runs.push(`${atHead ? 'head' : 'commit'}:${files.join(',')}`)
+      if (!atHead) return { junit: junit(atCommit), output, exitCode: 1 }
+      const passing = Object.fromEntries(Object.keys(atCommit).map((id) => [id, 'passed' as const]))
+      return { junit: junit({ ...passing, ...control.outcomes }, control.title), output: '', exitCode: control.exitCode ?? 0 }
     }
     return { run, prepare, runs, prepared }
   }
@@ -91,7 +99,7 @@ describe('observeRedRuns (RFC 0040 §4)', () => {
     const base = await commit('init', { 'README.md': '# app\n' })
     const red = await commit('test: comments (task/entity/model.comment/tests)', { 'tests/comments.test.ts': testFile(testCase('AC-comments-1'), testCase('AC-comments-2')) })
     const head = await commit('feat: comments (task/entity/model.comment/http)', { 'app/Http/Controllers/CommentController.ts': 'export class CommentController {}\n' })
-    const fake = runner({ 'AC-comments-1': 'failed', 'AC-comments-2': 'passed' })
+    const fake = runner(head, { 'AC-comments-1': 'failed', 'AC-comments-2': 'passed' })
 
     const observed = await observeRedRuns(dir, { mergeBase: base, head, appPrefix: '' }, plan, ['AC-comments-1', 'AC-comments-2', 'AC-comments-4'], await changeCommits(dir, base, head), fake)
     expect(observed).toEqual([
@@ -99,8 +107,8 @@ describe('observeRedRuns (RFC 0040 §4)', () => {
       { id: 'AC-comments-2', state: 'passed-before', commit: red, reason: 'its test passed at the commit it first appears in' },
       { id: 'AC-comments-4', state: 'unobserved', reason: 'no commit of the change has a test of it that requests its route' },
     ])
-    // One run at the commit for both behaviours, one control at the head.
-    expect(fake.prepared).toEqual([red])
+    // One run at the commit for both behaviours, one control in an export of the head.
+    expect(fake.prepared).toEqual([red, head])
     expect(fake.runs).toEqual(['commit:tests/comments.test.ts', 'head:tests/comments.test.ts'])
   })
 
@@ -109,11 +117,17 @@ describe('observeRedRuns (RFC 0040 §4)', () => {
     const base = await commit('init', { 'tests/comments.test.ts': testFile(testCase('AC-comments-1')) })
     const head = await commit('feat: comments (task/entity/model.comment/http)', { 'app/Http/Controllers/CommentController.ts': 'export class CommentController {}\n' })
     const holding = PlanSchema.parse({ ...loadApprovedCommentsPlan(), tasks: (loadApprovedCommentsPlan().tasks as Array<{ acceptance: Array<Record<string, unknown>> }>).map((task) => ({ ...task, acceptance: task.acceptance.map((behaviour) => (behaviour.id === 'AC-comments-2' ? { ...behaviour, alreadyHolds: true } : behaviour)) })) })
-    const fake = runner({})
+    const fake = runner(head, {})
+    const commits = await changeCommits(dir, base, head)
 
-    expect(await observeRedRuns(dir, { mergeBase: base, head, appPrefix: '' }, holding, ['AC-comments-1', 'AC-comments-2'], await changeCommits(dir, base, head), fake))
+    expect(await observeRedRuns(dir, { mergeBase: base, head, appPrefix: '' }, holding, ['AC-comments-1', 'AC-comments-2'], commits, { ...fake, basePlan: holding }))
       .toEqual([{ id: 'AC-comments-1', state: 'landed' }, { id: 'AC-comments-2', state: 'exempt' }])
     expect(fake.runs).toEqual([])
+    // A behaviour the base plan states otherwise is not what the base's test was written for: it is read from the
+    // change's first commit, which here holds source beside it.
+    const changed = PlanSchema.parse({ ...loadApprovedCommentsPlan(), tasks: (loadApprovedCommentsPlan().tasks as Array<{ acceptance: Array<Record<string, unknown>> }>).map((task) => ({ ...task, acceptance: task.acceptance.map((behaviour) => (behaviour.id === 'AC-comments-1' ? { ...behaviour, expect: { status: 201 } } : behaviour)) })) })
+    expect(await observeRedRuns(dir, { mergeBase: base, head, appPrefix: '' }, plan, ['AC-comments-1'], commits, { ...fake, basePlan: changed }))
+      .toEqual([{ id: 'AC-comments-1', state: 'unobserved', commit: head, reason: 'the commit its test first appears in also holds source, so the test never ran without its implementation' }])
   })
 
   test('should leave unobserved a test edited after it appears, one beside its implementation, one that did not load, and one failing at the head', async () => {
@@ -124,8 +138,8 @@ describe('observeRedRuns (RFC 0040 §4)', () => {
     const head = await commit('feat: three', { 'tests/comments.test.ts': testFile(testCase('AC-comments-1', '\n  void 1')) })
     const commits = await changeCommits(dir, base, head)
 
-    expect(await observeRedRuns(dir, { mergeBase: base, head, appPrefix: '' }, plan, ['AC-comments-1', 'AC-comments-4'], commits, runner({}))).toEqual([
-      { id: 'AC-comments-1', state: 'unobserved', commit: edited, reason: 'its test was edited after the commit it first appears in' },
+    expect(await observeRedRuns(dir, { mergeBase: base, head, appPrefix: '' }, plan, ['AC-comments-1', 'AC-comments-4'], commits, runner(head, {}))).toEqual([
+      { id: 'AC-comments-1', state: 'unobserved', commit: edited, reason: 'its test, or what its file holds beside its cases, was edited after the commit it first appears in' },
       { id: 'AC-comments-4', state: 'unobserved', commit: squashed, reason: 'the commit its test first appears in also holds source, so the test never ran without its implementation' },
     ])
 
@@ -135,11 +149,15 @@ describe('observeRedRuns (RFC 0040 §4)', () => {
     const end = await next('feat: (task/entity/model.comment/http)', { 'app/Http/Controllers/CommentController.ts': 'export class CommentController {}\n' })
     const range = { mergeBase: start, head: end, appPrefix: '' }
     const otherCommits = await changeCommits(other, start, end)
-    expect(await observeRedRuns(other, range, plan, ['AC-comments-1'], otherCommits, runner({ 'AC-comments-1': 'failed' }, {}, "error: Cannot find module '@/app/Models/Comment'\n")))
+    expect(await observeRedRuns(other, range, plan, ['AC-comments-1'], otherCommits, runner(end, { 'AC-comments-1': 'failed' }, {}, "error: Cannot find module '@/app/Models/Comment'\n")))
       .toEqual([{ id: 'AC-comments-1', state: 'unobserved', commit: red, reason: 'its test file did not load, so its cases failed without reaching the route' }])
-    expect(await observeRedRuns(other, range, plan, ['AC-comments-1'], otherCommits, runner({ 'AC-comments-1': 'failed' }, { 'AC-comments-1': 'failed' })))
+    expect(await observeRedRuns(other, range, plan, ['AC-comments-1'], otherCommits, runner(end, { 'AC-comments-1': 'failed' }, { outcomes: { 'AC-comments-1': 'failed' } })))
       .toEqual([{ id: 'AC-comments-1', state: 'unobserved', commit: red, reason: 'its test does not pass at the head' }])
-    const unprepared = { ...runner({}), prepare: async () => ({ unavailable: 'no node_modules is installed here; run bun install' }) }
+    expect(await observeRedRuns(other, range, plan, ['AC-comments-1'], otherCommits, runner(end, { 'AC-comments-1': 'failed' }, { exitCode: 1 })))
+      .toEqual([{ id: 'AC-comments-1', state: 'unobserved', commit: red, reason: 'its test run at the head exited 1: a test file failed to load, a hook threw, or another case failed' }])
+    expect(await observeRedRuns(other, range, plan, ['AC-comments-1'], otherCommits, runner(end, { 'AC-comments-1': 'failed' }, { title: 'another case' })))
+      .toEqual([{ id: 'AC-comments-1', state: 'unobserved', commit: red, reason: 'the cases that ran at the head are not the ones that failed at the commit its test first appears in' }])
+    const unprepared = { ...runner(end, {}), prepare: async () => ({ unavailable: 'no node_modules is installed here; run bun install' }) }
     expect(await observeRedRuns(other, range, plan, ['AC-comments-1'], otherCommits, unprepared))
       .toEqual([{ id: 'AC-comments-1', state: 'unobserved', commit: red, reason: 'its commit could not be prepared: no node_modules is installed here; run bun install' }])
   })

@@ -145,13 +145,13 @@ What the evidence could not establish is a hold:
 - in this version, plan evidence while any plan at the head is not closed, and browser evidence for a change to a page, a routes file or a translation catalog;
 - where `REVIEW.md` exists, a block `change:policy --check` finds stale or an application it cannot read for that check.
 
-For a change under a plan that is not closed, `evidence.json` also records the red run of each behaviour of the tasks the change contains, which is what a fresh clone has no record of. A task is in the change when a commit of the change names one of its step ids in its message, as the `plan-implement` skill commits. Each behaviour is one of:
+For a change under a plan that is not closed, `evidence.json` also records the red run of each behaviour of the tasks the change contains, which is what a fresh clone has no record of. A task is in the change when a commit of the change (one the head has and the base branch does not, merges aside) names one of its step ids in its message, as the `plan-implement` skill commits. With `--no-audit` nothing is run and the red runs are not observed. Each behaviour is one of:
 
 - `exempt`: the plan marks it `alreadyHolds`.
-- `landed`: at the merge base, a test titled with its id already requests its route.
-- `reproduced`: the evidence exported the first commit of the change where such a test exists, with that commit's own install (`bun install --frozen-lockfile` where its lockfile differs) and `codegen`, ran the test file there and saw every case of it fail, and the same cases pass at the head.
+- `landed`: at the merge base, a test titled with its id already requests its route, and the plan there states the same behaviour.
+- `reproduced`: the evidence exported the first commit of the change where such a test exists, with that commit's own install (`bun install --frozen-lockfile` where its lockfile differs) and `codegen`, ran the test file there and saw every case of it fail, and in an export of the head the same cases (by file and title) pass in a run that exits 0. Between the two commits the case, the file's imports and its other top-level code are unchanged; a helper the test imports from another file is not compared.
 - `passed-before`: the cases passed at that commit, so the test never showed anything.
-- `unobserved`: anything else, with the reason: no commit has such a test, the test was edited after it appeared, that commit also holds source (`app/`, `routes/`, `src/`, `config/`, `db/`, `resources/`), the file did not load there, the commit could not be prepared, or the cases do not pass at the head.
+- `unobserved`: anything else, with the reason: no commit has such a test, the test or its file was edited after it appeared, a test in the file has a title that is not literal, that commit also holds source (`app/`, `routes/`, `src/`, `config/`, `db/`, `resources/`), the file did not load there, codegen failed, the commit could not be prepared, or the head's run did not pass the same cases.
 
 `evidence.md` lists them under Red runs. No step is verified on a fresh clone yet, so a change under a plan is still held.
 

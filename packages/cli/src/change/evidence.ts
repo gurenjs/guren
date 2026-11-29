@@ -3,6 +3,7 @@
  * lane of the change beside it. The exit code is the gate's alone; everything else the evidence
  * could not establish is a hold, and the three files are written on every path.
  */
+import { execFile } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { mkdir, realpath, writeFile } from 'node:fs/promises'
 import { dirname, join, relative, resolve, sep } from 'node:path'
@@ -121,22 +122,39 @@ export interface ChangeEvidenceOptions {
  * behaviours, the test run at the commit it first appears in and at the head (`observeRedRuns()`).
  */
 export async function observePlanRedRuns(cwd: string, lane: ChangeLaneReport): Promise<PlanRedRunEvidence[]> {
-  const [{ readPlanFile }, { derivePlanTasks }, { changeBehaviours, changeCommits, changeTasks, observeRedRuns }] = await Promise.all([
+  const [{ parsePlanDocument }, { derivePlanTasks }, { changeBehaviours, changeCommits, changeTasks, observeRedRuns }] = await Promise.all([
     import('../plan-render'), import('../plan/tasks'), import('./red-runs'),
   ])
   const change = await resolveChange(cwd, lane.base, lane.head)
-  const commits = await changeCommits(cwd, change.mergeBase, change.head)
+  const commits = await changeCommits(cwd, change.base, change.head)
+  // Both plans from git: the checkout may hold edits the change does not.
+  const planAt = async (sha: string, file: string) => {
+    const text = await runGitText(cwd, ['show', `${sha}:${change.appPrefix}${file}`])
+    if (text === undefined) return undefined
+    try {
+      return parsePlanDocument(JSON.parse(text))
+    } catch {
+      return undefined
+    }
+  }
   const observed: PlanRedRunEvidence[] = []
   for (const listed of lane.plans) {
     if (listed.standing === 'closed' || listed.standing === 'unreadable') continue
-    const { plan } = await readPlanFile(listed.file, cwd)
+    const plan = await planAt(change.head, listed.file)
+    if (plan === undefined) throw new Error(`${listed.file} does not read at the head`)
     const derivation = derivePlanTasks(plan)
     const tasks = changeTasks(derivation, commits)
     const ids = changeBehaviours(derivation, tasks)
-    observed.push({ file: listed.file, tasks, redRuns: ids.length === 0 ? [] : await observeRedRuns(cwd, change, plan, ids, commits) })
+    const basePlan = await planAt(change.mergeBase, listed.file)
+    observed.push({ file: listed.file, tasks, redRuns: ids.length === 0 ? [] : await observeRedRuns(cwd, change, plan, ids, commits, basePlan ? { basePlan } : {}) })
   }
   return observed
 }
+
+const runGitText = (cwd: string, args: string[]): Promise<string | undefined> =>
+  new Promise((resolvePromise) => {
+    execFile('git', args, { cwd, maxBuffer: 64 * 1024 * 1024 }, (error, stdout) => resolvePromise(error ? undefined : stdout))
+  })
 
 /** Takes the head's security records, or why there are none: what the record of this run carries for later changes. */
 export type HeadRecordsSink = (head: SecurityRecords | { unavailable: string; code: SecurityRecordsUnavailable }) => void
@@ -321,7 +339,9 @@ export async function collectChangeEvidence(options: ChangeEvidenceOptions): Pro
     hold('plan-evidence-unavailable', `plan evidence is not gathered by this version, so a change under a plan is held${named ? `: ${named}` : ''}`)
   }
   let observed: PlanRedRunEvidence[] | { unavailable: string } = []
-  if (lane !== undefined && openPlans.length > 0) {
+  if (lane !== undefined && openPlans.length > 0 && !options.audit) {
+    observed = { unavailable: 'change:evidence ran with --no-audit, which runs no application code, so no test was run for its red runs' }
+  } else if (lane !== undefined && openPlans.length > 0) {
     try {
       observed = await (options.redRuns ?? observePlanRedRuns)(cwd, lane)
     } catch (error) {
