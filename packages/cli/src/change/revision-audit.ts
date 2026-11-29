@@ -13,6 +13,7 @@ import { promisify } from 'node:util'
 
 import type { AuditReport } from '../audit'
 import { cliEntry } from '../cli-entry'
+import { bunExecutable } from '../subprocess'
 import type { ChangeSide, ResolvedChange } from './resolve'
 import type { SecurityRecordPair, SecurityRecords } from './security-records'
 
@@ -21,6 +22,7 @@ const execute = promisify(execFile)
 const LOCKFILES = ['bun.lock', 'bun.lockb']
 const DEPENDENCY_FIELDS = ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies']
 const CODEGEN_TIMEOUT_MS = 60_000
+const INSTALL_TIMEOUT_MS = 300_000
 const AUDIT_TIMEOUT_MS = 120_000
 const OUTPUT_LIMIT = 64 * 1024 * 1024
 
@@ -165,13 +167,20 @@ export type RevisionExports<Side extends string> =
   | { trees: Record<Side, string>; dispose: () => Promise<void> }
   | { unavailable: string }
 
+export interface ExportRevisionsOptions {
+  /**
+   * `refuse` (the default) refuses a revision whose lockfile is not the one installed: its dependencies are not here,
+   * and another install's would answer for the wrong code. `frozen` installs that revision from its own lockfile.
+   */
+  otherLockfile?: 'refuse' | 'frozen'
+}
+
 /**
  * Exports every revision of `revisions` under one temp directory, each with the install on disk
- * linked in, and returns the application directory in each. A revision whose lockfile is not the
- * one installed is refused: its dependencies are not here, and another install's would answer for
- * the wrong code. `verb` completes "the <side> was not …" in a refusal.
+ * linked in, and returns the application directory in each. `verb` completes "the <side> was not …"
+ * in a refusal.
  */
-export async function exportRevisions<Side extends string>(cwd: string, appPrefix: string, revisions: Record<Side, string>, verb: string): Promise<RevisionExports<Side>> {
+export async function exportRevisions<Side extends string>(cwd: string, appPrefix: string, revisions: Record<Side, string>, verb: string, options: ExportRevisionsOptions = {}): Promise<RevisionExports<Side>> {
   const unavailable = (reason: string): RevisionExports<Side> => ({ unavailable: reason })
   const root = await git(cwd, ['rev-parse', '--show-toplevel'])
   if (root === undefined) return unavailable('git could not name the repository root')
@@ -188,11 +197,12 @@ export async function exportRevisions<Side extends string>(cwd: string, appPrefi
   const installed = new Map(await Promise.all(lockfiles.map(async (path) => [path, existsSync(join(root, path)) ? await git(root, ['hash-object', '--no-filters', '--', path]) : undefined] as const)))
   if ([...installed.values()].every((id) => id === undefined)) return unavailable('no lockfile here says which install this is')
   const sides = Object.keys(revisions) as Side[]
+  const installing = new Set<Side>()
   for (const side of sides) {
     for (const path of lockfiles) {
-      if ((await git(root, ['rev-parse', '--verify', '--quiet', `${revisions[side]}:${path}`])) !== installed.get(path)) {
-        return unavailable(`the ${side} was not ${verb}: ${path} at ${revisions[side].slice(0, 12)} is not the lockfile installed here`)
-      }
+      if ((await git(root, ['rev-parse', '--verify', '--quiet', `${revisions[side]}:${path}`])) === installed.get(path)) continue
+      if (options.otherLockfile !== 'frozen') return unavailable(`the ${side} was not ${verb}: ${path} at ${revisions[side].slice(0, 12)} is not the lockfile installed here`)
+      installing.add(side)
     }
   }
 
@@ -203,6 +213,7 @@ export async function exportRevisions<Side extends string>(cwd: string, appPrefi
     try {
       const refused = await exportBlobs(root, revisions[side], tree, appPrefix)
       if (refused) return refused
+      if (installing.has(side)) return await installFrozen(tree, directories)
       for (const directory of installs) {
         await mkdir(join(tree, directory), { recursive: true })
         if (!existsSync(join(tree, directory, 'node_modules'))) await symlink(join(root, directory, 'node_modules'), join(tree, directory, 'node_modules'), 'junction')
@@ -221,6 +232,21 @@ export async function exportRevisions<Side extends string>(cwd: string, appPrefi
     }
   }
   return { trees: Object.fromEntries(sides.map((side) => [side, join(scratch, side, appPrefix)])) as Record<Side, string>, dispose }
+}
+
+/** Installs each directory of an export that carries a lockfile from that lockfile, or says why it did not install. */
+async function installFrozen(tree: string, directories: readonly string[]): Promise<string | undefined> {
+  const locked = directories.filter((directory) => LOCKFILES.some((lockfile) => existsSync(join(tree, directory, lockfile))))
+  if (locked.length === 0) return 'it has no lockfile to install from'
+  for (const directory of locked) {
+    try {
+      await execute(bunExecutable(), ['install', '--frozen-lockfile'], { cwd: join(tree, directory), timeout: INSTALL_TIMEOUT_MS, maxBuffer: OUTPUT_LIMIT })
+    } catch (error) {
+      const failure = error as { killed?: boolean; stderr?: unknown }
+      return failure.killed ? `bun install --frozen-lockfile did not finish in ${directory || 'the repository root'}` : `bun install --frozen-lockfile failed in ${directory || 'the repository root'}${typeof failure.stderr === 'string' && failure.stderr.trim() ? `: ${failure.stderr.trim().split('\n').at(-1)}` : ''}`
+    }
+  }
+  return undefined
 }
 
 /** Audits both sides of `change`, or neither, and reads both sides' security records in the same exports. */
