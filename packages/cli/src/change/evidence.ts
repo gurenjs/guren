@@ -44,6 +44,8 @@ export interface BrowserEvidence {
   cases: { passed: number; failed: number; skipped: number; fixme: number }
   /** Features the change touches (by the browser map) with no passing case. */
   uncovered: string[]
+  /** What `uncovered` is: features judged by the map, the changed paths of an app with no browser config, or nothing judged. */
+  coverage: 'measured' | 'no-configuration' | 'not-measured'
   /** Why the specs were not run or their report not read, when `report` is `unavailable`. */
   reason?: string
   /** The behaviour specs (RFC 0033 §13), where the app has their config: counted in `cases` above when read. */
@@ -60,7 +62,7 @@ export interface ChangeEvidence {
    * change is under, the tasks its commits name and the red run of each of their behaviours. No step is verified yet.
    */
   /** The plans at the head as the lane read them, and the evidence of each the change is under (RFC 0040 §4). */
-  plans: { atHead: ChangeLaneReport['plans']; evidence: PlanEvidence[] }
+  plans: { atHead: ChangeLaneReport['plans']; evidence: PlanEvidence[]; status: 'gathered' | 'not-gathered' }
   browser: BrowserEvidence
   migrationImpact: 'none' | 'additive' | 'destructive'
   /** Why this change cannot be low, however low its facts are. */
@@ -119,7 +121,53 @@ export interface ChangeRecord {
   gate: { ok: boolean; deps: boolean; stages: Array<{ name: string; status: string }> }
   /** The head's per-route security records, or why there are none as a code: never an empty list, never an error's text. */
   securityRecords: SecurityRecords | { unavailable: SecurityRecordsUnavailable }
+  /** Each plan's evidence (RFC 0040 §4) by ids, states and counts: what `unjudged`, `unobserved` and declarations are measured from. */
+  plans: RecordedPlans
+  /** The browser aggregate by counts and codes: no title, no reason. */
+  browser: RecordedBrowserEvidence
 }
+
+/**
+ * `gathered` lists each plan the change touches (`untouched` counts the others); `not-gathered` (an unreadable change,
+ * `--no-audit`, a collection that threw) lists every plan at the head that is not closed, each `unavailable`.
+ */
+export interface RecordedPlans {
+  status: 'gathered' | 'not-gathered'
+  evidence: RecordedPlanEvidence[]
+  untouched: number
+}
+
+export interface RecordedPlanEvidence {
+  file: string
+  hash: string
+  standing: PlanEvidence['standing']
+  tasks: string[]
+  steps: PlanEvidence['steps']
+  redRuns: Array<{ id: string; state: RedRunObservation['state']; commit?: string }>
+  open: PlanEvidence['open']
+  /** How many touches (a declared fact, a test file) of tasks no commit names, which hold the change. */
+  unnamed: number
+  /** The evidence could not be gathered; why is the hold's message, which the record does not keep. */
+  unavailable: boolean
+}
+
+export interface RecordedBrowserEvidence {
+  configured: boolean
+  /** The Playwright specs' report; `cases` adds the behaviour specs' when theirs was read. */
+  report: BrowserEvidence['report']
+  cases: BrowserEvidence['cases']
+  /**
+   * `measured`: features the browser map holds with no passing case, and changed pages no feature holds. `no-configuration`:
+   * the changed paths a page renders from, in an app with no browser config. `not-measured`: nothing was judged.
+   */
+  coverage: { status: 'measured' | 'no-configuration' | 'not-measured'; uncovered: number }
+  /** Behaviour failures counted by code, each code one of the runner's (`UPPER_SNAKE`) or `UNKNOWN`. */
+  behaviours?: { report: 'read' | 'unavailable'; failures: Record<string, number> }
+}
+
+// The runner's codes are UPPER_SNAKE; anything else a report puts there may be prose, which the record does not keep.
+const RECORDED_CODE = /^[A-Z][A-Z0-9_]{1,63}$/u
+const recordedCode = (code: string): string => (RECORDED_CODE.test(code) ? code : 'UNKNOWN')
 
 export interface ChangeEvidenceOptions {
   cwd: string
@@ -461,12 +509,14 @@ export async function collectChangeEvidence(options: ChangeEvidenceOptions): Pro
   const atHead = lane?.plans ?? []
   const openPlans = atHead.filter((plan) => plan.standing !== 'closed')
   let planEvidence: PlanEvidence[] = []
+  let plansStatus: ChangeEvidence['plans']['status'] = openPlans.length > 0 || lane === undefined ? 'not-gathered' : 'gathered'
   if (lane === undefined) hold('plan-evidence-unavailable', 'the change could not be read, so the plans it is under could not be judged')
   else if (openPlans.length > 0 && !options.audit) {
     hold('plan-evidence-unavailable', `change:evidence ran with --no-audit, which runs no application code, so no step was verified: ${openPlans.map((plan) => `${plan.file} (${plan.standing})`).join(', ')}`)
   } else if (openPlans.length > 0) {
     try {
       planEvidence = await (options.planEvidence ?? gatherPlanEvidence)(cwd, lane)
+      plansStatus = 'gathered'
       for (const evidence of planEvidence) for (const entry of planEvidenceHolds(evidence)) holds.push(entry)
     } catch (error) {
       hold('plan-evidence-unavailable', `the plans the change is under could not be judged: ${firstLine(error)}`)
@@ -480,6 +530,7 @@ export async function collectChangeEvidence(options: ChangeEvidenceOptions): Pro
     report: 'unavailable',
     cases: { passed: 0, failed: 0, skipped: 0, fixme: 0 },
     uncovered: [],
+    coverage: 'not-measured',
   }
   // A catalog is what a page renders as its labels, which the browser specs locate controls by.
   const routesEntry = options.routesFile === undefined ? undefined : relative(cwd, resolve(cwd, options.routesFile)).split(sep).join('/')
@@ -494,6 +545,7 @@ export async function collectChangeEvidence(options: ChangeEvidenceOptions): Pro
     hold('browser-evidence-unavailable', `with --no-audit no browser spec runs, and the change edits what a page renders: ${listed}`)
   } else if (pages.length > 0 && !existsSync(join(cwd, PLAYWRIGHT_CONFIG))) {
     browser.uncovered = pages
+    browser.coverage = 'no-configuration'
     hold('browser-uncovered', `the application has no browser configuration (${PLAYWRIGHT_CONFIG}), and the change edits what a page renders: ${listed}`)
   } else if (pages.length > 0) {
     const everything = pages.some((path) => !/(?:^|\/)resources\/js\/pages\//u.test(path))
@@ -513,6 +565,7 @@ export async function collectChangeEvidence(options: ChangeEvidenceOptions): Pro
       browser.report = 'read'
       browser.cases = { ...ran.cases }
       browser.uncovered = ran.uncovered
+      browser.coverage = 'measured'
       if (ran.cases.failed > 0) hold('browser-failed', `${ran.cases.failed} browser ${ran.cases.failed === 1 ? 'case' : 'cases'} did not pass`)
       if (ran.uncovered.length > 0) hold('browser-uncovered', `no passing browser case covers ${ran.uncovered.slice(0, 5).join(', ')}${ran.uncovered.length > 5 ? ', …' : ''}`)
     }
@@ -555,7 +608,7 @@ export async function collectChangeEvidence(options: ChangeEvidenceOptions): Pro
     schemaVersion: 1,
     ...(lane ? { lane } : {}),
     gate,
-    plans: { atHead, evidence: planEvidence },
+    plans: { atHead, evidence: planEvidence, status: plansStatus },
     browser,
     migrationImpact,
     holds,
@@ -582,6 +635,49 @@ export async function changeRecord(cwd: string, base: string, head: string, evid
     eligible: evidence.eligible,
     gate: { ok: evidence.gate.ok, deps, stages: evidence.gate.stages.map(({ name, status }) => ({ name, status })) },
     securityRecords: 'routes' in evidence.securityRecords ? evidence.securityRecords : { unavailable: evidence.securityRecords.code },
+    plans: recordedPlans(evidence),
+    browser: recordedBrowser(evidence.browser),
+  }
+}
+
+function recordedPlans(evidence: ChangeEvidence): RecordedPlans {
+  const { atHead, evidence: gathered, status } = evidence.plans
+  if (status === 'not-gathered') {
+    return {
+      status,
+      evidence: atHead.filter((plan) => plan.standing !== 'closed').map((plan) => ({ file: plan.file, hash: plan.hash, standing: plan.standing, tasks: [], steps: [], redRuns: [], open: [], unnamed: 0, unavailable: true })),
+      untouched: 0,
+    }
+  }
+  const touched = gathered.filter((plan) => plan.tasks.length > 0 || plan.unnamed.length > 0 || plan.unavailable !== undefined)
+  return {
+    status,
+    evidence: touched.map((plan) => ({
+      file: plan.file,
+      hash: plan.hash,
+      standing: plan.standing,
+      tasks: plan.tasks,
+      steps: plan.steps,
+      redRuns: plan.redRuns.map(({ id, state, commit }) => ({ id, state, ...(commit ? { commit } : {}) })),
+      open: plan.open,
+      unnamed: plan.unnamed.length,
+      unavailable: plan.unavailable !== undefined,
+    })),
+    untouched: gathered.length - touched.length,
+  }
+}
+
+function recordedBrowser(browser: BrowserEvidence): RecordedBrowserEvidence {
+  const failures: Record<string, number> = {}
+  for (const failure of browser.behaviours?.failures ?? []) {
+    for (const code of failure.codes.length > 0 ? failure.codes : ['UNKNOWN']) failures[recordedCode(code)] = (failures[recordedCode(code)] ?? 0) + 1
+  }
+  return {
+    configured: browser.configured,
+    report: browser.report,
+    cases: browser.cases,
+    coverage: { status: browser.coverage, uncovered: browser.coverage === 'not-measured' ? 0 : browser.uncovered.length },
+    ...(browser.behaviours ? { behaviours: { report: browser.behaviours.report, failures } } : {}),
   }
 }
 
@@ -640,15 +736,17 @@ export async function writeChangeEvidence(cwd: string, dir: string, evidence: Ch
       if (error.code !== 'EEXIST') throw error
     })
   }
+  // JSON is redacted value by value, so a secret-looking string a path or an id holds cannot break the document.
+  const json = (value: unknown): string => `${JSON.stringify(value, (_key, inner: unknown) => (typeof inner === 'string' ? redactSecrets(inner) : inner), 2)}\n`
   const files: Array<[string, string]> = [
-    ['evidence.json', `${JSON.stringify(evidence, null, 2)}\n`],
-    ['record.json', `${JSON.stringify(record, null, 2)}\n`],
-    ['evidence.md', renderEvidenceMarkdown(evidence)],
+    ['evidence.json', json(evidence)],
+    ['record.json', json(record)],
+    ['evidence.md', redactSecrets(renderEvidenceMarkdown(evidence))],
   ]
   // Each file on its own: one that cannot be written leaves the others to be.
   const failed: string[] = []
   for (const [name, content] of files) {
-    await writeFileAtomic(join(target, name), redactSecrets(content)).catch((error: unknown) => failed.push(`${name}: ${firstLine(error)}`))
+    await writeFileAtomic(join(target, name), content).catch((error: unknown) => failed.push(`${name}: ${firstLine(error)}`))
   }
   if (failed.length > 0) throw new Error(failed.join('; '))
   return target
