@@ -77,6 +77,9 @@ function renderNodes(): void {
     nodes.append(button)
   }
 }
+/** Typed against the schema, so a version move fails to compile here; a value import would bundle zod into the page. */
+const GRAPH_VERSION: GraphResult['schemaVersion'] = 2
+
 async function loadGraph(): Promise<void> {
   refresh.disabled = true
   const status = element('graph-status')
@@ -85,7 +88,7 @@ async function loadGraph(): Promise<void> {
     // The local endpoint returns the same versioned union as the CLI and MCP.
     const result = await readJson('/_guren/graph.json') as GraphResult
     if ('error' in result) throw new Error(result.error.message)
-    if (result.schemaVersion !== 1 || !result.snapshot || !Array.isArray(result.nodes)) throw new Error('Unsupported graph payload')
+    if (result.schemaVersion !== GRAPH_VERSION || !result.snapshot || !Array.isArray(result.nodes)) throw new Error('Unsupported graph payload')
     graph = result
     const incomplete = Object.values(graph.coverage).some((section) => section.status !== 'complete')
     status.textContent = `${graph.nodes.length} symbols · ${graph.edges.length} relationships · ${incomplete ? 'Incomplete coverage' : 'Complete coverage'}${graph.snapshot.consistency === 'changed' ? ' · Sources changed during scan; refresh again' : ''}`

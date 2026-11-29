@@ -49,7 +49,7 @@ const route = (id: string, method: string, path: string, action: string, authent
 
 function graph(complete = true): GurenApplicationGraph {
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     snapshot: { id: 'graph-1', capturedAt: '2026-11-04T00:00:00.000Z', consistency: 'stable' },
     coverage: complete ? { handles: { status: 'complete', reasons: [] } } : { handles: { status: 'partial', reasons: [{ code: 'x', message: 'inline middleware' }] } },
     nodes: [
@@ -261,6 +261,37 @@ describe('joinExposure', () => {
     expect(marked.importedBy[0]?.entries).toEqual(['src/main.ts'])
     expect(entry(exposure, 'react-dom@19.2.8').routes.map((reached) => reached.path).sort()).toEqual(['/posts', '/posts/:id'])
     expect(exposure.coverage.graph).toEqual({ status: 'complete', reasons: [] })
+  })
+
+  it('keeps attributing what the server entry reaches through a listener, whose node attributes no route yet', () => {
+    const base = graph()
+    const withListener = { ...base, nodes: [...base.nodes, node('listener', 'app/Listeners/NotifyFollowers.ts')] } as GurenApplicationGraph
+
+    const exposure = joinExposure({
+      tree: tree(),
+      imports: scan({
+        'src/main.ts': { files: ['app/Providers/EventServiceProvider.ts'] },
+        'app/Providers/EventServiceProvider.ts': { files: ['app/Listeners/NotifyFollowers.ts'] },
+        'app/Listeners/NotifyFollowers.ts': { packages: [{ name: 'marked', specifier: 'marked', line: 1 }] },
+      }),
+      graph: withListener,
+    })
+
+    const marked = entry(exposure, 'marked@16.4.2')
+    expect(marked.attribution).toBe('routes')
+    expect(marked.routes.map((reached) => reached.path).sort()).toEqual(['/posts', '/posts/:id'])
+  })
+
+  it('judges only the sections it reads, so a partial event-flow section leaves the graph complete', () => {
+    const withPartialEvents: GurenApplicationGraph = {
+      ...graph(),
+      coverage: {
+        handles: { status: 'complete', reasons: [] },
+        emits: { status: 'partial', reasons: [{ code: 'unread-subject', message: 'Could not fully read emits: unread-subject.' }] },
+      },
+    }
+
+    expect(joinExposure({ tree: tree(), imports: scan({}), graph: withPartialEvents }).coverage.graph).toEqual({ status: 'complete', reasons: [] })
   })
 
   it('counts the MCP App setup as a page entry', () => {

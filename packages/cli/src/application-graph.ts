@@ -1,8 +1,14 @@
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
 
-export const GRAPH_KINDS = ['route', 'controller', 'model', 'page', 'middleware', 'validator', 'policy', 'test'] as const
-export const GRAPH_RELATIONS = ['handles', 'binds', 'renders', 'usesMiddleware', 'validates', 'authorizes', 'tests'] as const
+/** A consumer validating against the published schema refuses another version, which is what this field is for (RFC 0044 §2). */
+export const GRAPH_SCHEMA_VERSION = 2
+/** The event flow's node kinds and relations (RFC 0044 §2): what `isCompleteGraph()` is asked to judge apart. */
+export const EVENT_FLOW_KINDS = ['event', 'listener', 'job', 'mail', 'notification'] as const
+export const EVENT_FLOW_RELATIONS = ['emits', 'listensTo', 'dispatches', 'sends'] as const
+export const GRAPH_KINDS = ['route', 'controller', 'model', 'page', 'middleware', 'validator', 'policy', 'test', ...EVENT_FLOW_KINDS] as const
+export const GRAPH_RELATIONS = ['handles', 'binds', 'renders', 'usesMiddleware', 'validates', 'authorizes', 'tests', ...EVENT_FLOW_RELATIONS] as const
+export const EVENT_FLOW_SECTIONS: ReadonlySet<string> = new Set<string>([...EVENT_FLOW_KINDS, ...EVENT_FLOW_RELATIONS])
 const reason = z.object({ code: z.string(), message: z.string(), file: z.string().optional() })
 const evidence = z.object({ kind: z.enum(['registered', 'static']), source: z.string(), file: z.string().optional(), line: z.number().int().positive().optional() })
 export const graphCoverageSchema = z.object({ status: z.enum(['complete', 'partial', 'unavailable']), reasons: z.array(reason) })
@@ -18,13 +24,13 @@ const node = z.object({
 const edge = z.object({ from: z.string(), to: z.string(), relation: z.enum(GRAPH_RELATIONS), evidence: z.array(evidence) })
 const unresolved = z.object({ from: z.string().optional(), relation: z.string().optional(), target: z.string(), reason: z.string() })
 export const applicationGraphSchema = z.object({
-  schemaVersion: z.literal(1),
+  schemaVersion: z.literal(GRAPH_SCHEMA_VERSION),
   snapshot: z.object({ id: z.string(), capturedAt: z.string(), consistency: z.enum(['stable', 'changed']) }),
   coverage: z.record(z.string(), graphCoverageSchema),
   nodes: z.array(node), edges: z.array(edge), unresolved: z.array(unresolved),
 })
 export const graphResultSchema = z.union([applicationGraphSchema, z.object({
-  schemaVersion: z.literal(1), error: z.object({ code: z.string(), message: z.string() }),
+  schemaVersion: z.literal(GRAPH_SCHEMA_VERSION), error: z.object({ code: z.string(), message: z.string() }),
 })])
 export type GurenApplicationGraph = z.infer<typeof applicationGraphSchema>
 export type GraphResult = z.infer<typeof graphResultSchema>
@@ -104,7 +110,7 @@ export function buildApplicationGraph(input: ApplicationGraphInputs): GurenAppli
   for (const [key, value] of Object.entries(coverage)) coverage[key] = { ...value, reasons: ordered(value.reasons) }
   const content = { coverage, nodes, edges: ordered(edges), unresolved: ordered(unresolved) }
   return {
-    schemaVersion: 1,
+    schemaVersion: GRAPH_SCHEMA_VERSION,
     snapshot: { id: graphDigest({ ...content, fingerprints: input.fingerprints ?? {} }), capturedAt: input.capturedAt, consistency: input.changed ? 'changed' : 'stable' },
     ...content,
   }
@@ -113,4 +119,12 @@ export function buildApplicationGraph(input: ApplicationGraphInputs): GurenAppli
 export function isCompleteGraph(result: GraphResult): boolean {
   return 'snapshot' in result && result.snapshot.consistency === 'stable'
     && Object.values(result.coverage).every((entry) => entry.status === 'complete')
+}
+
+/**
+ * The sections RFC 0032 defined, for a consumer that reads no event flow (`deps:exposure`),
+ * so an event file that does not parse never fails a reader that reads no events.
+ */
+export function withoutEventFlow(section: string): boolean {
+  return !EVENT_FLOW_SECTIONS.has(section)
 }

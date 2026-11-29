@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { stat } from 'node:fs/promises'
 import { basename, join, resolve } from 'node:path'
-import type { GurenApplicationGraph } from './application-graph'
+import { withoutEventFlow, type GurenApplicationGraph } from './application-graph'
 import { checkRuntime, type RuntimeCheck, type RuntimeVersion } from './bun-runtime'
 import { loadApplicationGraph } from './application-graph-load'
 import { joinExposure, type ExposureJoin } from './dependency-exposure'
@@ -111,7 +111,8 @@ export async function loadDependencyExposure(options: { cwd: string; introspect?
     runtime: runtime.versions,
     trustBoundary: orderTrustBoundary([
       ...runtimeBoundary(runtime),
-      ...exposureBoundary(exposureBoundaryInput({ ...joined, snapshot, lockfile: tree.lockfile }, unhashed, graph?.unresolved ?? [])),
+      ...exposureBoundary(exposureBoundaryInput({ ...joined, snapshot, lockfile: tree.lockfile }, unhashed,
+        (graph?.unresolved ?? []).filter((entry) => entry.relation === undefined || withoutEventFlow(entry.relation)))),
     ]),
   }
 }

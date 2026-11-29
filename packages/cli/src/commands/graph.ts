@@ -1,6 +1,6 @@
 import { defineCommand } from '../define-command'
 import { markCommandFailed } from '../command-status'
-import { isCompleteGraph, type GraphResult } from '../application-graph'
+import { GRAPH_SCHEMA_VERSION, isCompleteGraph, type GraphResult } from '../application-graph'
 import { loadApplicationGraph } from '../application-graph-load'
 import { GRAPH_OUTPUT_LIMIT } from '../application-graph-fresh'
 
@@ -16,11 +16,11 @@ export const graphCommand = defineCommand({
     try {
       result = await loadApplicationGraph({ cwd: args.app ?? process.cwd(), introspect: args.introspect !== false })
     } catch {
-      result = { schemaVersion: 1, error: { code: 'collection-failed', message: 'Application graph collection could not complete.' } }
+      result = { schemaVersion: GRAPH_SCHEMA_VERSION, error: { code: 'collection-failed', message: 'Application graph collection could not complete.' } }
     }
     let encoded = JSON.stringify(result)
     if (Buffer.byteLength(encoded) > GRAPH_OUTPUT_LIMIT) {
-      result = { schemaVersion: 1, error: { code: 'output-limit', message: 'Application graph exceeds the 8 MiB output limit.' } }
+      result = { schemaVersion: GRAPH_SCHEMA_VERSION, error: { code: 'output-limit', message: 'Application graph exceeds the 8 MiB output limit.' } }
       encoded = JSON.stringify(result)
     }
     if (!isCompleteGraph(result)) markCommandFailed()

@@ -156,7 +156,11 @@ for its file.
 | `sends` | controller, job, listener | mail, notification | `Mail.send()`/`queue()`, a mail function, `NotificationManager.send*()` |
 
 Nodes are named by `graphId(kind, file, className)`, as the controller and
-model nodes are. An edge from an action carries `source:
+model nodes are. **Amended in implementation (M1b):** the class name is the
+file's, the name `plan:status` and `board:status` read a side effect by, so a
+file that does not parse leaves its section partial rather than dropping its
+node, and a source beside its emitted twin keeps the source, as
+`import-resolution.ts` resolves an import. An edge from an action carries `source:
 'controller:<action>'`, the convention `handles` and `renders` already use;
 one from a job or listener names its member the same way. A `listensTo` edge
 is keyed on the listener, so a registration in a provider gives one.
@@ -184,10 +188,14 @@ entry is short of `complete`: `guren graph` through `isCompleteGraph()`, and
 which exempts the inline-middleware gaps it can account for. Two other
 consumers already name the sections they rest on: `browser:map`
 (`BROWSER_MAP_SECTIONS`) and `change:policy` (`GRAPH_SECTIONS` in
-`change/review-doc.ts`). `isCompleteGraph(graph, sections)` takes that list,
+`change/review-doc.ts`). ~~`isCompleteGraph(graph, sections)` takes that list,
 and `deps:exposure` judges through it with the sections it reads, keeping its
-exemption, so an event file that does not parse never fails a dependency
-report. `guren graph` keeps judging every section, as its guide documents.
+exemption,~~ **Amended in implementation (M1b):** `deps:exposure` keeps its own
+rule, since its exemption reads each section's reasons, and leaves out the
+sections `withoutEventFlow()` in `application-graph.ts` names, in its verdict
+and in the reasons it lists, so an event file that does not parse never fails
+a dependency report. `guren graph` keeps judging every section, as its guide
+documents.
 
 **`deps:exposure` keeps its attribution.** Its reach from the server entry
 stops at the files of graph nodes (`nodeFileSet`), and `routesByNode` gives a
@@ -517,11 +525,13 @@ gains `arrows` within its version.
 
 ## Open Questions
 
-1. **Does `schemaVersion: 2` need a major of `@guren/cli`?** The repository's
+1. ~~**Does `schemaVersion: 2` need a major of `@guren/cli`?** The repository's
    rule is breaking changes in majors. The version field exists so a consumer
    can refuse what it does not know, and the CLI is the only producer, which
    argues for a minor. A consumer that never checked the field would break
-   silently.
+   silently.~~ **Resolved (M1b), a minor.** The deciding maintainer chose a
+   minor of `@guren/cli`: the field is the signal, and the guide tells a
+   consumer to check it before reading the rest.
 2. **An emit from a service class.** It is read but adds no edge, which leaves
    an application that dispatches from services with few edges and its board
    arrows `missing`. A `service` node kind for a class under `app/Services/`

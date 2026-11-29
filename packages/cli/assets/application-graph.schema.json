@@ -6,7 +6,7 @@
       "properties": {
         "schemaVersion": {
           "type": "number",
-          "const": 1
+          "const": 2
         },
         "snapshot": {
           "type": "object",
@@ -96,7 +96,12 @@
                   "middleware",
                   "validator",
                   "policy",
-                  "test"
+                  "test",
+                  "event",
+                  "listener",
+                  "job",
+                  "mail",
+                  "notification"
                 ]
               },
               "label": {
@@ -208,7 +213,11 @@
                   "usesMiddleware",
                   "validates",
                   "authorizes",
-                  "tests"
+                  "tests",
+                  "emits",
+                  "listensTo",
+                  "dispatches",
+                  "sends"
                 ]
               },
               "evidence": {
@@ -293,7 +302,7 @@
       "properties": {
         "schemaVersion": {
           "type": "number",
-          "const": 1
+          "const": 2
         },
         "error": {
           "type": "object",
