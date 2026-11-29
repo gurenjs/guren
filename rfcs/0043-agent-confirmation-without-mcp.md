@@ -182,8 +182,12 @@ comes to.
 - `continueWhen` does not continue a turn that ended on a question.
 - A single-use answer rests on the stored conversation, which has no
   compare-and-set: two deliveries of one answer that load the conversation
-  before either stores its turn both run the call, and a turn that fails after
-  the call ran stores nothing, so the question can be answered again. See Open
+  before either stores its turn both run the call. A turn that fails after the
+  call ran is covered: the answer and the approved calls' results are stored in
+  the first step's `prepareStep`, which runs after those calls and before the
+  first model call, so a later failure leaves a whole call and result behind
+  and the answer spent. This is the one turn that stores something when it
+  fails, against RFC 0029's rule that a failed turn stores nothing. See Open
   Question 5.
 
 Why the approval is trusted without `experimental_toolApprovalSecret`: the SDK
@@ -359,7 +363,9 @@ two edits, which the guide lists.
 4. **Expiry.** Approvals default to one hour. A confirmation addressed to a
    user who may read a notification the next morning might want longer.
 5. **Single use of a live answer.** Above: the store cannot claim an answer
-   atomically, and a turn that fails after the approved call ran can be
-   answered again. Measured on ai 7.0.107: on resume the approved call runs
-   before the first step, reported by `onToolExecutionEnd` and not by
-   `onStepEnd`, and its result leads the turn's response messages.
+   atomically, so two deliveries arriving together both run the call. Closing
+   that needs a claim on `ConversationStore`, a new store method. A turn that
+   fails after the call ran is handled by storing early (§1.3 amendment).
+   Measured on ai 7.0.107: on resume the approved call runs before the first
+   step, reported by `onToolExecutionEnd` and not by `onStepEnd`, and the
+   first step's `prepareStep` receives its result as `responseMessages`.

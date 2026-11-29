@@ -381,6 +381,18 @@ export function bindAgent<T extends Agent>(
       : await answerMessage(input, history?.messages, asks)
     const lead: ModelMessage = answered ? answered.message : { role: 'user', content: input as string }
     const toolApproval = asks ? liveConfirmationPolicy(tools) : undefined
+    // How many response messages an answer turn has already stored, ahead of its first model call.
+    let stored = 0
+    // The approved calls run before the first step, so their results are stored with the answer before the
+    // model is called: a failure after that leaves a whole call and result behind, and the answer spent.
+    const storeAnswerEarly = answered && history
+      ? async ({ stepNumber, responseMessages }: { stepNumber: number; responseMessages: readonly ModelMessage[] }) => {
+          if (stepNumber !== 0 || stored > 0 || responseMessages.length === 0) return undefined
+          await history.store.append(history.id, history.owner, [lead, ...responseMessages])
+          stored = responseMessages.length
+          return undefined
+        }
+      : undefined
     let loop: ToolLoopAgent<never, ToolSet>
     try {
       loop = new ToolLoopAgent({
@@ -393,6 +405,7 @@ export function bindAgent<T extends Agent>(
         ...(output ? { output } : {}),
         stopWhen: instance.stopWhen ?? stepCountIs(DEFAULT_STOP_WHEN),
         ...(toolApproval ? { toolApproval } : {}),
+        ...(storeAnswerEarly ? { prepareStep: storeAnswerEarly } : {}),
       }) as ToolLoopAgent<never, ToolSet>
     } catch (error) {
       answered?.release()
@@ -409,9 +422,11 @@ export function bindAgent<T extends Agent>(
       ...abort,
     })
     // Only once the model has answered: a failed or aborted turn stores nothing, and a new conversation no row.
+    // An answer turn is the one exception, for what `storeAnswerEarly` stored first.
     const persistTurn = async (responseMessages: readonly ModelMessage[]) => {
       if (!history) return
-      const turn = [lead, ...responseMessages]
+      const turn = stored > 0 ? responseMessages.slice(stored) : [lead, ...responseMessages]
+      if (turn.length === 0) return
       if (history.isNew) {
         await history.store.create({ id: history.id, agentName, owner: history.owner, messages: turn })
       } else {

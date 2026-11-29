@@ -388,9 +388,12 @@ questions in one step, pass an array with one answer for each. An approved call
 runs for the arguments the model asked with. A declined one runs nothing, and
 the model reads the refusal.
 
-An answer is not claimed atomically. Two deliveries of the same answer that
-arrive together both run the call, and if the turn fails after the call ran,
-the question can be answered again. Disable the buttons once one is pressed.
+The answer and the approved calls' results are stored as soon as those calls
+have run, before the model is called again. If the model then fails, the
+answer is already spent, and the conversation carries on from the stored
+results with the next message. An answer is not claimed atomically, though:
+two deliveries of the same answer that arrive together both run the call, so
+disable the buttons once one is pressed.
 
 ### Asking later
 

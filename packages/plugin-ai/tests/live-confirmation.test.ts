@@ -136,6 +136,24 @@ describe('a confirm tool in a conversation', () => {
     expect(cancelled).toEqual([5])
   })
 
+  test('should spend the answer once the call ran, even when the model then fails', async () => {
+    const { model, clerk, asked, conversation } = await askedInConversation()
+    const [request] = approvalRequests(asked)
+    model.doGenerate = async () => {
+      throw new Error('provider down')
+    }
+
+    await expect(clerk.continue(conversation).prompt({ approval: request!.approvalId, approved: true })).rejects.toThrow('provider down')
+
+    expect(cancelled).toEqual([5])
+    await expect(clerk.continue(conversation).prompt({ approval: request!.approvalId, approved: true })).rejects.toThrow(
+      'waiting in this conversation',
+    )
+    const shown = await clerk.history(conversation)
+    expect(shown!.flatMap((message) => message.parts).some((part) => 'state' in part && part.state === 'output-available')).toBe(true)
+    expect(cancelled).toEqual([5])
+  })
+
   test('should refuse an answer with no conversation', async () => {
     const { clerk, asked } = await askedInConversation()
     const [request] = approvalRequests(asked)
