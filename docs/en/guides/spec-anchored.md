@@ -39,7 +39,7 @@ flowchart LR
 bunx guren spec:generate
 ```
 
-renders four markdown views into `docs/spec/`, each answering one question:
+renders five markdown views into `docs/spec/`, each answering one question:
 
 | File | Question it answers |
 |------|--------------------|
@@ -47,6 +47,7 @@ renders four markdown views into `docs/spec/`, each answering one question:
 | `domain.md` | What are the domain objects? Class diagram of models grouped by module, with relationship cardinalities |
 | `screens.md` | What does each screen receive? Page → Props type → the routes that render it |
 | `modules.md` | How is the app partitioned? Modules, their models, and cross-module dependencies |
+| `events.md` | What causes what? Each event with what emits, broadcasts and listens to it, each job, mail and notification with what dispatches or sends it, and a Mermaid flowchart |
 
 Output is deterministic (regenerating without a code change is
 byte-identical), so the files are committed, and a PR diff shows exactly
@@ -56,6 +57,11 @@ exists so you don't have to trust anyone not to:
 ```bash
 bunx guren check --spec    # regenerates in memory, non-zero exit on drift
 ```
+
+`events.md` was added within this major. In an app that already commits
+`docs/spec/`, its absence is an advisory warning until you run
+`spec:generate` once, so upgrading turns no gate red; a committed
+`events.md` that is out of date fails like any other view.
 
 ## Derived: entity context
 

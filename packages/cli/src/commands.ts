@@ -82,7 +82,7 @@ import { SEED_ON_BOOT_OPTION } from './seed-on-boot'
 const specGenerateCommand = defineCommand({
   meta: {
     name: 'spec:generate',
-    description: 'Generate spec views (ER, domain model, screens, modules) into docs/spec.',
+    description: 'Generate spec views (ER, domain model, screens, modules, event flow) into docs/spec.',
   },
   args: {
     routes: {

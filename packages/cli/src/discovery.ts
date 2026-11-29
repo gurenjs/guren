@@ -716,6 +716,11 @@ const SERVER_DIRS = ['app', 'routes', 'src', 'config']
 /** `.spec` too, unlike the test pattern above: a Playwright spec beside the code is no more the application. */
 const SERVER_TEST_FILE = /\.(test|spec)\.[cm]?[jt]sx?$/
 
+/** A test or spec file beside the code, which `applicationSources()` leaves out: no class a test declares is the application's. */
+export function isServerTestFile(file: string): boolean {
+  return SERVER_TEST_FILE.test(file)
+}
+
 /** Every server source file of every app root: its `app/`, `routes/`, `src/`, `config/` and top-level files (a module's `routes.ts`). */
 export async function applicationSources(root: string): Promise<string[]> {
   const roots = await listAppRoots(root)
