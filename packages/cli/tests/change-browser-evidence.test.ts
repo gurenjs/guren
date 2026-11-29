@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 
-import { readSpecReport, uncoveredFeatures } from '../src/change/browser-evidence'
+import { readBehaviourReport, readSpecReport, uncoveredFeatures } from '../src/change/browser-evidence'
 import { collectChangeEvidence, type ChangeEvidenceOptions } from '../src/change/evidence'
 import { judgeChangeLane } from '../src/change/lane'
 import { openChange, resolveChange } from '../src/change/resolve'
@@ -58,6 +58,42 @@ describe('readSpecReport', () => {
     expect(readSpecReport(report([{ title: 'a', status: 'bogus' }]))).toBeUndefined()
     expect(readSpecReport(report([]), new Date('2026-11-29T11:00:00.000Z'))).toBeUndefined()
     expect(readSpecReport(report([]), new Date(STARTED))).toEqual({ cases: { passed: 0, failed: 0, skipped: 0, fixme: 0 }, passing: [] })
+  })
+})
+
+const COMMIT = 'a'.repeat(40)
+const behaviourReport = (results: Array<Record<string, unknown>>, run: Record<string, unknown> = {}) => ({
+  schemaVersion: 'report-1',
+  run: { startedAt: STARTED, status: 'failed', errors: [], vcs: { commit: COMMIT }, results, ...run },
+})
+
+describe('readBehaviourReport', () => {
+  test('should count the behaviour specs, naming each that did not pass with its attempts\' codes', () => {
+    expect(readBehaviourReport(behaviourReport([
+      { titlePath: ['comments', 'AC-comments-1 stores a comment'], status: 'passed', attempts: [] },
+      { titlePath: ['comments', 'AC-comments-2 refuses an empty body'], status: 'failed', attempts: [{ error: { code: 'REPLAY_STALE' } }] },
+      { titlePath: ['comments', 'AC-comments-3 redirects a guest'], status: 'flaky', attempts: [{ error: { code: 'MODEL_PROVIDER_FAILED' } }, {}] },
+      { titlePath: ['comments', 'AC-comments-4 forbids another user'], status: 'skipped', skip: { cause: 'explicit', reason: 'no outcome a locator can check' }, attempts: [] },
+      { titlePath: ['comments', 'AC-comments-5 lists them'], status: 'skipped', skip: { cause: 'setup-failed', reason: 'setup' }, attempts: [] },
+      { titlePath: ['comments', 'AC-comments-6 fails on purpose'], status: 'passed', expectedFailure: { reason: 'known' }, attempts: [] },
+    ]), new Date(STARTED), COMMIT)).toEqual({
+      cases: { passed: 1, failed: 4, skipped: 1, fixme: 0 },
+      failures: [
+        { title: 'comments > AC-comments-2 refuses an empty body', codes: ['REPLAY_STALE'] },
+        { title: 'comments > AC-comments-3 redirects a guest', codes: ['MODEL_PROVIDER_FAILED'] },
+        { title: 'comments > AC-comments-5 lists them', codes: ['skipped'] },
+        { title: 'comments > AC-comments-6 fails on purpose', codes: ['passed'] },
+      ],
+    })
+  })
+
+  test('should read nothing from another schema, an older run, another commit, or a run that ended in an error', () => {
+    expect(readBehaviourReport({ ...behaviourReport([]), schemaVersion: 'report-2' })).toBeUndefined()
+    expect(readBehaviourReport(behaviourReport([]), new Date('2026-11-29T11:00:00.000Z'))).toBeUndefined()
+    expect(readBehaviourReport(behaviourReport([]), undefined, 'b'.repeat(40))).toBeUndefined()
+    expect(readBehaviourReport(behaviourReport([], { status: 'error' }))).toBeUndefined()
+    expect(readBehaviourReport(behaviourReport([], { errors: [{ code: 'INVALID_CONFIG' }] }))).toBeUndefined()
+    expect(readBehaviourReport(behaviourReport([], { status: 'passed' }), new Date(STARTED), COMMIT)).toEqual({ cases: { passed: 0, failed: 0, skipped: 0, fixme: 0 }, failures: [] })
   })
 })
 
@@ -167,6 +203,16 @@ describe('change:evidence on a change a page renders from', () => {
 
     expect(browserHolds((await evidenceOf(repo, base, head, async () => ({ ...passing, cases: { ...passing.cases, failed: 1 } }))).holds)).toEqual(['browser-failed'])
     expect(browserHolds((await evidenceOf(repo, base, head, async () => ({ ...passing, uncovered: ['posts'] }))).holds)).toEqual(['browser-uncovered'])
+    // Behaviour specs count in the same aggregate and hold on their own failures and unread reports.
+    const stale = await evidenceOf(repo, base, head, async () => ({ ...passing, behaviours: { cases: { passed: 1, failed: 1, skipped: 0, fixme: 0 }, failures: [{ title: 'comments > AC-comments-2', codes: ['REPLAY_STALE'] }] } }))
+    expect(browserHolds(stale.holds)).toEqual(['browser-failed'])
+    expect(stale.holds.find((hold) => hold.code === 'browser-failed')?.message).toContain('comments > AC-comments-2 (REPLAY_STALE)')
+    expect(stale.browser.cases).toEqual({ passed: 4, failed: 1, skipped: 0, fixme: 0 })
+    expect(stale.browser.behaviours).toEqual({ report: 'read', failures: [{ title: 'comments > AC-comments-2', codes: ['REPLAY_STALE'] }] })
+    const noBehaviours = await evidenceOf(repo, base, head, async () => ({ ...passing, behaviours: { unavailable: 'the behaviour specs wrote no .e2e/report.json (exit 2)' } }))
+    expect(browserHolds(noBehaviours.holds)).toEqual(['browser-report-unavailable'])
+    expect(noBehaviours.browser.cases).toEqual(passing.cases)
+
     const unread = await evidenceOf(repo, base, head, async () => ({ unavailable: 'the browser specs wrote no spec-report.json (exit 1)' }))
     expect(browserHolds(unread.holds)).toEqual(['browser-report-unavailable'])
     expect(unread.browser).toMatchObject({ report: 'unavailable', reason: 'the browser specs wrote no spec-report.json (exit 1)' })

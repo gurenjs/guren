@@ -175,7 +175,7 @@ head にある閉じていない計画ごとに、`evidence.json` に計画の�
 - `browser-rewrote-tree`、`checkout-moved`: 実行がコミット済みのファイルを書き換えた、またはチェックアウトを動かした。
 - `browser-evidence-unavailable`: `--no-audit` のとき。ブラウザテストは実行しません。
 
-behaviour spec（`test:behaviours:ci`）はまだ実行しません。CI で結果を得るには、Playwright のブラウザをインストールしておく必要があります。手元で実行すると、`browser:serve` が受け付けた手元のデータベースでアプリを動かし、セットアップがブラウザ用のアカウントでサインインします。`.guren/browser/` の下に Playwright が書く `spec-report.json` は伏せ字にしません。
+`e2e.browser.config.ts`（`guren add browser-tests --behaviours` で作るもの）もあるアプリでは、その後に `test:behaviours:ci` をモデルを呼ばずに実行し、ランナーの `.e2e/report.json` を同じ `cases` に数えます。期待した失敗でなく通ったものを `passed`、生成したスペックが理由を付けて飛ばしたものを `skipped` にし、それ以外は `failed` にします。セットアップやフックの失敗、時間切れによる skip も `failed` です。読むのは、`report-1` で、この実行と同時に始まり、チェックアウトと同じコミットで、エラーで終わっていないレポートだけです。`browser.behaviours` には、通らなかったスペックと、その試行が終わったときのコードを記録します。録画が再生できなくなった `REPLAY_STALE` と、モデルにログインしていない環境でステップがその場で動いた `MODEL_PROVIDER_FAILED` などです。通らないものがあれば `browser-failed`、レポートを読めなければ `browser-report-unavailable` で保留になります。behaviour spec は、機能が確かめられたかどうかの判定には使いません。どちらの結果を得るにも、CI に Playwright のブラウザをインストールしておく必要があります。手元で実行すると、`browser:serve` が受け付けた手元のデータベースでアプリを動かし、セットアップがブラウザ用のアカウントでサインインします。`.guren/browser/` の下に Playwright が書く `spec-report.json` は伏せ字にしません。
 
 下限が low で保留がなければ low の対象になります。失敗したコマンドが出力した認証情報(URL のユーザー情報、秘密を表す名前の `NAME=value`)は、どのファイルでも伏せ字にします。
 
