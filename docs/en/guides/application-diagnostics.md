@@ -198,6 +198,28 @@ plan views. That viewer requires `GUREN_DOCS=1`. The Dev Center itself requires
 production. Older CLI versions without the page factory keep their MCP tools but
 do not mount the Dev Center. Upgrade Guren if `/_guren` returns 404.
 
+### Without the development server
+
+`guren dev-center` serves the Dev Center by itself, with no database and no
+boot:
+
+```bash
+bunx guren dev-center
+```
+
+It listens on `127.0.0.1` at a port the system picks, prints the address, and
+records it in `.guren/dev-center/server.json` (git-ignored). It reads the same
+files as the mounted Dev Center and builds the graph through the same child
+process, so plans, boards and the graph work. The runtime errors and the UI
+catalog's preview need the running application and show as unavailable until
+`bun run dev` starts. It answers only a loopback peer, a loopback `Host` and a
+loopback `Origin`, takes its two writes only from its own origin, and refuses
+`NODE_ENV=production`.
+
+`--ensure` prints the address of the one running for the checkout, starting one
+in the background when none answers. The Claude Code harness's `SessionStart`
+hook runs it, so every session's context carries the link. `--stop` stops it.
+
 ### Plans
 
 The top of the page lists the plans not closed at their current hash, with the

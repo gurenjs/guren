@@ -45,6 +45,9 @@ const MCP_ENDPOINT_MARKER = '_guren/mcp'
 /** Same role for the hook configs: the script path every hooks config the harness writes points at. */
 const STOP_HOOK_MARKER = 'hooks/gate-on-stop.ts'
 
+// One command, so the two run in order: Claude Code runs the hooks of one event in parallel.
+const SESSION_START_COMMAND = 'cd "${CLAUDE_PROJECT_DIR}" && { bunx guren context 2>/dev/null; bunx guren dev-center --ensure 2>/dev/null; } || true'
+
 /**
  * Hook commands earlier harness versions wrote into the user-owned `.claude/settings.json`,
  * each with the command the template carries now. Claude Code runs a hook in the session cwd,
@@ -54,7 +57,11 @@ const STOP_HOOK_MARKER = 'hooks/gate-on-stop.ts'
 export const LEGACY_CLAUDE_HOOK_COMMANDS: ReadonlyArray<{ from: string; to: string }> = [
   {
     from: 'bunx guren context 2>/dev/null || true',
-    to: 'cd "${CLAUDE_PROJECT_DIR}" && bunx guren context 2>/dev/null || true',
+    to: SESSION_START_COMMAND,
+  },
+  {
+    from: 'cd "${CLAUDE_PROJECT_DIR}" && bunx guren context 2>/dev/null || true',
+    to: SESSION_START_COMMAND,
   },
   {
     from: 'bun .claude/hooks/check-after-edit.ts',

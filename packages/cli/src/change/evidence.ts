@@ -7,9 +7,9 @@ import { execFile } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { mkdir, realpath, writeFile } from 'node:fs/promises'
 import { dirname, join, relative, resolve, sep } from 'node:path'
-import { fileURLToPath } from 'node:url'
 
 import { runGit } from '../changed-files'
+import { ownCliVersion } from '../cli-entry'
 import type { GateReport } from '../gate'
 import { writeFileAtomic } from '../plan/beside'
 import { declarationNote, judgeChangeLane, rendersPages, type ChangeLaneReport, type Lane } from './lane'
@@ -412,21 +412,6 @@ async function serverVersion(cwd: string): Promise<string | null> {
   return null
 }
 
-/** This CLI's own version: the `package.json` above the running module, from `src/` or a `dist/` chunk alike. */
-function ownVersion(): string | null {
-  for (let dir = dirname(fileURLToPath(import.meta.url)); dir !== dirname(dir); dir = dirname(dir)) {
-    const path = join(dir, 'package.json')
-    if (!existsSync(path)) continue
-    try {
-      const manifest = JSON.parse(readFileSync(path, 'utf8')) as { name?: unknown; version?: unknown }
-      if (manifest.name === '@guren/cli') return typeof manifest.version === 'string' ? manifest.version : null
-    } catch {
-      return null
-    }
-  }
-  return null
-}
-
 // `change/browser-evidence.ts` runs this config's specs; the behaviour specs' config counts as configured too.
 const PLAYWRIGHT_CONFIG = 'playwright.browser.config.ts'
 const BROWSER_CONFIGS = [PLAYWRIGHT_CONFIG, 'e2e.browser.config.ts']
@@ -620,7 +605,7 @@ export async function collectChangeEvidence(options: ChangeEvidenceOptions): Pro
 export async function changeRecord(cwd: string, base: string, head: string, evidence: ChangeEvidence, deps: boolean): Promise<ChangeRecord> {
   return {
     recordVersion: RECORD_VERSION,
-    cli: ownVersion(),
+    cli: ownCliVersion(),
     server: await serverVersion(resolve(cwd)),
     target: 'default',
     environment: process.env.NODE_ENV ?? null,

@@ -1675,7 +1675,8 @@ that is simply there:
 
 - `guren dev-center` serves `/_guren` by itself, on a loopback port the system
   picks, under the guards it has today, and writes its address to
-  `.guren/dev-center.json`. The handler already takes a directory and never
+  `.guren/dev-center/server.json`, in a directory that ignores itself, since
+  `.guren/` holds committed files too. The handler already takes a directory and never
   imports the application: it reads plan files, `.guren/` and `gh`, and builds
   the graph through the introspection child. So it needs no database and no
   boot. What does need the running application (runtime errors, the UI

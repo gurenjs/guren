@@ -6,7 +6,7 @@ import { factoryStatus, formatFactoryStatus } from '../factory-status'
 export const factoryStatusCommand = defineCommand({
   meta: {
     name: 'factory:status',
-    description: 'Report, per stage of the line (RFC 0040 §2), whether the application has what the line needs there: ready, partial, missing or unknown, with what was read and the command that fixes it. Read-only; --remote reads the default branch\'s rules through gh.',
+    description: 'Report, per stage of the line (RFC 0040 §2), whether the application has what the line needs there: ready, partial, missing or unknown, with what was read and the command that fixes it. Writes no file; the review stage introspects the app; --remote reads the default branch\'s rules through gh.',
   },
   args: {
     remote: { type: 'boolean', description: 'Read the repository\'s rules on GitHub through gh for the merge stage.' },

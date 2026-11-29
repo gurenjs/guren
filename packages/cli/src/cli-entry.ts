@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -19,4 +19,19 @@ export function cliEntry(): string {
 export function siblingEntry(name: string): string | undefined {
   const here = dirname(fileURLToPath(import.meta.url))
   return [`${name}.js`, `${name}.ts`].map((file) => join(here, file)).find((candidate) => existsSync(candidate))
+}
+
+/** This CLI's own version: the `package.json` above the running module, from `src/` or a `dist/` chunk alike. */
+export function ownCliVersion(): string | null {
+  for (let dir = dirname(fileURLToPath(import.meta.url)); dir !== dirname(dir); dir = dirname(dir)) {
+    const path = join(dir, 'package.json')
+    if (!existsSync(path)) continue
+    try {
+      const manifest = JSON.parse(readFileSync(path, 'utf8')) as { name?: unknown; version?: unknown }
+      if (manifest.name === '@guren/cli') return typeof manifest.version === 'string' ? manifest.version : null
+    } catch {
+      return null
+    }
+  }
+  return null
 }
