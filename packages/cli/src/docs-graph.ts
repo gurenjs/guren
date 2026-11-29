@@ -14,11 +14,14 @@ import type { CheckResult, CheckStatus } from './check-result'
 import { SPEC_VIEWS } from './spec-generate'
 import { SPEC_DIR } from './spec-artifact'
 import { acceptanceIdEntity, acceptanceTestsLoader, type AcceptanceTestRef } from './docs-acceptance'
+import { readAllBoards } from './board/store'
+import { ParseCache } from './parse-cache'
+import { isUnreadable, modelSection } from './plan/app-state'
 
 export interface DocsGraphNode {
-  /** Doc path, `entity:<Name>`, `test:<acceptance id>`, or a code path/label. */
+  /** Doc path, `entity:<Name>`, `test:<acceptance id>`, a board file, or a code path/label. */
   id: string
-  kind: 'doc' | 'entity' | 'code' | 'test'
+  kind: 'doc' | 'entity' | 'code' | 'test' | 'board'
   label: string
   /** OKF `type`, doc nodes only — the viewer colors by it. */
   docType?: string
@@ -29,16 +32,19 @@ export interface DocsGraphEdge {
   to: string
   /**
    * governs = frontmatter declaration, links = body markdown link, derives = spec-view source,
-   * verifies = a test carrying an acceptance id a doc cites, or whose id names an entity (RFC 0030 §7).
+   * verifies = a test carrying an acceptance id a doc cites, or whose id names an entity (RFC 0030 §7),
+   * names = an event-storming board with a note linked to the entity's model (RFC 0044 §3).
    */
-  relation: 'governs' | 'links' | 'derives' | 'verifies'
-  /** The verdict `runDocsCheck` recorded for this relation. */
+  relation: 'governs' | 'links' | 'derives' | 'verifies' | 'names'
+  /** The verdict `runDocsCheck` recorded for this relation; for `names`, whether the model exists (`warn` when not). */
   verdict: CheckStatus
 }
 
 export interface DocsGraph {
   nodes: DocsGraphNode[]
   edges: DocsGraphEdge[]
+  /** What the graph could not read (`docs/boards` or a board file), so its nodes may be short; absent when nothing. */
+  unread?: string[]
 }
 
 /** Display label for a path node; a trailing slash is not a segment. */
@@ -54,8 +60,25 @@ function verdictOf(byKey: Map<string, CheckResult>, key: string): CheckStatus {
   return byKey.get(key)?.status ?? 'pass'
 }
 
-/** `tests` are the acceptance ids test titles carry; a cited id no test carries is still a node. */
-export function buildDocsGraph(refs: DocRef[], checks: CheckResult[], tests: AcceptanceTestRef[] = []): DocsGraph {
+/** A board as the graph draws it: its file, its title, and the models its notes link to. */
+export interface DocsGraphBoard {
+  file: string
+  title: string
+  /** Each model link once (name and module), with whether the app has it by `board:status`'s rule. */
+  models: Array<{ name: string; module?: string; exists: boolean }>
+}
+
+export interface DocsGraphBoards {
+  boards: DocsGraphBoard[]
+  /** Why `docs/boards` or a board file, or the models a link is judged against, could not be read. */
+  unread: string[]
+}
+
+/**
+ * `tests` are the acceptance ids test titles carry; a cited id no test carries is still a node.
+ * No edge joins a board and a plan: neither file records the other (RFC 0041 §3).
+ */
+export function buildDocsGraph(refs: DocRef[], checks: CheckResult[], tests: AcceptanceTestRef[] = [], boards: DocsGraphBoards = { boards: [], unread: [] }): DocsGraph {
   const byKey = new Map(checks.map((check) => [check.key, check]))
   const nodes: DocsGraphNode[] = []
   const edges: DocsGraphEdge[] = []
@@ -76,13 +99,26 @@ export function buildDocsGraph(refs: DocRef[], checks: CheckResult[], tests: Acc
       docType: ref.type,
     })
   }
+  // Before the relations: a doc linking to a board file would otherwise make it a `code` node.
+  for (const board of boards.boards) addNode({ id: board.file, kind: 'board', label: board.title })
 
   const docPaths = new Set(refs.map((ref) => ref.path))
+  // One node per model whatever its spelling, as `check --docs` judges `entities` case-insensitively:
+  // documents, boards and the viewer's open plans all converge on the first spelling drawn.
+  const entityIds = new Map<string, string>()
+  const entityId = (name: string): string => {
+    const key = name.toLowerCase()
+    const known = entityIds.get(key)
+    if (known !== undefined) return known
+    const id = `entity:${name}`
+    entityIds.set(key, id)
+    addNode({ id, kind: 'entity', label: name })
+    return id
+  }
 
   for (const ref of refs) {
     for (const entity of ref.entities) {
-      const id = `entity:${entity}`
-      addNode({ id, kind: 'entity', label: entity })
+      const id = entityId(entity)
       edges.push({
         from: ref.path,
         to: id,
@@ -129,8 +165,19 @@ export function buildDocsGraph(refs: DocRef[], checks: CheckResult[], tests: Acc
     const entity = acceptanceIdEntity(id, entityNames)
     if (entity !== undefined) {
       const verdict = carried.has(id) ? verdictOf(byKey, `docs-uncited-test:${id}`) : 'warn'
-      edges.push({ from: node, to: `entity:${entity}`, relation: 'verifies', verdict })
+      edges.push({ from: node, to: entityId(entity), relation: 'verifies', verdict })
     }
+  }
+
+  // Advisory, as a board is: a link the app lacks is a `warn`, never a `fail`. A board's edge to
+  // an entity carries the worst verdict of the links behind it.
+  for (const board of boards.boards) {
+    const verdicts = new Map<string, CheckStatus>()
+    for (const model of board.models) {
+      const id = entityId(model.name)
+      verdicts.set(id, verdicts.get(id) === 'warn' || !model.exists ? 'warn' : 'pass')
+    }
+    for (const [id, verdict] of verdicts) edges.push({ from: board.file, to: id, relation: 'names', verdict })
   }
 
   // Only the app-root bundle carries these: spec:generate writes to
@@ -148,7 +195,7 @@ export function buildDocsGraph(refs: DocRef[], checks: CheckResult[], tests: Acc
     }
   }
 
-  return { nodes, edges }
+  return { nodes, edges, ...(boards.unread.length > 0 ? { unread: boards.unread } : {}) }
 }
 
 export interface LoadedDocsGraph {
@@ -159,13 +206,45 @@ export interface LoadedDocsGraph {
   graph: DocsGraph
 }
 
+/**
+ * The boards under `docs/boards/` with the models their notes link to, each judged as
+ * `board:status` judges a model link: a model of that exact name in the link's module (the root
+ * without one). What would not read is reported, never read as no board; the models are read only
+ * once some note links one.
+ */
+export async function loadDocsGraphBoards(cwd: string, cache = new ParseCache()): Promise<DocsGraphBoards> {
+  const unread: string[] = []
+  const readings = await readAllBoards(cwd).catch((error: unknown) => {
+    unread.push(error instanceof Error ? error.message : String(error))
+    return []
+  })
+  const linked = readings.flatMap((reading) => {
+    if (!('board' in reading)) {
+      unread.push(reading.unreadable)
+      return []
+    }
+    const links = new Map<string, { name: string; module?: string }>()
+    for (const note of reading.board.notes) {
+      if (note.link?.kind !== 'model') continue
+      links.set(`${note.link.module ?? ''}\0${note.link.name}`, { name: note.link.name, ...(note.link.module === undefined ? {} : { module: note.link.module }) })
+    }
+    return [{ file: reading.file, title: reading.board.title, links: [...links.values()] }]
+  })
+  const models = linked.some((board) => board.links.length > 0) ? await modelSection(cwd, cache) : []
+  if (isUnreadable(models)) unread.push(`The models could not be read, so no model link is judged present: ${models.unreadable}`)
+  const has = (link: { name: string; module?: string }): boolean =>
+    !isUnreadable(models) && models.some((model) => model.name === link.name && model.module === (link.module ?? null))
+  return { boards: linked.map(({ file, title, links }) => ({ file, title, models: links.map((link) => ({ ...link, exists: has(link) })) })), unread }
+}
+
 /** One filesystem pass behind every graph consumer. Tests are read only once a doc cites an id. */
 export async function loadDocsGraph(cwd: string): Promise<LoadedDocsGraph> {
   const refs = await scanDocs(cwd)
   const tests = acceptanceTestsLoader(cwd, refs)
-  const checks = await runDocsCheck({ cwd, refs, tests })
+  const cache = new ParseCache()
+  const [checks, boards] = await Promise.all([runDocsCheck({ cwd, refs, tests, cache }), loadDocsGraphBoards(cwd, cache)])
   const carried = await tests()
-  return { refs, checks, tests: carried, graph: buildDocsGraph(refs, checks, carried) }
+  return { refs, checks, tests: carried, graph: buildDocsGraph(refs, checks, carried, boards) }
 }
 
 export interface DocsGraphReportOptions {
@@ -224,8 +303,10 @@ export async function buildDocsGraphReport(
 
   const { graph } = await loadDocsGraph(cwd)
   const { nodes, edges } = graph
+  // What would not read can hide any neighbourhood, so a narrowed report carries it too.
+  const unread = graph.unread ? { unread: graph.unread } : {}
   if (entity === undefined && path === undefined) {
-    return { focus: [], nodes, edges }
+    return { focus: [], nodes, edges, ...unread }
   }
 
   const focusIds = new Set<string>()
@@ -250,7 +331,7 @@ export async function buildDocsGraphReport(
 
   const query = entity !== undefined ? { entity } : { path }
   if (focusIds.size === 0) {
-    return { query, focus: [], nodes: [], edges: [] }
+    return { query, focus: [], nodes: [], edges: [], ...unread }
   }
   const keptEdges = edges.filter((edge) => focusIds.has(edge.from) || focusIds.has(edge.to))
   const keptIds = new Set(focusIds)
@@ -264,6 +345,7 @@ export async function buildDocsGraphReport(
     focus: [...focusIds],
     nodes: nodes.filter((node) => keptIds.has(node.id)),
     edges: keptEdges,
+    ...unread,
   }
 }
 
@@ -271,6 +353,7 @@ const VERDICT_GLYPH: Record<Exclude<CheckStatus, 'pass'>, string> = { warn: 'war
 
 const KIND_TITLES: Array<[DocsGraphNode['kind'], string]> = [
   ['doc', 'Documents'],
+  ['board', 'Boards'],
   ['entity', 'Entities'],
   ['test', 'Tests'],
   ['code', 'Code'],
@@ -280,6 +363,7 @@ const KIND_TITLES: Array<[DocsGraphNode['kind'], string]> = [
 export function renderDocsGraphMarkdown(report: DocsGraphReport): string {
   const lines: string[] = ['# Docs Graph', '']
   const requested = report.query?.entity ?? report.query?.path
+  const notRead = report.unread ? [`## Not read (${report.unread.length})`, ...report.unread.map((reason) => `- ${reason}`), ''] : []
 
   if (report.focus.length > 0) {
     lines.push(`Neighborhood of: ${report.focus.join(', ')}`, '')
@@ -290,6 +374,7 @@ export function renderDocsGraphMarkdown(report: DocsGraphReport): string {
         ? 'No OKF documents found under docs/.'
         : `Nothing in the docs graph references "${requested}".`,
       '',
+      ...notRead,
     )
     return lines.join('\n')
   }
@@ -300,7 +385,7 @@ export function renderDocsGraphMarkdown(report: DocsGraphReport): string {
     lines.push(`## ${title} (${nodes.length})`)
     for (const node of nodes) {
       const type = node.docType ? ` (${node.docType})` : ''
-      lines.push(`- ${node.id}${node.kind === 'doc' && node.label !== node.id ? ` — ${node.label}` : ''}${type}`)
+      lines.push(`- ${node.id}${(node.kind === 'doc' || node.kind === 'board') && node.label !== node.id ? ` — ${node.label}` : ''}${type}`)
     }
     lines.push('')
   }
@@ -311,6 +396,7 @@ export function renderDocsGraphMarkdown(report: DocsGraphReport): string {
     lines.push(`- ${edge.from} —${edge.relation}→ ${edge.to}${verdict}`)
   }
   lines.push('')
+  lines.push(...notRead)
 
   return lines.join('\n')
 }

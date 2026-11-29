@@ -81,6 +81,8 @@ export interface DocsViewerData {
   unreadablePlanDirs: DocsViewerUnreadableDir[]
   /** The directory that cut the docs scan short, which leaves every document out of the payload. */
   docsScanFailure?: DocsViewerUnreadableDir
+  /** What the docs graph could not read (`docs/boards`, a board file, the models a link is judged against). */
+  graphUnread?: string[]
 }
 
 export interface DocsViewerPlanPage {
@@ -282,7 +284,7 @@ export async function buildDocsViewerData(cwd: string): Promise<DocsViewerData> 
       refs,
       checks,
       tests,
-      graph: { nodes, edges },
+      graph: { nodes, edges, unread: graphUnread },
       scanFailure,
     },
     [pagesFound, plans],
@@ -327,7 +329,11 @@ export async function buildDocsViewerData(cwd: string): Promise<DocsViewerData> 
     }),
   )
 
-  return { nodes, edges, docs, tests, planPages, plans: plans.open, unreadablePlanDirs: plans.unreadable, ...(scanFailure ? { docsScanFailure: scanFailure } : {}) }
+  return {
+    nodes, edges, docs, tests, planPages, plans: plans.open, unreadablePlanDirs: plans.unreadable,
+    ...(scanFailure ? { docsScanFailure: scanFailure } : {}),
+    ...(graphUnread ? { graphUnread } : {}),
+  }
 }
 
 export { composeDocsViewerPage, DOCS_VIEWER_ASSET_DIR, docsViewerAssetPath, docsViewerShell } from './docs-viewer-shell'

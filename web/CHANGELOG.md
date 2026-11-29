@@ -5,6 +5,7 @@
 ### Patch Changes
 
 - Updated dependencies [f684e5c]
+- Updated dependencies
 - Updated dependencies [1ba3f9b]
 - Updated dependencies [9c1d344]
 - Updated dependencies [79740ef]

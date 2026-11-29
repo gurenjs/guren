@@ -39,8 +39,8 @@ export interface GraphView {
 }
 
 /** The kinds the filter toggles name; a spec or plan doc and an open plan are told apart from other docs. */
-export type ToggleKind = 'doc' | 'spec' | 'plan' | 'entity' | 'code' | 'test'
-export const TOGGLE_KINDS: readonly ToggleKind[] = ['doc', 'spec', 'plan', 'entity', 'code', 'test']
+export type ToggleKind = 'doc' | 'spec' | 'plan' | 'board' | 'entity' | 'code' | 'test'
+export const TOGGLE_KINDS: readonly ToggleKind[] = ['doc', 'spec', 'plan', 'board', 'entity', 'code', 'test']
 
 export function kindOf(node: ViewNode): ToggleKind {
   if (node.kind === 'openplan') return 'plan'
@@ -124,15 +124,17 @@ export function groupTests(view: GraphView): GraphView {
 export function withOpenPlans(view: GraphView, plans: readonly DocsViewerOpenPlan[]): GraphView {
   const nodes = view.nodes.slice()
   const edges = view.edges.slice()
-  const ids = new Set(nodes.map((node) => node.id))
+  // Case-insensitive, as the docs graph draws one entity node whatever the spelling.
+  const entities = new Map(nodes.filter((node) => node.kind === 'entity').map((node) => [node.label.toLowerCase(), node.id]))
   for (const plan of plans) {
     const id = planNodeId(plan)
     nodes.push({ id, kind: 'openplan', label: plan.title, plan })
     for (const name of plan.entities) {
-      const entity = `entity:${name}`
-      if (!ids.has(entity)) {
+      let entity = entities.get(name.toLowerCase())
+      if (entity === undefined) {
+        entity = `entity:${name}`
         nodes.push({ id: entity, kind: 'entity', label: name })
-        ids.add(entity)
+        entities.set(name.toLowerCase(), entity)
       }
       edges.push({ from: id, to: entity, relation: 'plans', verdict: 'pass' })
     }
@@ -141,11 +143,12 @@ export function withOpenPlans(view: GraphView, plans: readonly DocsViewerOpenPla
 }
 
 /** What the payload could not read, shown above the plan list: a scan that stopped leaves the graph or the list short. */
-export function scanWarnings(data: Pick<DocsViewerData, 'docsScanFailure' | 'unreadablePlanDirs'>): string[] {
+export function scanWarnings(data: Pick<DocsViewerData, 'docsScanFailure' | 'unreadablePlanDirs' | 'graphUnread'>): string[] {
   const failure = data.docsScanFailure
   return [
     ...(failure ? [`Docs could not be scanned: ${failure.dir} (${failure.reason}). No document is shown until it can be.`] : []),
     ...data.unreadablePlanDirs.map(({ dir, reason }) => `Plan directory could not be listed: ${dir} (${reason})`),
+    ...(data.graphUnread ?? []).map((reason) => `Not in the graph: ${reason}`),
   ]
 }
 

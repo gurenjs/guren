@@ -15,6 +15,7 @@
 
   The Dev Center canvas draws a missing arrow dotted in the warning colour and an unknown one dotted in grey, says why on hover, and counts the missing arrows under the board. An older CLI's report, which has no `arrows`, draws as before.
 
+- 3ae2ab9: `guren docs:graph` and the docs viewer draw each event-storming board under `docs/boards/` as a `board` node, joined by a new `names` relation to every model its notes link to. An edge to a model the app does not have is a warning.
 - 1ba3f9b: `guren board:new --from-app` seeds an event-storming board from the code's event flow: an event note per event, a command note per action that causes something and per job, a reaction per listener, an external note per mail and notification, an arrow per pair and a section per module, each note linked to its element. `--module` and `--event` narrow it.
 - 9c1d344: The Dev Center's inbox reads open pull requests and issues through your own `gh` login (RFC 0040 §12). Each open pull request (at most 30) is sorted by the change record the Change workflow uploaded for its head, from the newest run whose record names that head and a base on the pull request's base branch:
 
