@@ -10,7 +10,15 @@ import {
   type AgentApprovalStore,
 } from './approval'
 import { deriveAgentTools, type DerivedAgentTool } from './derive'
-import { gateApproval, gateConfirmation, type ApprovalGateContext } from './gate'
+import {
+  agentApprovalKeysFromEnv,
+  agentConfirmationKeysFromEnv,
+  gateApproval,
+  gateConfirmation,
+  holdConfirmation,
+  type ApprovalGateContext,
+} from './gate'
+import { generateAppKey } from '../encryption/app-key'
 import { createAgentApprovalContext, createAgentConfirmationContext } from './pipeline'
 import { Router } from '../mvc/Router'
 
@@ -100,6 +108,48 @@ describe('gateConfirmation', () => {
     expect(store.records).toHaveLength(2)
   })
 
+  test('should mark the record it files as a confirmation', async () => {
+    const store = new MemoryStore()
+
+    await gateConfirmation(confirmTool(), { id: 5 }, context(store))
+
+    expect(store.records[0]!.kind).toBe('confirmation')
+  })
+
+  test('should hold a confirmed record until it is spent', async () => {
+    const store = new MemoryStore()
+    await gateConfirmation(confirmTool(), { id: 5 }, context(store))
+    store.records[0]!.status = 'approved'
+
+    const held = await holdConfirmation(confirmTool(), { id: 5 }, context(store))
+    expect(held.allowed).toBe(true)
+    expect(store.records[0]!.consumedAt).toBeUndefined()
+    if (!held.allowed) return
+
+    expect((await held.spend()).allowed).toBe(true)
+    expect(store.records[0]!.consumedAt).toBeDefined()
+    expect((await held.spend()).allowed).toBe(false)
+  })
+
+  test('should fingerprint under the confirmation key when none is passed', async () => {
+    const previous = process.env.APP_KEY
+    process.env.APP_KEY = generateAppKey()
+    try {
+      const store = new MemoryStore()
+      const { keys: _unkeyed, ...withoutKeys } = context(store)
+
+      await gateConfirmation(confirmTool(), { id: 5 }, withoutKeys)
+
+      const [expected] = await agentConfirmationFingerprints({ id: 5 }, agentConfirmationKeysFromEnv())
+      const [underApprovalKey] = await agentConfirmationFingerprints({ id: 5 }, agentApprovalKeysFromEnv())
+      expect(store.records[0]!.fingerprint).toBe(expected!)
+      expect(store.records[0]!.fingerprint).not.toBe(underApprovalKey!)
+    } finally {
+      if (previous === undefined) delete process.env.APP_KEY
+      else process.env.APP_KEY = previous
+    }
+  })
+
   test('should report a declined call as declined, without filing another record', async () => {
     const store = new MemoryStore()
     await gateConfirmation(confirmTool(), { id: 5 }, context(store))
@@ -167,5 +217,14 @@ describe('agentConfirmationAnswerableBy', () => {
     expect(agentConfirmationAnswerableBy(record, { kind: 'user', id: 8 })).toBe(false)
     expect(agentConfirmationAnswerableBy(record, { kind: 'user', id: '7' })).toBe(false)
     expect(agentConfirmationAnswerableBy(record, null)).toBe(false)
+  })
+
+  test('should refuse the principal an approval record of their own, as a shared table would hand it over', async () => {
+    const store = new MemoryStore()
+    await gateApproval(confirmTool(), { id: 5 }, context(store))
+    const approval = store.records[0]!
+
+    expect(approval.principalKey).toBe('user:n:7')
+    expect(agentConfirmationAnswerableBy(approval, USER)).toBe(false)
   })
 })

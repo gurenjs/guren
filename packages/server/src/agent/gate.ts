@@ -230,7 +230,7 @@ export async function gateApproval(
   args: Record<string, unknown>,
   context: ApprovalGateContext,
 ): Promise<GateVerdict> {
-  return gateRecord(APPROVAL_RECORDS, tool, args, context)
+  return spendNow(await gateRecord(APPROVAL_RECORDS, tool, args, context))
 }
 
 /**
@@ -244,7 +244,29 @@ export async function gateConfirmation(
   args: Record<string, unknown>,
   context: ConfirmationGateContext,
 ): Promise<GateVerdict> {
+  return spendNow(await holdConfirmation(tool, args, context))
+}
+
+/**
+ * {@link gateConfirmation} without spending the answer: a usable record is held,
+ * and the caller spends it once every later gate let the call through, so an
+ * approval still pending does not use up the user's answer (RFC 0043 §2.2).
+ */
+export async function holdConfirmation(
+  tool: DerivedAgentTool,
+  args: Record<string, unknown>,
+  context: ConfirmationGateContext,
+): Promise<HeldVerdict> {
   return gateRecord(CONFIRMATION_RECORDS, tool, args, context)
+}
+
+/** A refusal, or a usable record whose `spend()` is the store's compare-and-set. */
+export type HeldVerdict =
+  | Extract<GateVerdict, { allowed: false }>
+  | { allowed: true; spend(): Promise<GateVerdict> }
+
+async function spendNow(verdict: HeldVerdict): Promise<GateVerdict> {
+  return verdict.allowed ? verdict.spend() : verdict
 }
 
 /** {@link ApprovalGateContext} for the confirmation store; `keys` default to the confirmation purpose. */
@@ -326,7 +348,7 @@ async function gateRecord(
   tool: DerivedAgentTool,
   args: Record<string, unknown>,
   context: ApprovalGateContext,
-): Promise<GateVerdict> {
+): Promise<HeldVerdict> {
   if (context.principal === null) {
     return { allowed: false, reason: kind.reason, message: kind.anonymous(tool.toolName) }
   }
@@ -343,16 +365,23 @@ async function gateRecord(
     existing = await context.store.findMatch({ tool: tool.toolName, fingerprint: candidate, principalKey })
   }
 
+  // A confirmation never answers for an approval, should the fingerprints ever meet.
+  if (existing && kind.reason === 'approval' && existing.kind === 'confirmation') existing = null
+
   if (existing) {
     if (agentApprovalUsableAt(existing, now)) {
-      if (await context.store.consume(existing.id)) {
-        return { allowed: true }
+      const usable = existing
+      return {
+        allowed: true,
+        spend: async () => {
+          if (await context.store.consume(usable.id)) return { allowed: true }
+          // Another call spent this record between the lookup and here. Refused
+          // without filing a new request: `usable` is the pre-race copy, so
+          // falling through would read it as "no usable match" and open a fresh
+          // record and notification for every losing call.
+          return recordRefusal(kind, 'spent', kind.spent(tool.toolName), usable)
+        },
       }
-      // Another call spent this record between the lookup and here. Refused
-      // without filing a new request: `existing` is the pre-race copy, so
-      // falling through would read it as "no usable match" and open a fresh
-      // record and notification for every losing call.
-      return recordRefusal(kind, 'spent', kind.spent(tool.toolName), existing)
     }
 
     const status = agentApprovalStatusAt(existing, now)
@@ -379,6 +408,7 @@ async function gateRecord(
       fingerprint: fingerprint!,
       principal: context.principal,
       ttlMs: context.ttlMs,
+      ...(kind.reason === 'confirmation' ? { kind: 'confirmation' as const } : {}),
     },
     now,
   )
@@ -402,7 +432,7 @@ function recordRefusal(
   message: string,
   request: AgentApprovalRequest,
   extra: Record<string, unknown> = {},
-): GateVerdict {
+): Extract<GateVerdict, { allowed: false }> {
   return {
     allowed: false,
     reason: kind.reason,
@@ -429,7 +459,7 @@ function pendingVerdict(
   tool: DerivedAgentTool,
   request: AgentApprovalRequest,
   origin: 'created' | 'pending',
-): GateVerdict {
+): Extract<GateVerdict, { allowed: false }> {
   return recordRefusal(
     kind,
     'pending',

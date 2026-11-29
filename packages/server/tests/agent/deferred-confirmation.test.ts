@@ -5,7 +5,9 @@ import { z } from 'zod'
 
 import type { AgentApprovalMatch, AgentApprovalRequest, AgentApprovalStore } from '../../src/agent/approval'
 import { deriveAgentTools } from '../../src/agent/derive'
+import { AgentToolDenied, type AgentToolInvoked } from '../../src/agent/events'
 import {
+  createAgentApprovalContext,
   createAgentConfirmationContext,
   createAgentInvocationPipeline,
   type AgentInvocationPipeline,
@@ -139,5 +141,60 @@ describe('a confirm tool on a surface with a confirmation store', () => {
     expect(confirmed.status).toBe('executed')
     expect(again.status).toBe('denied')
     expect(archived).toEqual([5])
+  })
+})
+
+describe('a tool declaring both confirm and approval', () => {
+  const registerBoth = (router: Router): void => {
+    router
+      .post('/posts/:id/archive', { body: z.object({ reason: z.string().min(3) }) }, [PostController, 'archive'])
+      .name('posts.archive')
+      .agent({ confirm: true, approval: 'required' })
+  }
+
+  test('should keep the user\'s answer while an approver has yet to answer, and ask the user once', async () => {
+    archived = []
+    const confirmations = new MemoryStore()
+    const approvals = new MemoryStore()
+    const events: Array<AgentToolInvoked | AgentToolDenied> = []
+    const app = createApp({ routes: registerBoth })
+    await app.boot()
+    const [tool] = deriveAgentTools(app.router.definitions()).tools
+    const principal = { kind: 'user' as const, id: 7 }
+    const approvalContext = createAgentApprovalContext({ store: approvals, notify: () => {} }, principal)
+    const pipeline = createAgentInvocationPipeline({
+      app,
+      principal,
+      abilities: ['tools:*'],
+      surface: 'in-process',
+      audit: (event) => {
+        events.push(event)
+      },
+      ...(approvalContext ? { approvals: approvalContext } : {}),
+      confirmations: createAgentConfirmationContext(
+        { store: confirmations, notify: () => {} },
+        principal,
+        approvalContext ? { approvals: approvalContext } : {},
+      ),
+    })
+    const args = { id: 5, reason: 'outdated' }
+
+    const asked = await pipeline.invoke({ tool: tool!, args })
+    expect(asked.status === 'denied' && asked.denial.reason).toBe('confirmation')
+    expect(events.filter((event) => event instanceof AgentToolDenied)).toHaveLength(1)
+
+    confirmations.records[0]!.status = 'approved'
+    const waiting = await pipeline.invoke({ tool: tool!, args })
+    expect(waiting.status === 'denied' && waiting.denial.reason).toBe('approval')
+    expect(confirmations.records[0]!.consumedAt).toBeUndefined()
+
+    approvals.records[0]!.status = 'approved'
+    const ran = await pipeline.invoke({ tool: tool!, args })
+
+    expect(ran.status).toBe('executed')
+    expect(archived).toEqual([5])
+    expect(confirmations.records).toHaveLength(1)
+    expect(confirmations.records[0]!.consumedAt).toBeDefined()
+    expect(approvals.records[0]!.consumedAt).toBeDefined()
   })
 })

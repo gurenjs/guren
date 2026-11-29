@@ -34,13 +34,14 @@ import {
 import {
   agentApprovalKeysFromEnv,
   gateApproval,
-  gateConfirmation,
+  holdConfirmation,
   gatePreflight,
   gateToolCall,
   notifyApprovers,
   notifyRecipients,
   type ApprovalGateContext,
   type GateVerdict,
+  type HeldVerdict,
   type ScopeGateOptions,
 } from './gate'
 import type { Deferrer } from '../support/keep-alive'
@@ -533,6 +534,9 @@ export function createAgentInvocationPipeline(
         }
       }
 
+      // A user's deferred answer, spent only once the approval gate also let the call through.
+      let heldConfirmation: Extract<HeldVerdict, { allowed: true }> | undefined
+
       // Confirmation (RFC 0042 §2.2), never for a rehearsal the caller asked for.
       // Ahead of approval: that gate writes a record and notifies people.
       if (!preflight && tool.confirm) {
@@ -578,9 +582,9 @@ export function createAgentInvocationPipeline(
           }
 
           const { confirmations } = options
-          let verdict: GateVerdict
+          let verdict: HeldVerdict
           try {
-            verdict = await gateConfirmation(tool, args, {
+            verdict = await holdConfirmation(tool, args, {
               ...confirmations,
               redact: (callArgs) => confirmations.redact(tool, callArgs),
             })
@@ -596,6 +600,7 @@ export function createAgentInvocationPipeline(
           if (!verdict.allowed) {
             return deny(toDenial(verdict))
           }
+          heldConfirmation = verdict
         }
       }
 
@@ -622,6 +627,24 @@ export function createAgentInvocationPipeline(
         }
         if (!verdict.allowed) {
           return deny(toDenial(verdict))
+        }
+      }
+
+      // A concurrent call winning the answer here leaves an approval spent: refused rather than run unconfirmed.
+      if (heldConfirmation) {
+        let spent: GateVerdict
+        try {
+          spent = await heldConfirmation.spend()
+        } catch (error) {
+          return deny({
+            reason: 'confirmation',
+            message:
+              `The confirmation store could not be reached, so "${tool.toolName}" was not run: `
+              + (error instanceof Error ? error.message : String(error)),
+          })
+        }
+        if (!spent.allowed) {
+          return deny(toDenial(spent))
         }
       }
 
