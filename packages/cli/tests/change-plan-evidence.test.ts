@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 
-import { planEvidenceHolds, renderEvidenceMarkdown, type ChangeEvidence, type PlanEvidence } from '../src/change/evidence'
+import { changeRecord, planEvidenceHolds, renderEvidenceMarkdown, type ChangeEvidence, type PlanEvidence } from '../src/change/evidence'
 import { observedRedRunRecord } from '../src/plan-verify'
 import { PlanSchema } from '../src/plan/schema'
 import { planDigest, planStatePath } from '../src/plan/state'
@@ -14,7 +14,8 @@ import { loadApprovedCommentsPlan, planAppState } from './plan-fixture'
 
 const PLAN = 'docs/plans/comments/plan.json'
 const TASK = 'task/entity/model.comment'
-const evidence = (overrides: Partial<PlanEvidence> = {}): PlanEvidence => ({
+const evidence = (overrides: Partial<PlanEvidence> = {}): PlanEvidence => evidence_(overrides)
+const evidence_ = (overrides: Partial<PlanEvidence> = {}): PlanEvidence => ({
   file: PLAN,
   hash: 'h1',
   standing: 'open',
@@ -69,6 +70,43 @@ describe('planEvidenceHolds (RFC 0040 §4)', () => {
     expect(summary).not.toContain('docs/plans/other/plan.json')
     expect(summary).toContain('- `docs/plans/posts/plan.json` (open): no task named')
     expect(summary).toContain('  - not named: model.post declares schema-changed')
+  })
+})
+
+describe('the record of plan and browser evidence', () => {
+  test('should keep ids, states and counts, and no reason or title', async () => {
+    const evidence = {
+      schemaVersion: 1,
+      gate: { cwd: '.', ok: true, changed: false, stages: [] },
+      plans: { atHead: [], evidence: [evidence_({ redRuns: [{ id: 'AC-comments-1', state: 'unobserved', commit: 'abc', reason: 'its test does not pass at the head' }], unnamed: ['tests/posts.test.ts carries [AC-posts-1]'], unavailable: 'its decision log did not read: x' })] },
+      browser: {
+        configured: true,
+        report: 'read',
+        cases: { passed: 3, failed: 1, skipped: 0, fixme: 1 },
+        uncovered: ['posts'],
+        behaviours: { report: 'read', failures: [{ title: 'comments > AC-comments-2 refuses an empty body', codes: ['REPLAY_STALE'] }] },
+      },
+      migrationImpact: 'none',
+      holds: [],
+      eligible: false,
+      securityRecords: { unavailable: 'x', code: 'no-audit' },
+    } as unknown as ChangeEvidence
+    const record = await changeRecord(process.cwd(), 'a', 'b', evidence, false)
+
+    expect(record.plans).toEqual([{
+      file: PLAN,
+      hash: 'h1',
+      standing: 'open',
+      tasks: [TASK],
+      steps: [{ id: `${TASK}/http`, outcome: 'verified', staleContext: false }],
+      redRuns: [{ id: 'AC-comments-1', state: 'unobserved', commit: 'abc' }],
+      open: [],
+      unnamed: 1,
+      unavailable: true,
+    }])
+    expect(record.browser).toEqual({ configured: true, report: 'read', cases: { passed: 3, failed: 1, skipped: 0, fixme: 1 }, uncovered: 1, behaviours: { report: 'read', failures: [{ codes: ['REPLAY_STALE'] }] } })
+    const text = JSON.stringify(record)
+    for (const words of ['its test does not pass', 'carries [AC-posts-1]', 'decision log', 'refuses an empty body']) expect([words, text.includes(words)]).toEqual([words, false])
   })
 })
 

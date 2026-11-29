@@ -119,6 +119,32 @@ export interface ChangeRecord {
   gate: { ok: boolean; deps: boolean; stages: Array<{ name: string; status: string }> }
   /** The head's per-route security records, or why there are none as a code: never an empty list, never an error's text. */
   securityRecords: SecurityRecords | { unavailable: SecurityRecordsUnavailable }
+  /** Each plan's evidence (RFC 0040 §4) by ids, states and counts: what `unjudged`, `unobserved` and declarations are measured from. */
+  plans: RecordedPlanEvidence[]
+  /** The browser aggregate by counts and codes: no title, no reason. */
+  browser: RecordedBrowserEvidence
+}
+
+export interface RecordedPlanEvidence {
+  file: string
+  hash: string
+  standing: PlanEvidence['standing']
+  tasks: string[]
+  steps: PlanEvidence['steps']
+  redRuns: Array<{ id: string; state: RedRunObservation['state']; commit?: string }>
+  open: PlanEvidence['open']
+  /** How many touches of a task no commit names, which hold the change. */
+  unnamed: number
+  /** The evidence could not be gathered; why is the hold's message, which the record does not keep. */
+  unavailable: boolean
+}
+
+export interface RecordedBrowserEvidence {
+  configured: boolean
+  report: BrowserEvidence['report']
+  cases: BrowserEvidence['cases']
+  uncovered: number
+  behaviours?: { report: 'read' | 'unavailable'; failures: Array<{ codes: string[] }> }
 }
 
 export interface ChangeEvidenceOptions {
@@ -582,6 +608,24 @@ export async function changeRecord(cwd: string, base: string, head: string, evid
     eligible: evidence.eligible,
     gate: { ok: evidence.gate.ok, deps, stages: evidence.gate.stages.map(({ name, status }) => ({ name, status })) },
     securityRecords: 'routes' in evidence.securityRecords ? evidence.securityRecords : { unavailable: evidence.securityRecords.code },
+    plans: evidence.plans.evidence.map((plan) => ({
+      file: plan.file,
+      hash: plan.hash,
+      standing: plan.standing,
+      tasks: plan.tasks,
+      steps: plan.steps,
+      redRuns: plan.redRuns.map(({ id, state, commit }) => ({ id, state, ...(commit ? { commit } : {}) })),
+      open: plan.open,
+      unnamed: plan.unnamed.length,
+      unavailable: plan.unavailable !== undefined,
+    })),
+    browser: {
+      configured: evidence.browser.configured,
+      report: evidence.browser.report,
+      cases: evidence.browser.cases,
+      uncovered: evidence.browser.uncovered.length,
+      ...(evidence.browser.behaviours ? { behaviours: { report: evidence.browser.behaviours.report, failures: evidence.browser.behaviours.failures.map(({ codes }) => ({ codes })) } } : {}),
+    },
   }
 }
 
