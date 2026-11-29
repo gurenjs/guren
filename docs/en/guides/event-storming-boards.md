@@ -152,7 +152,21 @@ Lead nowhere (2):
 
 `present` means your app has the element, `planned` that a plan adds it, and `missing` that neither does. `unknown` means part of your app or a plan could not be read, so the command cannot tell. **Lead nowhere** lists the missing links and the notes with no link that could have one, so actors and questions are left out. Without `--plan`, the command reads the plans that are approved and not yet closed. With it, it reads that one plan whether or not it is approved, which is how your agent checks its links before you review the plan. The command reads your app as `plan:status` does, so it loads `db/schema.ts` and your validators. It only reports: once the board and the plan are read, it exits 0.
 
-The board page in the Dev Center shows the same result on the notes. Each linked note carries a badge, **In the app**, **Planned**, **Missing** or **Unknown**, and the line under the canvas counts them and names the plans it read. The page checks when you open the board and when you press **Refresh board**. It also checks when you come back to the window, if 15 seconds have passed since the last check. It reads the approved plans that are not yet closed, as `board:status` does without `--plan`. A note whose link changed since the last check shows no badge until the next one.
+### Arrows against the code
+
+The command also reads each arrow against your app's event flow, the one `guren graph` shows. An arrow is judged when both its notes link something your app has:
+
+| Arrow | Present when |
+|---|---|
+| command (an action or a route) → event | the action emits or broadcasts the event |
+| command → job, mail or notification | the action dispatches or sends it |
+| job or listener → event, job, mail or notification | its class emits, dispatches or sends it |
+| event → reaction (a listener) | the listener handles the event |
+| event → job, mail or notification | a listener of the event dispatches or sends it, named as `through <Listener>` |
+
+`present` and `missing` mean what they do for notes. `unknown` means the source of the arrow holds a call the reader could not follow to a class (`events.emit(event)` with `event` a parameter), so a missing arrow cannot be ruled out. `unjudged` is an arrow with an unlinked end, a link your app does not have yet, or a pair of kinds the flow cannot show, such as an arrow into a command. The text output lists every judged arrow under **Arrows against the code**, and `--json` carries them as `arrows`.
+
+The board page in the Dev Center shows the same result on the notes. Each linked note carries a badge, **In the app**, **Planned**, **Missing** or **Unknown**, and the line under the canvas counts them and names the plans it read. The page checks when you open the board and when you press **Refresh board**. It also checks when you come back to the window, if 15 seconds have passed since the last check. It reads the approved plans that are not yet closed, as `board:status` does without `--plan`. A note whose link changed since the last check shows no badge until the next one. An arrow the code does not show is drawn dotted in the warning colour, and one that could not be checked dotted in grey; hovering either says why, and the line under the canvas counts the missing ones. An arrow whose notes were relinked since the check is drawn as usual until the next one.
 
 ## Limits
 

@@ -14,7 +14,7 @@ import type { Board, BoardArrow, BoardNote, BoardSection } from '../board/schema
 import { boardOpsPath } from '../dev-center-links'
 import { el } from '../docs-viewer-page/dom'
 import { borderPoint, svgEl } from '../plan/page/svg'
-import { linkCounts, linkStateOf, LINK_STATES, noteLinkStates, type LinkReading, type NoteLinkState } from './board-links'
+import { arrowStateOf, arrowStates, linkCounts, linkStateOf, LINK_STATES, noteLinkStates, type ArrowState, type LinkReading, type NoteLinkState } from './board-links'
 import { aboutOps, arrowEnds, arrowKey, besideNote, dragOps, freeSpot, newId, noteUnder } from './board-model'
 import { createBoardQueue, type PostResult, type QueueStatus } from './board-queue'
 import { boardWords, kindWord, type BoardWords } from './board-words'
@@ -71,6 +71,7 @@ export function mountBoardCanvas(
   let gesturing = false
   let stale = false
   let linkStates = new Map<string, NoteLinkState>()
+  let arrowJudged = new Map<string, ArrowState>()
 
   const tools = el('div', 'board-tools')
   const status = el('p', 'board-status meta')
@@ -434,12 +435,18 @@ export function mountBoardCanvas(
   const drawArrow = (arrow: BoardArrow, from: BoardNote, to: BoardNote): SVGElement => {
     const [x1, y1] = borderPoint(box(from), box(to))
     const [x2, y2] = borderPoint(box(to), box(from))
-    const group = svgEl('g', { class: `board-arrow${arrow.kind === 'async' ? ' board-async' : ''}` })
+    const judged = arrowStateOf(arrowKey(arrow), from, to, arrowJudged)
+    const group = svgEl('g', { class: `board-arrow${arrow.kind === 'async' ? ' board-async' : ''}${judged ? ` board-arrow-${judged.state}` : ''}` })
     arrowNodes.set(arrowKey(arrow), group)
     group.append(
       svgEl('line', { x1, y1, x2, y2, class: 'board-arrow-hit' }),
       svgEl('line', { x1, y1, x2, y2, class: 'board-arrow-line', 'marker-end': 'url(#board-head)' }),
     )
+    if (judged) {
+      const title = svgEl('title')
+      title.textContent = words(`arrows.${judged.state}`, { reason: judged.reason ?? '' })
+      group.append(title)
+    }
     group.addEventListener('pointerdown', (event) => {
       event.stopPropagation()
       select({ notes: new Set(), arrow: arrowKey(arrow) })
@@ -723,15 +730,18 @@ export function mountBoardCanvas(
     }
     if (reading.kind === 'unavailable') {
       linkStates = new Map()
+      arrowJudged = new Map()
       links.textContent = words('links.unavailable', { reason: reading.message })
       links.className = 'board-links meta warning'
     } else {
       const { report } = reading
       linkStates = noteLinkStates(report)
+      arrowJudged = arrowStates(report, view.notes)
       const counts = linkCounts(report)
       const parts = LINK_STATES.filter((state) => counts[state] > 0).map((state) => words(`links.${state}`, { count: counts[state] }))
       const lines = [parts.length ? words('links.counts', { counts: parts.join(' · ') }) : words('links.none')]
       if (counts.leadNowhere > 0) lines.push(words('links.nowhere', { count: counts.leadNowhere }))
+      if (counts.arrowsMissing > 0) lines.push(words('arrows.missingCount', { count: counts.arrowsMissing }))
       lines.push(report.plans.length ? words('links.plans', { plans: report.plans.map((plan) => plan.file).join(', ') }) : words('links.noPlans'))
       if (report.unreadPlans.length) lines.push(words('links.unread', { files: report.unreadPlans.map((plan) => plan.file).join(', ') }))
       links.textContent = lines.join(words('links.join'))
