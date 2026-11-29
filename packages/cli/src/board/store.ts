@@ -81,9 +81,10 @@ export async function readBoardOutline(appRoot: string, slug: string): Promise<B
   return { slug, file: boardFile(slug), outline: renderBoardOutline(await readBoard(appRoot, slug), slug) }
 }
 
-export async function createBoard(appRoot: string, options: { slug: string; title: string; locale: string }): Promise<{ file: string }> {
+/** A new board file, empty or holding `board` (a seeded one), refused where one exists. */
+export async function createBoard(appRoot: string, options: { slug: string; title: string; locale: string; board?: Board }): Promise<{ file: string }> {
   const file = boardFile(options.slug)
-  const parsed = BoardSchema.safeParse(emptyBoard(options.title, options.locale))
+  const parsed = BoardSchema.safeParse(options.board ?? emptyBoard(options.title, options.locale))
   if (!parsed.success) throw new CliError(`The board cannot be created:\n${formatSchemaIssues(parsed.error)}`)
   await mkdir(join(appRoot, BOARDS_DIR), { recursive: true })
   try {

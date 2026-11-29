@@ -116,6 +116,45 @@ export function placeSection(draft: Board): Pick<BoardSection, 'x' | 'y' | 'widt
   return rect.y + rect.height <= BOARD_EXTENT ? rect : undefined
 }
 
+/** Rows of one column of a laid-out section; a longer column of a flow wraps into the next. */
+export const LAYERED_ROWS = 6
+
+/**
+ * Where a laid-out section of `width` × `height` goes: below the sections of the rightmost
+ * column of sections, else at the top of a new column right of everything. Undefined past the board.
+ */
+function layeredRect(draft: Board, width: number, height: number): Pick<BoardSection, 'x' | 'y'> | undefined {
+  const columnX = Math.max(BOARD_MARGIN, ...draft.sections.map((section) => section.x))
+  const inColumn = draft.sections.filter((section) => section.x === columnX)
+  const below = inColumn.length === 0 ? BOARD_MARGIN : Math.max(...inColumn.map((section) => section.y + section.height)) + SECTION_GAP
+  if (columnX + width <= BOARD_EXTENT && below + height <= BOARD_EXTENT) return { x: columnX, y: below }
+  const right = Math.max(...draft.sections.map((section) => section.x + section.width), ...draft.notes.map((note) => note.x + NOTE_SIZE.width)) + SECTION_GAP
+  if (right + width <= BOARD_EXTENT && BOARD_MARGIN + height <= BOARD_EXTENT) return { x: right, y: BOARD_MARGIN }
+  return undefined
+}
+
+/**
+ * A new section holding `columns` (notes not yet on the board, at most {@link LAYERED_ROWS} each)
+ * left to right, an empty column kept as a gap, as `board:new --from-app` lays out a module, so
+ * every module's sections share one column grid. False, with nothing changed, when it does not fit.
+ */
+export function placeLayeredSection(draft: Board, section: { id: string; title: string }, columns: readonly (readonly BoardNote[])[]): boolean {
+  if (draft.sections.length >= BOARD_MAX_SECTIONS) return false
+  const rows = Math.max(1, ...columns.map((column) => column.length))
+  const width = Math.max(DEFAULT_SECTION_SIZE.width, 2 * SECTION_INSET.side + columns.length * CELL.width)
+  const height = SECTION_INSET.top + rows * CELL.height + SECTION_INSET.bottom
+  const at = layeredRect(draft, width, height)
+  if (!at) return false
+  draft.sections.push({ ...section, ...at, width, height })
+  columns.forEach((column, index) => column.forEach((note, row) => {
+    note.x = at.x + SECTION_INSET.side + index * CELL.width
+    note.y = at.y + SECTION_INSET.top + row * CELL.height
+    note.section = section.id
+    draft.notes.push(note)
+  }))
+  return true
+}
+
 /**
  * To the right of `after`, in its section; else the first free cell of `section`; with neither,
  * the `Unsorted` section, made on first use. Undefined when the board has no room left.

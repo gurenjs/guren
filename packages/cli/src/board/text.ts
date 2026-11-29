@@ -4,7 +4,7 @@
  * is spelled on the note it leaves, so a branch or a loop reads without a picture.
  */
 
-import { layerGraph } from '../plan/flow'
+import { layerGraph, type GraphLayers } from '../plan/flow'
 import { boardFile, compareIds, type Board, type BoardArrow, type BoardNote } from './schema'
 
 const NO_SECTION = '(no section)'
@@ -14,13 +14,18 @@ function linkText(note: BoardNote): string {
   return `  = ${note.link.kind} ${note.link.name}${note.link.module === undefined ? '' : ` (${note.link.module})`}`
 }
 
-export function renderBoardOutline(board: Board, slug: string): string {
+/** The board's flow layers, which the outline orders notes by and `board:new --from-app` places them by. */
+export function layerBoard(board: Pick<Board, 'notes' | 'arrows'>): GraphLayers<BoardArrow> {
   // Notes nothing points at come first: the walk that finds a loop's closing arrow starts from
   // them, so in `a -> b -> c -> b` the arrow marked `(back)` is `c -> b`, whatever the ids are.
   const entered = new Set(board.arrows.map((arrow) => arrow.to))
   const sorted = board.notes.map((note) => note.id).sort(compareIds)
   const ids = [...sorted.filter((id) => !entered.has(id)), ...sorted.filter((id) => entered.has(id))]
-  const { edges, column, back } = layerGraph(ids, [...board.arrows].sort((a, b) => compareIds(a.from, b.from) || compareIds(a.to, b.to)))
+  return layerGraph(ids, [...board.arrows].sort((a, b) => compareIds(a.from, b.from) || compareIds(a.to, b.to)))
+}
+
+export function renderBoardOutline(board: Board, slug: string): string {
+  const { edges, column, back } = layerBoard(board)
 
   const leaving = new Map<string, BoardArrow[]>()
   for (const arrow of edges) leaving.set(arrow.from, [...(leaving.get(arrow.from) ?? []), arrow])
