@@ -172,6 +172,8 @@ export {
   agentApprovalStatusAt,
   agentApprovalUsableAt,
   agentApprovalVisibleTo,
+  agentConfirmationAnswerableBy,
+  agentConfirmationFingerprints,
   buildAgentApprovalRequest,
   canonicalizeAgentApprovalInput,
   DEFAULT_AGENT_APPROVAL_TTL_MS,
@@ -192,19 +194,23 @@ export { AgentApprovalRequested } from './agent/AgentApprovalRequested'
 // Absent from `@guren/server/agent`, the browser-safe half.
 export {
   AGENT_APPROVAL_KEY_PURPOSE,
+  AGENT_CONFIRMATION_KEY_PURPOSE,
   agentApprovalKeysFromEnv,
+  agentConfirmationKeysFromEnv,
   DEFAULT_APPROVAL_CONFIGURE_HINT,
   DEFAULT_SCOPE_SUBJECT,
   gateApproval,
+  gateConfirmation,
   gatePreflight,
   gateToolCall,
   notifyApprovers,
   scopedShape,
 } from './agent/gate'
-export type { ApprovalGateContext, GateVerdict, ScopeGateOptions } from './agent/gate'
+export type { ApprovalGateContext, ConfirmationGateContext, GateVerdict, ScopeGateOptions } from './agent/gate'
 export {
   createAgentApprovalContext,
   createAgentAuditRecorder,
+  createAgentConfirmationContext,
   createAgentInvocationPipeline,
 } from './agent/pipeline'
 export type {

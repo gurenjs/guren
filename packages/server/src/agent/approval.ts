@@ -73,6 +73,12 @@ export interface AgentApprovalRequest {
   resolvedBy?: string
   /** ISO 8601, UTC — when the approval was spent. Set by `consume`. */
   consumedAt?: string
+  /**
+   * `'confirmation'` on a record the user the call acts for answers (RFC 0043 §2);
+   * absent on an approval. A store must persist it: a confirmation read back
+   * without it is answerable by nobody, which fails closed.
+   */
+  kind?: 'confirmation'
 }
 
 /** The three fields that identify *this* call for the store's lookup. */
@@ -187,7 +193,11 @@ export async function agentApprovalFingerprint(
   input: Record<string, unknown>,
   key?: Uint8Array,
 ): Promise<string> {
-  const bytes = new TextEncoder().encode(canonicalizeAgentApprovalInput(input))
+  return fingerprintText(canonicalizeAgentApprovalInput(input), key)
+}
+
+async function fingerprintText(text: string, key?: Uint8Array): Promise<string> {
+  const bytes = new TextEncoder().encode(text)
   const digest = key
     ? await crypto.subtle.sign(
         'HMAC',
@@ -216,10 +226,32 @@ export async function agentApprovalFingerprints(
   input: Record<string, unknown>,
   keys: AgentApprovalKeys,
 ): Promise<string[]> {
-  const bare = agentApprovalFingerprint(input)
-  const previous = keys.previous.map((key) => agentApprovalFingerprint(input, key))
+  return fingerprintsOf(canonicalizeAgentApprovalInput(input), keys)
+}
+
+/**
+ * The text a deferred confirmation's fingerprint hashes is prefixed, so a record of
+ * one kind never matches a call of the other even unkeyed (RFC 0043 §2.1).
+ */
+const CONFIRMATION_FINGERPRINT_PREFIX = 'confirmation\0'
+
+/**
+ * {@link agentApprovalFingerprints} for a deferred confirmation record (RFC 0043 §2.1).
+ * `keys` must be derived for the confirmation purpose; the prefix separates the two
+ * kinds where no `APP_KEY` does.
+ */
+export async function agentConfirmationFingerprints(
+  input: Record<string, unknown>,
+  keys: AgentApprovalKeys,
+): Promise<string[]> {
+  return fingerprintsOf(CONFIRMATION_FINGERPRINT_PREFIX + canonicalizeAgentApprovalInput(input), keys)
+}
+
+async function fingerprintsOf(text: string, keys: AgentApprovalKeys): Promise<string[]> {
+  const bare = fingerprintText(text)
+  const previous = keys.previous.map((key) => fingerprintText(text, key))
   const ordered = keys.current
-    ? [agentApprovalFingerprint(input, keys.current), ...previous, bare]
+    ? [fingerprintText(text, keys.current), ...previous, bare]
     : [bare, ...previous]
   return [...new Set(await Promise.all(ordered))]
 }
@@ -234,6 +266,8 @@ export interface AgentApprovalRequestInput {
   principal: AgentPrincipal | null
   /** Defaults to {@link DEFAULT_AGENT_APPROVAL_TTL_MS}. */
   ttlMs?: number
+  /** See {@link AgentApprovalRequest.kind}. */
+  kind?: 'confirmation'
 }
 
 /**
@@ -258,6 +292,7 @@ export function buildAgentApprovalRequest(
     requestedAt: now.toISOString(),
     expiresAt: new Date(now.getTime() + ttlMs).toISOString(),
     status: 'pending',
+    ...(request.kind ? { kind: request.kind } : {}),
   }
 }
 
@@ -312,5 +347,20 @@ export function agentApprovalVisibleTo(
   request: AgentApprovalRequest,
   principal: AgentPrincipal | null,
 ): boolean {
+  return request.principalKey === agentApprovalPrincipalKey(principal)
+}
+
+/**
+ * Whether `principal` may answer a deferred confirmation (RFC 0043 §2.3): only a
+ * confirmation record, only the principal it was asked of, never an anonymous
+ * caller. The kind check is what stops a user answering their own approval request
+ * where the two stores share a table. An answer route checks this before it records
+ * the answer.
+ */
+export function agentConfirmationAnswerableBy(
+  request: AgentApprovalRequest,
+  principal: AgentPrincipal | null,
+): boolean {
+  if (principal === null || request.kind !== 'confirmation') return false
   return request.principalKey === agentApprovalPrincipalKey(principal)
 }
