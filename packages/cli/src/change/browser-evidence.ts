@@ -6,11 +6,11 @@
  * incomplete map and a page no feature holds are each reported, never passed.
  */
 import { existsSync } from 'node:fs'
-import { readFile } from 'node:fs/promises'
+import { readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { loadBrowserMap } from '../browser-map-files'
-import { BEHAVIOURS_CONFIG } from '../browser-behaviour-specs'
+import { BEHAVIOURS_CONFIG, GENERATED_BEHAVIOURS_DIR } from '../browser-behaviour-specs'
 import { beginRun, BROWSER_RUNS_DIR } from '../browser-record'
 import { smokeCaseTitle, SMOKE_SPEC_FILE } from '../browser-specs'
 import { readScripts } from '../command-output'
@@ -138,71 +138,125 @@ export interface BehaviourRunResult {
   failures: BehaviourFailure[]
 }
 
+interface ReportStep {
+  kind?: unknown
+  cache?: { mode?: unknown }
+  error?: { code?: unknown }
+}
+
+/** An attempt, or a serial group's member record in one of its attempts: what a behaviour's verdict rests on. */
+interface AttemptLike {
+  status?: unknown
+  error?: { code?: unknown }
+  expectedFailure?: unknown
+  steps?: ReportStep[]
+}
+
 interface BehaviourResult {
+  testId?: unknown
+  kind?: unknown
+  file?: unknown
   titlePath?: unknown
   status?: unknown
   skip?: { cause?: unknown }
   expectedFailure?: unknown
-  attempts?: Array<{ error?: { code?: unknown }; expectedFailure?: unknown }>
+  serialGroupId?: unknown
+  attempts?: AttemptLike[]
 }
 
+interface SerialGroup {
+  id?: unknown
+  attempts?: Array<{ cutRetry?: unknown; members?: Array<AttemptLike & { testId?: unknown }> }>
+}
+
+/** A step that ran the agent live rather than replaying its recording: `--strict-cache` still runs one on a miss. */
+const LIVE_STEP = 'LIVE_STEP'
+
 /**
- * The cases of the e2e runner's `report.json` (`report-1`, RFC 0033 §13): a test passed when it passed with no
- * expected failure, a skip the spec declares (`explicit`, the generated specs' reason-carrying skip) is a skip, and
- * every other result failed: flaky, failed, timed out, interrupted, or skipped for a failed setup, hook or limit.
- * `undefined` for a document of another schema, one that started before `since` or at another commit than `commit`,
- * and a run that ended in an error, was blocked or interrupted, or reported errors outside any test.
+ * The cases of the e2e runner's `report.json` (`report-1`, RFC 0033 §13): passed only with attempts, no expected
+ * failure and every agent step replayed; a generated spec's `explicit` skip with no failed attempt is a skip; all else
+ * failed. A setup that did not pass is a failure, never a case; every one of `expectedFiles` must have run.
+ * `undefined` for another schema, an older run or commit, a missing spec, or a bad end with no failure to show.
  */
-export function readBehaviourReport(document: unknown, since?: Date, commit?: string): BehaviourRunResult | undefined {
+export function readBehaviourReport(document: unknown, options: { since?: Date; commit?: string; expectedFiles?: readonly string[] } = {}): BehaviourRunResult | undefined {
   if (typeof document !== 'object' || document === null || (document as { schemaVersion?: unknown }).schemaVersion !== 'report-1') return undefined
-  const run = (document as { run?: { startedAt?: unknown; status?: unknown; errors?: unknown; results?: unknown; vcs?: { commit?: unknown } } }).run
+  const run = (document as { run?: { startedAt?: unknown; status?: unknown; errors?: unknown; results?: unknown; serialGroups?: unknown; vcs?: { commit?: unknown } } }).run
   if (typeof run !== 'object' || run === null || typeof run.startedAt !== 'string' || !Array.isArray(run.results) || !Array.isArray(run.errors)) return undefined
   const started = Date.parse(run.startedAt)
-  if (Number.isNaN(started) || (since !== undefined && started < since.getTime() - 1000)) return undefined
-  if (commit !== undefined && typeof run.vcs?.commit === 'string' && run.vcs.commit !== commit) return undefined
-  if (run.errors.length > 0 || !['passed', 'failed'].includes(String(run.status))) return undefined
+  if (Number.isNaN(started) || (options.since !== undefined && started < options.since.getTime() - 1000)) return undefined
+  if (options.commit !== undefined && typeof run.vcs?.commit === 'string' && run.vcs.commit !== options.commit) return undefined
+  const results = run.results as BehaviourResult[]
+  const ran = new Set(results.map((result) => result.file).filter((file): file is string => typeof file === 'string'))
+  if ((options.expectedFiles ?? []).some((file) => !ran.has(file))) return undefined
+
+  const groups = new Map((Array.isArray(run.serialGroups) ? run.serialGroups as SerialGroup[] : []).map((group) => [group.id, group] as const))
+  const attemptsOf = (result: BehaviourResult): AttemptLike[] => {
+    if (typeof result.serialGroupId !== 'string') return result.attempts ?? []
+    return (groups.get(result.serialGroupId)?.attempts ?? []).filter((attempt) => attempt.cutRetry !== true).flatMap((attempt) => (attempt.members ?? []).filter((member) => member.testId === result.testId))
+  }
   const cases: BrowserCases = { passed: 0, failed: 0, skipped: 0, fixme: 0 }
   const failures: BehaviourFailure[] = []
-  for (const result of run.results as BehaviourResult[]) {
-    const expectedFailure = result.expectedFailure !== undefined || (result.attempts ?? []).some((attempt) => attempt.expectedFailure !== undefined)
-    if (result.status === 'passed' && !expectedFailure) cases.passed++
-    else if (result.status === 'skipped' && result.skip?.cause === 'explicit') cases.skipped++
-    else {
-      cases.failed++
+  for (const result of results) {
+    const attempts = attemptsOf(result)
+    const steps = attempts.flatMap((attempt) => attempt.steps ?? [])
+    const live = steps.some((step) => step.kind === 'agent' && step.cache?.mode !== 'self-finalized')
+    const expectedFailure = result.expectedFailure !== undefined || attempts.some((attempt) => attempt.expectedFailure !== undefined)
+    const failedAttempt = attempts.some((attempt) => attempt.error !== undefined || ['failed', 'timed-out', 'interrupted'].includes(String(attempt.status)))
+    const passed = result.status === 'passed' && attempts.length > 0 && !expectedFailure && !live
+    const skipped = result.status === 'skipped' && result.skip?.cause === 'explicit' && !failedAttempt
+      && typeof result.file === 'string' && result.file.startsWith(`${GENERATED_BEHAVIOURS_DIR}/`)
+    if (result.kind === 'test' && passed) cases.passed++
+    else if (result.kind === 'test' && skipped) cases.skipped++
+    else if (!passed && !(result.kind === 'setup' && result.status === 'skipped')) {
+      if (result.kind === 'test') cases.failed++
       const title = Array.isArray(result.titlePath) ? result.titlePath.filter((part): part is string => typeof part === 'string').join(' > ') : '(untitled)'
-      const codes = [...new Set((result.attempts ?? []).map((attempt) => attempt.error?.code).filter((code): code is string => typeof code === 'string'))]
-      failures.push({ title, codes: codes.length > 0 ? codes : [String(result.status)] })
+      const codes = [...new Set([
+        ...attempts.map((attempt) => attempt.error?.code),
+        ...steps.map((step) => step.error?.code),
+        ...(live ? [LIVE_STEP] : []),
+      ].filter((code): code is string => typeof code === 'string'))]
+      failures.push({ title: result.kind === 'setup' ? `setup: ${title}` : title, codes: codes.length > 0 ? codes : [String(result.status)] })
     }
   }
+  // A run that ended badly reported its own failures, or it is no reading: an error before any test shows nothing.
+  if (failures.length === 0 && (run.errors.length > 0 || run.status !== 'passed')) return undefined
   return { cases, failures }
 }
 
 const BEHAVIOURS_SCRIPT = 'test:behaviours:ci'
-const BEHAVIOURS_REPORT = '.e2e/report.json'
+// The runner's own limit ends the run first, so it tears down the app it started; ours kills what is left.
+const BEHAVIOURS_MAX_DURATION_MS = 15 * 60 * 1000
 
-/** Runs the app's behaviour specs once with no model call (`--strict-cache`) and reads the runner's report. */
-export async function runBehaviourEvidence(cwd: string): Promise<BehaviourRunResult | { unavailable: string }> {
+/**
+ * Runs the app's behaviour specs once under `--strict-cache` into `output`, a directory of this run alone, so no
+ * earlier report and no other invocation answers for it and the app's own `.e2e/` is left as it was.
+ */
+export async function runBehaviourEvidence(cwd: string, output: string): Promise<BehaviourRunResult | { unavailable: string }> {
   const scripts = await readScripts(cwd)
   if (scripts[BEHAVIOURS_SCRIPT] === undefined) return { unavailable: `package.json has no ${BEHAVIOURS_SCRIPT} script, though ${BEHAVIOURS_CONFIG} exists` }
   const commit = (await runCaptured(['git', 'rev-parse', 'HEAD'], cwd)).stdout.trim() || undefined
+  const expectedFiles = (await readdir(join(cwd, GENERATED_BEHAVIOURS_DIR)).catch(() => [] as string[])).filter((name) => name.endsWith('.e2e.ts')).map((name) => `${GENERATED_BEHAVIOURS_DIR}/${name}`).sort()
   const began = new Date()
-  const result = await runCaptured([bunExecutable(), 'run', BEHAVIOURS_SCRIPT], cwd, { timeoutMs: RUN_TIMEOUT_MS, processGroup: true })
+  // A cache directory from the environment would replay recordings this checkout does not hold.
+  const result = await runCaptured([bunExecutable(), 'run', BEHAVIOURS_SCRIPT, '--', `--output=${output}`, `--max-duration=${BEHAVIOURS_MAX_DURATION_MS}`], cwd, { unset: ['E2E_CACHE_DIR'], timeoutMs: RUN_TIMEOUT_MS, processGroup: true })
   if (result.timedOut) return { unavailable: 'the behaviour specs did not finish' }
-  const text = await readFile(join(cwd, BEHAVIOURS_REPORT), 'utf8').catch(() => undefined)
+  const reportFile = join(cwd, output, 'report.json')
+  const text = await readFile(reportFile, 'utf8').catch(() => undefined)
   let document: unknown
   try {
     document = text === undefined ? undefined : JSON.parse(text)
   } catch {
     document = undefined
   }
-  const report = readBehaviourReport(document, began, commit)
-  if (!report) return { unavailable: text === undefined ? `the behaviour specs wrote no ${BEHAVIOURS_REPORT} (exit ${result.exitCode})` : `${BEHAVIOURS_REPORT} is not a report-1 of this run at this commit, or the run ended in an error` }
-  if (result.exitCode !== 0 && report.cases.failed === 0) return { unavailable: `${BEHAVIOURS_SCRIPT} exited ${result.exitCode} with no case failing` }
+  const report = readBehaviourReport(document, { since: began, ...(commit ? { commit } : {}), expectedFiles })
+  if (!report) return { unavailable: text === undefined ? `the behaviour specs wrote no report.json (exit ${result.exitCode})` : 'the behaviour specs\' report.json is not a report-1 of this run at this commit with every generated spec in it, or the run ended badly with no failure to show' }
+  if (result.exitCode !== 0 && report.failures.length === 0) return { unavailable: `${BEHAVIOURS_SCRIPT} exited ${result.exitCode} with no case failing` }
   return report
 }
 
-/** The Playwright specs' result, and the behaviour specs' where the app has their config. */
+/** The Playwright specs' result, and the behaviour specs' where the app has their config, which run whatever the first did. */
 export type BrowserEvidenceRun = BrowserRunResult & { uncovered: string[]; behaviours?: BehaviourRunResult | { unavailable: string } }
+export type BrowserEvidenceUnavailable = { unavailable: string; behaviours?: BehaviourRunResult | { unavailable: string } }
 
 export interface BrowserRunOptions {
   /** The feature documents `browser:map` committed at the merge base, app-relative. */
@@ -213,9 +267,7 @@ export interface BrowserRunOptions {
  * Runs the app's `test:browser` once under a run `beginRun()` opens and reads its report; `paths` are the change's
  * app-relative paths a page renders from, which the uncovered features are judged by.
  */
-export async function runBrowserEvidence(cwd: string, paths: readonly string[], routesOrCatalogs: boolean, options: BrowserRunOptions = {}): Promise<BrowserEvidenceRun | { unavailable: string }> {
-  const scripts = await readScripts(cwd)
-  if (scripts['test:browser'] === undefined) return { unavailable: 'package.json has no test:browser script to run the browser specs with' }
+export async function runBrowserEvidence(cwd: string, paths: readonly string[], routesOrCatalogs: boolean, options: BrowserRunOptions = {}): Promise<BrowserEvidenceRun | BrowserEvidenceUnavailable> {
   const began = new Date()
   const run = await beginRun(cwd, { url: BROWSER_TESTS_ORIGIN, feature: 'change evidence' }, {
     readErrors: fetchRuntimeErrors,
@@ -223,15 +275,24 @@ export async function runBrowserEvidence(cwd: string, paths: readonly string[], 
     commit: async () => null,
     now: () => began,
   })
+  const specs = await playwrightEvidence(cwd, run.run, began, paths, routesOrCatalogs, options)
+  // Behaviour specs count in the same aggregate, and never decide coverage: they replay recordings, no landmark.
+  const behaviours = existsSync(join(cwd, BEHAVIOURS_CONFIG)) ? await runBehaviourEvidence(cwd, `${BROWSER_RUNS_DIR}/${run.run}/e2e`) : undefined
+  return { ...specs, ...(behaviours ? { behaviours } : {}) }
+}
+
+async function playwrightEvidence(cwd: string, runName: string, began: Date, paths: readonly string[], routesOrCatalogs: boolean, options: BrowserRunOptions): Promise<(BrowserRunResult & { uncovered: string[] }) | { unavailable: string }> {
+  const scripts = await readScripts(cwd)
+  if (scripts['test:browser'] === undefined) return { unavailable: 'package.json has no test:browser script to run the browser specs with' }
   // Playwright writes the JSON report where this variable points, ahead of the config's path.
   const result = await runCaptured([bunExecutable(), 'run', 'test:browser', '--', `--global-timeout=${GLOBAL_TIMEOUT_MS}`], cwd, {
-    env: { GUREN_BROWSER_RUN: run.run },
+    env: { GUREN_BROWSER_RUN: runName },
     unset: ['PLAYWRIGHT_JSON_OUTPUT_FILE', 'PLAYWRIGHT_JSON_OUTPUT_DIR', 'PLAYWRIGHT_JSON_OUTPUT_NAME'],
     timeoutMs: RUN_TIMEOUT_MS,
     processGroup: true,
   })
   if (result.timedOut) return { unavailable: 'the browser specs did not finish' }
-  const text = await readFile(join(cwd, BROWSER_RUNS_DIR, run.run, SPEC_REPORT), 'utf8').catch(() => undefined)
+  const text = await readFile(join(cwd, BROWSER_RUNS_DIR, runName, SPEC_REPORT), 'utf8').catch(() => undefined)
   let document: unknown
   try {
     document = text === undefined ? undefined : JSON.parse(text)
@@ -258,7 +319,5 @@ export async function runBrowserEvidence(cwd: string, paths: readonly string[], 
   } catch (error) {
     return { unavailable: `the browser map did not read: ${(error as Error).message.split('\n')[0]}` }
   }
-  // Behaviour specs count in the same aggregate, and never decide coverage: they replay recordings, no landmark.
-  const behaviours = existsSync(join(cwd, BEHAVIOURS_CONFIG)) ? await runBehaviourEvidence(cwd) : undefined
-  return { ...report, uncovered, ...(behaviours ? { behaviours } : {}) }
+  return { ...report, uncovered }
 }
