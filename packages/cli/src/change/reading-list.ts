@@ -6,6 +6,7 @@
 import type { File, Node } from '@babel/types'
 
 import { runGitRaw } from '../changed-files'
+import { classActionMembers } from '../controller-methods'
 import { parseSourceFile } from '../parse-cache'
 import { bracketedTokens, isAcceptanceId } from '../plan/acceptance-status'
 import { exportedNames } from '../plan/app-detail'
@@ -141,9 +142,8 @@ function declarations(ast: File): Declaration[] {
     }
     if (node.type === 'ClassDeclaration' && node.id) {
       add(node.id.name, node)
-      for (const member of node.body.body) {
-        if ((member.type === 'ClassMethod' || member.type === 'ClassProperty') && member.key.type === 'Identifier') add(`${node.id.name}.${member.key.name}`, member)
-      }
+      // The members `Router` dispatches to, a method or a function-valued field alike, which a policy's abilities are too.
+      for (const { member, name } of classActionMembers(node)) add(`${node.id.name}.${name}`, member)
     } else if (node.type === 'FunctionDeclaration' && node.id) {
       add(node.id.name, node)
     } else if (node.type === 'VariableDeclaration') {
