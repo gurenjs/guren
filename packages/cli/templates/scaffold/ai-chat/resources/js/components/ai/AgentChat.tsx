@@ -87,6 +87,8 @@ function Conversation({ api, conversationId, messages: initialMessages, placehol
   const [draft, setDraft] = useState('')
   const end = useRef<HTMLDivElement>(null)
   const busy = status === 'submitted' || status === 'streaming'
+  // A turn waiting on a question resumes only with its answer, so a new message waits too.
+  const asking = lastStepHas(messages, 'approval-requested')
 
   // On a new message and when the answer ends, not per token, so a reader scrolled up is left there.
   useEffect(() => {
@@ -96,7 +98,7 @@ function Conversation({ api, conversationId, messages: initialMessages, placehol
   const send = (event?: FormEvent) => {
     event?.preventDefault()
     const text = draft.trim()
-    if (!text || busy) return
+    if (!text || busy || asking) return
     clearError()
     void sendMessage({ text })
     setDraft('')
@@ -119,7 +121,14 @@ function Conversation({ api, conversationId, messages: initialMessages, placehol
         <div ref={end} />
       </div>
       <p role="status" className="sr-only">{busy ? 'The agent is answering.' : ''}</p>
-      {error ? <Alert tone="danger">The agent could not answer. Try again.</Alert> : null}
+      {error ? (
+        <Alert tone="danger">
+          {/* An answer that failed may still have run the tool; only the stored conversation knows. */}
+          {lastStepHas(messages, 'approval-responded')
+            ? 'Your answer may not have reached the agent. Reload the page to see where the conversation stands.'
+            : 'The agent could not answer. Try again.'}
+        </Alert>
+      ) : null}
       {/* method and action: a submit before hydration posts to the chat route, never a GET with the text in the URL. */}
       <form
         method="post"
@@ -131,7 +140,7 @@ function Conversation({ api, conversationId, messages: initialMessages, placehol
           aria-label="Message"
           rows={1}
           value={draft}
-          placeholder={placeholder}
+          placeholder={asking ? 'Answer the question above first' : placeholder}
           onChange={(event) => setDraft(event.target.value)}
           onKeyDown={onKeyDown}
           className="max-h-48 min-h-9 flex-1 resize-none bg-transparent py-1.5 text-g-text outline-hidden [field-sizing:content] placeholder:text-g-muted"
@@ -140,7 +149,7 @@ function Conversation({ api, conversationId, messages: initialMessages, placehol
         <button
           type={busy ? 'button' : 'submit'}
           aria-label={busy ? 'Stop' : 'Send'}
-          disabled={!busy && !draft.trim()}
+          disabled={!busy && (!draft.trim() || asking)}
           onClick={busy ? () => void stop() : undefined}
           className={`inline-flex size-9 shrink-0 items-center justify-center rounded-full transition disabled:cursor-not-allowed disabled:opacity-45 ${
             busy ? 'bg-g-heading text-g-page hover:opacity-85' : 'bg-g-accent text-g-on-accent hover:bg-g-accent-down'
@@ -251,6 +260,17 @@ function ToolField({ label, tone = '', children }: { label: string; tone?: strin
       <dd className={`mt-0.5 overflow-x-auto whitespace-pre-wrap ${tone}`}>{children}</dd>
     </div>
   )
+}
+
+/** Whether a tool part of the last assistant message's last step is in `state`. */
+function lastStepHas(messages: UIMessage[], state: ToolPart['state']): boolean {
+  const last = messages.at(-1)
+  if (last?.role !== 'assistant') return false
+  let stepStart = -1
+  last.parts.forEach((part, index) => {
+    if (part.type === 'step-start') stepStart = index
+  })
+  return last.parts.slice(stepStart + 1).some((part) => 'toolCallId' in part && part.state === state)
 }
 
 function json(value: unknown): string {

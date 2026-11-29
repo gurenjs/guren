@@ -119,14 +119,20 @@ function adoptOnFinish(adopt: () => void): TransformStream<UIMessageChunk, UIMes
 }
 
 /**
- * The answers `addToolApprovalResponse()` recorded on the last assistant message, one per question,
- * or `undefined` when that message holds none: then the turn is the user's new message.
+ * The answers `addToolApprovalResponse()` recorded in the last step of the last assistant message,
+ * one per question, or `undefined` when it holds none: then the turn is the user's new message. The
+ * last step only, as `lastAssistantMessageIsCompleteWithApprovalResponses` judges: an earlier step's
+ * answers were sent with that step.
  */
 function approvalAnswers(messages: readonly UIMessage[]): ChatAnswerTurn['answers'] | undefined {
   const last = messages.at(-1)
   if (last?.role !== 'assistant') return undefined
+  let stepStart = -1
+  last.parts.forEach((part, index) => {
+    if (part.type === 'step-start') stepStart = index
+  })
   const answers: ChatAnswerTurn['answers'] = []
-  for (const part of last.parts) {
+  for (const part of last.parts.slice(stepStart + 1)) {
     if (!('toolCallId' in part) || part.state !== 'approval-responded') continue
     answers.push({
       approval: part.approval.id,

@@ -24,7 +24,10 @@ export const ChatAnswerSchema = z.object({
 
 export type ChatAnswerTurn = z.infer<typeof ChatAnswerSchema>
 
-/** Either body: a chat route validates with this and passes `turn.message` or `turn.answers` to `stream()`. */
-export const ChatRequestSchema = z.union([ChatTurnSchema, ChatAnswerSchema])
+/**
+ * Either body: a chat route validates with this and passes `turn.message` or `turn.answers` to `stream()`.
+ * Both arms are strict, so a body carrying a message and answers is refused rather than read as one of them.
+ */
+export const ChatRequestSchema = z.union([ChatTurnSchema.strict(), ChatAnswerSchema.strict()])
 
 export type ChatRequest = z.infer<typeof ChatRequestSchema>

@@ -73,6 +73,21 @@ describe('createChatTransport() with answers', () => {
     expect(ChatRequestSchema.safeParse(bodies[0]).success).toBe(true)
   })
 
+  test('should post only the last step\'s answers, never one an earlier step already sent', async () => {
+    const { transport, bodies } = recordingTransport('conv-1')
+    const spent = answered([{ id: 'ap-old', approved: true }])
+    const fresh = answered([{ id: 'ap-new', approved: false }])
+    const twoSteps: UIMessage = {
+      id: 'a1',
+      role: 'assistant',
+      parts: [{ type: 'step-start' }, ...spent.parts, { type: 'step-start' }, ...fresh.parts],
+    }
+
+    await send(transport, [asked, twoSteps])
+
+    expect(bodies).toEqual([{ conversation: 'conv-1', answers: [{ approval: 'ap-new', approved: false }] }])
+  })
+
   test('should still post a user turn as a message', async () => {
     const { transport, bodies } = recordingTransport('conv-1')
 
@@ -96,5 +111,8 @@ describe('ChatRequestSchema', () => {
     expect(ChatAnswerSchema.safeParse({ conversation: null, answers: [{ approval: 'a', approved: true }] }).success).toBe(false)
     expect(ChatAnswerSchema.safeParse({ conversation: 'c', answers: [] }).success).toBe(false)
     expect(ChatRequestSchema.safeParse({ conversation: 'c', answers: [{ approval: 'a', approved: false }] }).success).toBe(true)
+    // Neither arm may take a body carrying both, which would drop the other half unseen.
+    expect(ChatRequestSchema.safeParse({ conversation: 'c', message: 'Hi', answers: [{ approval: 'a', approved: false }] }).success)
+      .toBe(false)
   })
 })
