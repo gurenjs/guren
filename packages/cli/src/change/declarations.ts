@@ -387,7 +387,7 @@ export async function applyPlanDeclarations(
     const declaredBy = subject?.kind === 'table-residue' || subject?.kind === 'routes-entry' ? undefined
       : subject?.kind === 'app-entry' ? registered.get(entryKey(subject.list, subject.name))
       : subject?.kind === 'env' ? await declaredEnvKey(subject, owned, readHead)
-      : subject?.kind === 'navigation' ? declaredNavigationEntry(subject, plans)
+      : subject?.kind === 'navigation' ? await declaredNavigationEntry(subject, plans, readHead)
       : subject?.kind === 'removed-file' ? await declaredRemovedFile(subject.path, owned, readHead, readBase, presentWhenAdded, headContaining)
       : subject?.kind === 'migration' ? await declaredMigration(subject, plans, readHead)
       : subject?.kind === 'route' ? (subject.change === 'add' ? await declaredRoute(subject.route, subject, plans, readHead) : subject.change === 'alter' ? declaredRouteChange(subject, plans) : declaredRouteRemoval(subject, plans))
@@ -970,10 +970,15 @@ async function declaredEnvKey(
 /**
  * An entry one open plan's `navigation` element states (RFC 0040 §5): of its route, by the same change. An addition
  * shows what the element states and nothing else, a change shows what the element states and keeps what it does not
- * state as the base had it, and a removal is its route. A `can` model is the plan model's class, imported from the
- * file the scaffold writes it to, since the change is read from git and finds no class anywhere else.
+ * state as the base had it, and a removal is its route. A stated `can` model is the plan model's class, a value named
+ * import of the file the scaffold writes it to, which the head holds alone and exports the class from: the change is
+ * read from git and finds no class anywhere else.
  */
-function declaredNavigationEntry(subject: Extract<DeclarationSubject, { kind: 'navigation' }>, plans: readonly OpenPlan[]): string | undefined {
+async function declaredNavigationEntry(
+  subject: Extract<DeclarationSubject, { kind: 'navigation' }>,
+  plans: readonly OpenPlan[],
+  readHead: (path: string) => Promise<string | null>,
+): Promise<string | undefined> {
   const claims = plans.flatMap((open) => (open.plan.navigation ?? []).filter((element) => navigationRouteName(open.plan, element) === subject.route).map((element) => ({ open, element })))
   if (claims.length !== 1 || claims[0]!.element.change.kind !== subject.change) return undefined
   const { open, element } = claims[0]!
@@ -983,17 +988,32 @@ function declaredNavigationEntry(subject: Extract<DeclarationSubject, { kind: 'n
   const planned = plannedNavigationFields(open.plan, element)
   if (planned === undefined) return undefined
   const fields = ['label', 'auth', 'where', 'can'] as const
-  const shown = (reading: NavigationEntryReading, field: (typeof fields)[number]): string => orderedJson(field === 'auth' ? (reading.auth ?? 'any') : reading[field] ?? null)
-  return fields.every((field) => {
+  const shown = (reading: PlannedNavigation, field: (typeof fields)[number]): string => orderedJson(field === 'auth' ? (reading.auth ?? 'any') : reading[field] ?? null)
+  // A stated model is compared as the plan states it; how the file binds it is held by headExportsModel().
+  const asPlanned = (reading: NavigationEntryReading): PlannedNavigation => ({ ...reading, ...(reading.can ? { can: { ability: reading.can.ability, className: reading.can.className, module: reading.can.module } } : {}) })
+  const matches = fields.every((field) => {
     const stated = subject.change === 'add' || planned[field] !== undefined
-    const expected = stated ? orderedJson(field === 'auth' ? (planned.auth ?? 'any') : planned[field] ?? null) : shown(subject.base!, field)
-    return shown(head, field) === expected
-  }) ? declared : undefined
+    return stated ? shown(asPlanned(head), field) === shown(planned, field) : shown(head, field) === shown(subject.base!, field)
+  })
+  if (!matches) return undefined
+  if (planned.can && !(await headExportsModel(head.can!, readHead))) return undefined
+  return declared
 }
 
+/** The `can` model's binding is a value import of its class by name, from a file the head holds at one extension only and exports it from. */
+async function headExportsModel(can: NonNullable<NavigationEntryReading['can']>, readHead: (path: string) => Promise<string | null>): Promise<boolean> {
+  if (can.typeOnly || !can.binding.startsWith('named:') || !can.binding.endsWith(`:${can.className}`) || can.module === undefined) return false
+  const found = (await Promise.all(TWIN_EXTENSIONS.map(async (extension) => ({ path: `${can.module}${extension}`, text: await readHead(`${can.module}${extension}`) })))).filter((file) => file.text !== null)
+  if (found.length !== 1) return false
+  const ast = parseSourceFile(found[0]!.text!, found[0]!.path)
+  return ast !== null && (declaredExports(ast)?.includes(can.className) ?? false)
+}
+
+type PlannedNavigation = Partial<Pick<NavigationEntryReading, 'label' | 'auth' | 'where'>> & { can?: { ability: string; className: string; module?: string } }
+
 /** What an element states, in the reading's terms; `undefined` when its `can` names no plan model. */
-function plannedNavigationFields(plan: PlanDraft, element: PlanNavigation): Partial<Omit<NavigationEntryReading, 'route'>> | undefined {
-  let can: NavigationEntryReading['can']
+function plannedNavigationFields(plan: PlanDraft, element: PlanNavigation): PlannedNavigation | undefined {
+  let can: PlannedNavigation['can']
   if (element.can) {
     const policy = plan.policies.find((candidate) => candidate.id === element.can!.policy)
     const model = policy ? plan.models.find((candidate) => candidate.id === policy.model) : undefined
