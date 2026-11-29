@@ -19,7 +19,7 @@ const evidence = (overrides: Partial<PlanEvidence> = {}): PlanEvidence => ({
   hash: 'h1',
   standing: 'open',
   tasks: [TASK],
-  declaresFacts: true,
+  unnamed: [],
   steps: [{ id: `${TASK}/http`, outcome: 'verified', staleContext: false }],
   redRuns: [{ id: 'AC-comments-1', state: 'reproduced', commit: 'abc' }, { id: 'AC-comments-2', state: 'landed' }, { id: 'AC-comments-3', state: 'exempt' }],
   open: [],
@@ -30,8 +30,7 @@ const codes = (value: PlanEvidence): string[] => planEvidenceHolds(value).map((h
 describe('planEvidenceHolds (RFC 0040 §4)', () => {
   test('should hold nothing for an approved plan whose steps verified with every red run seen and no element open', () => {
     expect(planEvidenceHolds(evidence())).toEqual([])
-    // An element accepted at approval leaves nothing; one waived is a person's to read.
-    expect(codes(evidence({ open: [] }))).toEqual([])
+    // A waived element is a person's to read.
     expect(codes(evidence({ open: [{ id: 'policy.comment', state: 'waived' }] }))).toEqual(['plan-element-open'])
   })
 
@@ -45,17 +44,18 @@ describe('planEvidenceHolds (RFC 0040 §4)', () => {
     expect(planEvidenceHolds(evidence({ standing: 'draft' }))[0]?.message).toBe(`${PLAN}: its standing is draft, not approved at its current hash`)
   })
 
-  test('should hold a plan the change has no task of only where a fact of the change is declared by it', () => {
-    expect(codes(evidence({ tasks: [], steps: [], redRuns: [], declaresFacts: false }))).toEqual([])
-    expect(codes(evidence({ tasks: [], steps: [], redRuns: [], declaresFacts: true }))).toEqual(['plan-tasks-unnamed'])
-    expect(codes(evidence({ tasks: [], steps: [], redRuns: [], declaresFacts: false, unavailable: 'the plan does not read at the head' }))).toEqual(['plan-evidence-unavailable'])
+  test('should hold a task the change touches without naming, whether or not it names another', () => {
+    expect(codes(evidence({ tasks: [], steps: [], redRuns: [] }))).toEqual([])
+    expect(codes(evidence({ tasks: [], steps: [], redRuns: [], unnamed: ['model.comment declares schema-changed'] }))).toEqual(['plan-tasks-unnamed'])
+    expect(codes(evidence({ unnamed: ['tests/posts.test.ts carries [AC-posts-1]'] }))).toEqual(['plan-tasks-unnamed'])
+    expect(codes(evidence({ tasks: [], steps: [], redRuns: [], unavailable: 'the plan does not read at the head' }))).toEqual(['plan-evidence-unavailable'])
   })
 
   test('should list each plan the change is under in the summary', () => {
     const summary = renderEvidenceMarkdown({
       schemaVersion: 1,
       gate: { cwd: '.', ok: true, changed: false, stages: [] },
-      plans: { atHead: [], evidence: [evidence({ open: [{ id: 'policy.comment', state: 'waived' }] }), evidence({ file: 'docs/plans/other/plan.json', tasks: [] })] },
+      plans: { atHead: [], evidence: [evidence({ open: [{ id: 'policy.comment', state: 'waived' }] }), evidence({ file: 'docs/plans/other/plan.json', tasks: [] }), evidence({ file: 'docs/plans/posts/plan.json', tasks: [], unnamed: ['model.post declares schema-changed'] })] },
       browser: { configured: false, report: 'unavailable', cases: { passed: 0, failed: 0, skipped: 0, fixme: 0 }, uncovered: [] },
       migrationImpact: 'none',
       holds: [],
@@ -67,6 +67,8 @@ describe('planEvidenceHolds (RFC 0040 §4)', () => {
     expect(summary).toContain('  - red run of `AC-comments-1`: reproduced at abc')
     expect(summary).toContain('  - `policy.comment`: waived')
     expect(summary).not.toContain('docs/plans/other/plan.json')
+    expect(summary).toContain('- `docs/plans/posts/plan.json` (open): no task named')
+    expect(summary).toContain('  - not named: model.post declares schema-changed')
   })
 })
 

@@ -149,7 +149,7 @@ What the evidence could not establish is a hold:
 For each plan at the head that is not closed, `evidence.json` records the plan's evidence. The change's tasks have their steps run by `plan:verify` on the checkout as on a fresh clone: no `.guren/plans/` state file is read or written, and the red runs below are carried in its place. The evidence also records the red run of each behaviour of the tasks the change contains, which is what a fresh clone has no record of. A task is in the change when a commit of the change (one the head has and the base branch does not, merges aside) names one of its step ids in its message, as the `plan-implement` skill commits. With `--no-audit` nothing is run and the red runs are not observed. Each behaviour is one of:
 
 - `exempt`: the plan marks it `alreadyHolds`.
-- `landed`: at the merge base, a test titled with its id already requests its route, and the plan there states the same behaviour.
+- `landed`: at the merge base, a test titled with its id already requests its route, the plan there states the same behaviour, and the change leaves that test as it was.
 - `reproduced`: the evidence exported the first commit of the change where such a test exists, with that commit's own install (`bun install --frozen-lockfile` where its lockfile differs) and `codegen`, ran the test file there and saw every case of it fail, and in an export of the head the same cases (by file and title) pass in a run that exits 0. Between the two commits the case, the file's imports and its other top-level code are unchanged; a helper the test imports from another file is not compared.
 - `passed-before`: the cases passed at that commit, so the test never showed anything.
 - `unobserved`: anything else, with the reason: no commit has such a test, the test or its file was edited after it appeared, a test in the file has a title that is not literal, that commit also holds source (`app/`, `routes/`, `src/`, `config/`, `db/`, `resources/`), the file did not load there, codegen failed, the commit could not be prepared, or the head's run did not pass the same cases.
@@ -163,9 +163,9 @@ Each plan is held where a row is short:
 | No such step rests on context stale since approval | `plan-stale-context` |
 | No element of those steps is left other than `verified` or `accepted` (a `waived` one is a person's to read) | `plan-element-open` |
 | Every behaviour's red run is `reproduced`, `landed` or `exempt` | `plan-red-run-unobserved` |
-| The plan reads at the head, its steps could run, and its decision log reads | `plan-evidence-unavailable` |
+| The plan reads at the head and is the checkout's, its steps could run, and its decision log reads | `plan-evidence-unavailable` |
 
-A plan the change has no task of holds nothing, unless a fact of the change is declared by it (`plan-tasks-unnamed`): its steps were not verified, since no commit names one. With `--no-audit`, no step runs and every plan that is not closed holds the change. `evidence.md` lists each plan with its tasks, steps, red runs and open elements under Plans.
+Whatever tasks the commits name, the change is held (`plan-tasks-unnamed`) when it touches a task of the plan no commit names a step of: a fact of the change declared by one of its elements, or a test file the change adds, edits or removes carrying one of its behaviours. A plan the change touches in neither way holds nothing. The steps run in the checkout after the gate, so a checkout they move or files they rewrite hold the change too (`checkout-moved`, `plan-rewrote-tree`); running `change:evidence` locally runs them there, `db:migrate` included. No `.guren/plans/` state file is read, as a fresh clone has none, so the table's state-file row is the decision log's. With `--no-audit` the gate still runs, but no step of a plan does, and every plan that is not closed holds the change. `evidence.md` lists each plan with its tasks, steps, red runs and open elements under Plans.
 
 A change is eligible for low when its floor is low and nothing holds it. Credentials a failing command printed (a URL's user information, a secret-named `NAME=value`) are masked in every file.
 

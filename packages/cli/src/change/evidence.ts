@@ -22,6 +22,9 @@ import { auditChangeRevisions, readHeadRecords, type HeadRecords } from './revis
 import type { SecurityRecords } from './security-records'
 import type { RedRunObservation } from './red-runs'
 import type { PlanStepRecord } from '../plan/state'
+import type { PlanTaskDerivation } from '../plan/tasks'
+import { TEST_FILE_PATTERN } from '../discovery'
+import { bracketedTokens } from '../plan/acceptance-status'
 
 export const EVIDENCE_DIR = '.guren/evidence'
 export const RECORD_VERSION = 1
@@ -72,8 +75,11 @@ export interface PlanEvidence {
   hash: string
   standing: ChangeLaneReport['plans'][number]['standing']
   tasks: string[]
-  /** A fact of the change names the plan in `declaredBy`. */
-  declaresFacts: boolean
+  /**
+   * What ties the change to a task of the plan its commits do not name, so its steps were not verified: an element
+   * a fact of the change is declared by, or a behaviour a test the change touches carries.
+   */
+  unnamed: string[]
   steps: Array<{ id: string; outcome: PlanStepRecord['outcome']; staleContext: boolean }>
   redRuns: RedRunObservation[]
   open: Array<{ id: string; state: string }>
@@ -156,8 +162,7 @@ export async function gatherPlanEvidence(cwd: string, lane: ChangeLaneReport): P
   const gathered: PlanEvidence[] = []
   for (const listed of lane.plans) {
     if (listed.standing === 'closed') continue
-    const declaresFacts = lane.facts.some((fact) => fact.declaredBy?.startsWith(`${listed.file}#`) === true)
-    const evidence: PlanEvidence = { file: listed.file, hash: listed.hash, standing: listed.standing, tasks: [], declaresFacts, steps: [], redRuns: [], open: [] }
+    const evidence: PlanEvidence = { file: listed.file, hash: listed.hash, standing: listed.standing, tasks: [], unnamed: [], steps: [], redRuns: [], open: [] }
     gathered.push(evidence)
     const plan = await planAt(change.head, listed.file)
     if (plan === undefined) {
@@ -166,6 +171,7 @@ export async function gatherPlanEvidence(cwd: string, lane: ChangeLaneReport): P
     }
     const derivation = derivePlanTasks(plan, { apiOnly })
     evidence.tasks = changeTasks(derivation, commits)
+    evidence.unnamed = await unnamedTasks(derivation, evidence.tasks, listed.file, lane, (path) => runGitText(cwd, ['show', `${change.head}:${change.appPrefix}${path}`]))
     if (evidence.tasks.length === 0 || listed.standing !== 'open') continue
     const basePlan = await planAt(change.mergeBase, listed.file)
     evidence.redRuns = await observeRedRuns(cwd, change, plan, changeBehaviours(derivation, evidence.tasks), commits, basePlan ? { basePlan } : {})
@@ -177,10 +183,18 @@ export async function gatherPlanEvidence(cwd: string, lane: ChangeLaneReport): P
         app: () => loadPlanAppState(cwd, { detail: true }),
         fresh: { steps: stepIds, redRuns: evidence.redRuns.filter((run) => run.state === 'reproduced' || run.state === 'landed').map((run) => run.id) },
       })
+      // The checkout's plan is what plan:verify read; one that is not the head's judged another plan.
+      if (report.plan.hash !== listed.hash) {
+        evidence.unavailable = `the checkout's plan (${report.plan.hash ?? 'unapproved'}) is not the one at the head (${listed.hash})`
+        continue
+      }
       const stale = new Set((report.staleContext ?? []).map((context) => context.stepId))
       evidence.steps = report.steps.map((step) => ({ id: step.stepId, outcome: step.record.outcome, staleContext: stale.has(step.stepId) }))
       const owned = new Set(derivation.tasks.filter((task) => evidence.tasks.includes(task.id)).flatMap((task) => task.steps.flatMap((step) => step.elementIds)))
-      evidence.open = report.elements.filter((element) => owned.has(element.id) && element.change !== 'existing' && element.state !== 'verified' && element.state !== 'accepted').map((element) => ({ id: element.id, state: element.state }))
+      // A waived element is a person's to read, whatever the overlay lifted it to: the records name each one.
+      const waived = new Set(report.steps.flatMap((step) => step.record.waived))
+      evidence.open = report.elements.filter((element) => owned.has(element.id) && element.change !== 'existing' && (waived.has(element.id) || (element.state !== 'verified' && element.state !== 'accepted')))
+        .map((element) => ({ id: element.id, state: waived.has(element.id) ? 'waived' : element.state }))
       if (report.verification.decisionsUnreadable) evidence.unavailable = `its decision log did not read: ${report.verification.decisionsUnreadable}`
     } catch (error) {
       evidence.unavailable = `its steps could not be verified: ${firstLine(error)}`
@@ -189,13 +203,37 @@ export async function gatherPlanEvidence(cwd: string, lane: ChangeLaneReport): P
   return gathered
 }
 
+/**
+ * What ties the change to tasks of the plan outside `tasks`: elements a fact of the change is declared by, owned by
+ * another task or by none, and behaviours of another task carried by a test file the change adds, edits or removes.
+ */
+async function unnamedTasks(derivation: PlanTaskDerivation, tasks: readonly string[], file: string, lane: ChangeLaneReport, readHead: (path: string) => Promise<string | undefined>): Promise<string[]> {
+  const named = new Set(tasks)
+  const owner = new Map<string, string>()
+  for (const task of derivation.tasks) for (const step of task.steps) for (const id of [...step.elementIds, ...step.generates, ...step.acceptanceIds]) owner.set(id, task.id)
+  const unnamed = new Set<string>()
+  for (const fact of lane.facts) {
+    const id = fact.declaredBy?.startsWith(`${file}#`) ? fact.declaredBy.slice(file.length + 1) : undefined
+    if (id !== undefined && !named.has(owner.get(id) ?? '')) unnamed.add(`${id} declares ${fact.code}`)
+  }
+  const tests = [...new Set(lane.facts.flatMap((fact) => fact.files))].filter((path) => TEST_FILE_PATTERN.test(path))
+  for (const path of tests) {
+    const text = await readHead(path)
+    for (const token of new Set(bracketedTokens(text ?? ''))) {
+      const task = owner.get(token)
+      if (task !== undefined && !named.has(task) && derivation.tasks.some((entry) => entry.id === task && entry.steps.some((step) => step.acceptanceIds.includes(token)))) unnamed.add(`${path} carries [${token}]`)
+    }
+  }
+  return [...unnamed].sort()
+}
+
 /** The holds one plan's evidence gives, by the table of RFC 0040 §4; none for a plan the change has no part of. */
 export function planEvidenceHolds(evidence: PlanEvidence): ChangeHold[] {
   const holds: ChangeHold[] = []
   const hold = (code: string, message: string): void => { holds.push({ code, lane: 'medium', message: `${evidence.file}: ${message}` }) }
+  if (evidence.unnamed.length > 0) hold('plan-tasks-unnamed', `the change touches tasks of it no commit names a step of, so their steps were not verified: ${evidence.unnamed.join(', ')}`)
   if (evidence.tasks.length === 0) {
     if (evidence.unavailable) hold('plan-evidence-unavailable', evidence.unavailable)
-    else if (evidence.declaresFacts) hold('plan-tasks-unnamed', 'a fact of the change is declared by it, but no commit names a step of it, so its steps were not verified')
     return holds
   }
   if (evidence.standing !== 'open') {
@@ -407,6 +445,14 @@ export async function collectChangeEvidence(options: ChangeEvidenceOptions): Pro
     } catch (error) {
       hold('plan-evidence-unavailable', `the plans the change is under could not be judged: ${firstLine(error)}`)
     }
+    // plan:verify runs codegen and the app's scripts in the checkout again, after the gate's checks of it.
+    if (planEvidence.some((evidence) => evidence.steps.length > 0)) {
+      const moved = (await runGit(cwd, ['rev-parse', 'HEAD']))?.[0]
+      const rewritten = await trackedChanges(cwd)
+      if (moved !== checkout) hold('checkout-moved', `the checkout moved from ${checkout?.slice(0, 12) ?? 'no commit'} to ${moved?.slice(0, 12) ?? 'no commit'} while the plans' steps ran, so they may have judged code the change does not hold`)
+      else if (rewritten === null) hold('checkout-unreadable', 'git status did not answer after the plans\' steps ran, so what they rewrote could not be ruled out')
+      else if (rewritten.length > 0 && dirty !== null && dirty.length === 0) hold('plan-rewrote-tree', `the plans' steps rewrote ${rewritten.length} committed ${rewritten.length === 1 ? 'file' : 'files'}, so they judged their own output rather than the commit: ${rewritten.slice(0, 5).map((line) => statusPath(line)).join(', ')}`)
+    }
   }
 
   const browser: BrowserEvidence = {
@@ -508,11 +554,12 @@ export function renderEvidenceMarkdown(evidence: ChangeEvidence): string {
     }
     if (lane.unjudged.length > 0) lines.push('', '### Not judged', '', ...lane.unjudged.map((entry) => `- \`${entry.reader}\` (${entry.lane}): ${entry.reason}`))
   }
-  const planned = evidence.plans.evidence.filter((plan) => plan.tasks.length > 0)
+  const planned = evidence.plans.evidence.filter((plan) => plan.tasks.length > 0 || plan.unnamed.length > 0 || plan.unavailable !== undefined)
   if (planned.length > 0) {
     lines.push('', '### Plans', '')
     for (const plan of planned) {
-      lines.push(`- \`${plan.file}\` (${plan.standing}): ${plan.tasks.map((task) => `\`${task}\``).join(', ')}${plan.unavailable ? `; ${escapeCell(plan.unavailable)}` : ''}`)
+      lines.push(`- \`${plan.file}\` (${plan.standing}): ${plan.tasks.length > 0 ? plan.tasks.map((task) => `\`${task}\``).join(', ') : 'no task named'}${plan.unavailable ? `; ${escapeCell(plan.unavailable)}` : ''}`)
+      for (const entry of plan.unnamed) lines.push(`  - not named: ${escapeCell(entry)}`)
       for (const step of plan.steps) lines.push(`  - \`${step.id}\`: ${step.outcome}${step.staleContext ? ', on stale context' : ''}`)
       for (const run of plan.redRuns) lines.push(`  - red run of \`${run.id}\`: ${run.state}${run.commit ? ` at ${run.commit.slice(0, 12)}` : ''}${run.reason ? `: ${escapeCell(run.reason)}` : ''}`)
       for (const element of plan.open) lines.push(`  - \`${element.id}\`: ${element.state}`)
