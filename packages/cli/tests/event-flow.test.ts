@@ -72,6 +72,25 @@ export async function relay(events: EventManager, socket: { emit(name: string, d
   socket.emit('post.created', { id: 1 })
 }
 `,
+  'app/Providers/RelayProvider.ts': `import type { EventManager } from '@guren/core'
+import { LogLogin } from '../Listeners/LogLogin.js'
+
+export function relayLogins(events: EventManager, eventClass: never): void {
+  events.on(eventClass, async (event) => {
+    await new LogLogin().handle(event)
+  })
+}
+`,
+  'app/Http/Controllers/AnnounceController.ts': `import { Controller } from '@guren/core'
+import { PostCreated } from '../../Events/PostCreated.js'
+
+export default class extends Controller {
+  async store() {
+    await this.make('events').emit(new PostCreated())
+    return this.json({ ok: true })
+  }
+}
+`,
   'app/Http/Controllers/PostController.ts': `import { Controller, type BroadcastManager } from '@guren/core'
 import { PostCreated } from '../../Events/PostCreated.js'
 import { PostsChanged } from '../../Events/PostsChanged.js'
@@ -156,10 +175,22 @@ describe('the event-flow reader', () => {
   })
 
   test('should list an emit whose subject it cannot follow, a conditional included, and no call of another shape', () => {
-    expect(flow.unread).toHaveLength(2)
+    expect(flow.unread).toHaveLength(3)
     expect(flow.unread).toEqual(expect.arrayContaining([
       expect.objectContaining({ form: 'emit', owner: { kind: 'other', file: 'app/Services/Relay.ts' } }),
       expect.objectContaining({ form: 'emit', owner: { kind: 'controller', file: 'app/Http/Controllers/PostController.ts', className: 'PostController', member: 'relay' } }),
+    ]))
+  })
+
+  test('should list an on() handler that runs an app listener for an event it cannot name', () => {
+    expect(flow.unread).toEqual(expect.arrayContaining([
+      expect.objectContaining({ form: 'listen', owner: { kind: 'other', file: 'app/Providers/RelayProvider.ts' } }),
+    ]))
+  })
+
+  test('should name a default-exported controller from its file, as the controller scan does', () => {
+    expect(sitesOf('PostCreated').map(brief)).toEqual(expect.arrayContaining([
+      { form: 'emit', owner: { kind: 'controller', file: 'app/Http/Controllers/AnnounceController.ts', className: 'AnnounceController', member: 'store' } },
     ]))
   })
 })

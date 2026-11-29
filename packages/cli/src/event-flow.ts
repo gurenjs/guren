@@ -147,9 +147,7 @@ interface FileScan {
  * side effect's `wired` from (RFC 0030 §6); `flow` is every site with the member holding it.
  */
 export async function scanEventFlow(root: string, cache: ParseCache, targets: SideEffectTarget[]): Promise<{ uses: SideEffectUses; flow: EventFlow }> {
-  if (targets.length === 0) {
-    return { uses: { byFile: new Map(), unparsed: [], discoversListeners: [] }, flow: { sites: [], listens: [], unread: [], unparsed: [] } }
-  }
+  // Scanned with no target too: an unread call (an event from a package) is no less unread for that.
   const [indexed, controllerFiles] = await Promise.all([
     Promise.all(targets.map((target) => indexTarget(root, cache, target))),
     discoverControllerFiles(root).then((files) => new Set(files.map((file) => toPosixRelative(root, file)))),
@@ -642,10 +640,14 @@ function scanFile(root: string, filePath: string, file: string, ast: File, targe
         // `events.on(event, listener, options)` registers only its listener; any other `on()` is read whole.
         const kind = namesAnEventClass(args[0], scopes) ? 'use' : 'unproven'
         const outer = registeringEvents
+        const before = scan.sites.length
         registeringEvents = kind === 'use' ? ofKind(classesNamed(args[0], scopes), 'event') : []
         registers(ofKind(boundHandler(args[1], scopes), 'listener'), kind, node)
         visit(args[1], scopes, kind)
         registeringEvents = outer
+        // A handler running an app listener for an event it cannot name: the pair is unread, never absent.
+        const runsListener = scan.sites.slice(before).some((entry) => entry.form === 'listen')
+        if (kind === 'unproven' && runsListener && unresolvedSubject(args[0])) unreadAt('listen', node)
         visit(args.slice(2), scopes, kind === 'use' ? registering : kind)
       } else visit(args, scopes, registering)
       return
@@ -728,14 +730,15 @@ function keyName(node: BabelNode): string {
 /**
  * The subject of each event-flow call whose shape is the framework's own, by arity, so that
  * `socket.emit(name, data)` or `store.dispatch(action)` is not read as one: `emit(event)`,
- * `broadcastEvent(event)`, `queue.dispatch(Job, payload)`, `schedule.job(Job)` and
- * `notifications.send(to, notification)`. A mail is built by a chain the call does not name.
+ * `broadcastEvent(event)`, `queue.dispatch(Job, payload)`, `schedule.job(Job, payload)` and
+ * `notifications.send(to, notification)`. A mail is built by a chain the call does not name, and
+ * `events.listen(L)` has the shape of `server.listen(port)`, so neither is judged.
  */
 function unreadSubjects(method: string, args: BabelNode[]): Array<[EventFlowForm, BabelNode | undefined]> {
   if (EMITS.has(method) && args.length === 1) return [['emit', args[0]]]
   if (method === 'broadcastEvent') return [['broadcast', args[0]]]
   if (method === 'dispatch' && args.length >= 2) return [['dispatch', args[0]]]
-  if (method === 'job' && args.length === 1) return [['schedule', args[0]]]
+  if (method === 'job' && args.length === 2) return [['schedule', args[0]]]
   if (NOTIFICATION_SENDS.has(method) && args.length === 2) return [['send', args[1]]]
   return []
 }

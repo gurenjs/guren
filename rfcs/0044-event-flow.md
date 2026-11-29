@@ -131,11 +131,15 @@ its file does not parse. An unread site is kept with its file and line and
 never guessed. **Amended in implementation (M1a):** a subject is read only
 when it is a `new` or a literal, so a conditional or a spread is unread too.
 A call is taken for an event-flow call only in the framework's own shape, by
-arity (`emit(event)`, `queue.dispatch(Job, payload)`, `schedule.job(Job)`,
+arity (`emit(event)`, `queue.dispatch(Job, payload)`, `schedule.job(Job, payload)`,
 `notifications.send(to, notification)`, any `broadcastEvent()`), so that
 `socket.emit(name, data)` or `store.dispatch(action)` is not listed. A
-listener's `static event` the reader cannot resolve is an unread `listen`. A
-mail sent from a builder chain is not judged. A site whose owner is `other`
+listener's `static event` the reader cannot resolve is an unread `listen`, and
+so is an `on()`/`once()` handler that runs an app listener for an event the
+reader cannot name. A mail sent from a builder chain is not judged, nor is
+`events.listen(L)` with `L` unresolved, which has the shape of
+`server.listen(port)`. The scan runs whatever targets the app has, since an
+event from a package is no less unread for that. A site whose owner is `other`
 is **read**: the reader knows what it dispatches, only no graph node stands
 for its file.
 
