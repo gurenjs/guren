@@ -116,6 +116,37 @@ export function placeSection(draft: Board): Pick<BoardSection, 'x' | 'y' | 'widt
   return rect.y + rect.height <= BOARD_EXTENT ? rect : undefined
 }
 
+/** Rows of one column of a laid-out section before its next notes start a column beside it. */
+const LAYERED_ROWS = 6
+
+/**
+ * A new section below everything on the board, holding `layers` (notes not yet on it) left to
+ * right, each a column (a long one wraps into the columns beside it), as `board:new --from-app`
+ * lays out a module. False, with nothing changed, when the board has no room for it.
+ */
+export function placeLayeredSection(draft: Board, section: { id: string; title: string }, layers: readonly BoardNote[][]): boolean {
+  const rect = draft.sections.length < BOARD_MAX_SECTIONS ? placeSection(draft) : undefined
+  if (!rect) return false
+  const cells: Array<{ note: BoardNote; column: number; row: number }> = []
+  let column = 0
+  for (const layer of layers) {
+    layer.forEach((note, index) => cells.push({ note, column: column + Math.floor(index / LAYERED_ROWS), row: index % LAYERED_ROWS }))
+    column += Math.ceil(layer.length / LAYERED_ROWS)
+  }
+  const rows = Math.max(1, ...cells.map((cell) => cell.row + 1))
+  const width = Math.max(DEFAULT_SECTION_SIZE.width, 2 * SECTION_INSET.side + column * CELL.width)
+  const height = SECTION_INSET.top + rows * CELL.height + SECTION_INSET.bottom
+  if (rect.x + width > BOARD_EXTENT || rect.y + height > BOARD_EXTENT) return false
+  draft.sections.push({ ...section, x: rect.x, y: rect.y, width, height })
+  for (const { note, column: at, row } of cells) {
+    note.x = rect.x + SECTION_INSET.side + at * CELL.width
+    note.y = rect.y + SECTION_INSET.top + row * CELL.height
+    note.section = section.id
+    draft.notes.push(note)
+  }
+  return true
+}
+
 /**
  * To the right of `after`, in its section; else the first free cell of `section`; with neither,
  * the `Unsorted` section, made on first use. Undefined when the board has no room left.

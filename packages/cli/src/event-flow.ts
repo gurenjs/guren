@@ -12,11 +12,11 @@ import { dirname, join, resolve } from 'node:path'
 import type { File } from '@babel/types'
 
 import { memberKeyName, topLevelDeclaration, unwrapTypeAssertion, walk, type BabelNode } from './ast-walk'
-import { applicationSources, classNameFromPath, discoverControllerFiles, toPosixRelative } from './discovery'
+import { applicationSources, classNameFromPath, discoverControllerFiles, discoverSideEffectFiles, SIDE_EFFECT_DIRS, toPosixRelative } from './discovery'
 import { extractClassDeclaration } from './model-parser'
 import type { ParseCache } from './parse-cache'
 import { importsByLocal, specifierBase, withoutExtension, type ImportEntry } from './schema-binding'
-import { withoutSourceTwins } from './source-class-identities'
+import { readSourceClassIdentities, withoutSourceTwins } from './source-class-identities'
 import type { PlanAppSideEffectKind } from './plan/app-detail'
 
 export interface SideEffectTarget {
@@ -30,6 +30,20 @@ export interface SideEffectTarget {
 type Reference = 'use' | 'unproven' | 'mention'
 const REFERENCE_STRENGTH: Record<Reference, number> = { use: 2, unproven: 1, mention: 0 }
 const REFERENCE_FIELD = { use: 'usedIn', unproven: 'unprovenIn', mention: 'mentionedIn' } as const
+
+/** A target with the module its file sits in, `null` for the project root. */
+export type ModuleSideEffectTarget = SideEffectTarget & { module: string | null }
+
+/**
+ * Every side-effect class the source declares, read from source alone (no import), the source
+ * ahead of an emitted twin: what `events.md` and `board:new --from-app` scan the flow for.
+ */
+export async function readSideEffectTargets(cwd: string): Promise<ModuleSideEffectTarget[]> {
+  const kinds = Object.keys(SIDE_EFFECT_DIRS) as PlanAppSideEffectKind[]
+  const found = await Promise.all(kinds.map(async (kind) => withoutSourceTwins(await readSourceClassIdentities(cwd, (root) => discoverSideEffectFiles(root, kind))).kept
+    .map((identity) => ({ kind, file: identity.file, className: identity.className, module: identity.module }))))
+  return found.flat()
+}
 
 export interface SideEffectUses {
   /** Per target file: the app files that use it, that may use it, and that only name it. */

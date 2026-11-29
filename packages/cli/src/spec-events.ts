@@ -1,7 +1,6 @@
-import { discoverSideEffectFiles, SIDE_EFFECT_DIRS, type SideEffectKind } from './discovery'
-import { scanEventFlow, type EventFlow, type EventFlowOwner, type SideEffectTarget } from './event-flow'
+import type { SideEffectKind } from './discovery'
+import { readSideEffectTargets, scanEventFlow, type EventFlow, type EventFlowOwner, type ModuleSideEffectTarget, type SideEffectTarget } from './event-flow'
 import { ParseCache } from './parse-cache'
-import { readSourceClassIdentities, withoutSourceTwins } from './source-class-identities'
 import { escapeMarkdownTableCell } from './docs-links'
 import { compareStrings, mermaidToken, specHeader, type SpecArtifact } from './spec-artifact'
 
@@ -54,10 +53,7 @@ export async function generateEventsSpec(cwd: string): Promise<SpecArtifact> {
 }
 
 async function readEventsSpec(cwd: string): Promise<SpecArtifact> {
-  const kinds = Object.keys(SIDE_EFFECT_DIRS) as SideEffectKind[]
-  const found = await Promise.all(kinds.map(async (kind) => withoutSourceTwins(await readSourceClassIdentities(cwd, (root) => discoverSideEffectFiles(root, kind))).kept
-    .map((identity) => ({ kind, file: identity.file, className: identity.className, module: identity.module }))))
-  const targets = found.flat()
+  const targets = await readSideEffectTargets(cwd)
   const { flow } = await scanEventFlow(cwd, new ParseCache(), targets.map(({ kind, file, className }) => ({ kind, file, className })))
 
   const lines = specHeader('Event Flow', 'Events, listeners, jobs, mail and notifications, and what causes each, grouped by module.')
@@ -72,7 +68,7 @@ async function readEventsSpec(cwd: string): Promise<SpecArtifact> {
   return { fileName: FILE_NAME, content: lines.join('\n') }
 }
 
-type Target = SideEffectTarget & { module: string | null }
+type Target = ModuleSideEffectTarget
 
 function moduleSections(targets: Target[], flow: EventFlow): string[] {
   const causes = new Map<string, Map<string, string[]>>()

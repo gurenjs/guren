@@ -280,6 +280,17 @@ refused past any board limit (500 notes, 100 sections, 2000 arrows in
 command's description, which says it loads no application, says that
 `--from-app` does.
 
+**Amended in implementation (M2c):** `--from-app` reads the source and imports
+nothing, as `events.md` does (the targets through `readSideEffectTargets()`,
+shared with that view), so the description says it reads the source rather
+than loads the application. Placement is a section per module laid out by the
+flow's layers (`placeLayeredSection()` in `place.ts`), a layer a column, so a
+cause sits left of what it causes. An arrow is async where every call behind it
+queues (`dispatch`, `schedule`). `--module app` names the project root, as
+`guren context` does; `--event` keeps the event, what causes it, its listeners
+and what they send. An event the code lacks, or a module with nothing in the
+flow, refuses as a board past a limit does.
+
 **A board in `docs:graph`.** The node kinds there are a TypeScript union
 (`'doc' | 'entity' | 'code' | 'test'` in `docs-graph.ts`) with no
 `schemaVersion`, printed raw by `docs:graph --json` and the dev MCP tool.

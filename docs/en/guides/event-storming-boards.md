@@ -18,6 +18,26 @@ bunx guren board:new "投稿の公開通知" --slug post-notifications
 
 The canvas uses English or Japanese for its buttons, following the language the notes are written in. `--locale` sets it; without the flag, the board takes your app's default locale.
 
+### Start from the code
+
+To change a flow your app already has, start the board from what the code does:
+
+```bash
+bunx guren board:new "Post notifications" --from-app
+```
+
+The command reads your app's source, as [`guren graph`](./application-diagnostics.md#the-application-graph) does, and writes a note for each piece of the event flow, already linked to its element:
+
+| In the code | Note |
+|---|---|
+| an event | `event` |
+| a controller action that emits an event, dispatches a job or sends a mail or notification | `command`, as `Controller.action` |
+| a job | `command` |
+| a listener | `reaction` |
+| a mail or a notification | `external` |
+
+An arrow joins each pair the code shows, dashed where the action queues a job, and each module gets a section of its own. A call made from any other class, such as a service, has no note. `--module billing` keeps one module (`--module app` keeps the project root), and `--event PostCreated` keeps that event, what causes it, its listeners and what they send. A flow past a board's limits is refused with the counts, so narrow it with one of the two. The command imports none of your code, and it says when a call could not be followed to a class, since the board may then miss that arrow.
+
 ## Note kinds
 
 Each note has a kind, drawn in the colour event storming uses for it:
