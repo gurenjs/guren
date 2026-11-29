@@ -19,6 +19,7 @@ import { changeAdvisories } from './revision-advisories'
 import { loadBaseRecord } from './base-record'
 import { auditChangeRevisions, readHeadRecords, type HeadRecords } from './revision-audit'
 import type { SecurityRecords } from './security-records'
+import type { RedRunObservation } from './red-runs'
 
 export const EVIDENCE_DIR = '.guren/evidence'
 export const RECORD_VERSION = 1
@@ -43,8 +44,11 @@ export interface ChangeEvidence {
   /** Absent when the change could not be read; the `lane-unavailable` hold says why. */
   lane?: ChangeLaneReport
   gate: GateReport
-  /** Plan evidence is not gathered by this version; the plans at the head are listed as the lane read them. */
-  plans: { report: 'unavailable'; reason: string; atHead: ChangeLaneReport['plans'] }
+  /**
+   * Plan evidence is not complete in this version: the plans at the head as the lane read them, and for each plan the
+   * change is under, the tasks its commits name and the red run of each of their behaviours. No step is verified yet.
+   */
+  plans: { report: 'unavailable'; reason: string; atHead: ChangeLaneReport['plans']; observed: PlanRedRunEvidence[] | { unavailable: string } }
   browser: BrowserEvidence
   migrationImpact: 'none' | 'additive' | 'destructive'
   /** Why this change cannot be low, however low its facts are. */
@@ -53,6 +57,13 @@ export interface ChangeEvidence {
   eligible: boolean
   /** The head's per-route security records, which a later change's base record is read from; why there are none otherwise. */
   securityRecords: SecurityRecords | { unavailable: string; code: SecurityRecordsUnavailable }
+}
+
+/** A plan the change is under: the tasks a commit of the change names a step of, and the red runs of their behaviours (RFC 0040 §4). */
+export interface PlanRedRunEvidence {
+  file: string
+  tasks: string[]
+  redRuns: RedRunObservation[]
 }
 
 /** Why a record holds no security records: a code, since the reason may carry an application's error text. */
@@ -101,6 +112,30 @@ export interface ChangeEvidenceOptions {
   baseRecord?: string
   /** Defaults to `change:lane`'s own judgement; `records` takes the head's security records, or why there are none. */
   lane?: (cwd: string, base: string, head: string, audit: boolean, deps: boolean, records?: HeadRecordsSink, baseRecord?: string) => Promise<ChangeLaneReport>
+  /** Defaults to {@link observePlanRedRuns}: asked only for a change under a plan. */
+  redRuns?: (cwd: string, lane: ChangeLaneReport) => Promise<PlanRedRunEvidence[]>
+}
+
+/**
+ * For each plan at the head that is not closed, the tasks the change's commits name and the red runs of their
+ * behaviours, the test run at the commit it first appears in and at the head (`observeRedRuns()`).
+ */
+export async function observePlanRedRuns(cwd: string, lane: ChangeLaneReport): Promise<PlanRedRunEvidence[]> {
+  const [{ readPlanFile }, { derivePlanTasks }, { changeBehaviours, changeCommits, changeTasks, observeRedRuns }] = await Promise.all([
+    import('../plan-render'), import('../plan/tasks'), import('./red-runs'),
+  ])
+  const change = await resolveChange(cwd, lane.base, lane.head)
+  const commits = await changeCommits(cwd, change.mergeBase, change.head)
+  const observed: PlanRedRunEvidence[] = []
+  for (const listed of lane.plans) {
+    if (listed.standing === 'closed' || listed.standing === 'unreadable') continue
+    const { plan } = await readPlanFile(listed.file, cwd)
+    const derivation = derivePlanTasks(plan)
+    const tasks = changeTasks(derivation, commits)
+    const ids = changeBehaviours(derivation, tasks)
+    observed.push({ file: listed.file, tasks, redRuns: ids.length === 0 ? [] : await observeRedRuns(cwd, change, plan, ids, commits) })
+  }
+  return observed
 }
 
 /** Takes the head's security records, or why there are none: what the record of this run carries for later changes. */
@@ -285,6 +320,14 @@ export async function collectChangeEvidence(options: ChangeEvidenceOptions): Pro
     const named = openPlans.map((plan) => `${plan.file} (${plan.standing})`).join(', ')
     hold('plan-evidence-unavailable', `plan evidence is not gathered by this version, so a change under a plan is held${named ? `: ${named}` : ''}`)
   }
+  let observed: PlanRedRunEvidence[] | { unavailable: string } = []
+  if (lane !== undefined && openPlans.length > 0) {
+    try {
+      observed = await (options.redRuns ?? observePlanRedRuns)(cwd, lane)
+    } catch (error) {
+      observed = { unavailable: `the red runs could not be observed: ${firstLine(error)}` }
+    }
+  }
 
   const browser: BrowserEvidence = {
     configured: BROWSER_CONFIGS.some((file) => existsSync(join(cwd, file))),
@@ -325,7 +368,7 @@ export async function collectChangeEvidence(options: ChangeEvidenceOptions): Pro
     schemaVersion: 1,
     ...(lane ? { lane } : {}),
     gate,
-    plans: { report: 'unavailable', reason: 'plan evidence (a fresh-clone plan:verify of the change) is not gathered by this version', atHead },
+    plans: { report: 'unavailable', reason: 'no step of the change is verified on a fresh clone by this version; the red runs of its behaviours are observed', atHead, observed },
     browser,
     migrationImpact,
     holds,
@@ -384,6 +427,19 @@ export function renderEvidenceMarkdown(evidence: ChangeEvidence): string {
       for (const fact of facts) lines.push(`| \`${fact.code}\` | ${escapeCell(`${fact.message}${declarationNote(fact)}${policyNote(fact)}`)} | ${escapeCell(fact.files.slice(0, 3).join(', '))}${fact.files.length > 3 ? ` and ${fact.files.length - 3} more` : ''} |`)
     }
     if (lane.unjudged.length > 0) lines.push('', '### Not judged', '', ...lane.unjudged.map((entry) => `- \`${entry.reader}\` (${entry.lane}): ${entry.reason}`))
+  }
+  const observed = evidence.plans.observed
+  if ('unavailable' in observed) lines.push('', '### Red runs', '', `- ${observed.unavailable}`)
+  else if (observed.length > 0) {
+    lines.push('', '### Red runs', '')
+    for (const plan of observed) {
+      if (plan.tasks.length === 0) {
+        lines.push(`- \`${plan.file}\`: no commit of the change names a step of it`)
+        continue
+      }
+      lines.push(`- \`${plan.file}\` (${plan.tasks.map((task) => `\`${task}\``).join(', ')})`)
+      for (const run of plan.redRuns) lines.push(`  - \`${run.id}\`: ${run.state}${run.commit ? ` at ${run.commit.slice(0, 12)}` : ''}${run.reason ? `: ${escapeCell(run.reason)}` : ''}`)
+    }
   }
   // The person's judgement beside the floor is what the shadow comparison of RFC 0040 §8 reads.
   lines.push('', 'Reviewer: before merging, label the pull request `lane:low`, `lane:medium` or `lane:high` for the review it needed in your judgement, whatever the floor above says.')

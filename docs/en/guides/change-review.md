@@ -145,6 +145,16 @@ What the evidence could not establish is a hold:
 - in this version, plan evidence while any plan at the head is not closed, and browser evidence for a change to a page, a routes file or a translation catalog;
 - where `REVIEW.md` exists, a block `change:policy --check` finds stale or an application it cannot read for that check.
 
+For a change under a plan that is not closed, `evidence.json` also records the red run of each behaviour of the tasks the change contains, which is what a fresh clone has no record of. A task is in the change when a commit of the change names one of its step ids in its message, as the `plan-implement` skill commits. Each behaviour is one of:
+
+- `exempt`: the plan marks it `alreadyHolds`.
+- `landed`: at the merge base, a test titled with its id already requests its route.
+- `reproduced`: the evidence exported the first commit of the change where such a test exists, with that commit's own install (`bun install --frozen-lockfile` where its lockfile differs) and `codegen`, ran the test file there and saw every case of it fail, and the same cases pass at the head.
+- `passed-before`: the cases passed at that commit, so the test never showed anything.
+- `unobserved`: anything else, with the reason: no commit has such a test, the test was edited after it appeared, that commit also holds source (`app/`, `routes/`, `src/`, `config/`, `db/`, `resources/`), the file did not load there, the commit could not be prepared, or the cases do not pass at the head.
+
+`evidence.md` lists them under Red runs. No step is verified on a fresh clone yet, so a change under a plan is still held.
+
 A change is eligible for low when its floor is low and nothing holds it. Credentials a failing command printed (a URL's user information, a secret-named `NAME=value`) are masked in every file.
 
 `--routes` is the gate's, `--base-record` is `change:lane`'s, and `--no-deps` and `--no-audit` skip the dependency scans (the gate's and the advisories of both sides) and the audit of both sides. With the audit on, `record.json` carries the head's security records whatever the change touched, which is what a later change reads as its base record; the workflow `guren add review` writes downloads the one a push run on the default branch stored for the merge base and passes it, so a pull request stacked on another branch has none to read.
