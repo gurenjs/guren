@@ -220,7 +220,7 @@ export function createDevMcpServer(options: CreateDevMcpServerOptions): McpServe
     'guren_docs_graph',
     {
       description:
-        'The OKF docs relation graph: documents, entities, and code paths as nodes, verified relations (governs, body links, spec-view derivation) as edges. Narrow with entity or path to answer "which docs govern this, and which spec views regenerate from it?" BEFORE renaming or editing a file — guren_check only reports the breakage afterwards.',
+        'The OKF docs relation graph: documents, entities, event-storming boards and code paths as nodes, verified relations (governs, body links, spec-view derivation, the models a board names) as edges. Narrow with entity or path to answer "which docs govern this, and which spec views regenerate from it?" BEFORE renaming or editing a file — guren_check only reports the breakage afterwards.',
       inputSchema: z.object({
         entity: z
           .string()
