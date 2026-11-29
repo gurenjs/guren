@@ -311,14 +311,22 @@ the side effects it names:
 - That includes listeners, unasserted jobs and the side effects that
   approved version 1 and 2 plans accepted. They would stop lifting to
   `accepted`, and `plan:approve` would stop recording them.
-- So the table marks `acceptance.sideEffects` as reaching the elements it
-  names alone. It is left out of `BEHAVIOUR_TARGETS`, and only
-  `behaviourReach()` walks it from the plan's behaviours.
+- So `REFERENCE_CARRIES_BEHAVIOUR` becomes `Record<field, false | true |
+  'named'>`, and `acceptance.sideEffects` is `'named'`.
+  - `behaviourReach()` walks `true` and `'named'` alike.
+  - `BEHAVIOUR_TARGETS` keeps only the entries that are `=== true`, so the
+    new field adds no section to it.
 - A side effect no behaviour asserts stays in `planElementsWithoutBehaviour()`
   and is accepted at approval as it is today, in every plan version.
 
 A verified step then lifts the side effects its behaviours assert, and a
 listener is still closed by its approval or a waiver.
+
+The remedy has to say so. `describeCloseBlockers()` (`plan/close-remedy.ts`)
+offers a behaviour only where `behaviourCanReach()` holds, which it now never
+does for a side effect no behaviour names. So for an `event`, `job`, `mail` or
+`notification` it names `expect.sideEffects` on its own rule, ahead of
+`plan:approve` and `plan:waive`, and a listener keeps today's remedies.
 
 For that test to be writable, `TestApp` gains fakes:
 
@@ -404,8 +412,12 @@ Most of it is in `@guren/cli`: `event-flow.ts`, the graph readers, the spec
 view, `board/status.ts`, `commands/board.ts`, `docs-graph.ts`, the docs
 viewer, and the plan modules. `@guren/testing` gains the five `TestApp`
 fakes, `fakeNotifications()` and `fakeBroadcasts()`, an additive minor.
-`@guren/server` is unchanged: the board status route already runs
-`board:status` as a child. No new dependency.
+
+`@guren/server` is unchanged by M1, M2 and M4: the board status route already
+runs `board:status` as a child. M3 may change it. If a subsystem has no public
+place to install a fake, the server gains an export in an additive minor, and
+`@guren/testing`'s peer floor on it rises to that release. Nothing writes that
+floor, so the M3 changeset raises it by hand. No new dependency.
 
 ### Phasing
 
