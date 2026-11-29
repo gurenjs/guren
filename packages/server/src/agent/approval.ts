@@ -187,7 +187,11 @@ export async function agentApprovalFingerprint(
   input: Record<string, unknown>,
   key?: Uint8Array,
 ): Promise<string> {
-  const bytes = new TextEncoder().encode(canonicalizeAgentApprovalInput(input))
+  return fingerprintText(canonicalizeAgentApprovalInput(input), key)
+}
+
+async function fingerprintText(text: string, key?: Uint8Array): Promise<string> {
+  const bytes = new TextEncoder().encode(text)
   const digest = key
     ? await crypto.subtle.sign(
         'HMAC',
@@ -216,10 +220,32 @@ export async function agentApprovalFingerprints(
   input: Record<string, unknown>,
   keys: AgentApprovalKeys,
 ): Promise<string[]> {
-  const bare = agentApprovalFingerprint(input)
-  const previous = keys.previous.map((key) => agentApprovalFingerprint(input, key))
+  return fingerprintsOf(canonicalizeAgentApprovalInput(input), keys)
+}
+
+/**
+ * The text a deferred confirmation's fingerprint hashes is prefixed, so a record of
+ * one kind never matches a call of the other even unkeyed (RFC 0043 §2.1).
+ */
+const CONFIRMATION_FINGERPRINT_PREFIX = 'confirmation\0'
+
+/**
+ * {@link agentApprovalFingerprints} for a deferred confirmation record (RFC 0043 §2.1).
+ * `keys` must be derived for the confirmation purpose; the prefix separates the two
+ * kinds where no `APP_KEY` does.
+ */
+export async function agentConfirmationFingerprints(
+  input: Record<string, unknown>,
+  keys: AgentApprovalKeys,
+): Promise<string[]> {
+  return fingerprintsOf(CONFIRMATION_FINGERPRINT_PREFIX + canonicalizeAgentApprovalInput(input), keys)
+}
+
+async function fingerprintsOf(text: string, keys: AgentApprovalKeys): Promise<string[]> {
+  const bare = fingerprintText(text)
+  const previous = keys.previous.map((key) => fingerprintText(text, key))
   const ordered = keys.current
-    ? [agentApprovalFingerprint(input, keys.current), ...previous, bare]
+    ? [fingerprintText(text, keys.current), ...previous, bare]
     : [bare, ...previous]
   return [...new Set(await Promise.all(ordered))]
 }
@@ -312,5 +338,18 @@ export function agentApprovalVisibleTo(
   request: AgentApprovalRequest,
   principal: AgentPrincipal | null,
 ): boolean {
+  return request.principalKey === agentApprovalPrincipalKey(principal)
+}
+
+/**
+ * Whether `principal` may answer a deferred confirmation (RFC 0043 §2.3): only the
+ * principal it was asked of, never an anonymous caller. An application's answer
+ * route checks this before it marks the record approved or rejected.
+ */
+export function agentConfirmationAnswerableBy(
+  request: AgentApprovalRequest,
+  principal: AgentPrincipal | null,
+): boolean {
+  if (principal === null) return false
   return request.principalKey === agentApprovalPrincipalKey(principal)
 }

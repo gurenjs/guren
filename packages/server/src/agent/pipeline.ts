@@ -34,9 +34,11 @@ import {
 import {
   agentApprovalKeysFromEnv,
   gateApproval,
+  gateConfirmation,
   gatePreflight,
   gateToolCall,
   notifyApprovers,
+  notifyRecipients,
   type ApprovalGateContext,
   type GateVerdict,
   type ScopeGateOptions,
@@ -175,6 +177,17 @@ export interface AgentInvocationOptions {
    */
   approvalConfigureHint?: string
   /**
+   * The confirmation store (RFC 0043 §2), for a surface with no person to ask now.
+   * Present, an unconfirmed call to a `confirm` tool files a record the principal
+   * answers later, and a later identical call spends the answer. Absent, the call is
+   * refused with the question, as before. Never the same store as {@link approvals}.
+   */
+  confirmations?: Omit<ApprovalGateContext, 'redact'> & {
+    redact(tool: DerivedAgentTool, args: Record<string, unknown>): Record<string, unknown>
+  }
+  /** How *this* surface configures {@link confirmations}, named when a call is refused for want of one. */
+  confirmationConfigureHint?: string
+  /**
    * What a scope refusal calls the thing whose scopes fell short —
    * `"The token's scopes"` on a bearer surface. Defaults to the neutral
    * {@link DEFAULT_SCOPE_SUBJECT}, because a durable agent's principal is
@@ -246,6 +259,42 @@ export function createAgentApprovalContext(
     // route declared must never be written down.
     redact: (tool, args) => redactAgentArguments(args, tool.redact),
     notify: notifyApprovers(config.notify, defer),
+  }
+}
+
+/**
+ * Build {@link AgentInvocationOptions.confirmations} for one caller (RFC 0043 §2.1).
+ * Refuses the approval queue's own store: a record the principal answered must
+ * never be found by the approval gate. Two instances over one table are not caught
+ * here; the confirmation fingerprints are what keep those apart.
+ */
+export function createAgentConfirmationContext(
+  config:
+    | {
+        store: AgentApprovalStore
+        notify: (request: AgentApprovalRequest) => void | Promise<void>
+        ttlMs?: number
+      }
+    | undefined,
+  principal: AgentPrincipal | null,
+  options: { approvals?: { store: AgentApprovalStore }; defer?: Deferrer } = {},
+): NonNullable<AgentInvocationOptions['confirmations']> | undefined {
+  if (!config) return undefined
+  if (options.approvals && options.approvals.store === config.store) {
+    throw new Error(
+      'The confirmation store is the approval store. A confirmation is answered by the user the call '
+      + 'acts for and an approval by an approver, so one store would let a user approve their own call. '
+      + 'Pass a separate store for confirmations.',
+    )
+  }
+
+  return {
+    store: config.store,
+    principal,
+    now: () => new Date(),
+    ttlMs: config.ttlMs ?? DEFAULT_AGENT_APPROVAL_TTL_MS,
+    redact: (tool, args) => redactAgentArguments(args, tool.redact),
+    notify: notifyRecipients(config.notify, options.defer, 'confirmation'),
   }
 }
 
@@ -454,6 +503,18 @@ export function createAgentInvocationPipeline(
         }
       }
 
+      // A rehearsal before a question: a refusal (4xx/5xx or a broken dispatch) is the
+      // call's result, recorded as an invocation; anything else lets the question be asked.
+      const rehearse = async (): Promise<{ refused?: AgentInvocationResult }> => {
+        let passed = false
+        const result = await run(true, (outcome) => {
+          if (outcome.status >= 400) return undefined
+          passed = true
+          return { status: 'executed', outcome }
+        })
+        return passed ? {} : { refused: result }
+      }
+
       // `gatePreflight` for a rehearsal: the same scope rule, minus the approval
       // half, for the reason `AgentInvocation.preflight` gives.
       const scope: GateVerdict = preflight
@@ -490,18 +551,23 @@ export function createAgentInvocationPipeline(
         }
 
         if (call.confirmed !== fingerprint) {
-          const { confirm } = tool
           // Rehearsed first, so a call the route's middleware or validation refuses is
           // answered with that refusal and no question reaches a person. Any other
           // answer is asked about, a middleware's own 200 included: returning it
           // would hand over a result the caller never agreed to fetch.
-          return run(true, (rehearsal) => {
-            if (rehearsal.status >= 400) return undefined
+          const rehearsal = await rehearse()
+          if (rehearsal.refused) return rehearsal.refused
+
+          if (!options.confirmations) {
+            const { confirm } = tool
             return deny({
               reason: 'confirmation',
               message:
                 `The tool "${tool.toolName}" asks the calling user to confirm before it runs, and this surface `
-                + 'has no way to ask. Nothing was executed.',
+                + 'has no way to ask. Nothing was executed.'
+                + (options.confirmationConfigureHint
+                  ? ` Configure a confirmation store with ${options.confirmationConfigureHint} to ask them later.`
+                  : ''),
               confirmation: {
                 tool: tool.toolName,
                 message: confirm.message ?? `Run "${tool.toolName}"?`,
@@ -509,7 +575,27 @@ export function createAgentInvocationPipeline(
                 fingerprint,
               },
             })
-          })
+          }
+
+          const { confirmations } = options
+          let verdict: GateVerdict
+          try {
+            verdict = await gateConfirmation(tool, args, {
+              ...confirmations,
+              redact: (callArgs) => confirmations.redact(tool, callArgs),
+            })
+          } catch (error) {
+            // Fail closed, as the approval gate does when its store is down.
+            return deny({
+              reason: 'confirmation',
+              message:
+                `The confirmation store could not be reached, so "${tool.toolName}" was not run and no request `
+                + `was recorded: ${error instanceof Error ? error.message : String(error)}`,
+            })
+          }
+          if (!verdict.allowed) {
+            return deny(toDenial(verdict))
+          }
         }
       }
 
