@@ -702,7 +702,7 @@ Follow-ups that do not block either phase:
    per-request digests or as `"dynamic"`.
 4. **Mirror tools** for clients without the Skills extension.
 5. **A confirmer for in-process and durable agents**, which have no person to
-   ask.
+   ask. Proposed in RFC 0043 (`rfcs/0043-agent-confirmation-without-mcp.md`).
 6. **`directoryRead`**, if a host turns out to need
    `resources/directory/read` despite a complete manifest.
 7. **A size cap in codegen**, below the 16 MiB per skill, given that the
