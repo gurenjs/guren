@@ -144,15 +144,16 @@ const HEADERS = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosnif
 
 /**
  * One read shared by every request that arrives while it runs, and its answer reused for `reuseMs` unless the
- * caller asks for a fresh one (the Refresh button); a read that fails is not kept.
+ * caller asks for a fresh one (the Refresh button). A read that fails, or whose answer `keep` refuses, is not kept.
  */
-export function createSharedRead<T>(read: () => Promise<T>, reuseMs: number, now: () => number = Date.now): (fresh: boolean) => Promise<T> {
+export function createSharedRead<T>(read: () => Promise<T>, reuseMs: number, now: () => number = Date.now, keep: (value: T) => boolean = () => true): (fresh: boolean) => Promise<T> {
   let current: { promise: Promise<T>; settledAt?: number } | undefined
   return (fresh) => {
     const stale = current?.settledAt !== undefined && (fresh || now() - current.settledAt > reuseMs)
     if (!current || stale) {
       const entry: { promise: Promise<T>; settledAt?: number } = { promise: read() }
-      entry.promise.then(() => { entry.settledAt = now() }, () => { if (current === entry) current = undefined })
+      const drop = () => { if (current === entry) current = undefined }
+      entry.promise.then((value) => { if (keep(value)) entry.settledAt = now(); else drop() }, drop)
       current = entry
     }
     return current.promise

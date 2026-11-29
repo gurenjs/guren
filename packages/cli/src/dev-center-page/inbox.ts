@@ -1,6 +1,6 @@
 import type { InboxItem, InboxLineReport, InboxReport } from '../dev-center-inbox'
 import { INBOX_JSON_PATH, INBOX_LINE_PATH, INBOX_REMOTE_PATH } from '../dev-center-links'
-import type { InboxRemoteReport } from '../dev-center-remote'
+import type { InboxRemoteReading, InboxRemoteReport } from '../dev-center-remote'
 import { commandRow, el } from '../docs-viewer-page/dom'
 
 const KIND_LABEL: Record<InboxItem['kind'], string> = {
@@ -43,6 +43,19 @@ function itemCard(item: InboxItem): HTMLElement {
   if (item.file) box.append(el('div', 'meta mono', item.file))
   if (item.command) box.append(commandRow(item.command))
   return box
+}
+
+const REMOTE_POLL_MS = 2_000
+const REMOTE_POLLS = 90
+
+/** The remote report, asking again while the server answers `reading`; only the first request may ask for a fresh read. */
+async function readRemoteReport(query: string): Promise<InboxRemoteReport | 'unmounted'> {
+  for (let attempt = 0; attempt < REMOTE_POLLS; attempt++) {
+    const answer = await readInboxJson<InboxRemoteReport | InboxRemoteReading>(attempt === 0 ? `${INBOX_REMOTE_PATH}${query}` : INBOX_REMOTE_PATH)
+    if (answer === 'unmounted' || answer.status !== 'reading') return answer
+    await new Promise((settle) => setTimeout(settle, REMOTE_POLL_MS))
+  }
+  throw new Error(`still reading after ${(REMOTE_POLL_MS * REMOTE_POLLS) / 1000} s`)
 }
 
 /** The title carries the count, so a person sees it from another tab. */
@@ -102,7 +115,7 @@ export async function loadInbox(parts: { status: HTMLElement; list: HTMLElement;
       render()
     }, (error: unknown) => { lineNote.textContent = `The line was not read: ${error instanceof Error ? error.message : 'read failed'}.` })
     // Unread or unavailable, the remote half says so at the top of what was not read: never an empty list.
-    const readRemote = readInboxJson<InboxRemoteReport>(`${INBOX_REMOTE_PATH}${query}`).then((remote) => {
+    const readRemote = readRemoteReport(query).then((remote) => {
       if (remote === 'unmounted') { remoteNote.textContent = 'Pull requests and issues were not read: this dev server predates the remote inbox.'; remoteNote.className = 'warning'; return }
       if (remote.status === 'unavailable') { remoteNote.textContent = `Pull requests and issues were not read: ${remote.reason ?? 'unavailable'}`; remoteNote.className = 'warning'; return }
       remoteNote.replaceWith(...remote.unread.map((reason) => el('li', 'warning', reason)))

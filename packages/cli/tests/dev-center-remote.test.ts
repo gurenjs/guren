@@ -1,67 +1,101 @@
 import { describe, expect, test } from 'bun:test'
 
-import { createRemoteHandler, PULL_LIMIT, readInboxRemote, type RemoteOptions } from '../src/dev-center-remote'
+import { createRemoteHandler, PULL_FILES_LIMIT, PULL_LIMIT, readInboxRemote, recordVerdict, type RemoteOptions } from '../src/dev-center-remote'
 import type { GhResult, GhRunner } from '../src/github-cli'
 
 const REPO = 'github.com/acme/shop'
 const ok = (value: unknown): GhResult => ({ ok: true, stdout: typeof value === 'string' ? value : JSON.stringify(value) })
-const sha = (n: number) => String(n).padStart(40, '0')
+const sha = (n: number) => n.toString(16).padStart(40, '0')
+const MAIN = sha(0xa0)
+const RELEASE = sha(0xb0)
 
 interface Fake {
   pulls?: unknown[]
   issues?: unknown[]
+  /** Runs per head, newest first. */
   runs?: Record<string, unknown[]>
+  /** Records per run id. */
+  records?: Record<number, unknown>
   contents?: Record<string, string>
-  records?: Record<string, unknown>
+  /** Bases on each base branch; `main` holds MAIN by default. */
+  branches?: Record<string, string[]>
+  repoFails?: boolean
 }
 
 function fake(world: Fake, calls: string[][] = []): RemoteOptions {
   const gh: GhRunner = async (args) => {
     calls.push([...args])
-    if (args[0] === 'repo') return ok('https://github.com/acme/shop acme/shop main\n')
+    if (args[0] === 'repo') return world.repoFails ? { ok: false, stderr: 'gh: could not resolve host' } : ok('https://github.com/acme/shop acme/shop main\n')
     if (args[0] === 'pr') return ok(world.pulls ?? [])
     if (args[0] === 'issue') return ok(world.issues ?? [])
     if (args[0] === 'run') return ok(world.runs?.[args[args.indexOf('--commit') + 1]!] ?? [])
-    if (args[0] === 'api') {
-      const path = args.find((arg) => arg.includes('/contents/'))!
-      const content = world.contents?.[decodeURIComponent(path.split('/contents/')[1]!.split('?')[0]!)]
-      return content === undefined ? { ok: false, stderr: 'HTTP 404' } : ok(Buffer.from(content).toString('base64'))
+    const path = args.find((arg) => arg.startsWith('repos/'))!
+    if (path.includes('/compare/')) {
+      const [base, branch] = path.split('/compare/')[1]!.split('...')
+      return ok((world.branches ?? { main: [MAIN] })[decodeURIComponent(branch!)]?.includes(base!) ? 'ahead' : 'diverged')
     }
-    return { ok: false, stderr: `unexpected ${args.join(' ')}` }
+    const content = world.contents?.[decodeURIComponent(path.split('/contents/')[1]!.split('?')[0]!)]
+    return content === undefined ? { ok: false, stderr: 'HTTP 404' } : ok(Buffer.from(content).toString('base64'))
   }
-  return { gh, repositoryRoot: '/repo', downloadRecord: async (_gh, _repo, _id, head) => world.records?.[head] }
+  return { gh, repositoryRoot: '/repo', downloadRecord: async (_gh, _repo, runId) => world.records?.[runId] }
 }
 
-const pull = (n: number, extra: Record<string, unknown> = {}) => ({ number: n, title: `Change ${n}`, url: `https://github.com/acme/shop/pull/${n}`, headRefOid: sha(n), isDraft: false, files: [], ...extra })
-const done = (conclusion = 'success') => [{ databaseId: 9, status: 'completed', conclusion }]
-const record = (n: number, floor: string, holds: string[] = []) => ({ head: sha(n), floor, holds: holds.map((code) => ({ code, lane: 'medium' })) })
+const pull = (n: number, extra: Record<string, unknown> = {}) => ({ number: n, title: `Change ${n}`, url: `https://github.com/acme/shop/pull/${n}`, headRefOid: sha(n), baseRefName: 'main', isDraft: false, files: [], ...extra })
+const run = (id: number, conclusion = 'success', status = 'completed') => ({ databaseId: id, status, conclusion })
+const record = (n: number, floor: unknown, holds: unknown[] = [], extra: Record<string, unknown> = {}) => ({ head: sha(n), base: MAIN, floor, holds: holds.map((code) => (typeof code === 'string' ? { code, lane: 'medium' } : code)), gate: { ok: true }, ...extra })
 
 describe('the inbox remote half (RFC 0040 §12)', () => {
-  test('should sort each pull request by its draft flag, its Change run and the record the run uploaded', async () => {
+  test('should sort each pull request by its draft flag, its Change runs and the record a run uploaded', async () => {
     const report = await readInboxRemote('/repo', fake({
-      pulls: [pull(1, { isDraft: true }), pull(2), pull(3), pull(4), pull(5), pull(6), pull(7)],
-      runs: { [sha(2)]: [{ databaseId: 9, status: 'in_progress', conclusion: '' }], [sha(3)]: done('failure'), [sha(4)]: done(), [sha(5)]: done(), [sha(6)]: done(), [sha(7)]: done() },
-      records: { [sha(4)]: record(4, 'medium'), [sha(5)]: record(5, 'low', ['plan-step-unverified']), [sha(6)]: record(6, 'low') },
+      pulls: [1, 2, 3, 4, 5, 6, 7, 8].map((n) => pull(n, n === 1 ? { isDraft: true } : {})),
+      runs: { [sha(2)]: [run(20, '', 'in_progress')], [sha(3)]: [run(30, 'failure')], [sha(4)]: [run(40)], [sha(5)]: [run(50)], [sha(6)]: [run(60)], [sha(7)]: [run(70)], [sha(8)]: [run(80, 'failure')] },
+      records: { 40: record(4, 'medium'), 50: record(5, 'low', ['plan-step-unverified']), 60: record(6, 'low'), 80: record(8, 'low', [], { gate: { ok: false } }) },
     }))
 
     expect(report.status).toBe('read')
-    expect(report.items.map((item) => [item.kind, item.title])).toEqual([['held-change', '#4 Change 4'], ['held-change', '#5 Change 5']])
+    expect(report.items.map((item) => item.title)).toEqual(['#4 Change 4', '#5 Change 5'])
     expect(report.items[1]!.detail).toContain('held by plan-step-unverified')
-    expect(report.withAgent.map((item) => item.kind)).toEqual(['change-draft', 'change-failed'])
-    expect(report.flowing.map((item) => item.title)).toEqual(['#6 Change 6'])
-    expect(report.pending.map((item) => [item.title, item.detail])).toEqual([
-      ['#2 Change 2', 'Its change.yml run is in_progress.'],
-      ['#7 Change 7', `Its run holds no readable guren-record-${sha(7).slice(0, 12)} (expired, or the upload failed).`],
+    expect(report.withAgent.map((item) => [item.title, item.detail])).toEqual([
+      ['#1 Change 1', 'A draft pull request: the agent has not handed it over.'],
+      ['#3 Change 3', 'Its change.yml run ended failure before it recorded the change: the agent\'s to fix.'],
+      ['#8 Change 8', 'Its gate failed: the agent\'s to fix.'],
     ])
+    expect(report.flowing.map((item) => item.title)).toEqual(['#6 Change 6'])
+    expect(report.pending.map((item) => item.title)).toEqual(['#2 Change 2', '#7 Change 7'])
   })
 
-  test('should list a plan a pull request changes without its approvals, and a draft lesson at its head, inside the application only', async () => {
+  test('should pass over a skipped or cancelled run and a record made against another base, so neither hides the verdict before it', async () => {
+    const report = await readInboxRemote('/repo', fake({
+      pulls: [pull(1), pull(2)],
+      branches: { main: [MAIN], release: [RELEASE] },
+      runs: { [sha(1)]: [run(11, 'skipped'), run(12, 'cancelled'), run(13)], [sha(2)]: [run(21), run(22)] },
+      records: { 13: record(1, 'high'), 21: record(2, 'low', [], { base: RELEASE }), 22: record(2, 'medium') },
+    }))
+
+    expect(report.items.map((item) => [item.title, item.detail])).toEqual([['#1 Change 1', 'Approve it or request changes: floor high.'], ['#2 Change 2', 'Approve it or request changes: floor medium.']])
+  })
+
+  test('should read a malformed record as not judged, never as low and never as a failed inbox', async () => {
+    expect(recordVerdict(record(1, null))).toBeUndefined()
+    expect(recordVerdict(record(1, 'low', [null]))).toBeUndefined()
+    expect(recordVerdict(record(1, 'low', [], { head: 'not-a-sha' }))).toBeUndefined()
+    const report = await readInboxRemote('/repo', fake({ pulls: [pull(1), pull(2)], runs: { [sha(1)]: [run(10)], [sha(2)]: [run(20)] }, records: { 10: record(1, null), 20: record(2, 'low', [null]) } }))
+
+    expect(report.status).toBe('read')
+    expect(report.flowing).toEqual([])
+    expect(report.pending.map((item) => item.title)).toEqual(['#1 Change 1', '#2 Change 2'])
+  })
+
+  test('should list a plan changed without its approvals and a draft lesson at the head, in the application only, and none deleted', async () => {
     const report = await readInboxRemote('/repo/apps/shop', fake({
       pulls: [pull(1, { files: [
-        { path: 'apps/shop/docs/plans/checkout/plan.json' },
-        { path: 'apps/shop/docs/plans/refunds/plan.json' }, { path: 'apps/shop/docs/plans/refunds/approvals.json' },
-        { path: 'apps/shop/docs/lessons/0001-a.md' }, { path: 'apps/shop/docs/lessons/0002-b.md' },
-        { path: 'apps/admin/docs/plans/other/plan.json' },
+        { path: 'apps/shop/docs/plans/checkout/plan.json', changeType: 'MODIFIED' },
+        { path: 'apps/shop/docs/plans/refunds/plan.json', changeType: 'MODIFIED' }, { path: 'apps/shop/docs/plans/refunds/approvals.json', changeType: 'ADDED' },
+        { path: 'apps/shop/docs/plans/billing/plan.json', changeType: 'MODIFIED' }, { path: 'apps/shop/docs/plans/billing/approvals.json', changeType: 'DELETED' },
+        { path: 'apps/shop/docs/plans/old/plan.json', changeType: 'DELETED' },
+        { path: 'apps/shop/docs/lessons/0001-a.md', changeType: 'ADDED' }, { path: 'apps/shop/docs/lessons/0002-b.md', changeType: 'MODIFIED' },
+        { path: 'apps/shop/docs/lessons/0003-c.md', changeType: 'DELETED' },
+        { path: 'apps/admin/docs/plans/other/plan.json', changeType: 'ADDED' },
       ] })],
       contents: {
         'apps/shop/docs/lessons/0001-a.md': '---\ntype: lesson\nstatus: draft\nrule: Load a comment through its post\n---\n',
@@ -69,11 +103,27 @@ describe('the inbox remote half (RFC 0040 §12)', () => {
       },
     }))
 
-    expect(report.items.map((item) => [item.kind, item.file])).toEqual([['plan-pr', 'docs/plans/checkout/plan.json'], ['lesson-pr', 'docs/lessons/0001-a.md']])
-    expect(report.items[1]!.title).toBe('Lesson proposed in #1: Load a comment through its post')
+    expect(report.items.map((item) => [item.kind, item.file])).toEqual([
+      ['plan-pr', 'docs/plans/checkout/plan.json'],
+      ['plan-pr', 'docs/plans/billing/plan.json'],
+      ['lesson-pr', 'docs/lessons/0001-a.md'],
+    ])
   })
 
-  test('should list an open issue with no assignee and no label as intake, and keep only https links on the repository host', async () => {
+  test('should name what it could not read: a lesson that would not load, a pull request past the files gh lists, and the limits', async () => {
+    const files = Array.from({ length: PULL_FILES_LIMIT }, (_, index) => ({ path: `src/file-${index}.ts`, changeType: 'MODIFIED' }))
+    const report = await readInboxRemote('/repo', fake({ pulls: [pull(1, { files: [...files.slice(1), { path: 'docs/lessons/0009-x.md', changeType: 'ADDED' }] })] }))
+
+    expect(report.unread).toEqual([
+      `#1 changes more files than gh lists (${PULL_FILES_LIMIT}): plans and lessons past them are not read.`,
+      'docs/lessons/0009-x.md in #1 could not be read, so whether it is a draft lesson is not known.',
+    ])
+    const many = await readInboxRemote('/repo', fake({ pulls: Array.from({ length: PULL_LIMIT + 1 }, (_, index) => pull(index + 1, { isDraft: true })) }))
+    expect(many.withAgent).toHaveLength(PULL_LIMIT)
+    expect(many.unread).toEqual([`Only the first ${PULL_LIMIT} open pull requests were read.`])
+  })
+
+  test('should list an untriaged issue as intake, and keep only https links on the repository host', async () => {
     const report = await readInboxRemote('/repo', fake({
       issues: [
         { number: 10, title: 'Checkout breaks', url: 'https://github.com/acme/shop/issues/10', assignees: [], labels: [] },
@@ -88,17 +138,19 @@ describe('the inbox remote half (RFC 0040 §12)', () => {
     expect(report.withAgent[0]!.link).toBeUndefined()
   })
 
-  test('should say why nothing was read when gh cannot name the repository, and name a limit it reached', async () => {
-    const none = await readInboxRemote('/repo', { gh: async () => ({ ok: false, stderr: 'gh: command not found' }), repositoryRoot: '/repo' })
-    expect(none).toMatchObject({ status: 'unavailable', items: [] })
-    expect(none.reason).toContain('no gh, no login, or no GitHub remote')
+  test('should say why nothing was read when gh cannot name the repository, and try again on the next request', async () => {
+    const world: Fake = { repoFails: true }
+    const handler = createRemoteHandler('/repo', fake(world))
+    const read = async () => (await handler(new Request('http://127.0.0.1/_guren/inbox/remote.json'))).json() as Promise<{ status: string; reason?: string }>
 
-    const many = await readInboxRemote('/repo', fake({ pulls: Array.from({ length: PULL_LIMIT + 1 }, (_, index) => pull(index + 1, { isDraft: true })) }))
-    expect(many.withAgent).toHaveLength(PULL_LIMIT)
-    expect(many.unread).toEqual([`Only the first ${PULL_LIMIT} open pull requests were read.`])
+    const first = await read()
+    expect(first.status).toBe('unavailable')
+    expect(first.reason).toContain('no gh, no login, or no GitHub remote')
+    world.repoFails = false
+    expect((await read()).status).toBe('read')
   })
 
-  test('should share one remote read among concurrent requests and reuse it until a fresh one is asked for', async () => {
+  test('should share one read among concurrent requests, reuse it until a fresh one is asked for, and answer reading while it outlasts a request', async () => {
     const calls: string[][] = []
     const handler = createRemoteHandler('/repo', fake({}, calls))
     const read = (query = '') => handler(new Request(`http://127.0.0.1/_guren/inbox/remote.json${query}`))
@@ -111,5 +163,14 @@ describe('the inbox remote half (RFC 0040 §12)', () => {
     await read('?fresh=1')
     expect(repoViews()).toBe(2)
     expect(calls.find((args) => args[0] === 'pr')).toContain(REPO)
+
+    let release: () => void = () => {}
+    const slow = fake({})
+    const gate = new Promise<void>((done) => { release = done })
+    const slowHandler = createRemoteHandler('/repo', { ...slow, gh: async (args, cwd) => { await gate; return slow.gh!(args, cwd) } }, Date.now, 20)
+    expect(await (await slowHandler(new Request('http://127.0.0.1/_guren/inbox/remote.json'))).json()).toEqual({ schemaVersion: 1, status: 'reading' })
+    release()
+    await Bun.sleep(100)
+    expect(await (await slowHandler(new Request('http://127.0.0.1/_guren/inbox/remote.json'))).json()).toMatchObject({ status: 'read' })
   })
 })

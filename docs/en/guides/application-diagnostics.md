@@ -253,12 +253,17 @@ any directory. Under the list the inbox says what it
 did not read, so an empty inbox does not mean nothing is waiting.
 
 Pull requests and issues are read through your own `gh` login, at most 30 pull
-requests and 50 issues, one read answering every tab for 60 seconds. A draft
-pull request, or one whose Change run failed, is listed under **With the
-agent**; a low change with no hold under **Flowing**; one with no record yet
-(its run is still going, there is no `change.yml`, or the artifact expired)
-under **Not judged yet**. With no `gh`, no login or no GitHub remote, the top of
-what was not read says so. Titles and links from GitHub are shown as text, and a
+requests and 50 issues, one read answering every tab for 60 seconds; while a
+read takes longer than a request may wait, the page asks again until it is done.
+A pull request is judged by the newest Change run on its head whose record names
+that head and a base on its base branch, so a run an `edited` event skipped, a
+cancelled run, or a record made against another base hides no earlier verdict. A
+draft pull request, or one whose run failed or whose gate failed, is listed
+under **With the agent**; a low change with no hold under **Flowing**; one with
+no readable record (its run is still going, there is no `change.yml`, or the
+artifact expired) under **Not judged yet**. With no `gh`, no login or no GitHub remote, the top of
+what was not read says so, and the next load tries again. A lesson that would not
+load, and a pull request past the 100 files `gh` lists, are named there too. Titles and links from GitHub are shown as text, and a
 link is kept only when it points at the repository's own host.
 
 ### Plans
