@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { runCommand } from 'citty'
 
 import { builtinSubCommands } from '../src/commands'
-import type { PlanCheckResult } from '../src/plan/validate'
+import { withoutTranslations, type PlanCheckResult } from '../src/plan/validate'
 import { createTempWorkspace, writeWorkspaceFiles, type TempWorkspace } from './helpers'
 import { loadCommentsPlan, PLAN_APP_FILES, PLAN_APP_WITH_COMMENTS, planPageData } from './plan-fixture'
 
@@ -97,7 +97,8 @@ describe('plan:render', () => {
 
     const printed = JSON.parse(lines.join('\n')) as { path: string; checks: PlanCheckResult[] }
     expect(printed.path.endsWith('comments.plan.html')).toBe(true)
-    expect(printed.checks).toEqual(await renderedChecks())
+    // The page carries each finding's Japanese too; --json prints the English alone.
+    expect(printed.checks).toEqual((await renderedChecks()).map(withoutTranslations))
     expect(printed.checks.some((result) => result.status === 'warn')).toBe(true)
   })
 

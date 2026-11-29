@@ -278,7 +278,7 @@ describe('the plan page source', () => {
   })
 
   test('should take a template from the shipped dictionaries and from nowhere else', () => {
-    // `phrase()` is the one reader of a dictionary; the third call is `formatText` handing on its own argument.
+    // `phrase()` is the one reader of a dictionary; the first call is `formatText` handing on its own argument.
     const calls = planPageSource()
       .split('\n')
       .filter((line) => /format(Into|Text)\(/.test(line) && !line.includes('function '))
@@ -288,6 +288,7 @@ describe('the plan page source', () => {
       "return formatInto(el('span'), template, values).textContent",
       'return formatText(phrase(key), resolve(values))',
       'formatInto(node, phrase(key), resolve(values))',
+      'const node = formatInto(el(tag, className), phrase(key), values)',
     ])
   })
 
