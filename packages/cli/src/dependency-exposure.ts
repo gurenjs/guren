@@ -304,7 +304,7 @@ export function joinExposure(input: ExposureInput): ExposureJoin {
         : {
             status: graphComplete && unowned.size === 0 ? 'complete' : 'partial',
             reasons: [
-              ...Object.entries(graph.coverage).flatMap(([key, coverage]) => coverage.status === 'complete' || middlewareGapCovered(key, coverage) ? [] : coverage.reasons.map((reason) => ({ ...reason, message: `${key}: ${reason.message}` }))),
+              ...Object.entries(graph.coverage).flatMap(([key, coverage]) => !withoutEventFlow(key) || coverage.status === 'complete' || middlewareGapCovered(key, coverage) ? [] : coverage.reasons.map((reason) => ({ ...reason, message: `${key}: ${reason.message}` }))),
               ...[...unowned.values()].sort((a, b) => a.message.localeCompare(b.message)),
             ],
           },

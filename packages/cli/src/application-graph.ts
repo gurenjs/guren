@@ -116,17 +116,15 @@ export function buildApplicationGraph(input: ApplicationGraphInputs): GurenAppli
   }
 }
 
-/**
- * A stable snapshot whose coverage is complete in every section `judges` accepts (all of them
- * by default, as `guren graph` asks). A consumer resting on part of the graph names that part,
- * so an event file that does not parse never fails a reader that reads no events.
- */
-export function isCompleteGraph(result: GraphResult, judges: (section: string) => boolean = () => true): boolean {
+export function isCompleteGraph(result: GraphResult): boolean {
   return 'snapshot' in result && result.snapshot.consistency === 'stable'
-    && Object.entries(result.coverage).every(([section, entry]) => !judges(section) || entry.status === 'complete')
+    && Object.values(result.coverage).every((entry) => entry.status === 'complete')
 }
 
-/** The sections RFC 0032 defined, for a consumer that reads no event flow. */
+/**
+ * The sections RFC 0032 defined, for a consumer that reads no event flow (`deps:exposure`),
+ * so an event file that does not parse never fails a reader that reads no events.
+ */
 export function withoutEventFlow(section: string): boolean {
   return !EVENT_FLOW_SECTIONS.has(section)
 }

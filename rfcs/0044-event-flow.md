@@ -180,10 +180,14 @@ entry is short of `complete`: `guren graph` through `isCompleteGraph()`, and
 which exempts the inline-middleware gaps it can account for. Two other
 consumers already name the sections they rest on: `browser:map`
 (`BROWSER_MAP_SECTIONS`) and `change:policy` (`GRAPH_SECTIONS` in
-`change/review-doc.ts`). `isCompleteGraph(graph, sections)` takes that list,
+`change/review-doc.ts`). ~~`isCompleteGraph(graph, sections)` takes that list,
 and `deps:exposure` judges through it with the sections it reads, keeping its
-exemption, so an event file that does not parse never fails a dependency
-report. `guren graph` keeps judging every section, as its guide documents.
+exemption,~~ **Amended in implementation (M1b):** `deps:exposure` keeps its own
+rule, since its exemption reads each section's reasons, and leaves out the
+sections `withoutEventFlow()` in `application-graph.ts` names, in its verdict
+and in the reasons it lists, so an event file that does not parse never fails
+a dependency report. `guren graph` keeps judging every section, as its guide
+documents.
 
 **`deps:exposure` keeps its attribution.** Its reach from the server entry
 stops at the files of graph nodes (`nodeFileSet`), and `routesByNode` gives a

@@ -236,7 +236,12 @@ export async function loadApplicationGraph(options: { cwd: string; introspect?: 
   const eventFlowTargets: SideEffectTarget[] = []
   for (const kind of EVENT_FLOW_KINDS) {
     await section(kind, async () => {
+      const seen = new Set<string>()
       for (const { file, className } of await readSourceClassIdentities(cwd, (appRoot) => discoverSideEffectFiles(appRoot, kind))) {
+        // A `.ts` beside its emitted `.js` is one module to an import, so the reader would credit both.
+        const base = withoutExtension(file)
+        if (seen.has(base)) { failure(kind, 'source-twin', file); continue }
+        seen.add(base)
         add(kind, file, className)
         eventFlowTargets.push({ kind, file, className })
       }
@@ -371,7 +376,10 @@ export async function loadApplicationGraph(options: { cwd: string; introspect?: 
       const relation = FORM_RELATION[site.form]
       const from = ownerId(site.owner)
       if (relation === null || from === undefined || site.owner.kind === 'other') continue
-      const member = site.owner.kind === 'controller' ? controllerActionSource(site.owner.member) : `member:${site.owner.member}`
+      const owner = site.owner
+      // `controller:` names an action; a helper method or the constructor of a controller is a member.
+      const action = owner.kind === 'controller' && controllers.some((entry) => entry.file === owner.file && entry.className === owner.className && entry.methods.has(owner.member))
+      const member = action ? controllerActionSource(owner.member) : `member:${owner.member}`
       link(from, targetId(site.target), relation, { kind: 'static', source: member, file: site.file, line: site.line })
       link(from, targetId(site.target), relation, { kind: 'static', source: `form:${site.form}`, file: site.file, line: site.line })
     }

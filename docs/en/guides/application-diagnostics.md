@@ -68,8 +68,8 @@ Each relationship comes from a reader other commands already use:
   method makes the call to the event, job, mail or notification it names:
   `emit()`/`emitParallel()` and `broadcastEvent()` for `emits`,
   `Job.dispatch()`, `dispatchAfter()`, `queue.dispatch()` and `schedule.job()`
-  for `dispatches`, a mail's `send()` or a mail function and a notification's
-  `send*()` for `sends`. The evidence names the action (`controller:store`) or
+  for `dispatches`, and for `sends` a mail's `send()` or `queue()`, a mail
+  function, and `notifications.send*()` given the notification. The evidence names the action (`controller:store`) or
   the member (`member:handle`) and the form (`form:broadcast`). A call in any
   other file, a provider or a service, is read but draws no edge, since no node
   stands for that file.

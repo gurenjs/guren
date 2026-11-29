@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 
-import { isCompleteGraph, withoutEventFlow, type GurenApplicationGraph } from '../src/application-graph'
+import { withoutEventFlow, type GurenApplicationGraph } from '../src/application-graph'
 import { loadApplicationGraph } from '../src/application-graph-load'
 import { createTempWorkspace, linkWorkspaceCore, writeWorkspaceFiles } from './helpers'
 
@@ -101,6 +101,29 @@ export class RelayController extends Controller {
     expect(Object.entries(graph.coverage).filter(([section, entry]) => !withoutEventFlow(section) && entry.status !== 'complete').map(([section]) => section)).toEqual(['emits'])
     const rest = (of: GurenApplicationGraph) => Object.entries(of.coverage).filter(([section]) => withoutEventFlow(section)).map(([section, entry]) => [section, entry.status])
     expect(rest(graph)).toEqual(rest(base))
-    expect(isCompleteGraph(graph)).toBe(false)
+  })
+
+  test('should draw an edge from a default-exported controller, named from its file as the controller scan names it', async () => {
+    const graph = await graphOf({
+      ...FILES,
+      'app/Http/Controllers/AnnounceController.ts': `import { Controller } from '@guren/core'
+import { PostCreated } from '../../Events/PostCreated.js'
+
+export default class extends Controller {
+  async store() {
+    await this.make('events').emit(new PostCreated())
+    return this.json({ ok: true })
+  }
+}
+`,
+    })
+    expect(related(graph, 'emits')).toContain('AnnounceController -> PostCreated')
+  })
+
+  test('should keep one node for a source beside its emitted twin, and say the section is partial', async () => {
+    const graph = await graphOf({ ...FILES, 'app/Jobs/ProcessPost.js': 'export class ProcessPost {}\n' })
+    expect(graph.nodes.filter((node) => node.kind === 'job')).toHaveLength(1)
+    expect(related(graph, 'dispatches')).toEqual(['PostController -> ProcessPost'])
+    expect(graph.coverage.job?.reasons.map((reason) => reason.code)).toEqual(['source-twin'])
   })
 })

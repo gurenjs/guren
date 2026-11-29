@@ -12,7 +12,7 @@ import { dirname, join, resolve } from 'node:path'
 import type { File } from '@babel/types'
 
 import { memberKeyName, topLevelDeclaration, unwrapTypeAssertion, walk, type BabelNode } from './ast-walk'
-import { applicationSources, discoverControllerFiles, toPosixRelative } from './discovery'
+import { applicationSources, classNameFromPath, discoverControllerFiles, toPosixRelative } from './discovery'
 import { extractClassDeclaration } from './model-parser'
 import type { ParseCache } from './parse-cache'
 import { importsByLocal, specifierBase, withoutExtension, type ImportEntry } from './schema-binding'
@@ -354,11 +354,10 @@ function scanFile(root: string, filePath: string, file: string, ast: File, targe
   const unreadAt = (form: EventFlowForm, node: BabelNode): void => {
     scan.unread.push({ form, owner: members.at(-1), file, line: lineOf(node) })
   }
-  /** `export default class extends Listener`: named by the target this file declares, the name discovery gave it. */
+  /** `export default class extends Listener`: named from the file's path, as discovery and the controller scan name it. */
   const defaultExportedClass = (node: BabelNode): string | undefined => {
     const exported = ast.program.body.some((statement) => statement.type === 'ExportDefaultDeclaration' && (statement.declaration as unknown) === node)
-    const own = targets.filter((target) => target.file === file)
-    return exported && own.length === 1 ? own[0]!.className : undefined
+    return exported ? classNameFromPath(file) : undefined
   }
   const withMember = (name: string, read: () => void): void => {
     members.push({ className: classes.at(-1), member: name })
