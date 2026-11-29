@@ -27,7 +27,7 @@ export const state = {
   nodeEls: [] as Array<{ n: SimNode; g: SVGGElement }>,
   edgeEls: [] as Array<{ e: ViewEdge; line: SVGLineElement }>,
   selected: null as string | null,
-  kindEnabled: { doc: true, spec: true, plan: true, entity: true, code: true, test: true } as Record<ToggleKind, boolean>,
+  kindEnabled: { doc: true, spec: true, plan: true, board: true, entity: true, code: true, test: true } as Record<ToggleKind, boolean>,
   testsGrouped: true,
   searchTerm: '',
 }

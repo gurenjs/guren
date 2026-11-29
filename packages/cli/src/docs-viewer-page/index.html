@@ -95,6 +95,7 @@ body {
 .node.test.group circle { fill: var(--spec-tint); stroke-width: 1.6; }
 .node.openplan circle { fill: var(--g-page); stroke: var(--g-ok); stroke-width: 1.8; stroke-dasharray: 5 3; }
 .node.openplan .halo { stroke: var(--g-ok); }
+.node.board circle { fill: color-mix(in srgb, var(--g-warn) 10%, var(--g-page)); stroke: var(--g-warn); stroke-width: 1.6; }
 .node .count { font-size: 9.5px; fill: var(--spec); }
 .node:hover circle, .node.selected circle, .node:focus-visible circle { stroke-width: 3; }
 .node.selected .halo { display: block; }
@@ -153,6 +154,7 @@ body {
 .legend .dot.entity { background: var(--g-page); border: 1.5px solid var(--g-heading); }
 .legend .dot.code { background: var(--g-raised); border: 1.5px solid var(--g-line-strong); }
 .legend .dot.test { background: var(--g-page); border: 1.5px dashed var(--spec); }
+.legend .dot.board { background: color-mix(in srgb, var(--g-warn) 10%, var(--g-page)); border: 1.5px solid var(--g-warn); }
 
 .hint {
   position: fixed; bottom: 1.5rem; right: 1.75rem; z-index: 4;
@@ -380,6 +382,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--g-accent); 
   <span><span class="dot spec"></span>generated spec</span>
   <span><span class="dot plan"></span>closed plan</span>
   <span><span class="dot openplan"></span>open plan</span>
+  <span><span class="dot board"></span>event-storming board</span>
   <span><span class="dot entity"></span>model entity</span>
   <span><span class="dot code"></span>code</span>
   <span><span class="dot test"></span>acceptance test</span>

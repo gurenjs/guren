@@ -105,7 +105,7 @@ const docsGraphCommand = defineCommand({
   meta: {
     name: 'docs:graph',
     description:
-      'Show the OKF docs relation graph: documents, entities, code paths, and verified edges. Narrow with --entity or --path to answer "what governs this?" before renaming or editing.',
+      'Show the OKF docs relation graph: documents, entities, event-storming boards (with the models their notes name), code paths, and verified edges. Narrow with --entity or --path to answer "what governs this?" before renaming or editing.',
   },
   args: {
     entity: {

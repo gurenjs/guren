@@ -149,12 +149,13 @@ export interface BoardOverview {
   boards: BoardSummary[]
 }
 
-export async function listBoards(appRoot: string): Promise<BoardOverview> {
+/** Every board file under `docs/boards/`, in slug order, each read or with why it is not a board. */
+export async function readAllBoards(appRoot: string): Promise<Array<{ slug: string; file: string } & ({ board: Board } | { unreadable: string })>> {
   let names: string[]
   try {
     names = await readdir(join(appRoot, BOARDS_DIR))
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { schemaVersion: 1, boards: [] }
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
     throw new CliError(`${BOARDS_DIR} could not be read: ${(error as Error).message}`)
   }
   const slugs = names
@@ -162,25 +163,29 @@ export async function listBoards(appRoot: string): Promise<BoardOverview> {
     .map((name) => name.slice(0, -BOARD_SUFFIX.length))
     .filter(isBoardSlug)
     .sort(compareIds)
+  return Promise.all(slugs.map(async (slug) => {
+    const reading = await loadBoard(appRoot, slug)
+    const file = boardFile(slug)
+    if ('missing' in reading) return { slug, file, unreadable: `${file} disappeared while it was being read.` }
+    return { slug, file, ...reading }
+  }))
+}
 
-  const boards = await Promise.all(
-    slugs.map(async (slug): Promise<BoardSummary> => {
-      const reading = await loadBoard(appRoot, slug)
-      const file = boardFile(slug)
-      if ('missing' in reading) return { slug, file, unreadable: `${file} disappeared while it was being read.` }
-      if ('unreadable' in reading) return { slug, file, unreadable: reading.unreadable }
-      const { board } = reading
-      return {
-        slug,
-        file,
-        title: board.title,
-        locale: board.locale,
-        notes: board.notes.length,
-        questions: board.notes.filter((note) => note.kind === 'question').length,
-        arrows: board.arrows.length,
-        sections: board.sections.length,
-      }
-    }),
-  )
+export async function listBoards(appRoot: string): Promise<BoardOverview> {
+  const boards = (await readAllBoards(appRoot)).map((reading): BoardSummary => {
+    const { slug, file } = reading
+    if ('unreadable' in reading) return { slug, file, unreadable: reading.unreadable }
+    const { board } = reading
+    return {
+      slug,
+      file,
+      title: board.title,
+      locale: board.locale,
+      notes: board.notes.length,
+      questions: board.notes.filter((note) => note.kind === 'question').length,
+      arrows: board.arrows.length,
+      sections: board.sections.length,
+    }
+  })
   return { schemaVersion: 1, boards }
 }

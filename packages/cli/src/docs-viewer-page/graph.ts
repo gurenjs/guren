@@ -6,7 +6,7 @@ import { closePanel, openPanel } from './panel'
 import { renderPlanList, renderScanWarnings } from './plans'
 import { H, state, W, type SimNode } from './state'
 
-const RADIUS = { doc: 22, entity: 15, code: 10, test: 9, openplan: 19 } as const
+const RADIUS = { doc: 22, entity: 15, code: 10, test: 9, openplan: 19, board: 18 } as const
 const GROUP_RADIUS = 14
 
 let svg: SVGSVGElement
@@ -42,8 +42,9 @@ export function rebuild(data: DocsViewerData): void {
   })
   // Fresh graphs get ring seeding: docs and plans inner, satellites outer.
   if (previous.size === 0) {
-    const inner = state.nodes.filter((node) => node.kind === 'doc' || node.kind === 'openplan')
-    const outer = state.nodes.filter((node) => node.kind !== 'doc' && node.kind !== 'openplan')
+    const isInner = (node: ViewNode): boolean => node.kind === 'doc' || node.kind === 'openplan' || node.kind === 'board'
+    const inner = state.nodes.filter(isInner)
+    const outer = state.nodes.filter((node) => !isInner(node))
     inner.forEach((node, index) => {
       const angle = (index / Math.max(inner.length, 1)) * Math.PI * 2
       node.x = W / 2 + Math.cos(angle) * 130
@@ -66,7 +67,8 @@ export function rebuild(data: DocsViewerData): void {
   renderStats()
   applyFilters()
   // A scan that stopped is not an empty bundle: the warning above the plan list says why.
-  byId('empty-state').classList.toggle('visible', data.docs.length === 0 && !data.docsScanFailure)
+  // A board is something to open even with no document, and the overlay would take its clicks.
+  byId('empty-state').classList.toggle('visible', data.docs.length === 0 && !data.docsScanFailure && !data.nodes.some((node) => node.kind === 'board'))
   if (state.selected && !state.byId.has(state.selected)) closePanel()
   else if (state.selected) openPanel(state.selected, { keepScroll: true })
   settle(320)

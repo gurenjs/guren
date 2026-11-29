@@ -273,7 +273,8 @@ async function probeDirectory(roots: ReadonlyArray<AppRoot>, relativeDir: string
   return failures.find((failure) => failure !== undefined)
 }
 
-async function modelSection(cwd: string, cache: ParseCache): Promise<PlanAppNames> {
+/** The models the app has, by class name and module: what `board:status` and the docs graph judge a model link by. */
+export async function modelSection(cwd: string, cache: ParseCache): Promise<PlanAppNames> {
   const reading = await discoverSectionFiles(cwd, (root) => readModelGraph(root, cache))
   if ('unreadable' in reading) return reading
   return planModelSection(reading)
