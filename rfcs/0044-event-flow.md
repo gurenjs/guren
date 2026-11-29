@@ -508,9 +508,12 @@ gains `arrows` within its version.
    behaviour can close one. A behaviour could instead run with real events and
    expect what the listener sends, which would need reach from the event to
    its listener.
-4. **`times: 0` for a delayed job.** `dispatchAfter()` records a push the
+4. ~~**`times: 0` for a delayed job.** `dispatchAfter()` records a push the
    fake sees at once. Whether `times` counts pushes or runs has to be decided
-   with M3.
+   with M3.~~ **Resolved in implementation (M3), `times` counts pushes.**
+   `fakeQueue()` records a delayed job when it is pushed, with its delay, and
+   runs nothing, so a test asserts what the request queued. A run is the
+   worker's, which no request-level test sees.
 5. **How `--from-app` maps a job.** A job is written as a `command` note here,
    since it is work the system does; event storming practice is split between
    that and a `reaction`.
