@@ -442,7 +442,8 @@ plan, so the lane of a board file does not change.
 Two things this draft first included are left to a separate RFC. A review found
 that each touches a rule that has to be redesigned first, and what was found is
 recorded here so that RFC starts from it. A third, from the open questions,
-follows them.
+follows them. All three are taken up by
+[RFC 0044](./0044-event-flow.md).
 
 **Letting a plan state the event flow.** A side effect would name what
 triggers it (the actions or jobs that emit an event, the event a listener
