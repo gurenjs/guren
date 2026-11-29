@@ -93,11 +93,15 @@ through barrels and namespaces, instances followed through scoped bindings,
 and a mail module without a class named by its exported functions. It adds
 what that reader lacks:
 
-- **The enclosing member.** A new `enclosingClassMember()` in `ast-walk.ts`
-  names the class and member a node sits in, with the members
-  `classActionMembers()` (`controller-methods.ts`) yields for a controller, so
-  a site in `PostController.store` reads as the action the graph already names
-  by `controller:<action>` evidence (`controllerActionSource()`).
+- **The enclosing member.** ~~A new `enclosingClassMember()` in `ast-walk.ts`
+  names the class and member a node sits in~~ **Amended in implementation
+  (M1a):** the reader's own walk keeps the class and member it is inside, since
+  it already enters every class body and function to scope bindings, and a
+  second walk per site would read each file again. A member is a method or a
+  property, as `classActionMembers()` (`controller-methods.ts`) yields a
+  controller's actions, so a site in `PostController.store` reads as the action
+  the graph already names by `controller:<action>` evidence
+  (`controllerActionSource()`).
 - **The pairing of a listener with its event.** It is read from the
   listener's `static event` (`via: 'declared'`), whatever registers the
   listener, and from argument 0 of `on()`/`once()` when the handler constructs

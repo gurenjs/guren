@@ -56,7 +56,7 @@ import { isUnreadable } from './unreadable'
 import type { PlanAppScope, PlanAppUnreadable } from './app-state'
 import { readResourcePayloads, readSchemaFields, type PlanAppResourcePayload, type PlanAppSchemaFields } from './field-readers'
 import { readPolicyAbilities, type PlanAppPolicyAbilities } from './policy-abilities'
-import { scanSideEffectUses, type SideEffectUses } from './side-effect-uses'
+import { scanEventFlow, type EventFlow, type SideEffectUses } from '../event-flow'
 
 /** `mounted`, or why this command could not confirm it. Absence of evidence is never `mounted`. */
 export type PlanAppMount = 'mounted' | { unconfirmed: string }
@@ -158,7 +158,7 @@ export interface PlanAppPolicyDetail extends PlanAppClassDetail {
 
 export type PlanAppSideEffectKind = SideEffectKind
 
-/** A side-effect class and where the application's source uses it (`side-effect-uses.ts`). */
+/** A side-effect class and where the application's source uses it (`event-flow.ts`). */
 export interface PlanAppSideEffectDetail extends PlanAppClassDetail {
   /** App files that dispatch, register or send it: a use, which is what `wired` rests on. */
   usedIn: string[]
@@ -226,6 +226,8 @@ export interface PlanAppDetail {
   entryLists?: PlanAppEntryLists | PlanAppUnreadable
   /** Per kind, why an absent use proves nothing: a source file that did not parse, a scan that failed, `AutoDiscovery`. */
   sideEffectUsesUnread?: Partial<Record<PlanAppSideEffectKind, string>>
+  /** Every site with the class member holding it, from the same pass as `sideEffects` (RFC 0044 §1); absent where a caller built the detail without it. */
+  eventFlow?: EventFlow | PlanAppUnreadable
 }
 
 /** What `loadPlanAppState()` already holds when it asks for the detail. */
@@ -725,11 +727,12 @@ async function policyDetail(root: string, cache: ParseCache): Promise<PlanAppDet
   )
 }
 
-async function sideEffectDetail(root: string, cache: ParseCache): Promise<Pick<PlanAppDetail, 'sideEffects' | 'sideEffectUsesUnread'>> {
+async function sideEffectDetail(root: string, cache: ParseCache): Promise<Pick<PlanAppDetail, 'sideEffects' | 'sideEffectUsesUnread' | 'eventFlow'>> {
   const kinds = Object.keys(SIDE_EFFECT_DIRS) as PlanAppSideEffectKind[]
   const classes = await Promise.all(kinds.map(async (kind) => [kind, await classDetail(root, (appRoot) => discoverSideEffectFiles(appRoot, kind))] as const))
   const targets = classes.flatMap(([kind, entries]) => (isUnreadable(entries) ? [] : entries.map((entry) => ({ ...entry, kind }))))
-  const read = await scanSideEffectUses(root, cache, targets).catch((error: unknown) => ({ unreadable: reasonOf(error) }))
+  const scanned = await scanEventFlow(root, cache, targets).catch((error: unknown) => ({ unreadable: reasonOf(error) }))
+  const read = 'unreadable' in scanned ? scanned : scanned.uses
   const uses = 'unreadable' in read ? undefined : read.byFile
   const sideEffects = Object.fromEntries(
     classes.map(([kind, entries]) => [
@@ -737,7 +740,7 @@ async function sideEffectDetail(root: string, cache: ParseCache): Promise<Pick<P
       isUnreadable(entries) ? entries : entries.map((entry) => ({ ...entry, usedIn: [], unprovenIn: [], mentionedIn: [], ...uses?.get(entry.file) })),
     ]),
   ) as PlanAppDetail['sideEffects']
-  return { sideEffects, ...unreadUses(kinds, read) }
+  return { sideEffects, ...unreadUses(kinds, read), eventFlow: 'unreadable' in scanned ? scanned : scanned.flow }
 }
 
 function unreadUses(kinds: PlanAppSideEffectKind[], read: SideEffectUses | PlanAppUnreadable): Pick<PlanAppDetail, 'sideEffectUsesUnread'> {

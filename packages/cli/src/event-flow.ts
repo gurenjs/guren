@@ -1,7 +1,7 @@
 /**
- * Where the application's source dispatches, registers or sends a side-effect class, the
- * evidence `plan:status` reads a side effect's `wired` from (RFC 0030 §6). A use is a call
- * of the framework's own API taking the class, or an instance of it, as its subject:
+ * The one reader of the event flow (RFC 0044 §1): where the application's source dispatches,
+ * registers or sends a side-effect class, and from which class member. A use is a call of the
+ * framework's own API taking the class, or an instance of it, as its subject:
  * `Job.dispatch()`, `queue.dispatch(Job)`, `schedule.job(Job)`, `events.emit(new E())`,
  * `events.listen(L)` or `events.on(E, …)` holding `L`, `mail.send()` on a `new M()`,
  * `notifications.send(to, new N())`. Anything else naming the class is a mention only.
@@ -11,12 +11,12 @@
 import { dirname, join, resolve } from 'node:path'
 import type { File } from '@babel/types'
 
-import { topLevelDeclaration, unwrapTypeAssertion, walk, type BabelNode } from '../ast-walk'
-import { applicationSources, toPosixRelative } from '../discovery'
-import { extractClassDeclaration } from '../model-parser'
-import type { ParseCache } from '../parse-cache'
-import { importsByLocal, specifierBase, withoutExtension, type ImportEntry } from '../schema-binding'
-import type { PlanAppSideEffectKind } from './app-detail'
+import { topLevelDeclaration, unwrapTypeAssertion, walk, type BabelNode } from './ast-walk'
+import { applicationSources, discoverControllerFiles, toPosixRelative } from './discovery'
+import { extractClassDeclaration } from './model-parser'
+import type { ParseCache } from './parse-cache'
+import { importsByLocal, specifierBase, withoutExtension, type ImportEntry } from './schema-binding'
+import type { PlanAppSideEffectKind } from './plan/app-detail'
 
 export interface SideEffectTarget {
   kind: PlanAppSideEffectKind
@@ -37,6 +37,52 @@ export interface SideEffectUses {
   unparsed: string[]
   /** App files constructing `AutoDiscovery`, whose listeners are registered by no name the source spells. */
   discoversListeners: string[]
+}
+
+/**
+ * How a site causes its target. `broadcast` is `broadcastEvent()`, kept apart from `emit` because
+ * the broadcast manager publishes to channels and runs no listener, and never counted towards
+ * {@link SideEffectUses}, whose `wired` predates it.
+ */
+export type EventFlowForm = 'emit' | 'broadcast' | 'listen' | 'dispatch' | 'schedule' | 'send'
+
+/** The class and member holding a call. `other` is any file no graph node stands for: a provider, a service, a routes file. */
+export type EventFlowOwner =
+  | { kind: 'controller' | 'job' | 'listener'; file: string; className: string; member: string }
+  | { kind: 'other'; file: string; className?: string; member?: string }
+
+export interface EventFlowSite {
+  form: EventFlowForm
+  strength: Exclude<Reference, 'mention'>
+  target: SideEffectTarget
+  owner: EventFlowOwner
+  file: string
+  line: number
+}
+
+/** A listener and the event it handles: its `static event` (`declared`), or an `on()`/`once()` handler holding it (`registered`). */
+export interface EventFlowListen {
+  listener: SideEffectTarget
+  event: SideEffectTarget
+  via: 'declared' | 'registered'
+  file: string
+  line: number
+}
+
+/** A call of an event-flow method whose subject the reader could not resolve (`events.emit(event)` with `event` a parameter). */
+export interface EventFlowUnread {
+  form: EventFlowForm
+  owner: EventFlowOwner
+  file: string
+  line: number
+}
+
+export interface EventFlow {
+  sites: EventFlowSite[]
+  listens: EventFlowListen[]
+  unread: EventFlowUnread[]
+  /** App files that did not parse, whose sites are missing. */
+  unparsed: string[]
 }
 
 /** `@guren/core`, `@guren/server` and their subpaths (`@guren/server/events`). */
@@ -81,12 +127,37 @@ interface Target extends SideEffectTarget {
 /** A local binding: the targets it holds an instance of (`const e = new E()`), empty for any other. */
 type Scope = Map<string, Target[]>
 
-export async function scanSideEffectUses(root: string, cache: ParseCache, targets: SideEffectTarget[]): Promise<SideEffectUses> {
-  if (targets.length === 0) return { byFile: new Map(), unparsed: [], discoversListeners: [] }
-  const indexed = await Promise.all(targets.map((target) => indexTarget(root, cache, target)))
+/** The class member a node sits in, as the walk enters it; `className` is absent for an anonymous class. */
+interface Member {
+  className?: string
+  member: string
+}
+
+interface FileScan {
+  found: Map<Target, Reference>
+  discoversListeners: boolean
+  sites: Array<Omit<EventFlowSite, 'target' | 'owner'> & { target: Target; owner: Member | undefined }>
+  listens: Array<Omit<EventFlowListen, 'listener' | 'event'> & { listener: Target; event: Target }>
+  unread: Array<Omit<EventFlowUnread, 'owner'> & { owner: Member | undefined }>
+}
+
+/**
+ * One pass over the application's source. `uses` is the per-file view `plan:status` reads a
+ * side effect's `wired` from (RFC 0030 §6); `flow` is every site with the member holding it.
+ */
+export async function scanEventFlow(root: string, cache: ParseCache, targets: SideEffectTarget[]): Promise<{ uses: SideEffectUses; flow: EventFlow }> {
+  if (targets.length === 0) {
+    return { uses: { byFile: new Map(), unparsed: [], discoversListeners: [] }, flow: { sites: [], listens: [], unread: [], unparsed: [] } }
+  }
+  const [indexed, controllerFiles] = await Promise.all([
+    Promise.all(targets.map((target) => indexTarget(root, cache, target))),
+    discoverControllerFiles(root).then((files) => new Set(files.map((file) => toPosixRelative(root, file)))),
+  ])
   const byFile = new Map(targets.map((target) => [target.file, { usedIn: new Set<string>(), unprovenIn: new Set<string>(), mentionedIn: new Set<string>() }]))
   const unparsed: string[] = []
   const discoversListeners: string[] = []
+  const flow: EventFlow = { sites: [], listens: [], unread: [], unparsed }
+  const ownerOf = ownerResolver(indexed, controllerFiles)
 
   for (const filePath of await applicationSources(root)) {
     const file = toPosixRelative(root, filePath)
@@ -95,18 +166,40 @@ export async function scanSideEffectUses(root: string, cache: ParseCache, target
       unparsed.push(file)
       continue
     }
-    const scan = scanFile(root, filePath, parsed.ast, indexed)
+    const scan = scanFile(root, filePath, file, parsed.ast, indexed)
     if (scan.discoversListeners) discoversListeners.push(file)
     for (const [target, kind] of scan.found) {
       if (target.file === file) continue
       byFile.get(target.file)![REFERENCE_FIELD[kind]].add(file)
     }
+    for (const site of scan.sites) flow.sites.push({ ...site, target: publicTarget(site.target), owner: ownerOf(file, site.owner) })
+    for (const listen of scan.listens) flow.listens.push({ ...listen, listener: publicTarget(listen.listener), event: publicTarget(listen.event) })
+    for (const unread of scan.unread) flow.unread.push({ ...unread, owner: ownerOf(file, unread.owner) })
   }
 
   return {
-    byFile: new Map([...byFile].map(([file, found]) => [file, { usedIn: [...found.usedIn], unprovenIn: [...found.unprovenIn], mentionedIn: [...found.mentionedIn] }])),
-    unparsed,
-    discoversListeners,
+    uses: {
+      byFile: new Map([...byFile].map(([file, found]) => [file, { usedIn: [...found.usedIn], unprovenIn: [...found.unprovenIn], mentionedIn: [...found.mentionedIn] }])),
+      unparsed,
+      discoversListeners,
+    },
+    flow,
+  }
+}
+
+function publicTarget({ kind, className, file }: Target): SideEffectTarget {
+  return { kind, className, file }
+}
+
+/** A job or listener class is its target's kind; a class in a controller file is a controller; anything else is `other`. */
+function ownerResolver(targets: Target[], controllerFiles: Set<string>): (file: string, member: Member | undefined) => EventFlowOwner {
+  return (file, member) => {
+    if (!member?.className) return { kind: 'other', file }
+    const { className } = member
+    const own = targets.find((target) => target.file === file && target.className === className && (target.kind === 'job' || target.kind === 'listener'))
+    if (own) return { kind: own.kind as 'job' | 'listener', file, className, member: member.member }
+    if (controllerFiles.has(file)) return { kind: 'controller', file, className, member: member.member }
+    return { kind: 'other', file, className, member: member.member }
   }
 }
 
@@ -220,17 +313,46 @@ function blockStatements(node: BabelNode): BabelNode[] {
  */
 type Registering = false | Exclude<Reference, 'mention'>
 
-/** How one file refers to each target; the strongest reference wins. */
-function scanFile(root: string, filePath: string, ast: File, targets: Target[]): { found: Map<Target, Reference>; discoversListeners: boolean } {
+/** How one file refers to each target, the strongest reference winning, and every site with the member holding it. */
+function scanFile(root: string, filePath: string, file: string, ast: File, targets: Target[]): FileScan {
   const imports = importsByLocal(ast.program.body)
   const reassigned = assignedNames(ast)
   const found = new Map<Target, Reference>()
-  let discoversListeners = false
+  const scan: FileScan = { found, discoversListeners: false, sites: [], listens: [], unread: [] }
+  const classes: Array<string | undefined> = []
+  const members: Member[] = []
+  /** The events of the `on()`/`once()` whose handler is being read, when its event is an app class. */
+  let registeringEvents: Target[] = []
   const note = (hits: Target[], kind: Reference): void => {
     for (const target of hits) {
       const current = found.get(target)
       if (current === undefined || REFERENCE_STRENGTH[kind] > REFERENCE_STRENGTH[current]) found.set(target, kind)
     }
+  }
+  const lineOf = (node: BabelNode): number => (node.loc as { start: { line: number } } | undefined)?.start.line ?? 0
+  const site = (hits: Target[], form: EventFlowForm, strength: Exclude<Reference, 'mention'>, node: BabelNode): void => {
+    note(hits, strength)
+    for (const target of hits) scan.sites.push({ form, strength, target, owner: members.at(-1), file, line: lineOf(node) })
+  }
+  const registers = (listeners: Target[], strength: Exclude<Reference, 'mention'>, node: BabelNode): void => {
+    site(listeners, 'listen', strength, node)
+    for (const listener of listeners) {
+      for (const event of registeringEvents) scan.listens.push({ listener, event, via: 'registered', file, line: lineOf(node) })
+    }
+  }
+  /** A subject the reader cannot follow to a class: a name or an expression, never a literal or a `new` of a class it does not track. */
+  const unresolvedSubject = (node: BabelNode | undefined): boolean => {
+    if (!node) return false
+    const value = unwrapTypeAssertion(node)
+    return value.type === 'Identifier' || isMember(value) || value.type === 'CallExpression' || value.type === 'AwaitExpression'
+  }
+  const unreadAt = (form: EventFlowForm, node: BabelNode): void => {
+    scan.unread.push({ form, owner: members.at(-1), file, line: lineOf(node) })
+  }
+  const withMember = (name: string, read: () => void): void => {
+    members.push({ className: classes.at(-1), member: name })
+    read()
+    members.pop()
   }
   const ofKind = (hits: Target[], kind: PlanAppSideEffectKind): Target[] => hits.filter((target) => target.kind === kind)
 
@@ -333,21 +455,32 @@ function scanFile(root: string, filePath: string, ast: File, targets: Target[]):
     return entry !== undefined && FRAMEWORK_PACKAGE.test(entry.source)
   }
 
-  const uses = (call: BabelNode, scopes: Scope[]): Target[] => {
+  /** A listener's `static event = E`: the pair holds whatever registers the listener, `AutoDiscovery` included. */
+  const declaredEvent = (value: BabelNode | null | undefined, scopes: Scope[], node: BabelNode): void => {
+    const className = classes.at(-1)
+    const listener = targets.find((target) => target.kind === 'listener' && target.file === file && target.className === className)
+    if (!value || !listener) return
+    for (const event of ofKind(classesNamed(value, scopes), 'event')) scan.listens.push({ listener, event, via: 'declared', file, line: lineOf(node) })
+  }
+
+  /** The uses a call makes, each with the form it takes. */
+  const uses = (call: BabelNode, scopes: Scope[]): Array<{ hits: Target[]; form: EventFlowForm }> => {
     const callee = unwrapTypeAssertion(call.callee as BabelNode)
     const args = call.arguments as BabelNode[]
-    const hits = sendingFunction(callee, scopes)
-    if (!isMember(callee)) return hits
+    const found: Array<{ hits: Target[]; form: EventFlowForm }> = [{ hits: sendingFunction(callee, scopes), form: 'send' }]
+    if (!isMember(callee)) return found
     const method = memberName(callee)
-    if (method === undefined) return hits
+    if (method === undefined) return found
     const subject = callee.object as BabelNode
-    if (JOB_STATICS.has(method)) hits.push(...ofKind(classesNamed(subject, scopes), 'job'))
-    if ((method === 'dispatch' || method === 'job') && args[0]) hits.push(...ofKind(classesNamed(args[0], scopes), 'job'))
-    if (EMITS.has(method)) hits.push(...ofKind(instancesOf(args[0], scopes), 'event'))
-    if (method === 'listen' && args[0]) hits.push(...ofKind(classesNamed(args[0], scopes), 'listener'))
-    if (MAIL_SENDS.has(method)) hits.push(...ofKind(instancesOf(chainRoot(subject), scopes), 'mail'))
-    if (NOTIFICATION_SENDS.has(method)) hits.push(...ofKind(instancesOf(args[1], scopes), 'notification'))
-    return hits
+    if (JOB_STATICS.has(method)) found.push({ hits: ofKind(classesNamed(subject, scopes), 'job'), form: 'dispatch' })
+    if ((method === 'dispatch' || method === 'job') && args[0]) {
+      found.push({ hits: ofKind(classesNamed(args[0], scopes), 'job'), form: method === 'job' ? 'schedule' : 'dispatch' })
+    }
+    if (EMITS.has(method)) found.push({ hits: ofKind(instancesOf(args[0], scopes), 'event'), form: 'emit' })
+    if (method === 'listen' && args[0]) found.push({ hits: ofKind(classesNamed(args[0], scopes), 'listener'), form: 'listen' })
+    if (MAIL_SENDS.has(method)) found.push({ hits: ofKind(instancesOf(chainRoot(subject), scopes), 'mail'), form: 'send' })
+    if (NOTIFICATION_SENDS.has(method)) found.push({ hits: ofKind(instancesOf(args[1], scopes), 'notification'), form: 'send' })
+    return found
   }
 
   /** `holds` reaches the name a pattern binds directly; a default of `new C()` holds `C`. */
@@ -428,12 +561,16 @@ function scanFile(root: string, filePath: string, ast: File, targets: Target[]):
       const contents = body.type === 'BlockStatement' ? (body.body as BabelNode[]) : body
       const inner = [...scopes, functionScope(contents, params, scopes)]
       if (node.computed) visit(node.key, scopes, registering)
-      for (const param of params) visitPatternValues(param, inner, registering)
-      visit(contents, inner, registering)
+      const read = (): void => {
+        for (const param of params) visitPatternValues(param, inner, registering)
+        visit(contents, inner, registering)
+      }
+      if (type === 'ClassMethod' || type === 'ClassPrivateMethod') withMember(keyName(node), read)
+      else read()
       return
     }
     if (type === 'StaticBlock') {
-      visit(node.body, [...scopes, functionScope(node.body as BabelNode[], [], scopes)], registering)
+      withMember('<static>', () => visit(node.body, [...scopes, functionScope(node.body as BabelNode[], [], scopes)], registering))
       return
     }
     if (type === 'SwitchStatement') {
@@ -459,26 +596,38 @@ function scanFile(root: string, filePath: string, ast: File, targets: Target[]):
 
     if (type === 'NewExpression') {
       const entry = importOf(unwrapTypeAssertion(node.callee as BabelNode), scopes)
-      if (entry?.imported === 'AutoDiscovery' && FRAMEWORK_PACKAGE.test(entry.source)) discoversListeners = true
-      if (registering) note(ofKind(classesNamed(node.callee as BabelNode, scopes), 'listener'), registering)
+      if (entry?.imported === 'AutoDiscovery' && FRAMEWORK_PACKAGE.test(entry.source)) scan.discoversListeners = true
+      if (registering) registers(ofKind(classesNamed(node.callee as BabelNode, scopes), 'listener'), registering, node)
     }
 
     if (type === 'CallExpression' || type === 'OptionalCallExpression') {
-      note(uses(node, scopes), 'use')
       const callee = unwrapTypeAssertion(node.callee as BabelNode)
       const method = isMember(callee) ? memberName(callee) : undefined
       const args = node.arguments as BabelNode[]
+      for (const { hits, form } of uses(node, scopes)) {
+        site(hits, form, 'use', node)
+        if (form === 'emit' && hits.length === 0 && unresolvedSubject(args[0])) unreadAt('emit', node)
+      }
+      if (method === 'broadcastEvent') {
+        const events = ofKind(instancesOf(args[0], scopes), 'event')
+        // Recorded as a site and never noted: `wired` counts no broadcast (see EventFlowForm).
+        for (const target of events) scan.sites.push({ form: 'broadcast', strength: 'use', target, owner: members.at(-1), file, line: lineOf(node) })
+        if (events.length === 0 && unresolvedSubject(args[0])) unreadAt('broadcast', node)
+      }
       if (registering) {
         const hits = isMember(callee) ? calledOn(callee, scopes) : boundHandler(callee, scopes)
-        note(ofKind(hits, 'listener'), registering)
+        registers(ofKind(hits, 'listener'), registering, node)
       }
       visit(node.callee, scopes, registering)
       if (method !== undefined && LISTENS_WITH_HANDLER.has(method)) {
         visit(args[0], scopes, registering)
         // `events.on(event, listener, options)` registers only its listener; any other `on()` is read whole.
         const kind = namesAnEventClass(args[0], scopes) ? 'use' : 'unproven'
-        note(ofKind(boundHandler(args[1], scopes), 'listener'), kind)
+        const outer = registeringEvents
+        registeringEvents = kind === 'use' ? ofKind(classesNamed(args[0], scopes), 'event') : []
+        registers(ofKind(boundHandler(args[1], scopes), 'listener'), kind, node)
         visit(args[1], scopes, kind)
+        registeringEvents = outer
         visit(args.slice(2), scopes, kind === 'use' ? registering : kind)
       } else visit(args, scopes, registering)
       return
@@ -500,15 +649,24 @@ function scanFile(root: string, filePath: string, ast: File, targets: Target[]):
       visit(node.init, scopes, registering)
       return
     }
-    if (type === 'ObjectProperty' || type === 'ClassProperty' || type === 'ClassAccessorProperty') {
+    if (type === 'ObjectProperty') {
       if (node.computed) visit(node.key, scopes, registering)
       visit(node.value, scopes, registering)
+      return
+    }
+    if (type === 'ClassProperty' || type === 'ClassAccessorProperty' || type === 'ClassPrivateProperty') {
+      if (node.computed) visit(node.key, scopes, registering)
+      const name = keyName(node)
+      if (node.static && name === 'event') declaredEvent(node.value as BabelNode | null | undefined, scopes, node)
+      withMember(name, () => visit(node.value, scopes, registering))
       return
     }
     if (type === 'ClassDeclaration' || type === 'ClassExpression') {
       visit(node.superClass, scopes, registering)
       visit(node.decorators, scopes, registering)
+      classes.push((node.id as BabelNode | null)?.name as string | undefined)
       visit(node.body, scopes, registering)
+      classes.pop()
       return
     }
     if (type === 'LabeledStatement') return visit(node.body, scopes, registering)
@@ -537,7 +695,16 @@ function scanFile(root: string, filePath: string, ast: File, targets: Target[]):
 
   const body = ast.program.body as unknown as BabelNode[]
   visit(body, [functionScope(body, [], [])], false)
-  return { found, discoversListeners }
+  return scan
+}
+
+/** A class member's name as written; a computed key is read as `<computed>`, since no value names it. */
+function keyName(node: BabelNode): string {
+  const key = node.key as BabelNode
+  if (!node.computed && key.type === 'Identifier') return key.name as string
+  if (key.type === 'PrivateName') return `#${(key.id as BabelNode).name as string}`
+  if (key.type === 'StringLiteral') return key.value as string
+  return '<computed>'
 }
 
 /** The expression a builder chain starts from: `new M(manager).to(x).subject(y)` → `new M(manager)`. */
