@@ -1,8 +1,8 @@
 /**
  * The Dev Center's inbox (RFC 0040 §12): every decision the line waits on that this checkout can tell, and nothing
  * else. Plans are judged by `planAttention()`, the plan page's own reading, so a card and its inbox row cannot
- * disagree. Pull requests and issues are read through `gh` in a later version: until then the inbox says so, and is
- * never read as empty. The line's stages are a request of their own, since `factory:status` introspects the app.
+ * disagree. The line's stages and the pull requests and issues (`dev-center-remote.ts`) are requests of their own,
+ * since `factory:status` introspects the app and the remote read goes through `gh`.
  */
 import { INBOX_LINE_PATH, planPagePath } from './dev-center-links'
 import { planAttention, type PlanAttention } from './dev-center-page/plans'
@@ -13,7 +13,9 @@ import { gurenCommandLine } from './shell-quote'
 
 export const INBOX_VERSION = 1
 
-export type InboxKind = 'plan-review' | 'stalled-step' | 'plan-close' | 'plan-unreadable' | 'plan-progress' | 'lesson' | 'line'
+export type InboxKind =
+  | 'plan-review' | 'stalled-step' | 'plan-close' | 'plan-unreadable' | 'plan-progress' | 'lesson' | 'line'
+  | 'held-change' | 'change-failed' | 'change-draft' | 'change-flowing' | 'change-pending' | 'plan-pr' | 'lesson-pr' | 'intake'
 
 export interface InboxItem {
   kind: InboxKind
@@ -60,9 +62,6 @@ function planCommand(decision: string, file: string, appRoot: string): string {
 
 // Whether the change holding the last step has merged is a pull request's to say, which this version does not read.
 const CLOSE_CAVEAT = ' This checkout cannot tell whether the change holding the last step has merged: close it once it has.'
-
-/** The remote half this version does not read: the rows of §12 that come from pull requests and issues. */
-export const REMOTE_UNREAD = 'Pull requests and issues are not read yet: plans and lessons in open pull requests, held changes and untriaged issues are not listed here.'
 
 export function inboxFromPlans(overview: PlanOverview, appRoot: string): Pick<InboxReport, 'items' | 'withAgent' | 'unread'> {
   const items: InboxItem[] = []
@@ -130,7 +129,7 @@ export async function readInbox(cwd: string, sources: InboxSources = {}): Promis
     schemaVersion: INBOX_VERSION,
     items: [...fromPlans.items, ...(docs ? inboxFromLessons(docs) : [])],
     withAgent: fromPlans.withAgent,
-    unread: [...unread, ...fromPlans.unread, REMOTE_UNREAD],
+    unread: [...unread, ...fromPlans.unread],
   }
 }
 
@@ -144,26 +143,35 @@ export const LINE_REUSE_MS = 30_000
 const HEADERS = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' }
 
 /**
- * The inbox routes for one checkout. A line read in flight is shared by every request that arrives while it runs,
- * and its answer is reused for `LINE_REUSE_MS` unless the request asks for `?fresh=1` (the Refresh button).
+ * One read shared by every request that arrives while it runs, and its answer reused for `reuseMs` unless the
+ * caller asks for a fresh one (the Refresh button). A read that fails, or whose answer `keep` refuses, is not kept.
  */
-export function createInboxHandler(cwd: string, sources: InboxSources = {}, now: () => number = Date.now): (request: Request) => Promise<Response> {
-  let line: { promise: Promise<InboxLineReport>; settledAt?: number } | undefined
-  const readLine = (fresh: boolean): Promise<InboxLineReport> => {
-    const stale = line?.settledAt !== undefined && (fresh || now() - line.settledAt > LINE_REUSE_MS)
-    if (!line || stale) {
-      const entry: { promise: Promise<InboxLineReport>; settledAt?: number } = { promise: readInboxLine(cwd, sources) }
-      entry.promise.then(() => { entry.settledAt = now() }, () => { if (line === entry) line = undefined })
-      line = entry
+export function createSharedRead<T>(read: () => Promise<T>, reuseMs: number, now: () => number = Date.now, keep: (value: T) => boolean = () => true): (fresh: boolean) => Promise<T> {
+  let current: { promise: Promise<T>; settledAt?: number } | undefined
+  return (fresh) => {
+    const stale = current?.settledAt !== undefined && (fresh || now() - current.settledAt > reuseMs)
+    if (!current || stale) {
+      const entry: { promise: Promise<T>; settledAt?: number } = { promise: read() }
+      const drop = () => { if (current === entry) current = undefined }
+      entry.promise.then((value) => { if (keep(value)) entry.settledAt = now(); else drop() }, drop)
+      current = entry
     }
-    return line.promise
+    return current.promise
   }
-  return async (request) => {
+}
+
+export function inboxResponse(read: () => Promise<unknown>): Promise<Response> {
+  return read().then(
+    (body) => Response.json(body, { headers: HEADERS }),
+    (error: Error) => Response.json({ schemaVersion: INBOX_VERSION, error: { code: 'read-failed', message: error.message.split('\n')[0] } }, { headers: HEADERS, status: 503 }),
+  )
+}
+
+/** The local inbox routes for one checkout; the line's read is shared (`createSharedRead()`) for `LINE_REUSE_MS`. */
+export function createInboxHandler(cwd: string, sources: InboxSources = {}, now: () => number = Date.now): (request: Request) => Promise<Response> {
+  const readLine = createSharedRead(() => readInboxLine(cwd, sources), LINE_REUSE_MS, now)
+  return (request) => {
     const url = new URL(request.url)
-    try {
-      return Response.json(url.pathname === INBOX_LINE_PATH ? await readLine(url.searchParams.get('fresh') === '1') : await readInbox(cwd, sources), { headers: HEADERS })
-    } catch (error) {
-      return Response.json({ schemaVersion: INBOX_VERSION, error: { code: 'read-failed', message: (error as Error).message.split('\n')[0] } }, { headers: HEADERS, status: 503 })
-    }
+    return inboxResponse(() => (url.pathname === INBOX_LINE_PATH ? readLine(url.searchParams.get('fresh') === '1') : readInbox(cwd, sources)))
   }
 }

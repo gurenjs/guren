@@ -239,6 +239,10 @@ there is one, the command to copy:
 | Plan to check | A plan, its approvals or its records would not read |
 | Lesson proposed | A lesson under `docs/lessons/` (the root's or a module's) still at `status: draft` |
 | Line | A stage `guren factory:status` reads as `missing` |
+| Held change | An open pull request whose change record (`guren-record-<head>`, uploaded by the Change workflow) has a floor of medium or high, or a hold |
+| Plan to review (pull request) | An open pull request changes a plan and not its approvals |
+| Lesson proposed (pull request) | A lesson at an open pull request's head is still at `status: draft` |
+| Intake | An open issue with no assignee and no label |
 
 Plans an agent can continue are listed under **With the agent**, collapsed. The
 tab title carries the count. The line's stages arrive after the rest, since
@@ -246,9 +250,21 @@ tab title carries the count. The line's stages arrive after the rest, since
 seconds, and **Refresh inbox** reads it again. A stage it could not read is
 named under the list. Each plan command carries `--app`, so it can be pasted in
 any directory. Under the list the inbox says what it
-did not read: pull requests and issues are not read in this version, so plans
-and lessons in open pull requests, held changes and untriaged issues are not
-listed, and an empty inbox does not mean nothing is waiting there.
+did not read, so an empty inbox does not mean nothing is waiting.
+
+Pull requests and issues are read through your own `gh` login, at most 30 pull
+requests and 50 issues, one read answering every tab for 60 seconds; while a
+read takes longer than a request may wait, the page asks again until it is done.
+A pull request is judged by the newest Change run on its head whose record names
+that head and a base on its base branch, so a run an `edited` event skipped, a
+cancelled run, or a record made against another base hides no earlier verdict. A
+draft pull request, or one whose run failed or whose gate failed, is listed
+under **With the agent**; a low change with no hold under **Flowing**; one with
+no readable record (its run is still going, there is no `change.yml`, or the
+artifact expired) under **Not judged yet**. With no `gh`, no login or no GitHub remote, the top of
+what was not read says so, and the next load tries again. A lesson that would not
+load, and a pull request past the 100 files `gh` lists, are named there too. Titles and links from GitHub are shown as text, and a
+link is kept only when it points at the repository's own host.
 
 ### Plans
 

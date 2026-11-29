@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 
 import { createDevCenterHandler } from '../src/dev-center'
-import { createInboxHandler, inboxFromLessons, inboxFromLine, inboxFromPlans, readInbox, REMOTE_UNREAD, type InboxReport } from '../src/dev-center-inbox'
+import { createInboxHandler, inboxFromLessons, inboxFromLine, inboxFromPlans, readInbox, type InboxReport } from '../src/dev-center-inbox'
 import { INBOX_JSON_PATH, INBOX_LINE_PATH } from '../src/dev-center-links'
 import type { DevCenterPlan } from '../src/dev-center-page/plans'
 import type { DocRef } from '../src/docs-index'
@@ -100,14 +100,14 @@ describe('the inbox (RFC 0040 §12)', () => {
     expect(reads).toBe(3)
   })
 
-  test('should say what it did not read, the pull requests and issues always among it, so an empty inbox is never read as nothing waiting', async () => {
+  test('should say what it did not read, so an empty inbox is never read as nothing waiting', async () => {
     const report = await readInbox('/app', {
       plans: async () => overview([], [{ dir: 'docs/plans/x', reason: 'EACCES' }]),
       docs: async () => { throw new Error('EIO') },
     })
 
     expect(report.items).toEqual([])
-    expect(report.unread).toEqual(['docs/ could not be read: EIO', 'docs/plans/x would not list, so its plans are missing: EACCES', REMOTE_UNREAD])
+    expect(report.unread).toEqual(['docs/ could not be read: EIO', 'docs/plans/x would not list, so its plans are missing: EACCES'])
   })
 
   test('should serve the inbox and the line as JSON through the Dev Center', async () => {
