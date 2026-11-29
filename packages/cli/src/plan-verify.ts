@@ -20,10 +20,11 @@ import { approvedReadings, requirePlanApproval } from './plan/approvals'
 import { judgeFreshness, type PlanFreshness } from './plan/freshness'
 import { hasBaseline } from './plan/render'
 import { describeDependency, HELD_STEP_REMEDY, judgeStepContext, stepInProgress, type PlanStepContext } from './plan/step-context'
+import type { Plan, PlanDraft } from './plan/schema'
 import { planDigest, planSlug, readPlanState, writePlanStepRecord, type PlanStepRecord, type PlanStepWork } from './plan/state'
 import { judgePlan, type PlanStatus } from './plan/status'
 import { derivePlanTasks, findPlanStep, planStepIds } from './plan/tasks'
-import { hashFiles, overlayVerification, readPlanWaivers, recordDrift, recordStillHolds, type PlanVerificationSummary } from './plan/verification'
+import { behaviourShape, hashFiles, overlayVerification, readPlanWaivers, recordDrift, recordStillHolds, type PlanVerificationSummary } from './plan/verification'
 import { PlanVerifier, type PlanStepVerification } from './plan/verify'
 import { measureStepWork, stepWork } from './plan/work'
 import { runCaptured } from './subprocess'
@@ -69,6 +70,29 @@ export interface PlanVerifyFileOptions {
   /** One step id; every step in task order when absent. */
   step?: string
   timeoutMs?: number
+  /**
+   * A fresh-clone run (RFC 0040 §4): these steps, in task order, with no state file read or written, and the
+   * behaviours whose red run the change's commits showed carried as seen failing before their implementation.
+   */
+  fresh?: { steps: readonly string[]; redRuns: readonly string[] }
+}
+
+/** The record a fresh-clone run starts from: the red runs a change's commits showed, which no state file holds. */
+export function observedRedRunRecord(plan: PlanDraft | Plan, ids: readonly string[], digest: string, at: string): PlanStepRecord {
+  return {
+    outcome: 'verified',
+    planDigest: digest,
+    ranAt: at,
+    durationMs: 0,
+    commands: [],
+    acceptance: ids.flatMap((id) => {
+      const shape = behaviourShape(plan, id)
+      return shape === undefined ? [] : [{ id, status: 'failing' as const, red: { shape, ranAt: at } }]
+    }),
+    incomplete: [],
+    waived: [],
+    fingerprint: { files: {}, environment: { runtime: '', platform: '', arch: '', hostname: '' } },
+  }
 }
 
 export async function planVerifyFile(planPath: string, options: PlanVerifyFileOptions): Promise<PlanVerifyReport> {
@@ -87,7 +111,8 @@ export async function planVerifyFile(planPath: string, options: PlanVerifyFileOp
   const digest = planDigest(plan)
   const slug = planSlug(path)
 
-  const before = await readPlanState(root, slug)
+  const fresh = options.fresh
+  const before = fresh ? { state: undefined, unreadable: undefined } : await readPlanState(root, slug)
   // Read once: the elements this run leaves out of a record and the ones its report lifts
   // must be the same set, and a second read could answer differently.
   const log = await readPlanWaivers(path, plan)
@@ -97,7 +122,13 @@ export async function planVerifyFile(planPath: string, options: PlanVerifyFileOp
   const records = before.state?.steps ?? {}
   const hashes = await hashFiles(root, Object.values(records).flatMap((record) => Object.keys(record.fingerprint.files)))
   const drifted = (id: string): boolean => records[id] !== undefined && recordDrift(records[id], digest, hashes, log.waived).length > 0
-  if (options.step === undefined) {
+  if (fresh) {
+    const ids = planStepIds(derivation)
+    const unknown = fresh.steps.find((id) => !ids.includes(id))
+    if (unknown !== undefined) throw new CliError(`No step "${unknown}" is derived from this plan.`)
+    stepIds = ids.filter((id) => fresh.steps.includes(id))
+    rechecks = []
+  } else if (options.step === undefined) {
     // A whole-plan run redoes nothing that stands. The record lives in this checkout only, so a
     // fresh one has nothing to keep; a `tests` step run again under a revision passes on the red
     // runs its record carries (`carriedRedRuns()`), and without one it cannot pass once implemented.
@@ -131,7 +162,7 @@ export async function planVerifyFile(planPath: string, options: PlanVerifyFileOp
     timeoutMs: options.timeoutMs ?? DEFAULT_VERIFY_TIMEOUT_MS,
     scripts: await readScripts(root),
     waived: log.waived,
-    previous: records,
+    previous: fresh ? { 'change:observed': observedRedRunRecord(plan, fresh.redRuns, digest, new Date().toISOString()) } : records,
   })
   const steps: PlanStepVerification[] = []
   const reverified: string[] = []
@@ -148,6 +179,11 @@ export async function planVerifyFile(planPath: string, options: PlanVerifyFileOp
     const tests = findPlanStep(derivation, stepId)?.step.verify.includes('tests:fail') === true
     const statically = recheck && tests
     const ran = statically ? await verifier.recheckTests(stepId, record) : await verifier.verify(stepId)
+    // A fresh-clone run measures no work and records nothing: the checkout's own records are not its to replace.
+    if (fresh) {
+      steps.push(ran)
+      return ran.record.outcome !== 'verified'
+    }
     const work = await stepWork({
       stepId,
       planFile,
@@ -174,7 +210,12 @@ export async function planVerifyFile(planPath: string, options: PlanVerifyFileOp
     else deferred = await run(stepId)
   }
 
-  const overlaid = await overlayVerification(root, path, plan, await verifier.status(), derivation, { replacedUnreadable: before.unreadable, waivers: log, approval })
+  const overlaid = await overlayVerification(root, path, plan, await verifier.status(), derivation, {
+    replacedUnreadable: before.unreadable,
+    waivers: log,
+    approval,
+    ...(fresh ? { records: Object.fromEntries(steps.map((step) => [step.stepId, step.record])) } : {}),
+  })
   const { freshness } = await judge()
   const contexts = freshness ? judgeStepContext(plan, freshness, derivation, { inProgress: stepInProgress(before.state?.active) }) : new Map<string, PlanStepContext>()
   const staleContext = steps.map((step) => step.stepId).flatMap((id) => {

@@ -201,9 +201,15 @@ confirmation store instead of denying outright (`gateConfirmation()`, sharing
   `body: { status: 'pending', requestId, expiresAt }`.
 - A pending or rejected match: denied with that status, and nobody is notified
   again.
-- An approved, unconsumed, unexpired match: consumed (compare-and-set), and the
+- An approved, unconsumed, unexpired match: ~~consumed (compare-and-set), and the
   call goes on to the approval gate, which judges `approval: 'required'` on its
-  own store.
+  own store.~~
+  **Amended in implementation:** held, and the call goes on to the approval
+  gate, which judges `approval: 'required'` on its own store. The held record is
+  spent (compare-and-set) only once that gate lets the call through, so a
+  pending approval does not use up the user's answer and the user is asked once.
+  A concurrent call winning the record at that point leaves the approval spent
+  and the call refused, never run unconfirmed (`holdConfirmation()`).
 
 A tool declaring both `confirm` and `approval: 'required'` is therefore asked of
 the principal first and of an approver second, as on the MCP endpoint.
@@ -225,7 +231,12 @@ export function agentConfirmationAnswerableBy(
 ```
 
 It compares `agentApprovalPrincipalKey(principal)` with the record's
-`principalKey` and is `false` for `null`. `notify` receives the record, whose
+`principalKey` and is `false` for `null`.
+**Amended in implementation:** and `false` for a record that is not a
+confirmation. A confirmation record carries `kind: 'confirmation'`, which the
+store must persist; an approval carries none. Without the check, a user could
+answer their own approval request through the confirmation route wherever the
+two stores share a table (Open Question 3). `notify` receives the record, whose
 `principal` names who to tell.
 
 #### 2.4 Spending the answer
@@ -297,10 +308,12 @@ two edits, which the guide lists.
    function can return `'not-applicable'` for the approved `toolCallId`.
 2. **`broadcast()` runs.** A broadcast run streams to a page that could answer
    live, but the run has no request to resume from. Deferred for now.
-3. **A shared table.** §2.1 catches one store object passed twice, not two
+3. ~~**A shared table.** §2.1 catches one store object passed twice, not two
    store instances over one table. The fingerprint rule makes that harmless for
    matching, but `find(id)` would still return a record of the other kind to an
    answer route. Whether `AgentApprovalRequest` should carry `kind` is left to
-   implementation.
+   implementation.~~
+   **Resolved in implementation:** it does (`kind?: 'confirmation'`), and
+   `agentConfirmationAnswerableBy()` refuses any other record (§2.3).
 4. **Expiry.** Approvals default to one hour. A confirmation addressed to a
    user who may read a notification the next morning might want longer.
