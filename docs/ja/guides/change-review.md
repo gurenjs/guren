@@ -181,6 +181,29 @@ head にある閉じていない計画ごとに、`evidence.json` に計画の�
 
 `--routes` は gate に、`--base-record` は `change:lane` に渡し、`--no-deps` と `--no-audit` で依存の走査(gate のものと両側の脆弱性情報)と両側の audit を省けます。audit を省かなければ、変更がどこに触れていても `record.json` に head のセキュリティ記録が入り、後の変更はこれを基準の記録として読みます。`guren add review` が書くワークフローは、既定のブランチへの push で走った実行がマージベースについて保存した記録だけを取ってきて渡すので、別のブランチに積んだプルリクエストには読める記録がありません。`record.json` には、計画ごとの証拠とブラウザの集計も、id、状態、件数、コードだけで入ります。理由の文面やテストの題は入れません。`plans.status` は証拠を集めたかどうかを表します。集めたときは、変更が触れた計画ごとに、タスク、ステップの結果、red run の状態、残った要素、名前の出ないタスクへの接触の件数、証拠を集められなかったかどうかを記録し、ほかの計画は `untouched` に件数だけを残します。集めなかったとき（変更を読めない、`--no-audit`）は、閉じていない計画をすべて、集められなかったものとして並べます。`browser.coverage` は、`uncovered` の件数が何を数えたものか（マップで判定した機能、ブラウザテストの設定が無いアプリで変えたパス、何も判定していない）を表します。behaviour spec の失敗はランナーのコードごとに数え、それ以外の文字列は `UNKNOWN` として記録します。JSON のファイルは値ごとに伏せ字にするので、必ず JSON として読めます。変更をまたいで `unobserved` の red run や `unjudged` の読み手の割合を数えるときは、この記録を使います。
 
+## `factory:status`
+
+```bash
+bunx guren factory:status
+```
+
+`factory:status` は、line の段階ごとに、その段階に要るものをアプリが持っているかを報告します。結果は `ready`、`partial`、`missing`、`unknown` のどれかで、読んだものと、その段階を進めるコマンドも示します。ファイルは書かず、結果にかかわらず 0 で終わります。review の段階では `change:policy --check` と同じくアプリを読み込むので、アプリの登録処理が動きます。
+
+| 段階 | 読むもの | ready になる条件 |
+| --- | --- | --- |
+| intake | リポジトリの `.github/ISSUE_TEMPLATE/` にある `feature` と `defect`(Markdown でも issue form でもよい) | 両方あり、空でない(`guren add review` が書きます) |
+| plan | `docs/plans/` と、ルートの `*.plan.json` | 計画のファイルがある |
+| implement | エージェントのハーネスと、入っているエージェントそれぞれの `fix` スキル | 入っているどのエージェントにも `fix` スキルがある(`agent:init`、`agent:sync`) |
+| verify | リポジトリの `.github/workflows/` にあるすべてのワークフロー | 有効なステップの `run:` が `change:evidence` を呼んでいる。gate だけを呼ぶものは `partial` |
+| review | `REVIEW.md` と、`change:policy` がその横で管理するファイル | `change:policy --check` が、生成ブロックをすべて最新と判定する。アプリが読めないときは `unknown` |
+| merge | `guren.review.ts`。`--remote` では既定のブランチの ruleset とブランチ保護を `gh` で読む | ブランチへの変更に PR が要り、レビューのポリシーが読める。`--remote` が無いとき、`gh` やログインが無いとき、トークンでブランチ保護を読めないときは `unknown` |
+| release、operate、maintain | まだ読むものが無い | このバージョンでは常に `unknown` |
+| learn | `docs/lessons/` | 教訓が 1 つ以上ある |
+
+merge の段階では、ruleset を迂回できる人と、エージェントがオーナーのログインで PR を開いているかは読みません。オーナーのログインで開いた PR は、GitHub のネイティブな下限では止まりません。リポジトリのルートより下にあるアプリでは、GitHub が `.github/` をルートでしか読まないので、ルートに足すファイルを案内します。
+
+`--json` で報告を JSON で出し、`--app` で、今のディレクトリ以外のアプリを指定します。
+
 ## `change:records`
 
 ```bash
