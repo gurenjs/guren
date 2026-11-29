@@ -39,6 +39,17 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
+      # change:evidence runs the browser specs for a change a page renders from (RFC 0040 §4); with no
+      # browser they report nothing and the change stays held. An app without the config skips the step.
+      - name: Install the browser specs' browser
+        if: ${{ hashFiles('playwright.browser.config.ts') != '' }}
+        run: bunx playwright install --with-deps chromium
+
+      # The behaviour specs' engine pins its own playwright-core, which shares the browser cache only at the same version.
+      - name: Install the behaviour specs' browser
+        if: ${{ hashFiles('e2e.browser.config.ts') != '' }}
+        run: bunx e2e-web install chromium --with-deps
+
       # The merge base's record, taken only from a push run on the default branch, which no pull
       # request writes. It is read where this install cannot rebuild the base; without one that
       # base stays unread at medium.
