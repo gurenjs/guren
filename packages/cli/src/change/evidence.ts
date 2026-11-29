@@ -21,7 +21,7 @@ import { loadBaseRecord } from './base-record'
 import { auditChangeRevisions, readHeadRecords, type HeadRecords } from './revision-audit'
 import type { SecurityRecords } from './security-records'
 import type { RedRunObservation } from './red-runs'
-import type { BrowserRunOptions, BrowserRunResult } from './browser-evidence'
+import type { BehaviourFailure, BrowserEvidenceRun, BrowserEvidenceUnavailable, BrowserRunOptions } from './browser-evidence'
 import { BROWSER_MAP_DIR, BROWSER_MAP_INDEX } from '../browser-map'
 import type { PlanStepRecord } from '../plan/state'
 import type { PlanTaskDerivation } from '../plan/tasks'
@@ -46,6 +46,8 @@ export interface BrowserEvidence {
   uncovered: string[]
   /** Why the specs were not run or their report not read, when `report` is `unavailable`. */
   reason?: string
+  /** The behaviour specs (RFC 0033 §13), where the app has their config: counted in `cases` above when read. */
+  behaviours?: { report: 'read' | 'unavailable'; failures: BehaviourFailure[]; reason?: string }
 }
 
 export interface ChangeEvidence {
@@ -138,7 +140,7 @@ export interface ChangeEvidenceOptions {
   /** Defaults to `change:lane`'s own judgement; `records` takes the head's security records, or why there are none. */
   lane?: (cwd: string, base: string, head: string, audit: boolean, deps: boolean, records?: HeadRecordsSink, baseRecord?: string) => Promise<ChangeLaneReport>
   /** Defaults to `runBrowserEvidence()`: asked only for a change a page renders from, in an app with the Playwright config. */
-  browserRun?: (cwd: string, paths: readonly string[], routesOrCatalogs: boolean, options?: BrowserRunOptions) => Promise<(BrowserRunResult & { uncovered: string[] }) | { unavailable: string }>
+  browserRun?: (cwd: string, paths: readonly string[], routesOrCatalogs: boolean, options?: BrowserRunOptions) => Promise<BrowserEvidenceRun | BrowserEvidenceUnavailable>
   /** Defaults to {@link gatherPlanEvidence}: asked only while a plan at the head is not closed. */
   planEvidence?: (cwd: string, lane: ChangeLaneReport) => Promise<PlanEvidence[]>
 }
@@ -495,7 +497,7 @@ export async function collectChangeEvidence(options: ChangeEvidenceOptions): Pro
     hold('browser-uncovered', `the application has no browser configuration (${PLAYWRIGHT_CONFIG}), and the change edits what a page renders: ${listed}`)
   } else if (pages.length > 0) {
     const everything = pages.some((path) => !/(?:^|\/)resources\/js\/pages\//u.test(path))
-    let ran: Awaited<ReturnType<NonNullable<ChangeEvidenceOptions['browserRun']>>>
+    let ran: BrowserEvidenceRun | BrowserEvidenceUnavailable
     try {
       // The feature documents browser:map committed at the merge base: a feature the change's routes removed is in them.
       const listing = await runGitText(cwd, ['ls-tree', '--name-only', `${lane.mergeBase}:./${BROWSER_MAP_DIR}`])
@@ -509,10 +511,23 @@ export async function collectChangeEvidence(options: ChangeEvidenceOptions): Pro
       hold('browser-report-unavailable', `${ran.unavailable}, and the change edits what a page renders: ${listed}`)
     } else {
       browser.report = 'read'
-      browser.cases = ran.cases
+      browser.cases = { ...ran.cases }
       browser.uncovered = ran.uncovered
       if (ran.cases.failed > 0) hold('browser-failed', `${ran.cases.failed} browser ${ran.cases.failed === 1 ? 'case' : 'cases'} did not pass`)
       if (ran.uncovered.length > 0) hold('browser-uncovered', `no passing browser case covers ${ran.uncovered.slice(0, 5).join(', ')}${ran.uncovered.length > 5 ? ', …' : ''}`)
+    }
+    // The behaviour specs run whatever the Playwright specs did, and are judged on their own.
+    const behaviours = ran.behaviours
+    if (behaviours && 'unavailable' in behaviours) {
+      browser.behaviours = { report: 'unavailable', failures: [], reason: behaviours.unavailable }
+      hold('browser-report-unavailable', `${behaviours.unavailable}, and the change edits what a page renders: ${listed}`)
+    } else if (behaviours) {
+      browser.behaviours = { report: 'read', failures: behaviours.failures }
+      for (const key of ['passed', 'failed', 'skipped', 'fixme'] as const) browser.cases[key] += behaviours.cases[key]
+      if (behaviours.failures.length > 0) {
+        const named = behaviours.failures.slice(0, 5).map((failure) => `${failure.title} (${failure.codes.join(', ')})`).join('; ')
+        hold('browser-failed', `${behaviours.failures.length} behaviour ${behaviours.failures.length === 1 ? 'spec or setup' : 'specs or setups'} did not pass: ${named}${behaviours.failures.length > 5 ? '; …' : ''}`)
+      }
     }
     await recheckCheckout('the browser specs', 'browser-rewrote-tree')
   }
