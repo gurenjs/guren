@@ -31,6 +31,8 @@ import { APP_ENTRY_CANDIDATES } from '../provider-registrar'
 import { ENV_SCHEMA_FILE } from '../app-env'
 import { appEntryAdditions } from './app-entry'
 import { envKeyAdditions } from './app-env'
+import { navigationEntryChanges } from './app-navigation'
+import { NAVIGATION_CONFIG_FILE } from '../navigation-file'
 import { compareSecurityRecords, sameRecordPart, type RouteSecurityRecord, type SecurityRecords } from './security-records'
 
 export type { FactCode, Lane } from './fact-classes'
@@ -565,6 +567,26 @@ export async function judgeChangeLane(change: ResolvedChange, reader: ChangeRead
     for (const key of keys) {
       const subject: DeclarationSubject = { kind: 'env', path: entry.path, key }
       fact([entry], { code: 'env-added', lane: 'medium', target: key, evidence: 'static', message: `${entry.path}: ${key} added to defineEnv()` }, subject)
+    }
+  }
+
+  // The layout's links: entries added to, changed in or removed from `config/navigation.ts` are facts of their own.
+  for (const entry of inApp) {
+    if (claimed.has(entry) || entry.status !== 'modified' || entry.path !== NAVIGATION_CONFIG_FILE) continue
+    const [base, head] = [await reader.read('base', entry.path), await reader.read('head', entry.path)]
+    const changes = base === null || head === null ? undefined : navigationEntryChanges(base, head, entry.path)
+    if (!changes || changes.added.length + changes.changed.length + changes.removed.length === 0) continue
+    for (const added of changes.added) {
+      const subject: DeclarationSubject = { kind: 'navigation', change: 'add', path: entry.path, route: added.route, head: added }
+      fact([entry], { code: 'nav-added', lane: 'medium', target: added.route, evidence: 'static', message: `${entry.path}: an entry for ${added.route} added` }, subject)
+    }
+    for (const { base: from, head: to } of changes.changed) {
+      const subject: DeclarationSubject = { kind: 'navigation', change: 'alter', path: entry.path, route: to.route, base: from, head: to }
+      fact([entry], { code: 'nav-changed', lane: 'medium', target: to.route, evidence: 'static', message: `${entry.path}: the entry for ${to.route} changed` }, subject)
+    }
+    for (const removed of changes.removed) {
+      const subject: DeclarationSubject = { kind: 'navigation', change: 'drop', path: entry.path, route: removed.route, base: removed }
+      fact([entry], { code: 'nav-removed', lane: 'medium', target: removed.route, evidence: 'static', message: `${entry.path}: the entry for ${removed.route} removed` }, subject)
     }
   }
 
