@@ -5,7 +5,7 @@
  * whose record names that head and a base on the pull request's base branch. Remote text is data: the page writes it
  * as text, and a link is kept only when it is an https URL on the repository's host.
  */
-import { mkdtemp, readFile, rm, stat } from 'node:fs/promises'
+import { mkdtemp, open, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, posix, relative, sep } from 'node:path'
 
@@ -131,10 +131,18 @@ const downloadRecordDefault: NonNullable<RemoteOptions['downloadRecord']> = asyn
   try {
     const result = await gh(['run', 'download', String(runId), '--repo', repo, '--name', `guren-record-${sha}`, '--dir', dir], cwd)
     if (!result.ok) return undefined
-    const path = join(dir, 'record.json')
-    const size = await stat(path).then((info) => info.size, () => undefined)
-    if (size === undefined || size > RECORD_BYTES_LIMIT) return undefined
-    return parseJson(await readFile(path, 'utf8'))
+    // One handle for the size and the read, so the file measured is the file read.
+    const handle = await open(join(dir, 'record.json'), 'r').catch(() => undefined)
+    if (!handle) return undefined
+    try {
+      const info = await handle.stat()
+      if (!info.isFile() || info.size > RECORD_BYTES_LIMIT) return undefined
+      const buffer = Buffer.alloc(RECORD_BYTES_LIMIT + 1)
+      const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0)
+      return bytesRead > RECORD_BYTES_LIMIT ? undefined : parseJson(buffer.subarray(0, bytesRead).toString('utf8'))
+    } finally {
+      await handle.close()
+    }
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
