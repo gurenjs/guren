@@ -12,6 +12,7 @@ import type { PlanAppState } from './plan/app-state'
 import { planOutputPath, writeFileAtomic } from './plan/beside'
 import { isPlanLocale, matchPlanLocale, PLAN_LOCALES, type PlanLocale } from './plan/locales'
 import { planChangesExisting, planImpact } from './plan/impact'
+import { planLaneForecast } from './plan/lane-forecast'
 import { groupElementsWithoutBehaviour, planElementsWithoutBehaviour } from './plan/reach'
 import { renderPlanHtml } from './plan/render'
 import { settleBuiltFindings, validatePlan, type PlanCheckResult } from './plan/validate'
@@ -115,14 +116,31 @@ export function withoutBehaviourCheck(plan: PlanDraft | Plan): PlanCheckResult |
   }
 }
 
+/**
+ * The delegation forecast (RFC 0040 §5), pinned to the page so the person approving it sees what they will still
+ * read of the implementation. Advisory: a lower bound, which asks nothing to be fixed.
+ */
+export function laneForecastCheck(plan: PlanDraft | Plan): PlanCheckResult | undefined {
+  const entries = planLaneForecast(plan)
+  if (entries.length === 0) return undefined
+  return {
+    key: 'plan:lane-forecast',
+    title: 'Read by a person',
+    status: 'warn',
+    advisory: true,
+    message: `A person will still read the implementation of ${entries.length === 1 ? 'this element' : `these ${entries.length} elements`}: ${entries.map((entry) => `${entry.id} (${entry.change}, ${entry.lane === 'high' ? 'always high' : 'medium'}: ${entry.fact}, ${entry.reason})`).join('; ')}.`,
+    suggestion: 'A lower bound: the implementation can add facts the plan does not state, which keep their own lane. Everything else the plan adds can merge on evidence once enforcement is on.',
+  }
+}
+
 export async function renderPlanFile(planPath: string, options: RenderPlanFileOptions): Promise<RenderedPlanFile> {
   const cwd = options.cwd ?? process.cwd()
   const { path: absolutePlan, plan } = await readPlanFile(planPath, cwd)
   const app = typeof options.app === 'function' ? await options.app(plan) : options.app
   // RFC 0030 §3: a failing check is pinned to the top of the page, never a reason to render nothing.
   const settled = settleBuiltFindings(plan, app, validatePlan(plan, app)).checks
-  const withoutBehaviour = withoutBehaviourCheck(plan)
-  const checks = withoutBehaviour ? [...settled, withoutBehaviour] : settled
+  const advisories = [withoutBehaviourCheck(plan), laneForecastCheck(plan)].filter((check): check is PlanCheckResult => check !== undefined)
+  const checks = [...settled, ...advisories]
   // `null` draws no Impact, for a page with no application read; `[]` is a plan that changes nothing existing.
   const nothingExistingChanges = !planChangesExisting(plan)
   const impact = app.impact ? planImpact(plan, app.impact) : nothingExistingChanges ? [] : null

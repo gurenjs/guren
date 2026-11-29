@@ -1,5 +1,19 @@
 # web
 
+## 0.1.71
+
+### Patch Changes
+
+- Updated dependencies [0248b8d]
+- Updated dependencies [faf95b2]
+- Updated dependencies [19b37cc]
+- Updated dependencies [dfaf556]
+- Updated dependencies [bc1ce09]
+- Updated dependencies [7c66442]
+  - @guren/cli@2.41.0
+  - @guren/testing@1.16.0
+  - @guren/core@1.30.0
+
 ## 0.1.70
 
 ### Patch Changes

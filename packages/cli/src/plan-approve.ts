@@ -20,6 +20,7 @@ import { gitAuthor, planBesideExclusions, writeFileAtomic } from './plan/beside'
 import { stampContextHash, type PlanContextStamp } from './plan/freshness'
 import { planHash } from './plan/identity'
 import { behaviourCanReach, groupElementsWithoutBehaviour, planElementsWithoutBehaviour, type PlanElementWithoutBehaviour } from './plan/reach'
+import { formatPlanLaneForecast, planLaneForecast, type PlanLaneForecastEntry } from './plan/lane-forecast'
 import { hasBaseline } from './plan/render'
 import { PlanSchema, type Plan, type PlanDraft } from './plan/schema'
 import { savedFeedbackFile } from './plan/saved-feedback'
@@ -59,6 +60,8 @@ export interface PlanApproveReport {
   acceptedWithoutBehaviour?: PlanElementWithoutBehaviour[]
   /** The ids of those this run added to an entry approved before plan:approve recorded them; absent when it added none. */
   acceptanceRecorded?: string[]
+  /** What a person will still read of the implementation (RFC 0040 §5): a lower bound, never a refusal. */
+  forecast: PlanLaneForecastEntry[]
 }
 
 export interface PlanApproveFileOptions {
@@ -163,6 +166,7 @@ export async function planApproveFile(planPath: string, options: PlanApproveFile
     ...(warnings.length > 0 ? { heldAlters: warnings } : {}),
     ...(accepted.length > 0 ? { acceptedWithoutBehaviour: accepted } : {}),
     ...(recorded.existing && recorded.acceptedAdded.length > 0 ? { acceptanceRecorded: recorded.acceptedAdded } : {}),
+    forecast: planLaneForecast(approved),
   }
 }
 
@@ -254,6 +258,7 @@ export function formatPlanApprove(report: PlanApproveReport): string {
   if (report.heldAlters) {
     lines.push('', 'Warning, advisory (the approval stands):', ...report.heldAlters.map((alter) => `  ${alter.message}`))
   }
+  lines.push('', ...formatPlanLaneForecast(report.forecast))
   return lines.join('\n')
 }
 
@@ -273,6 +278,7 @@ function formatDryRun(report: PlanApproveReport, lines: string[]): string {
   if (report.acceptanceRecorded) lines.push(`Already approved; would record the acceptance it lacks: ${report.acceptanceRecorded.join(', ')}.`)
   if (report.acceptedWithoutBehaviour) lines.push('', ...acceptanceLines(report.acceptedWithoutBehaviour, 'Would accept'))
   if (report.heldAlters) lines.push('', 'Warning, advisory:', ...report.heldAlters.map((alter) => `  ${alter.message}`))
+  lines.push('', ...formatPlanLaneForecast(report.forecast))
   lines.push('', 'Dry run: nothing was written.')
   return lines.join('\n')
 }
