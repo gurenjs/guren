@@ -27,6 +27,8 @@ import {
 } from './app-state'
 import { actionTargets, columnTargets, endpointKey, NAMED_APP_SECTIONS, namedTargets, navigationRouteName, routeTarget, tableTarget, type PlanAppTarget } from './app-targets'
 import { isParameterless } from '../utils'
+import { VALIDATORS_DIR } from '../discovery'
+import type { PlanLocale } from './locales'
 import { PLAN_COMMAND_FORM, refusedPlanCommands } from './command-allowlist'
 import { planCommandTargets, type PlanCommandTargetHit } from './command-targets'
 import { elementsAtPlannedEnd, judgeFreshness } from './freshness'
@@ -53,10 +55,42 @@ import {
   type PlanRoute,
 } from './schema'
 
+/** A finding as one language says it. */
+export interface PlanCheckText {
+  title: string
+  message: string
+  suggestion?: string
+}
+
+/**
+ * A finding in the plan page's other locales (RFC 0030 §3). The CLI prints the English fields
+ * alone ({@link withoutTranslations}), and the page shows them for a locale with no entry.
+ */
+export type PlanCheckTranslations = Partial<Record<Exclude<PlanLocale, 'en'>, PlanCheckText>>
+
 export interface PlanCheckResult extends CheckResult {
   /** The plan element the finding belongs beside; absent on a plan-wide finding. */
   elementId?: string
   section?: PlanElementSection
+  translations?: PlanCheckTranslations
+}
+
+/** The finding as the CLI prints it: `plan:render --json` keeps the shape it had before the page spoke Japanese. */
+export function withoutTranslations(result: PlanCheckResult): PlanCheckResult {
+  const { translations: _translations, ...english } = result
+  return english
+}
+
+/** The Japanese of a message and its suggestion; the title comes from {@link TITLES_JA}. */
+interface Japanese {
+  message: string
+  suggestion?: string
+}
+
+/** One note in both languages, for the sentences several findings append. */
+interface Bilingual {
+  en: string
+  ja: string
 }
 
 /**
@@ -98,18 +132,29 @@ export function settleBuiltFindings(plan: PlanDraft | Plan, app: PlanAppState, c
   const settled = checks.map((result) => {
     if (result.status !== 'fail' || !APP_FACT_FINDINGS.has(result.key) || result.elementId === undefined) return result
     if (unstampedValidators.has(result.elementId)) {
-      return { ...result, key: 'plan:app-unjudged', status: 'warn' as const, message: `${result.message} ${UNSTAMPED_VALIDATOR_NOTE}` }
+      const ja = result.translations?.ja
+      return withJapanese(
+        { ...result, key: 'plan:app-unjudged', status: 'warn' as const, message: `${result.message} ${UNSTAMPED_VALIDATOR_NOTE.en}` },
+        ja && { message: `${ja.message}${UNSTAMPED_VALIDATOR_NOTE.ja}` },
+      )
     }
     if (!builtIds.has(result.elementId)) return result
     built.add(result.elementId)
-    const fact = result.key === 'plan:app-collision' ? 'the name is already there because the plan put it there' : 'the name is gone because the plan removed it'
-    return { ...result, status: 'pass' as const, message: `Built by this plan: ${fact}, and the application reads as the plan leaves this element.` }
+    const collision = result.key === 'plan:app-collision'
+    const fact = collision ? 'the name is already there because the plan put it there' : 'the name is gone because the plan removed it'
+    const factJa = collision ? 'プランが置いたため、名前がすでにあります' : 'プランが削除したため、名前がなくなっています'
+    return withJapanese(
+      { ...result, status: 'pass' as const, message: `Built by this plan: ${fact}, and the application reads as the plan leaves this element.` },
+      { message: `このプランの作業が反映されています。${factJa}。アプリケーションは、この要素をプランが残す状態のとおりに読めます。` },
+    )
   })
   return { checks: settled, built: [...built] }
 }
 
-const UNSTAMPED_VALIDATOR_NOTE =
-  "The baseline holds a hash for none of this plan's validators, so whether this plan built this one cannot be told; the application reads as the plan leaves it."
+const UNSTAMPED_VALIDATOR_NOTE: Bilingual = {
+  en: "The baseline holds a hash for none of this plan's validators, so whether this plan built this one cannot be told; the application reads as the plan leaves it.",
+  ja: 'ベースラインはこのプランのバリデーターのハッシュを一つも持たないため、このバリデーターをこのプランが作ったかどうかは判断できません。アプリケーションは、プランが残す状態のとおりに読めます。',
+}
 
 /**
  * Validators the application reads as the plan leaves them, on a baseline stamping none of the
@@ -209,15 +254,82 @@ const TITLES: Record<string, string> = {
   'plan:flow-self-loop': 'Plan flows',
 }
 
+/** {@link TITLES} in Japanese, plus the keys that have no English title and print as the key itself. */
+const TITLES_JA: Record<string, string> = {
+  'plan:duplicate-id': 'プランの要素 ID',
+  'plan:duplicate-entry': 'プランのエントリ',
+  'plan:provider-implied': 'プランのエントリ',
+  'plan:env-declaration': 'プランの環境変数',
+  'plan:navigation-route': 'プランのナビゲーション',
+  'plan:navigation-entry': 'プランのナビゲーション',
+  'plan:command': 'プランのコマンド',
+  'plan:command-target': 'プランのコマンド',
+  'plan:reference': 'プランの参照',
+  'plan:change-consistency': 'プランの変更の整合性',
+  'plan:app-collision': 'アプリケーションとの照合',
+  'plan:app-missing': 'アプリケーションとの照合',
+  'plan:app-unjudged': 'アプリケーションとの照合',
+  'plan:app-unreadable': 'アプリケーションとの照合',
+  'plan:api-only-view': 'アプリケーションとの照合',
+  'plan:inflection': 'プランの命名',
+  'plan:route-authorization': 'ルートの認可',
+  'plan:route-body': 'ルートのバリデーション',
+  'plan:data-migration': 'プランのデータ移行',
+  'plan:rename-pair': 'プランのデータ移行',
+  'plan:acceptance': '受け入れ条件の網羅',
+  'plan:may-pass-now': '受け入れ条件の網羅',
+  'plan:already-holds': '受け入れ条件の網羅',
+  'plan:flow-self-loop': 'プランのフロー',
+}
+
+/** `result` with its Japanese replaced; `undefined` drops it, so the page falls back to the English. */
+function withJapanese(result: PlanCheckResult, ja: Japanese | undefined): PlanCheckResult {
+  const { translations: _previous, ...english } = result
+  if (ja === undefined) return english
+  const text: PlanCheckText = { title: TITLES_JA[result.key] ?? result.title, message: ja.message }
+  if (ja.suggestion !== undefined) text.suggestion = ja.suggestion
+  return { ...english, translations: { ja: text } }
+}
+
 function finding(
   key: string,
   status: CheckStatus,
   message: string,
-  extra: { elementId?: string; section?: PlanElementSection; suggestion?: string } = {},
+  extra: { elementId?: string; section?: PlanElementSection; suggestion?: string; ja?: Japanese } = {},
 ): PlanCheckResult {
-  const { suggestion, ...rest } = extra
-  return { ...check(key, TITLES[key] ?? key, status, message, suggestion), ...rest }
+  const { suggestion, ja, ...rest } = extra
+  return withJapanese({ ...check(key, TITLES[key] ?? key, status, message, suggestion), ...rest }, ja)
 }
+
+/** How the page names each plan section, as `sections.*` in the Japanese dictionary does. */
+const SECTION_JA: Record<PlanElementSection, string> = {
+  models: 'モデル',
+  columns: 'カラム',
+  validators: 'バリデーター',
+  controllers: 'コントローラー',
+  actions: 'アクション',
+  routes: 'ルート',
+  views: 'ビュー',
+  resources: 'Resource',
+  policies: 'ポリシー',
+  sideEffects: '副作用',
+  providers: 'Provider',
+  config: '設定',
+  env: '環境変数',
+  navigation: 'ナビゲーション',
+  flows: 'フロー',
+  commands: 'コマンド',
+  tasks: 'タスク',
+  acceptance: '受け入れ条件',
+  questions: '質問',
+}
+
+/** The app root {@link scopeName} names, in Japanese; it spells `modules/<name>` the same in both. */
+function scopeJa(english: string): string {
+  return english === scopeName(null) ? 'プロジェクト直下' : english
+}
+
+const PLAN_COMMAND_FORM_JA = '`guren <subcommand> [args…]` か `bunx guren <subcommand> [args…]`'
 
 function checkDuplicateIds(plan: PlanDraft, results: PlanCheckResult[]): void {
   for (const id of findDuplicatePlanIds(plan)) {
@@ -225,6 +337,10 @@ function checkDuplicateIds(plan: PlanDraft, results: PlanCheckResult[]): void {
       finding('plan:duplicate-id', 'fail', `The id "${id}" is declared by more than one element.`, {
         elementId: id,
         suggestion: 'Ids share one namespace, since a revision addresses an element by id alone.',
+        ja: {
+          message: `ID「${id}」が複数の要素で宣言されています。`,
+          suggestion: 'リビジョンは ID だけで要素を指すため、ID はすべての要素で一つの名前空間を共有します。',
+        },
       }),
     )
   }
@@ -238,6 +354,10 @@ function checkCommands(plan: PlanDraft, results: PlanCheckResult[]): void {
         elementId: id,
         section: 'commands',
         suggestion: `A plan's commands are ${PLAN_COMMAND_FORM} naming a generator (make:*, add <blueprint>); other work belongs to a step.`,
+        ja: {
+          message: `コマンド ${quoted} は使えません (${reason})。`,
+          suggestion: `プランのコマンドは、ジェネレーター (make:*、add <blueprint>) を指定する ${PLAN_COMMAND_FORM_JA} の形に限られます。それ以外の作業はステップで行います。`,
+        },
       }),
     )
   }
@@ -259,6 +379,10 @@ function checkCommandTargets(plan: PlanDraft, app: PlanAppState, results: PlanCh
         elementId: id,
         section: 'commands',
         suggestion: '`commands` are for what the plan does not declare. Drop this command: the step that owns each element writes it, and a factory or seeder for an element belongs in a step after the element exists.',
+        ja: {
+          message: `コマンド ${quoted} は、プランが追加するものを作るステップより前に実行されます。${targetClausesJa(hits, commandsStep).join('')}`,
+          suggestion: '`commands` は、プランが宣言しないもののためにあります。このコマンドは外してください。各要素はそれを受け持つステップが書きます。要素の factory や seeder は、その要素ができた後のステップに入れます。',
+        },
       }),
     )
   }
@@ -281,6 +405,30 @@ function targetClauses(hits: readonly PlanCommandTargetHit[], commandsStep: stri
       const { problem } = hit
       if (problem.kind === 'schema') return [`it writes ${named(hit)} importing \`${problem.identifier}\` from db/schema, which does not declare it yet, ${typecheck}`]
       if (problem.kind === 'page') return [`it writes ${named(hit)} rendering the page ${problem.page}, which the application does not have, ${typecheck}`]
+      return []
+    }),
+  ]
+}
+
+function targetClausesJa(hits: readonly PlanCommandTargetHit[], commandsStep: string | undefined): string[] {
+  // The particle follows the step: ステップ <id> で, but 後のステップで with no space.
+  const later = (step: PlanCommandTargetHit['step'], particle: string): string => (step === undefined ? `後のステップ${particle}` : `ステップ ${step.id} ${particle}`)
+  const typecheck = `コマンドのステップ${commandsStep === undefined ? '' : ` (${commandsStep})`}の型チェックが失敗します`
+  const named = (hit: PlanCommandTargetHit): string => `${hit.label} (${hit.elementId})`
+  const list = (group: readonly PlanCommandTargetHit[]): string => group.map(named).join('、')
+  return [
+    ...groupByStep(hits.filter((hit) => hit.problem.kind === 'scaffold')).map(({ step, hits: group }) =>
+      `${list(group)} を書きますが、これは plan:scaffold が${later(step, 'で')}書くものです。plan:scaffold は、すでにある書き込み先を拒否します。`),
+    ...hits.flatMap(({ problem, ...hit }) =>
+      problem.kind === 'table'
+        ? [`${later(hit.step, 'が')}そのテーブルを宣言する前に、${hit.label} (${hit.elementId}) を db/schema.ts に宣言${problem.migration ? 'し、マイグレーションも生成' : ''}します。`]
+        : []),
+    ...groupByStep(hits.filter((hit) => hit.problem.kind === 'imports')).map(({ step, hits: group }) =>
+      `${later(step, 'で')}書かれる ${list(group)} を import するため、${typecheck}。`),
+    ...hits.flatMap((hit) => {
+      const { problem } = hit
+      if (problem.kind === 'schema') return [`${named(hit)} を書きますが、その中で import する db/schema の \`${problem.identifier}\` はまだ宣言されていないため、${typecheck}。`]
+      if (problem.kind === 'page') return [`${named(hit)} を書きますが、それが描画するページ ${problem.page} がアプリケーションにないため、${typecheck}。`]
       return []
     }),
   ]
@@ -324,22 +472,27 @@ function checkInternalReferences(plan: PlanDraft, index: PlanIndex, results: Pla
     if (reference.field === 'flow.node') continue
     const where = { elementId: reference.from.id, section: reference.from.section }
     const found = index.byId.get(reference.to)
+    const named = `${reference.labelJa}に指定された「${reference.to}」`
     if (reference.expected === null) {
       if (found === undefined) {
         results.push(
-          finding('plan:reference', 'fail', `${reference.label} "${reference.to}", which no element declares.`, where),
+          finding('plan:reference', 'fail', `${reference.label} "${reference.to}", which no element declares.`, {
+            ...where,
+            ja: { message: `${named}を宣言している要素がありません。` },
+          }),
         )
       }
       continue
     }
     if (found === reference.expected) continue
     const what = found === undefined ? 'no plan element' : `a ${found} element`
+    const whatJa = found === undefined ? 'プランのどの要素でもありません' : `${SECTION_JA[found]}の要素です`
     results.push(
       finding(
         'plan:reference',
         'fail',
         `${reference.label} names "${reference.to}", which is ${what}; ${reference.expected} was expected.`,
-        where,
+        { ...where, ja: { message: `${named}は${whatJa}。${SECTION_JA[reference.expected]}の要素を指定してください。` } },
       ),
     )
   }
@@ -350,14 +503,16 @@ function checkInternalReferences(plan: PlanDraft, index: PlanIndex, results: Pla
 
 function checkFlows(plan: PlanDraft, index: PlanIndex, results: PlanCheckResult[]): void {
   for (const flow of plan.flows) {
-    const fail = (message: string): void => {
-      results.push(finding('plan:reference', 'fail', message, { elementId: flow.id, section: 'flows' }))
+    const fail = (message: string, ja: string): void => {
+      results.push(finding('plan:reference', 'fail', message, { elementId: flow.id, section: 'flows', ja: { message: ja } }))
     }
     const nodes = new Set<string>()
     for (const node of flow.nodes) {
       // A step id is the flow's own, so a duplicate is only a duplicate here — and it
       // is what makes an edge end ambiguous.
-      if (nodes.has(node.id)) fail(`Flow step "${node.id}" is declared twice, so an edge naming it is ambiguous.`)
+      if (nodes.has(node.id)) {
+        fail(`Flow step "${node.id}" is declared twice, so an edge naming it is ambiguous.`, `フローのステップ「${node.id}」が二度宣言されているため、それを指す矢印がどちらのステップを指すか決まりません。`)
+      }
       nodes.add(node.id)
 
       // A node need not name an element — an actor and an external service are not plan
@@ -365,14 +520,17 @@ function checkFlows(plan: PlanDraft, index: PlanIndex, results: PlanCheckResult[
       if (!node.element) continue
       const section = index.byId.get(node.element)
       if (section === undefined) {
-        fail(`Flow step "${node.label}" names element "${node.element}", which the plan does not declare.`)
+        fail(`Flow step "${node.label}" names element "${node.element}", which the plan does not declare.`, `フローのステップ「${node.label}」が指す要素「${node.element}」は、プランで宣言されていません。`)
         continue
       }
       // Where a step's kind names a section, the element has to be in it: a step drawn
       // as a route and pointing at a page reads as a route in the picture.
       const expected = FLOW_KIND_SECTIONS[node.kind]
       if (expected === null || section === expected) continue
-      fail(`Flow step "${node.label}" is a ${node.kind} step but names "${node.element}", which is a ${section} element.`)
+      fail(
+        `Flow step "${node.label}" is a ${node.kind} step but names "${node.element}", which is a ${section} element.`,
+        `フローのステップ「${node.label}」は ${node.kind} のステップですが、${SECTION_JA[section]}の要素「${node.element}」を指しています。`,
+      )
     }
     for (const edge of flow.edges) {
       // Node ids are the flow's own, so an edge is checked against its own flow rather
@@ -383,7 +541,7 @@ function checkFlows(plan: PlanDraft, index: PlanIndex, results: PlanCheckResult[
       for (const [end, id] of [['from', edge.from], ['to', edge.to]] as const) {
         if (nodes.has(id) || missing.has(id)) continue
         missing.add(id)
-        fail(`A flow edge's "${end}" names "${id}", which is no step of this flow.`)
+        fail(`A flow edge's "${end}" names "${id}", which is no step of this flow.`, `フローの矢印の ${end} に指定された「${id}」は、このフローのステップではありません。`)
       }
       if (missing.size > 0 || edge.from !== edge.to) continue
 
@@ -394,6 +552,7 @@ function checkFlows(plan: PlanDraft, index: PlanIndex, results: PlanCheckResult[
         finding('plan:flow-self-loop', 'warn', `Flow step "${edge.from}" loops to itself, which the diagram does not draw.`, {
           elementId: flow.id,
           section: 'flows',
+          ja: { message: `フローのステップ「${edge.from}」は自分自身へ戻ります。この矢印は図に描かれません。` },
         }),
       )
     }
@@ -412,7 +571,11 @@ function checkFormFields(plan: PlanDraft, index: PlanIndex, results: PlanCheckRe
           'plan:reference',
           'fail',
           `The form field "${field.field}" names no field of validator "${view.form.validator}".`,
-          { elementId: view.id, section: 'views' },
+          {
+            elementId: view.id,
+            section: 'views',
+            ja: { message: `フォームのフィールド「${field.field}」は、バリデーター「${view.form.validator}」のどのフィールドでもありません。` },
+          },
         ),
       )
     }
@@ -423,19 +586,25 @@ function checkChangeConsistency(plan: PlanDraft, results: PlanCheckResult[]): vo
   const report = (
     childId: string,
     section: PlanElementSection,
-    noun: string,
+    noun: Bilingual,
     childKind: string,
     parentKind: string,
-    parentLabel: string,
+    parentLabel: Bilingual,
     allowed: ReadonlyArray<string>,
   ): void => {
     results.push(
       finding(
         'plan:change-consistency',
         'fail',
-        `A "${childKind}" ${noun} sits under ${parentLabel}, whose change is "${parentKind}"; `
+        `A "${childKind}" ${noun.en} sits under ${parentLabel.en}, whose change is "${parentKind}"; `
           + `only ${allowed.join(' or ')} is consistent there.`,
-        { elementId: childId, section },
+        {
+          elementId: childId,
+          section,
+          ja: {
+            message: `変更が「${parentKind}」の${parentLabel.ja}の下に、変更が「${childKind}」の${noun.ja}があります。ここに置ける${noun.ja}の変更は ${allowed.join('、')} だけです。`,
+          },
+        },
       ),
     )
   }
@@ -445,7 +614,7 @@ function checkChangeConsistency(plan: PlanDraft, results: PlanCheckResult[]): vo
     if (!allowed) continue
     for (const column of model.columns) {
       if (allowed.includes(column.change.kind)) continue
-      report(column.id, 'columns', 'column', column.change.kind, model.change.kind, `model "${model.name}"`, allowed)
+      report(column.id, 'columns', { en: 'column', ja: 'カラム' }, column.change.kind, model.change.kind, { en: `model "${model.name}"`, ja: `モデル「${model.name}」` }, allowed)
     }
   }
 
@@ -454,7 +623,8 @@ function checkChangeConsistency(plan: PlanDraft, results: PlanCheckResult[]): vo
     if (!allowed) continue
     for (const action of controller.actions) {
       if (allowed.includes(action.change.kind)) continue
-      report(action.id, 'actions', 'action', action.change.kind, controller.change.kind, `controller "${controller.className}"`, allowed)
+      const parent = { en: `controller "${controller.className}"`, ja: `コントローラー「${controller.className}」` }
+      report(action.id, 'actions', { en: 'action', ja: 'アクション' }, action.change.kind, controller.change.kind, parent, allowed)
     }
   }
 }
@@ -466,23 +636,31 @@ function checkChangeConsistency(plan: PlanDraft, results: PlanCheckResult[]): vo
 function checkEntryNames(plan: PlanDraft, results: PlanCheckResult[]): void {
   const implied = new Map(plan.policies.filter((policy) => policy.change.kind === 'add').map((policy) => [policyProviderName(policy), policy.id]))
   const lists = [
-    { section: 'providers' as const, noun: 'provider class', entries: (plan.providers ?? []).map((entry) => ({ id: entry.id, name: entry.className })) },
-    { section: 'config' as const, noun: 'config definition', entries: (plan.config ?? []).map((entry) => ({ id: entry.id, name: entry.name })) },
-    { section: 'env' as const, noun: 'environment key', entries: (plan.env ?? []).map((entry) => ({ id: entry.id, name: entry.key })) },
-    { section: 'navigation' as const, noun: 'navigation entry for route', entries: (plan.navigation ?? []).map((entry) => ({ id: entry.id, name: navigationRouteName(plan, entry) })) },
+    { section: 'providers' as const, noun: 'provider class', nounJa: (name: string) => `Provider クラス「${name}」`, entries: (plan.providers ?? []).map((entry) => ({ id: entry.id, name: entry.className })) },
+    { section: 'config' as const, noun: 'config definition', nounJa: (name: string) => `設定の定義「${name}」`, entries: (plan.config ?? []).map((entry) => ({ id: entry.id, name: entry.name })) },
+    { section: 'env' as const, noun: 'environment key', nounJa: (name: string) => `環境変数「${name}」`, entries: (plan.env ?? []).map((entry) => ({ id: entry.id, name: entry.key })) },
+    { section: 'navigation' as const, noun: 'navigation entry for route', nounJa: (name: string) => `ルート「${name}」のナビゲーションエントリ`, entries: (plan.navigation ?? []).map((entry) => ({ id: entry.id, name: navigationRouteName(plan, entry) })) },
   ]
-  for (const { section, noun, entries } of lists) {
+  for (const { section, noun, nounJa, entries } of lists) {
     const seen = new Map<string, string>()
     for (const entry of entries) {
       const first = seen.get(entry.name)
       if (first !== undefined) {
-        results.push(finding('plan:duplicate-entry', 'fail', `The ${noun} "${entry.name}" is declared by "${first}" and "${entry.id}"; one element declares one entry.`, { elementId: entry.id, section }))
+        results.push(finding('plan:duplicate-entry', 'fail', `The ${noun} "${entry.name}" is declared by "${first}" and "${entry.id}"; one element declares one entry.`, {
+          elementId: entry.id,
+          section,
+          ja: { message: `${nounJa(entry.name)}が「${first}」と「${entry.id}」の両方で宣言されています。一つのエントリは一つの要素で宣言します。` },
+        }))
       } else {
         seen.set(entry.name, entry.id)
       }
       const policy = section === 'providers' ? implied.get(entry.name) : undefined
       if (policy === undefined) continue
-      results.push(finding('plan:provider-implied', 'fail', `The provider "${entry.name}" is the one the policy "${policy}" implies, which its scaffold writes and registers; leave it to the policy element.`, { elementId: entry.id, section }))
+      results.push(finding('plan:provider-implied', 'fail', `The provider "${entry.name}" is the one the policy "${policy}" implies, which its scaffold writes and registers; leave it to the policy element.`, {
+        elementId: entry.id,
+        section,
+        ja: { message: `Provider「${entry.name}」はポリシー「${policy}」から導かれるもので、その scaffold が書いて登録します。ポリシーの要素に任せてください。` },
+      }))
     }
   }
 }
@@ -496,23 +674,39 @@ function checkNavigation(plan: PlanDraft, app: PlanAppState, results: PlanCheckR
   const actions = new Map(plan.controllers.flatMap((controller) => controller.actions.map((action) => [action.id, action] as const)))
   for (const entry of plan.navigation ?? []) {
     const at = { elementId: entry.id, section: 'navigation' as const }
-    const fail = (key: string, message: string): void => void results.push(finding(key, 'fail', message, at))
-    if (entry.change.kind === 'add' && entry.label === undefined) fail('plan:navigation-entry', `The entry for "${entry.route}" is added with no label.`)
+    const fail = (key: string, message: string, ja: string): void => void results.push(finding(key, 'fail', message, { ...at, ja: { message: ja } }))
+    const links = `このエントリが指す「${entry.route}」`
+    const onlyGet = 'エントリが指せるのは、パスパラメーターのない GET ルートだけです。'
+    if (entry.change.kind === 'add' && entry.label === undefined) {
+      fail('plan:navigation-entry', `The entry for "${entry.route}" is added with no label.`, `「${entry.route}」のエントリが、ラベルなしで追加されています。`)
+    }
     // defineNavigation() refuses a blank label, which NonEmptySchema lets through.
-    if (entry.label !== undefined && entry.label.trim() === '') fail('plan:navigation-entry', `The entry for "${entry.route}" has a blank label.`)
+    if (entry.label !== undefined && entry.label.trim() === '') {
+      fail('plan:navigation-entry', `The entry for "${entry.route}" has a blank label.`, `「${entry.route}」のエントリのラベルが空です。`)
+    }
     const fields = (entry.where ?? []).map(({ field }) => field)
     const twice = fields.find((field, index) => fields.indexOf(field) !== index)
-    if (twice !== undefined) fail('plan:navigation-entry', `The entry for "${entry.route}" states the where field "${twice}" twice.`)
+    if (twice !== undefined) {
+      fail('plan:navigation-entry', `The entry for "${entry.route}" states the where field "${twice}" twice.`, `「${entry.route}」のエントリは、where のフィールド「${twice}」を二度指定しています。`)
+    }
     if (entry.can) {
       const policy = plan.policies.find((candidate) => candidate.id === entry.can!.policy)
       if (policy && !policy.abilities.some((ability) => ability.name === entry.can!.ability)) {
-        fail('plan:navigation-entry', `The entry for "${entry.route}" asks "${entry.can.ability}" of the policy "${policy.id}", which lists no such ability.`)
+        fail(
+          'plan:navigation-entry',
+          `The entry for "${entry.route}" asks "${entry.can.ability}" of the policy "${policy.id}", which lists no such ability.`,
+          `「${entry.route}」のエントリはポリシー「${policy.id}」に「${entry.can.ability}」を問い合わせますが、そのポリシーにこのアビリティはありません。`,
+        )
       }
     }
     const byId = plan.routes.find((candidate) => candidate.id === entry.route)
     const appNamed = isUnreadable(app.routes) ? [] : app.routes.filter((candidate) => candidate.name === entry.route)
     if (byId && appNamed.length > 0 && byId.name !== entry.route) {
-      fail('plan:navigation-route', `"${entry.route}" is both the id of the plan's route "${byId.name}" and the name of a route the application registers; give the plan's route another id.`)
+      fail(
+        'plan:navigation-route',
+        `"${entry.route}" is both the id of the plan's route "${byId.name}" and the name of a route the application registers; give the plan's route another id.`,
+        `「${entry.route}」は、プランのルート「${byId.name}」の ID であり、アプリケーションが登録しているルートの名前でもあります。プランのルートに別の ID を付けてください。`,
+      )
     }
     if (entry.change.kind === 'drop') continue
     // Every plan route claiming the name, whichever comes first in the document: one that takes it away wins.
@@ -521,57 +715,104 @@ function checkNavigation(plan: PlanDraft, app: PlanAppState, results: PlanCheckR
     const renamed = claims.find((candidate) => candidate.change.kind === 'rename' && candidate.change.from === entry.route)
     const added = claims.find((candidate) => candidate.change.kind === 'add')
     if (dropped) {
-      fail('plan:navigation-route', `The entry links "${entry.route}", which the plan drops (${dropped.id}).`)
+      fail('plan:navigation-route', `The entry links "${entry.route}", which the plan drops (${dropped.id}).`, `${links}は、プランで削除されます (${dropped.id})。`)
       continue
     }
     if (renamed) {
-      fail('plan:navigation-route', `The entry links "${entry.route}", which the plan renames to "${renamed.name}"; link it by the id "${renamed.id}".`)
+      fail(
+        'plan:navigation-route',
+        `The entry links "${entry.route}", which the plan renames to "${renamed.name}"; link it by the id "${renamed.id}".`,
+        `${links}は、プランで「${renamed.name}」に改名されます。ID「${renamed.id}」で指定してください。`,
+      )
       continue
     }
     if (added) {
-      fail('plan:navigation-route', `The entry names "${entry.route}", a route the plan adds; link it by the id "${added.id}".`)
+      fail('plan:navigation-route', `The entry names "${entry.route}", a route the plan adds; link it by the id "${added.id}".`, `このエントリが名前で指定した「${entry.route}」は、プランが追加するルートです。ID「${added.id}」で指定してください。`)
       continue
     }
     // The plan's own statement of the route, an `existing` or `alter` one by name included, is what it will be.
     const route = byId ?? claims[0]
     if (route) {
-      if (route.change.kind === 'drop') fail('plan:navigation-route', `The entry links the route "${route.id}", which the plan drops.`)
-      if (route.method !== 'GET' || !isParameterless(route.path)) fail('plan:navigation-route', `The entry links "${route.id}" (${route.method} ${route.path}); an entry links a GET route with no path parameter.`)
+      const linksRoute = `このエントリが指す「${route.id}」`
+      if (route.change.kind === 'drop') fail('plan:navigation-route', `The entry links the route "${route.id}", which the plan drops.`, `このエントリが指すルート「${route.id}」は、プランで削除されます。`)
+      if (route.method !== 'GET' || !isParameterless(route.path)) {
+        fail(
+          'plan:navigation-route',
+          `The entry links "${route.id}" (${route.method} ${route.path}); an entry links a GET route with no path parameter.`,
+          `${linksRoute}は ${route.method} ${route.path} です。${onlyGet}`,
+        )
+      }
       const action = actions.get(route.action)
       const response = action?.response
-      if (response && response.kind !== 'inertia') fail('plan:navigation-route', `The entry links "${route.id}", whose action does not render a page.`)
+      if (response && response.kind !== 'inertia') {
+        fail('plan:navigation-route', `The entry links "${route.id}", whose action does not render a page.`, `${linksRoute}のアクションは、ページを描画しません。`)
+      }
       const view = response?.kind === 'inertia' ? plan.views.find((candidate) => candidate.id === response.view) : undefined
-      if (action?.change.kind === 'drop' || view?.change.kind === 'drop') fail('plan:navigation-route', `The entry links "${route.id}", whose ${action?.change.kind === 'drop' ? 'action' : 'page'} the plan drops.`)
+      if (action?.change.kind === 'drop' || view?.change.kind === 'drop') {
+        const actionDropped = action?.change.kind === 'drop'
+        fail(
+          'plan:navigation-route',
+          `The entry links "${route.id}", whose ${actionDropped ? 'action' : 'page'} the plan drops.`,
+          `${linksRoute}の${actionDropped ? 'アクション' : 'ページ'}は、プランで削除されます。`,
+        )
+      }
       continue
     }
     if (isUnreadable(app.routes)) {
-      results.push(finding('plan:navigation-route', 'warn', `The routes could not be read (${app.routes.unreadable}), so the route "${entry.route}" the entry links was not confirmed.`, at))
+      results.push(finding('plan:navigation-route', 'warn', `The routes could not be read (${app.routes.unreadable}), so the route "${entry.route}" the entry links was not confirmed.`, {
+        ...at,
+        ja: { message: `ルートを読み取れなかったため (${app.routes.unreadable})、このエントリが指すルート「${entry.route}」を確認できませんでした。` },
+      }))
       continue
     }
     if (appNamed.length === 0) {
-      fail('plan:navigation-route', `The entry links "${entry.route}", which is neither the id of a route in the plan nor the name of one the application registers.`)
+      fail(
+        'plan:navigation-route',
+        `The entry links "${entry.route}", which is neither the id of a route in the plan nor the name of one the application registers.`,
+        `${links}は、プランのルートの ID でも、アプリケーションが登録しているルートの名前でもありません。`,
+      )
     } else if (!appNamed.some((candidate) => candidate.method.toUpperCase() === 'GET' && isParameterless(candidate.path))) {
-      fail('plan:navigation-route', `The entry links "${entry.route}" (${appNamed.map((candidate) => `${candidate.method} ${candidate.path}`).join(', ')}); an entry links a GET route with no path parameter.`)
+      const endpoints = appNamed.map((candidate) => `${candidate.method} ${candidate.path}`)
+      fail(
+        'plan:navigation-route',
+        `The entry links "${entry.route}" (${endpoints.join(', ')}); an entry links a GET route with no path parameter.`,
+        `${links}は ${endpoints.join('、')} です。${onlyGet}`,
+      )
     }
   }
+}
+
+/** A reason another module words in English, which the Japanese text quotes as it is. */
+function bothAs(english: string | undefined): Bilingual | undefined {
+  return english === undefined ? undefined : { en: english, ja: english }
 }
 
 /** A planned key is what `guren plugin` would declare for it, so it takes that command's rules and `defineEnv()`'s (RFC 0027 §1). */
 function checkEnvDeclarations(plan: PlanDraft, results: PlanCheckResult[]): void {
   for (const entry of plan.env ?? []) {
-    const problem = isRawEnvKey(entry.key)
-      ? 'defineEnv() refuses NODE_ENV and GUREN_* keys, which are framework gates, not app settings.'
+    const problem: Bilingual | undefined = isRawEnvKey(entry.key)
+      ? {
+          en: 'defineEnv() refuses NODE_ENV and GUREN_* keys, which are framework gates, not app settings.',
+          ja: 'NODE_ENV と GUREN_* のキーはフレームワークの切り替えに使うため、defineEnv() は受け付けません。',
+        }
       : entry.secret === true && entry.default !== undefined
-        ? 'a secret key states no default, since the plan is committed and rendered and a secret is never echoed.'
-        : envEntryProblem(planEnvEntry(entry))
+        ? {
+            en: 'a secret key states no default, since the plan is committed and rendered and a secret is never echoed.',
+            ja: 'プランはコミットされてページにも描画され、秘密の値は表示しないため、秘密のキーには既定値を書きません。',
+          }
+        : bothAs(envEntryProblem(planEnvEntry(entry)))
     if (problem === undefined) continue
-    results.push(finding('plan:env-declaration', 'fail', `The environment key "${entry.key}" cannot be declared as planned: ${problem}`, { elementId: entry.id, section: 'env' }))
+    results.push(finding('plan:env-declaration', 'fail', `The environment key "${entry.key}" cannot be declared as planned: ${problem.en}`, {
+      elementId: entry.id,
+      section: 'env',
+      ja: { message: `環境変数「${entry.key}」は、プランのとおりには宣言できません: ${problem.ja}` },
+    }))
   }
 }
 
 type TargetCheck = Pick<PlanAppTarget, 'id' | 'section' | 'current' | 'previous' | 'kind' | 'noun'> & {
-  /** What the name belongs to, e.g. ` of table "comments"`. */
-  scope?: string
+  /** What the name belongs to: ` of table "comments"` in English, `テーブル「comments」の` ahead of the noun in Japanese. */
+  scope?: Bilingual
   /** The app root the plan puts the element in; absent where the section is not read per root. */
   root?: PlanAppScope
   /** The other app roots declaring a name, which is what makes an absence a placement. */
@@ -581,12 +822,30 @@ type TargetCheck = Pick<PlanAppTarget, 'id' | 'section' | 'current' | 'previous'
    * any root's, and where only another root declares it the element is unjudged rather
    * than missing. The finding quotes this. Absent means the root's own names answer both.
    */
-  shared?: string
+  shared?: Bilingual
   /**
    * Why an absent name is unconfirmed rather than missing, when the reader answers a
    * lower bound: the result warns and quotes this. A collision is positive evidence either way.
    */
-  unconfirmedBecause?: string
+  unconfirmedBecause?: Bilingual
+}
+
+/** {@link PlanAppTarget.noun} in Japanese; a noun missing here is printed as the English one. */
+const NOUN_JA: Record<string, string> = {
+  'model class': 'モデルクラス',
+  'controller class': 'コントローラークラス',
+  validator: 'バリデーター',
+  resource: 'Resource',
+  policy: 'ポリシー',
+  'provider class': 'Provider クラス',
+  'config definition': '設定の定義',
+  'environment key': '環境変数',
+  'navigation entry for route': 'ナビゲーションエントリ',
+  page: 'ページ',
+  table: 'テーブル',
+  column: 'カラム',
+  action: 'アクション',
+  'route name': 'ルート名',
 }
 
 function checkTarget(target: TargetCheck, existing: ReadonlyArray<string>, results: PlanCheckResult[]): void {
@@ -594,6 +853,11 @@ function checkTarget(target: TargetCheck, existing: ReadonlyArray<string>, resul
   const elsewhere = (name: string): string[] => target.elsewhere?.(name) ?? []
   const where = { elementId: target.id, section: target.section }
   const root = target.root === undefined ? 'this application' : scopeName(target.root)
+  const rootJa = target.root === undefined ? 'このアプリケーション' : scopeJa(scopeName(target.root))
+  const nounJa = NOUN_JA[target.noun] ?? target.noun
+  // Japanese names the route first: ルート「posts.index」のナビゲーションエントリ.
+  const subjectJa = (name: string): string =>
+    target.noun === 'navigation entry for route' ? `ルート「${name}」の${nounJa}` : `${target.scope?.ja ?? ''}${nounJa}「${name}」`
   const collides = (name: string): boolean => has(name) || (target.shared !== undefined && elsewhere(name).length > 0)
   const collision = (name: string): void => {
     const other = has(name) ? undefined : elsewhere(name)[0]
@@ -601,9 +865,12 @@ function checkTarget(target: TargetCheck, existing: ReadonlyArray<string>, resul
       finding(
         'plan:app-collision',
         'fail',
-        `The ${target.noun} "${name}"${target.scope ?? ''} already exists in ${other ?? root}.`
-          + (other ? ` ${target.shared}` : ''),
-        where,
+        `The ${target.noun} "${name}"${target.scope?.en ?? ''} already exists in ${other ?? root}.`
+          + (other ? ` ${target.shared?.en}` : ''),
+        {
+          ...where,
+          ja: { message: `${subjectJa(name)}は、${other ? scopeJa(other) : rootJa}にすでにあります。${other ? (target.shared?.ja ?? '') : ''}` },
+        },
       ),
     )
   }
@@ -614,10 +881,17 @@ function checkTarget(target: TargetCheck, existing: ReadonlyArray<string>, resul
       finding(
         unconfirmed ? 'plan:app-unjudged' : 'plan:app-missing',
         unconfirmed ? 'warn' : 'fail',
-        `The ${target.noun} "${name}"${target.scope ?? ''} was not found in ${root}, and the plan's change is "${target.kind}".`
+        `The ${target.noun} "${name}"${target.scope?.en ?? ''} was not found in ${root}, and the plan's change is "${target.kind}".`
           + (others.length > 0 ? ` This application declares one in ${others.join(', ')}.` : '')
-          + (unconfirmed ? ` ${unconfirmed}` : ''),
-        where,
+          + (unconfirmed ? ` ${unconfirmed.en}` : ''),
+        {
+          ...where,
+          ja: {
+            message: `${subjectJa(name)}が${rootJa}に見つかりませんが、プランでの変更は「${target.kind}」です。`
+              + (others.length > 0 ? `このアプリケーションでは ${others.map(scopeJa).join('、')} で宣言されています。` : '')
+              + (unconfirmed ? unconfirmed.ja : ''),
+          },
+        },
       ),
     )
   }
@@ -640,8 +914,37 @@ function checkTarget(target: TargetCheck, existing: ReadonlyArray<string>, resul
  * own `db/schema.ts`, which is the file drizzle-kit reads, so two roots declaring one
  * name are one SQL table in one migration set and two identical exports of it.
  */
-const SHARED_SCHEMA =
-  "Every app root's schema is re-exported from the project's own db/schema.ts, so one name is one SQL table."
+const SHARED_SCHEMA: Bilingual = {
+  en: "Every app root's schema is re-exported from the project's own db/schema.ts, so one name is one SQL table.",
+  ja: 'プロジェクト直下と各モジュールのスキーマは、どれもプロジェクトの db/schema.ts から再エクスポートされるため、同じ名前は一つの SQL テーブルになります。',
+}
+
+/** {@link COLUMNS_ARE_A_LOWER_BOUND} and {@link VALIDATORS_ARE_A_LOWER_BOUND} with their Japanese. */
+const COLUMNS_LOWER_BOUND: Bilingual = {
+  en: COLUMNS_ARE_A_LOWER_BOUND,
+  ja: 'スキーマのパーサーが報告するテーブルのカラムは下限です。スプレッドで書いたカラムは報告されません。',
+}
+const VALIDATORS_LOWER_BOUND: Bilingual = {
+  en: VALIDATORS_ARE_A_LOWER_BOUND,
+  ja: `バリデーターは、${VALIDATORS_DIR}/ のファイルが宣言してエクスポートするものから読み取ります。ほかの場所で宣言や再エクスポートをしたスキーマは見えません。`,
+}
+
+/** What the unreadable-section warning calls each section the scanners read. */
+const APP_SECTION_JA: Record<string, string> = {
+  models: 'モデル',
+  controllers: 'コントローラー',
+  validators: 'バリデーター',
+  resources: 'Resource',
+  policies: 'ポリシー',
+  providers: 'Provider',
+  config: '設定',
+  env: '環境変数',
+  navigation: 'ナビゲーション',
+  pages: 'ページ',
+  tables: 'テーブル',
+  actions: 'アクション',
+  routes: 'ルート',
+}
 
 /**
  * A section as one app root sees it: the names declared there, and where else the same
@@ -679,11 +982,13 @@ function withSection<T>(
     use(section)
     return
   }
+  const nameJa = APP_SECTION_JA[name] ?? name
   results.push(
     finding(
       'plan:app-unreadable',
       'warn',
       `The application's ${name} could not be read (${section.unreadable}), so the plan's ${name} were neither confirmed nor refuted.`,
+      { ja: { message: `アプリケーションの${nameJa}を読み取れなかったため (${section.unreadable})、プランの${nameJa}は確かめられませんでした。` } },
     ),
   )
   orElse?.(section.unreadable)
@@ -700,7 +1005,7 @@ function checkAgainstApp(plan: PlanDraft, app: PlanAppState, results: PlanCheckR
         const { names, ...placement } = target.perRoot
           ? inRoot(entries, target.module)
           : { names: appNames(entries), root: undefined, elsewhere: undefined }
-        const unconfirmedBecause = appSection === 'validators' ? VALIDATORS_ARE_A_LOWER_BOUND : undefined
+        const unconfirmedBecause = appSection === 'validators' ? VALIDATORS_LOWER_BOUND : undefined
         checkTarget({ ...target, ...placement, unconfirmedBecause }, names, results)
       }
     })
@@ -720,7 +1025,7 @@ function checkAgainstApp(plan: PlanDraft, app: PlanAppState, results: PlanCheckR
   (reason) => {
     for (const model of plan.models) {
       if (model.change.kind === 'add' || model.columns.length === 0) continue
-      reportUnjudgedColumns(model, `the application's schema could not be read (${reason})`, results)
+      reportUnjudgedColumns(model, { en: `the application's schema could not be read (${reason})`, ja: `アプリケーションのスキーマを読み取れませんでした (${reason})。` }, results)
     }
   })
 
@@ -742,6 +1047,7 @@ function checkAgainstApp(plan: PlanDraft, app: PlanAppState, results: PlanCheckR
         finding('plan:app-collision', 'fail', `The route "${route.method} ${route.path}" is already registered by this application.`, {
           elementId: route.id,
           section: 'routes',
+          ja: { message: `ルート「${route.method} ${route.path}」は、このアプリケーションですでに登録されています。` },
         }),
       )
     }
@@ -760,17 +1066,23 @@ function checkColumnsAgainstApp(
   const table = findTable(tables, lookup, model.module ?? null)
   if (!table) {
     const other = elsewhere(lookup)
+    const scope = scopeName(model.module ?? null)
     reportUnjudgedColumns(
       model,
-      `table "${lookup}" was not found in ${scopeName(model.module ?? null)}`
-        + (other.length > 0 ? `, though this application declares one in ${other.join(', ')}` : ''),
+      {
+        en: `table "${lookup}" was not found in ${scope}`
+          + (other.length > 0 ? `, though this application declares one in ${other.join(', ')}` : ''),
+        ja: `テーブル「${lookup}」が${scopeJa(scope)}に見つかりませんでした。`
+          + (other.length > 0 ? `ただし、このアプリケーションでは ${other.map(scopeJa).join('、')} で宣言されています。` : ''),
+      },
       results,
     )
     return
   }
+  const tableName = table.tableName ?? table.identifier
   for (const target of targets) {
     checkTarget(
-      { ...target, scope: ` of table "${table.tableName ?? table.identifier}"`, unconfirmedBecause: COLUMNS_ARE_A_LOWER_BOUND },
+      { ...target, scope: { en: ` of table "${tableName}"`, ja: `テーブル「${tableName}」の` }, unconfirmedBecause: COLUMNS_LOWER_BOUND },
       table.columns,
       results,
     )
@@ -781,13 +1093,17 @@ function checkColumnsAgainstApp(
  * Columns the checks did not reach. Without it they are skipped in silence, which on
  * the rendered page is indistinguishable from a column that was checked and passed.
  */
-function reportUnjudgedColumns(model: PlanModel, because: string, results: PlanCheckResult[]): void {
+function reportUnjudgedColumns(model: PlanModel, because: Bilingual, results: PlanCheckResult[]): void {
   results.push(
     finding(
       'plan:app-unjudged',
       'warn',
-      `The ${model.columns.length} planned column(s) of "${model.name}" were neither confirmed nor refuted: ${because}.`,
-      { elementId: model.id, section: 'models' },
+      `The ${model.columns.length} planned column(s) of "${model.name}" were neither confirmed nor refuted: ${because.en}.`,
+      {
+        elementId: model.id,
+        section: 'models',
+        ja: { message: `モデル「${model.name}」でプランした ${model.columns.length} 個のカラムは、確かめられませんでした。${because.ja}` },
+      },
     ),
   )
 }
@@ -806,6 +1122,10 @@ function checkInflectedNames(plan: PlanDraft, results: PlanCheckResult[]): void 
           elementId: model.id,
           section: 'models',
           suggestion: 'A table the scaffolders do not derive has to be written by hand everywhere it is named.',
+          ja: {
+            message: `モデル「${model.name}」はテーブル「${model.table}」を宣言していますが、Guren の語形変化の規則では「${expected}」になります。`,
+            suggestion: 'scaffold が導かないテーブル名は、それを使う箇所すべてに手で書く必要があります。',
+          },
         },
       ),
     )
@@ -839,6 +1159,10 @@ function checkRouteAuthorization(plan: PlanDraft, index: PlanIndex, results: Pla
             elementId: route.id,
             section: 'routes',
             suggestion: 'Authentication says who is calling; it does not say they may.',
+            ja: {
+              message: `「${route.name}」はデータを変更し、認証も必要ですが、ポリシーも認可のミドルウェアも指定していません。`,
+              suggestion: '認証は呼び出し元が誰かを確かめるだけで、その操作をしてよいかまでは判断しません。',
+            },
           },
         ),
       )
@@ -850,7 +1174,11 @@ function checkRouteAuthorization(plan: PlanDraft, index: PlanIndex, results: Pla
           'plan:route-body',
           'warn',
           `"${route.name}" carries a ${route.method} body, but action "${action.name}" names no body validator.`,
-          { elementId: route.id, section: 'routes' },
+          {
+            elementId: route.id,
+            section: 'routes',
+            ja: { message: `「${route.name}」は ${route.method} のボディを受け取りますが、アクション「${action.name}」はボディのバリデーターを指定していません。` },
+          },
         ),
       )
     }
@@ -858,6 +1186,7 @@ function checkRouteAuthorization(plan: PlanDraft, index: PlanIndex, results: Pla
 }
 
 const MIGRATION_ANSWER = 'Answer every time; { "kind": "none", "reason": ... } is an accepted answer.'
+const MIGRATION_ANSWER_JA = '毎回答えてください。{ "kind": "none", "reason": ... } も答えとして認められます。'
 
 function checkDataMigrations(plan: PlanDraft, results: PlanCheckResult[]): void {
   for (const model of plan.models) {
@@ -870,7 +1199,15 @@ function checkDataMigrations(plan: PlanDraft, results: PlanCheckResult[]): void 
           'plan:data-migration',
           'fail',
           `Model "${model.name}" ${model.change.kind === 'drop' ? 'drops' : 'renames'} table "${model.tableRenamedFrom ?? model.table}" and states no dataMigration.`,
-          { elementId: model.id, section: 'models', suggestion: MIGRATION_ANSWER },
+          {
+            elementId: model.id,
+            section: 'models',
+            suggestion: MIGRATION_ANSWER,
+            ja: {
+              message: `モデル「${model.name}」はテーブル「${model.tableRenamedFrom ?? model.table}」を${model.change.kind === 'drop' ? '削除' : '改名'}しますが、dataMigration を書いていません。`,
+              suggestion: MIGRATION_ANSWER_JA,
+            },
+          },
         ),
       )
     }
@@ -884,7 +1221,15 @@ function checkDataMigrations(plan: PlanDraft, results: PlanCheckResult[]): void 
             'plan:data-migration',
             'fail',
             `Column "${column.name}" of "${model.name}" is a "${column.change.kind}" on an existing table and states no dataMigration.`,
-            { elementId: column.id, section: 'columns', suggestion: MIGRATION_ANSWER },
+            {
+              elementId: column.id,
+              section: 'columns',
+              suggestion: MIGRATION_ANSWER,
+              ja: {
+                message: `モデル「${model.name}」のカラム「${column.name}」は既存のテーブルに対する「${column.change.kind}」ですが、dataMigration を書いていません。`,
+                suggestion: MIGRATION_ANSWER_JA,
+              },
+            },
           ),
         )
       }
@@ -910,7 +1255,15 @@ function reportRenamePair(model: PlanModel, results: PlanCheckResult[]): void {
       'plan:rename-pair',
       'warn',
       `"${model.name}" drops "${from.name}" and adds "${to.name}" with the same type, which reads as a rename.`,
-      { elementId: to.id, section: 'columns', suggestion: 'A rename keeps the rows; a drop and an add do not.' },
+      {
+        elementId: to.id,
+        section: 'columns',
+        suggestion: 'A rename keeps the rows; a drop and an add do not.',
+        ja: {
+          message: `モデル「${model.name}」は「${from.name}」を削除し、同じ型の「${to.name}」を追加します。これは改名のように見えます。`,
+          suggestion: '改名なら行は残りますが、削除と追加では残りません。',
+        },
+      },
     ),
   )
 }
@@ -934,6 +1287,10 @@ function checkAcceptanceCoverage(plan: PlanDraft, index: PlanIndex, results: Pla
               elementId: action.id,
               section: 'actions',
               suggestion: 'Restate the route this action serves as { "kind": "existing" }, then give it an acceptance behaviour.',
+              ja: {
+                message: `アクション「${action.name}」は変更されますが、そこへ届くルートがプランにないため、受け入れ条件の振る舞いでルートを指定できません。`,
+                suggestion: 'このアクションが応答するルートを { "kind": "existing" } として書き、そのルートに受け入れ条件の振る舞いを付けてください。',
+              },
             },
           ),
         )
@@ -949,6 +1306,10 @@ function checkAcceptanceCoverage(plan: PlanDraft, index: PlanIndex, results: Pla
             elementId: action.id,
             section: 'actions',
             suggestion: 'An altered action may change no shape a scanner reads, so its behaviours are the only evidence it works.',
+            ja: {
+              message: `アクション「${action.name}」は変更されますが、そのルートを指定した受け入れ条件の振る舞いがありません。`,
+              suggestion: '変更したアクションはスキャナーが読める形を何も変えないことがあるため、動くことを示す証拠は振る舞いしかありません。',
+            },
           },
         ),
       )
@@ -961,17 +1322,18 @@ function checkAcceptanceCoverage(plan: PlanDraft, index: PlanIndex, results: Pla
     if (!action) continue
     const kinds = new Set(behavioursOf(route.id).map((behaviour) => behaviour.kind))
     const { authenticates } = classifyMiddleware([...route.middleware, ...action.authorization.middleware])
-    const wanted: Array<[boolean, PlanAcceptance['kind'], string]> = [
-      [Boolean(action.body ?? action.params ?? action.query), 'validation', 'names a validator'],
-      [authenticates, 'unauthenticated', 'requires authentication'],
-      [action.authorization.policy !== undefined, 'forbidden', 'enforces a policy'],
+    const wanted: Array<[boolean, PlanAcceptance['kind'], Bilingual]> = [
+      [Boolean(action.body ?? action.params ?? action.query), 'validation', { en: 'names a validator', ja: 'バリデーターを指定しています' }],
+      [authenticates, 'unauthenticated', { en: 'requires authentication', ja: '認証が必要です' }],
+      [action.authorization.policy !== undefined, 'forbidden', { en: 'enforces a policy', ja: 'ポリシーで制限しています' }],
     ]
     for (const [applies, kind, because] of wanted) {
       if (!applies || kinds.has(kind)) continue
       results.push(
-        finding('plan:acceptance', 'warn', `"${route.name}" ${because}, but no acceptance behaviour of kind "${kind}" names it.`, {
+        finding('plan:acceptance', 'warn', `"${route.name}" ${because.en}, but no acceptance behaviour of kind "${kind}" names it.`, {
           elementId: route.id,
           section: 'routes',
+          ja: { message: `「${route.name}」は${because.ja}が、このルートを指定した種類「${kind}」の受け入れ条件の振る舞いがありません。` },
         }),
       )
     }
@@ -993,15 +1355,23 @@ function checkRedRuns(plan: PlanDraft, app: PlanAppState, results: PlanCheckResu
 
   for (const { id, step, because } of planMayPassNow(plan, derivation, rootModels)) {
     const name = routes.get(because.route)?.name ?? because.route
-    const answers = because.kind === 'exists' ? `"${name}" exists already (${because.change})` : `${because.task} mounts "${name}" before this behaviour's tests step`
+    const exists = because.kind === 'exists'
+    const answers = exists ? `"${name}" exists already (${because.change})` : `${because.task} mounts "${name}" before this behaviour's tests step`
+    const answersJa = exists ? `「${name}」はすでにあります (${because.change})` : `${because.task} が、この振る舞いのテストのステップより前に「${name}」をマウントします`
     results.push(
       finding('plan:may-pass-now', 'warn', `Behaviour "${id}" may pass before its implementation exists: ${answers}, and its test has nothing to set up, so tests:fail would refuse ${step}.`, {
         elementId: id,
         section: 'acceptance',
         suggestion:
-          because.kind === 'exists'
+          exists
             ? 'If it guards what the route does today, mark it "alreadyHolds": true (not where the plan adds that guard, whose test fails today); otherwise give it a setup or an expectation the route meets only once the work is done.'
             : `Move it to ${because.task}, which adds the route: its tests step sees the test fail before that work exists.`,
+        ja: {
+          message: `振る舞い「${id}」は、実装ができる前に通ってしまうかもしれません。${answersJa}。テストで準備することも何もないため、tests:fail は ${step} を拒否します。`,
+          suggestion: exists
+            ? 'ルートが今すでに守っていることを確かめる振る舞いなら、"alreadyHolds": true を付けてください (その守りをプランが追加するなら付けません。そのテストは今は失敗します)。そうでなければ、作業が終わって初めてルートが満たす準備か期待を書いてください。'
+            : `ルートを追加する ${because.task} へ移してください。そのタスクのテストのステップなら、作業ができる前にテストが失敗することを確かめられます。`,
+        },
       }),
     )
   }
@@ -1014,15 +1384,36 @@ function checkRedRuns(plan: PlanDraft, app: PlanAppState, results: PlanCheckResu
       const route = routes.get(behaviour.route)
       if (!route) continue
       const before = routeAnswersBefore(plan, derivation, task, route)
-      const unheld = (why: string, suggestion: string): void => {
-        results.push(finding('plan:already-holds', 'warn', `Behaviour "${behaviour.id}" is marked "alreadyHolds", but ${why}.`, { elementId: behaviour.id, section: 'acceptance', suggestion }))
+      const unheld = (why: Bilingual, suggestion: Bilingual): void => {
+        results.push(finding('plan:already-holds', 'warn', `Behaviour "${behaviour.id}" is marked "alreadyHolds", but ${why.en}.`, {
+          elementId: behaviour.id,
+          section: 'acceptance',
+          suggestion: suggestion.en,
+          ja: { message: `振る舞い「${behaviour.id}」には "alreadyHolds" が付いていますが、${why.ja}。`, suggestion: suggestion.ja },
+        }))
       }
-      const dropTheMark = 'Drop the mark, so tests:fail sees its test fail before the implementation exists.'
-      if (!before) unheld(`nothing answers its route "${route.name}" before its tests step, so it cannot hold yet`, dropTheMark)
-      else if (before.kind === 'wired') {
-        unheld(`its route "${route.name}" is added by ${before.task}, so it holds only through this plan's work`, `Move it to ${before.task} and drop the mark: that task's tests step sees it fail before the route exists.`)
+      const dropTheMark: Bilingual = {
+        en: 'Drop the mark, so tests:fail sees its test fail before the implementation exists.',
+        ja: 'この印を外してください。そうすれば tests:fail で、実装ができる前にテストが失敗することを確かめられます。',
+      }
+      if (!before) {
+        unheld({
+          en: `nothing answers its route "${route.name}" before its tests step, so it cannot hold yet`,
+          ja: `テストのステップより前にルート「${route.name}」に応答するものがないため、まだ成り立ちません`,
+        }, dropTheMark)
+      } else if (before.kind === 'wired') {
+        unheld({
+          en: `its route "${route.name}" is added by ${before.task}, so it holds only through this plan's work`,
+          ja: `ルート「${route.name}」は ${before.task} で追加されるため、このプランの作業によってしか成り立ちません`,
+        }, {
+          en: `Move it to ${before.task} and drop the mark: that task's tests step sees it fail before the route exists.`,
+          ja: `${before.task} へ移して印を外してください。そのタスクのテストのステップで、ルートができる前に失敗することを確かめられます。`,
+        })
       } else if (behaviour.kind === 'unauthenticated' && addsAuthentication(route, actions.get(route.action), app)) {
-        unheld(`the plan puts authentication on "${route.name}", which the application's route does not apply now, so its test fails today`, dropTheMark)
+        unheld({
+          en: `the plan puts authentication on "${route.name}", which the application's route does not apply now, so its test fails today`,
+          ja: `プランは「${route.name}」に認証を付けますが、アプリケーションの今のルートには認証がないため、そのテストは今は失敗します`,
+        }, dropTheMark)
       }
     }
   }
@@ -1051,6 +1442,7 @@ function checkApiOnlyViews(plan: PlanDraft, app: PlanAppState, results: PlanChec
       finding('plan:api-only-view', 'fail', `This application is API-only, and "${view.page}" is an Inertia page it cannot render.`, {
         elementId: view.id,
         section: 'views',
+        ja: { message: `このアプリケーションは API 専用のため、Inertia のページ「${view.page}」を描画できません。` },
       }),
     )
   }

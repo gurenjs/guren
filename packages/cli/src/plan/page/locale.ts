@@ -124,6 +124,18 @@ export function spoken<K extends keyof HTMLElementTagNameMap>(tag: K, className:
   return node
 }
 
+/** {@link tel} unbound, for a node its caller redraws itself; the values may hold nodes, as {@link spoken}'s cannot. */
+export function phrased<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  className: string | null,
+  key: string,
+  values?: PhraseValues,
+): HTMLElementTagNameMap[K] {
+  const node = formatInto(el(tag, className), phrase(key), values)
+  node.setAttribute('lang', uiLocale)
+  return node
+}
+
 /** The attribute is named here, not passed in: the page sets none by a computed name. */
 export function ariaLabel(node: Element, key: string, values?: Values): void {
   localise(() => {

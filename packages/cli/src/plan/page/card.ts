@@ -3,9 +3,10 @@
 import type { PlanChangeKind } from '../diagram'
 import type { PlanChange } from '../schema'
 import type { PlanCheckResult } from '../validate'
-import { anchorId, el, groupBy, idMap, isNode, link, list } from './dom'
+import { checkSpan, checkText, statusBadge } from './checks'
+import { anchorId, clear, el, groupBy, idMap, isNode, link, list } from './dom'
 import { impactNote, indexImpact } from './impact'
-import { t, tel, words } from './locale'
+import { localise, t, tel, words } from './locale'
 import type { PlanBreakingChange, PlanLink, PlanPagePayload } from './payload'
 import { reviewControls } from './review'
 
@@ -128,8 +129,15 @@ export function card(options: CardOptions): HTMLElement {
   if (impact) node.appendChild(impact)
   for (const result of checksFor[options.id] ?? []) {
     const line = el('p', 'note')
-    line.appendChild(el('span', 'badge badge-' + result.status, result.status))
-    line.appendChild(document.createTextNode(' ' + result.title + ': ' + result.message))
+    localise(() => {
+      clear(line)
+      const text = checkText(result)
+      line.appendChild(statusBadge(result.status))
+      line.appendChild(document.createTextNode(' '))
+      line.appendChild(checkSpan(text.title))
+      line.appendChild(document.createTextNode(': '))
+      line.appendChild(checkSpan(text.message))
+    })
     node.appendChild(line)
   }
 

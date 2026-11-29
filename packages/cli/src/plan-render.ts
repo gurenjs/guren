@@ -12,10 +12,10 @@ import type { PlanAppState } from './plan/app-state'
 import { planOutputPath, writeFileAtomic } from './plan/beside'
 import { isPlanLocale, matchPlanLocale, PLAN_LOCALES, type PlanLocale } from './plan/locales'
 import { planChangesExisting, planImpact } from './plan/impact'
-import { planLaneForecast } from './plan/lane-forecast'
+import { laneForecastReasonJa, planLaneForecast } from './plan/lane-forecast'
 import { groupElementsWithoutBehaviour, planElementsWithoutBehaviour } from './plan/reach'
 import { renderPlanHtml } from './plan/render'
-import { settleBuiltFindings, validatePlan, type PlanCheckResult } from './plan/validate'
+import { settleBuiltFindings, validatePlan, withoutTranslations, type PlanCheckResult } from './plan/validate'
 import { planSchemaFor, type Plan, type PlanDraft } from './plan/schema'
 
 export interface RenderPlanFileOptions {
@@ -37,7 +37,7 @@ export interface RenderPlanFileOptions {
 
 export interface RenderedPlanFile {
   path: string
-  /** Every §2 finding, as the page received them. */
+  /** Every §2 finding the page received, in English alone: the page carries their translations as well. */
   checks: PlanCheckResult[]
 }
 
@@ -113,6 +113,13 @@ export function withoutBehaviourCheck(plan: PlanDraft | Plan): PlanCheckResult |
     advisory: true,
     message: `No behaviour can reach ${elements.length === 1 ? 'this element' : `these ${elements.length} elements`}, so approving the plan accepts each as complete on its step's verified run, with no waiver at plan:close: ${groupElementsWithoutBehaviour(elements).join('; ')}.`,
     suggestion: "plan:approve records the acceptance for this plan hash only, and plan:status reports each one accepted once its step's run holds.",
+    translations: {
+      ja: {
+        title: '振る舞いなしで完了する要素',
+        message: `${elements.length === 1 ? 'この要素' : `この ${elements.length} 個の要素`}にはどの振る舞いも届かないため、プランを承認すると、それぞれステップの検証が通った時点で完了として受け入れられ、plan:close での免除は要りません。${groupElementsWithoutBehaviour(elements, 'ja').join('。')}。`,
+        suggestion: 'plan:approve は、このプランのハッシュに対してだけ受け入れを記録します。plan:status は、ステップの実行結果が有効な間、それぞれを受け入れ済み (accepted) として報告します。',
+      },
+    },
   }
 }
 
@@ -130,6 +137,13 @@ export function laneForecastCheck(plan: PlanDraft | Plan): PlanCheckResult | und
     advisory: true,
     message: `A person will still read the implementation of ${entries.length === 1 ? 'this element' : `these ${entries.length} elements`}: ${entries.map((entry) => `${entry.id} (${entry.change}, ${entry.lane === 'high' ? 'always high' : 'medium'}: ${entry.fact}, ${entry.reason})`).join('; ')}.`,
     suggestion: 'A lower bound: the implementation can add facts the plan does not state, which keep their own lane. Everything else the plan adds can merge on evidence once enforcement is on.',
+    translations: {
+      ja: {
+        title: '人が読む実装',
+        message: `${entries.length === 1 ? 'この要素' : `この ${entries.length} 個の要素`}の実装は、引き続き人が読みます。${entries.map((entry) => `${entry.id} (${entry.change}、${entry.lane === 'high' ? '常に high' : 'medium'}: ${entry.fact}、${laneForecastReasonJa(entry.reason) ?? entry.reason})`).join('。')}。`,
+        suggestion: 'これは下限です。実装がプランにない事実を加えることがあり、その事実はそれぞれのレーンのままです。プランが追加するほかのものは、強制が有効になれば証拠をもとにマージできます。',
+      },
+    },
   }
 }
 
@@ -173,5 +187,5 @@ export async function renderPlanFile(planPath: string, options: RenderPlanFileOp
     if (error instanceof CliError) throw error
     throw new CliError(`Cannot write the page to ${target}: ${(error as Error).message}`)
   }
-  return { path: target, checks }
+  return { path: target, checks: checks.map(withoutTranslations) }
 }

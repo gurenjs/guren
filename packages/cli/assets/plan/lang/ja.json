@@ -59,6 +59,9 @@
   "mark.noted": "コメントあり",
   "mark.clean": "コメント",
 
+  "badge.pass": "通過",
+  "badge.warn": "警告",
+  "badge.fail": "失敗",
   "badge.renameFrom": "{from} から改名",
   "badge.breaking": "破壊的変更",
   "badge.assumed": "仮定",

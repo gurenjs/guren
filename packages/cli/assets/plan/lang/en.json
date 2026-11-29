@@ -59,6 +59,9 @@
   "mark.noted": "commented",
   "mark.clean": "comment",
 
+  "badge.pass": "pass",
+  "badge.warn": "warn",
+  "badge.fail": "fail",
   "badge.renameFrom": "rename from {from}",
   "badge.breaking": "breaking",
   "badge.assumed": "assumed",

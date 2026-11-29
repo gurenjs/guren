@@ -70,6 +70,8 @@ interface PlanReferenceDefinition {
    * for `bind[].model` is the binding rather than the route.
    */
   label: (site: Holder, owner: Holder) => string
+  /** The same reference as a Japanese noun phrase, for the plan page in `ja`. */
+  labelJa: (site: Holder, owner: Holder) => string
 }
 
 export interface PlanReference {
@@ -78,6 +80,7 @@ export interface PlanReference {
   to: string
   expected: PlanElementSection | null
   label: string
+  labelJa: string
   field: PlanReferenceField
 }
 
@@ -87,12 +90,14 @@ const definition = (
   path: string,
   expected: PlanElementSection | null,
   label: PlanReferenceDefinition['label'] | string,
+  labelJa: PlanReferenceDefinition['labelJa'] | string,
 ): PlanReferenceDefinition => ({
   field,
   owner,
   path,
   expected,
   label: typeof label === 'string' ? () => label : label,
+  labelJa: typeof labelJa === 'string' ? () => labelJa : labelJa,
 })
 
 /**
@@ -101,28 +106,28 @@ const definition = (
  * element in the order the page lists them.
  */
 export const PLAN_REFERENCES: ReadonlyArray<PlanReferenceDefinition> = [
-  definition('question.affects', 'questions', 'affects[]', null, 'The question affects'),
-  definition('model.relationship', 'models', 'relationships[].target', 'models', (site) => `Relationship "${site.name}"`),
-  definition('column.references', 'columns', 'references.model', 'models', (_site, owner) => `The foreign key on "${owner.name}"`),
-  definition('action.params', 'actions', 'params', 'validators', 'The params validator'),
-  definition('action.query', 'actions', 'query', 'validators', 'The query validator'),
-  definition('action.body', 'actions', 'body', 'validators', 'The body validator'),
-  definition('action.policy', 'actions', 'authorization.policy.id', 'policies', 'The policy'),
-  definition('action.view', 'actions', 'response.view', 'views', 'The response page'),
-  definition('action.resource', 'actions', 'response.resource', 'resources', 'The response resource'),
-  definition('flow.node', 'flows', 'nodes[].element', null, (site) => `Flow step "${site.label}"`),
-  definition('route.action', 'routes', 'action', 'actions', 'The route action'),
-  definition('route.bind', 'routes', 'bind[].model', 'models', (site) => `The binding for ":${site.param}"`),
-  definition('view.propResource', 'views', 'props[].resource', 'resources', (site) => `The resource of prop "${site.name}"`),
-  definition('view.actionRoute', 'views', 'actions[].route', 'routes', (site) => `The route of action "${site.label}"`),
-  definition('view.formValidator', 'views', 'form.validator', 'validators', 'The form validator'),
-  definition('view.formSubmitsTo', 'views', 'form.submitsTo', 'routes', 'The form target'),
-  definition('resource.model', 'resources', 'model', 'models', 'The resource model'),
-  definition('policy.model', 'policies', 'model', 'models', 'The policy model'),
-  definition('navigation.policy', 'navigation', 'can.policy', 'policies', (_site, owner) => `The policy of the entry for "${owner.route}"`),
-  definition('task.covers', 'tasks', 'covers[]', null, 'The task covers'),
-  definition('acceptance.route', 'acceptance', 'route', 'routes', 'The behaviour route'),
-  definition('acceptance.inertia', 'acceptance', 'expect.inertia', 'views', 'The expected page'),
+  definition('question.affects', 'questions', 'affects[]', null, 'The question affects', '質問の影響先'),
+  definition('model.relationship', 'models', 'relationships[].target', 'models', (site) => `Relationship "${site.name}"`, (site) => `リレーション「${site.name}」の対象`),
+  definition('column.references', 'columns', 'references.model', 'models', (_site, owner) => `The foreign key on "${owner.name}"`, (_site, owner) => `「${owner.name}」の外部キーの参照先`),
+  definition('action.params', 'actions', 'params', 'validators', 'The params validator', 'params のバリデーター'),
+  definition('action.query', 'actions', 'query', 'validators', 'The query validator', 'query のバリデーター'),
+  definition('action.body', 'actions', 'body', 'validators', 'The body validator', 'body のバリデーター'),
+  definition('action.policy', 'actions', 'authorization.policy.id', 'policies', 'The policy', 'ポリシー'),
+  definition('action.view', 'actions', 'response.view', 'views', 'The response page', 'レスポンスのページ'),
+  definition('action.resource', 'actions', 'response.resource', 'resources', 'The response resource', 'レスポンスの Resource'),
+  definition('flow.node', 'flows', 'nodes[].element', null, (site) => `Flow step "${site.label}"`, (site) => `フローのステップ「${site.label}」`),
+  definition('route.action', 'routes', 'action', 'actions', 'The route action', 'ルートのアクション'),
+  definition('route.bind', 'routes', 'bind[].model', 'models', (site) => `The binding for ":${site.param}"`, (site) => `「:${site.param}」のバインディング先`),
+  definition('view.propResource', 'views', 'props[].resource', 'resources', (site) => `The resource of prop "${site.name}"`, (site) => `prop「${site.name}」の Resource`),
+  definition('view.actionRoute', 'views', 'actions[].route', 'routes', (site) => `The route of action "${site.label}"`, (site) => `アクション「${site.label}」のルート`),
+  definition('view.formValidator', 'views', 'form.validator', 'validators', 'The form validator', 'フォームのバリデーター'),
+  definition('view.formSubmitsTo', 'views', 'form.submitsTo', 'routes', 'The form target', 'フォームの送信先'),
+  definition('resource.model', 'resources', 'model', 'models', 'The resource model', 'Resource のモデル'),
+  definition('policy.model', 'policies', 'model', 'models', 'The policy model', 'ポリシーのモデル'),
+  definition('navigation.policy', 'navigation', 'can.policy', 'policies', (_site, owner) => `The policy of the entry for "${owner.route}"`, (_site, owner) => `「${owner.route}」のエントリのポリシー`),
+  definition('task.covers', 'tasks', 'covers[]', null, 'The task covers', 'タスクの対象'),
+  definition('acceptance.route', 'acceptance', 'route', 'routes', 'The behaviour route', '振る舞いのルート'),
+  definition('acceptance.inertia', 'acceptance', 'expect.inertia', 'views', 'The expected page', '期待するページ'),
 ]
 
 const BY_OWNER = new Map<PlanElementSection, PlanReferenceDefinition[]>()
@@ -144,6 +149,7 @@ export function listPlanReferences(plan: PlanDraft): PlanReference[] {
           to: value,
           expected: entry.expected,
           label: entry.label(site, element),
+          labelJa: entry.labelJa(site, element),
           field: entry.field,
         })
       }
