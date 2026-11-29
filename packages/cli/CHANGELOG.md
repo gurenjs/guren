@@ -1,5 +1,36 @@
 # @guren/cli
 
+## 2.41.0
+
+### Minor Changes
+
+- 0248b8d: The surfaces that dispatch an agent tool without the invocation pipeline now honour `confirm` (RFC 0042 §2.5).
+
+  - `guren tool:call` asks before it runs a `confirm` tool: in a terminal it shows the route's message and the arguments as the audit trail would record them, and anywhere nobody can be asked (a script, CI, `--json`) the call is refused unless `--confirm` is passed. `--preflight` never asks.
+  - `app.agent().call()` in `@guren/testing` throws for a `confirm` tool unless the test passes `{ confirm: true }`, so a test no longer shows a call succeeding that every agent surface would ask about or refuse. A rehearsal (`{ preflight: true }`) is unaffected.
+  - `.guren/agents.gen.ts` carries `confirm` for a tool that declares it.
+  - `guren check` warns (`agent-route-confirm-webmcp`, advisory) on a route that declares `confirm` and `expose: { webMcp: true }`: the tool is kept off WebMCP either way.
+  - `tool:list` shows `confirm` among a tool's flags, and `tool:inspect` on a `Confirm:` line.
+  - The agent harness's `agent-interface` skill documents the field. Run `bunx guren agent:sync` to refresh an installed harness.
+
+  `@guren/server` exports `readAgentConfirm()`, the one reading of the field that the derivation, the router and `guren check` share.
+
+- faf95b2: A chat can now answer the confirmations an agent asks in it (RFC 0043 §1.2). `ChatRequestSchema` accepts a user turn (`ChatTurnSchema`) or `{ conversation, answers }` (`ChatAnswerSchema`). `createChatTransport()` posts the answers that `addToolApprovalResponse()` recorded on the last assistant message, and `@guren/plugin-ai/client` re-exports `lastAssistantMessageIsCompleteWithApprovalResponses` for `useChat({ sendAutomaticallyWhen })`. `make:ai-agent --chat` writes a controller and routes on `ChatRequestSchema`, and an `AgentChat` that shows each question with **Run it** and **Cancel**. An `AgentChat.tsx` copied by an earlier release is the app's own and is not rewritten. Copy the new one with `--force`, or add the buttons by hand. `ChatRequestSchema` refuses a body that carries both a message and answers. Because its body is a union, forms codegen writes no `<slug>SendForm` for a route on it; the scaffolded chat uses none. While a question waits, the scaffolded chat holds new messages, and an answer that fails to send says to reload the page, since only the stored conversation knows whether the tool ran.
+- bc1ce09: `guren graph` now shows the event flow (RFC 0044 §2). The graph gains `event`, `listener`, `job`, `mail` and `notification` nodes and four relations, read from source:
+
+  - `emits`, `dispatches` and `sends` start at the controller, job or listener whose method makes the call, with the action or member and the form (`form:broadcast` for `broadcastEvent()`) as evidence;
+  - `listensTo` pairs a listener with its event, from its `static event` or from an `on()` handler that runs it.
+
+  A call whose subject the reader cannot follow to a class is listed as unresolved and leaves its relation partial.
+
+  The JSON moves to `schemaVersion: 2`, and the published schema with it. A consumer that switches on `kind` or `relation` sees new values, and one that validates against version 1 refuses the output, so check the field. `deps:exposure` judges only the sections it reads, so a partial event-flow section never fails it, and its attribution is unchanged. The Dev Center's symbol filter lists the new kinds.
+
+### Patch Changes
+
+- Updated dependencies [0248b8d]
+- Updated dependencies [dfaf556]
+  - @guren/server@2.40.0
+
 ## 2.40.0
 
 ### Minor Changes
