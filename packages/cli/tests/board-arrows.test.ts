@@ -30,11 +30,11 @@ const FLOW: EventFlow = {
 function app(flow: EventFlow | { unreadable: string } = FLOW): ReturnType<typeof planAppState> {
   const entry = (effect: SideEffectTarget) => ({ className: effect.className, module: null, file: effect.file, usedIn: [], unprovenIn: [], mentionedIn: [] })
   const detail = {
-    routes: [{ name: 'posts.store', method: 'POST', path: '/posts', action: 'PostController.store', middleware: [], hasInlineMiddleware: false, bindings: {} }],
+    routes: [{ name: 'posts.store', method: 'POST', path: '/posts', action: 'PostController.store', module: null, middleware: [], hasInlineMiddleware: false, bindings: {} }],
     sideEffects: { event: [entry(POST_CREATED), entry(POSTS_CHANGED)], listener: [entry(NOTIFY)], job: [entry(PROCESS)], mail: [], notification: [entry(PUBLISHED)] },
     eventFlow: flow,
   }
-  return planAppState({ detail: detail as unknown as PlanAppDetail })
+  return planAppState({ actions: ['PostController.store', 'PostController.update'], detail: detail as unknown as PlanAppDetail })
 }
 
 type Note = Board['notes'][number]
@@ -48,6 +48,8 @@ const NOTES: Note[] = [
   note('published', 'external', { kind: 'notification', name: 'PostPublished' }),
   note('process', 'command', { kind: 'job', name: 'ProcessPost' }),
   note('post', 'aggregate', { kind: 'model', name: 'Post' }),
+  note('ghost', 'command', { kind: 'action', name: 'PostController.nothere' }),
+  note('billing', 'command', { kind: 'action', name: 'PostController.store', module: 'billing' }),
   note('loose', 'event'),
 ]
 
@@ -78,18 +80,29 @@ describe('judgeBoardArrows', () => {
     ])
   })
 
-  test('should leave unjudged an arrow with an unlinked end or a pair of kinds the flow cannot show', () => {
-    expect(judge([['loose', 'created'], ['post', 'created'], ['created', 'store'], ['published', 'created']])).toEqual([
+  test('should leave unjudged an arrow with an unlinked end, a link the app lacks, or a pair of kinds the flow cannot show', () => {
+    expect(judge([['loose', 'created'], ['post', 'created'], ['created', 'store'], ['published', 'created'], ['ghost', 'created'], ['billing', 'created']])).toEqual([
       { arrow: 'loose>created', state: 'unjudged' },
       { arrow: 'post>created', state: 'unjudged' },
       { arrow: 'created>store', state: 'unjudged' },
       { arrow: 'published>created', state: 'unjudged' },
+      { arrow: 'ghost>created', state: 'unjudged' },
+      { arrow: 'billing>created', state: 'unjudged' },
     ])
   })
 
-  test('should read every linked arrow unknown when the flow itself could not be read', () => {
-    expect(judge([['store', 'created']], app({ unreadable: 'app/Http/Controllers/PostController.ts could not be parsed' }))).toEqual([
+  test('should read every judged pair unknown when the flow could not be read, and keep the rest unjudged', () => {
+    expect(judge([['store', 'created'], ['post', 'created']], app({ unreadable: 'app/Http/Controllers/PostController.ts could not be parsed' }))).toEqual([
       { arrow: 'store>created', state: 'unknown' },
+      { arrow: 'post>created', state: 'unjudged' },
+    ])
+  })
+
+  test('should read an event arrow unknown while a listener registration could not be followed', () => {
+    const flow: EventFlow = { ...FLOW, unread: [{ form: 'listen', owner: { kind: 'other', file: 'app/Providers/EventServiceProvider.ts' }, file: 'app/Providers/EventServiceProvider.ts', line: 3 }] }
+    expect(judge([['changed', 'notify'], ['changed', 'published']], app(flow))).toEqual([
+      { arrow: 'changed>notify', state: 'unknown' },
+      { arrow: 'changed>published', state: 'unknown' },
     ])
   })
 })

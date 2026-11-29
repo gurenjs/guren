@@ -317,7 +317,7 @@ describe('the link overlay on the page', () => {
     const note = (id: string, link: { kind: 'model' | 'event' | 'route'; name: string }) => ({ id, kind: 'event' as const, text: 'x', x: 0, y: 0, link })
     const cc = note('cc', { kind: 'route', name: 'posts.publish' })
     const bb = note('bb', { kind: 'event', name: 'PostPublished' })
-    const states = arrowStates(REPORT, [cc, bb, note('aa', { kind: 'model', name: 'Post' })])
+    const states = arrowStates(REPORT)
     expect([...states.keys()]).toEqual(['cc>bb'])
     expect(arrowStateOf('cc>bb', cc, bb, states)?.state).toBe('missing')
     expect(arrowStateOf('cc>bb', cc, note('bb', { kind: 'event', name: 'PostArchived' }), states)).toBeUndefined()

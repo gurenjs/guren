@@ -55,13 +55,16 @@ export interface ArrowState {
   reason?: string
 }
 
-function arrowEndsKey(from: BoardNote | undefined, to: BoardNote | undefined): string | undefined {
+function arrowEndsKey(from: { link?: BoardLink } | undefined, to: { link?: BoardLink } | undefined): string | undefined {
   return from?.link && to?.link ? `${linkKey(from.link)}>${linkKey(to.link)}` : undefined
 }
 
-/** The arrows the code does not show (`missing`) or could not settle (`unknown`), keyed `from>to`. */
-export function arrowStates(report: BoardStatusReport, notes: readonly BoardNote[]): Map<string, ArrowState> {
-  const byId = new Map(notes.map((note) => [note.id, note]))
+/**
+ * The arrows the code does not show (`missing`) or could not settle (`unknown`), keyed `from>to`,
+ * with the links the report judged, never the canvas's, so a note relinked meanwhile is not drawn.
+ */
+export function arrowStates(report: BoardStatusReport): Map<string, ArrowState> {
+  const byId = new Map(report.notes.map((note) => [note.id, note]))
   const states = new Map<string, ArrowState>()
   for (const arrow of report.arrows ?? []) {
     if (arrow.state !== 'missing' && arrow.state !== 'unknown') continue

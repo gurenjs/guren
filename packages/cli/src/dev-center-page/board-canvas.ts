@@ -736,7 +736,7 @@ export function mountBoardCanvas(
     } else {
       const { report } = reading
       linkStates = noteLinkStates(report)
-      arrowJudged = arrowStates(report, view.notes)
+      arrowJudged = arrowStates(report)
       const counts = linkCounts(report)
       const parts = LINK_STATES.filter((state) => counts[state] > 0).map((state) => words(`links.${state}`, { count: counts[state] }))
       const lines = [parts.length ? words('links.counts', { counts: parts.join(' · ') }) : words('links.none')]
