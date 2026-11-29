@@ -4,8 +4,9 @@ import { GRAPH_SCHEMA_VERSION, type GraphResult } from './application-graph'
 import type { BoardOverview } from './board/store'
 import { handleBoardListRequest, handleBoardRequest } from './dev-center-board'
 import { createInboxHandler, type InboxSources } from './dev-center-inbox'
+import { createRemoteHandler, type RemoteOptions } from './dev-center-remote'
 import { handleEvidenceRequest, serveBrowserScreenshot } from './dev-center-evidence'
-import { boardRoute, BOARDS_JSON_PATH, INBOX_JSON_PATH, INBOX_LINE_PATH, BOARDS_PAGE_PATH, boardSlugFromPath, browserScreenshotRoute, MCP_APPS_PAGE_PATH, MCP_APPS_SANDBOX_PATH, mcpAppsSandboxOrigin, planEvidenceSlug, planReadinessRoute, planSlugFromPath, reviewRoute, UI_CATALOG_JSON_PATH, UI_CATALOG_PAGE_PATH } from './dev-center-links'
+import { boardRoute, BOARDS_JSON_PATH, INBOX_JSON_PATH, INBOX_LINE_PATH, INBOX_REMOTE_PATH, BOARDS_PAGE_PATH, boardSlugFromPath, browserScreenshotRoute, MCP_APPS_PAGE_PATH, MCP_APPS_SANDBOX_PATH, mcpAppsSandboxOrigin, planEvidenceSlug, planReadinessRoute, planSlugFromPath, reviewRoute, UI_CATALOG_JSON_PATH, UI_CATALOG_PAGE_PATH } from './dev-center-links'
 import { handleReadinessRequest, type ReadinessRunner } from './dev-center-readiness'
 import { handleReviewRequest } from './dev-center-review'
 import { devCenterShell } from './dev-center-shell'
@@ -25,6 +26,8 @@ export function createDevCenterHandler(options: {
   uiCatalog?: (cwd: string, viteUrl: string | undefined) => Promise<UiCatalog>
   /** What the inbox reads, for tests; each defaults to the reader the CLI commands use. */
   inbox?: InboxSources
+  /** The `gh` the inbox's remote half reads through, for tests. */
+  remote?: RemoteOptions
   /** The app's Vite dev server, which renders the catalog's preview. */
   viteUrl?: () => string | undefined
 }): { fetch(request: Request): Promise<Response> } {
@@ -33,6 +36,7 @@ export function createDevCenterHandler(options: {
   const loadPlans = options.plans ?? readPlanOverview
   const loadUiCatalog = options.uiCatalog ?? readUiCatalog
   const inbox = createInboxHandler(options.cwd, { plans: loadPlans, ...options.inbox })
+  const remote = createRemoteHandler(options.cwd, options.remote)
   const viteUrl = options.viteUrl ?? (() => process.env.VITE_DEV_SERVER_URL)
   let running: Promise<GraphResult> | undefined
   let queued: Promise<GraphResult> | undefined
@@ -80,6 +84,7 @@ export function createDevCenterHandler(options: {
       }
       if (path === BOARDS_JSON_PATH) return handleBoardListRequest(options.cwd, options.boards)
       if (path === INBOX_JSON_PATH || path === INBOX_LINE_PATH) return inbox(request)
+      if (path === INBOX_REMOTE_PATH) return remote(request)
       if (path === UI_CATALOG_JSON_PATH) {
         try { return Response.json(await loadUiCatalog(options.cwd, viteUrl()), { headers }) }
         catch { return Response.json({ schemaVersion: 1, error: { code: 'read-failed', message: 'The copied components could not be read.' } }, { headers, status: 503 }) }

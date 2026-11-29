@@ -22,7 +22,7 @@ const DEV_CENTER_READ_PATHS = [
   '/_guren/browser/:run/screenshots/:sha256',
   '/_guren/ui', '/_guren/ui.json', '/_guren/mcp-apps', '/_guren/mcp-apps/sandbox',
   '/_guren/boards', '/_guren/boards.json', '/_guren/boards/:slug', '/_guren/boards/:slug/board.json', '/_guren/boards/:slug/status',
-  '/_guren/inbox.json', '/_guren/inbox/line.json',
+  '/_guren/inbox.json', '/_guren/inbox/line.json', '/_guren/inbox/remote.json',
 ]
 
 export const DEV_MCP_CLI_TOO_OLD =

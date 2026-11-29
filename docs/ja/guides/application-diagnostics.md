@@ -137,8 +137,14 @@ bunx guren dev-center
 | Plan to check | 計画、承認、記録のどれかが読めないとき |
 | Lesson proposed | `docs/lessons/`(ルートかモジュールのもの)の教訓が `status: draft` のままのとき |
 | Line | `guren factory:status` が `missing` と判定した段階 |
+| Held change | open な PR のうち、Change ワークフローがアップロードした変更の記録(`guren-record-<head>`)の下限が medium か high のもの、または hold を持つもの |
+| Plan to review(PR) | open な PR が計画を変えていて、承認のファイルは変えていないとき |
+| Lesson proposed(PR) | open な PR の head にある教訓が `status: draft` のままのとき |
+| Intake | 担当者もラベルもない open な issue |
 
-エージェントが進められる計画は、**With the agent** に折りたたんで出ます。件数はタブのタイトルにも出ます。line の段階は `factory:status` がアプリを読むので、ほかの項目より後から届きます。1 回読んだ結果は 30 秒のあいだ、どのタブにも使い回され、**Refresh inbox** を押すと読み直します。読めなかった段階は一覧の下に出ます。計画のコマンドには `--app` が付くので、どのディレクトリに貼っても動きます。一覧の下には、読んでいないものを示します。このバージョンでは PR と issue を読まないので、open な PR の中の計画と教訓、Held change、未整理の issue は出ません。inbox が空でも、そこに何も待っていないとは限りません。
+エージェントが進められる計画は、**With the agent** に折りたたんで出ます。件数はタブのタイトルにも出ます。line の段階は `factory:status` がアプリを読むので、ほかの項目より後から届きます。1 回読んだ結果は 30 秒のあいだ、どのタブにも使い回され、**Refresh inbox** を押すと読み直します。読めなかった段階は一覧の下に出ます。計画のコマンドには `--app` が付くので、どのディレクトリに貼っても動きます。一覧の下には読んでいないものを示すので、inbox が空でも、何も待っていないとは限りません。
+
+PR と issue は、自分の `gh` のログインで読みます。PR は 30 件、issue は 50 件までで、1 回読んだ結果は 60 秒のあいだ、どのタブにも使い回されます。下書きの PR と、Change ワークフローの実行が失敗した PR は **With the agent** に、hold のない low の変更は **Flowing** に、記録がまだない PR(実行中、`change.yml` がない、artifact が期限切れ)は **Not judged yet** に入ります。`gh` がない、ログインしていない、GitHub のリモートがないときは、読んでいないものの先頭にそのことが出ます。GitHub から来たタイトルとリンクは文字として出し、リンクはリポジトリと同じホストを指すときだけ残します。
 
 ### 計画
 

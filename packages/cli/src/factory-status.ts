@@ -12,6 +12,7 @@ import { planComponents } from './agent-targets'
 import { REVIEW_DOC_FILE, syncReviewDoc, type ReviewDocResult } from './change/review-doc'
 import { readReviewPolicySource, REVIEW_POLICY_FILE } from './change/review-policy'
 import { toPosixRelative } from './discovery'
+import { defaultGh, ghRepository, type GhResult, type GhRunner } from './github-cli'
 import { discoverPlanFiles } from './plan-check'
 import { runCaptured } from './subprocess'
 
@@ -36,7 +37,7 @@ export interface FactoryStatusReport {
   stages: FactoryStageStatus[]
 }
 
-export type GhResult = { ok: true; stdout: string } | { ok: false; stderr: string }
+export type { GhResult }
 
 export interface FactoryStatusOptions {
   /** Read the repository's rules through `gh` for the merge stage. */
@@ -44,7 +45,7 @@ export interface FactoryStatusOptions {
   /** Defaults to `change:policy --check`. */
   reviewDoc?: (cwd: string) => Promise<ReviewDocResult>
   /** `gh` with these arguments. Defaults to the `gh` on PATH. */
-  gh?: (args: readonly string[], cwd: string) => Promise<GhResult>
+  gh?: GhRunner
   /** The repository's top-level directory, where GitHub reads `.github/` from. Defaults to `git rev-parse --show-toplevel`. */
   repositoryRoot?: string
 }
@@ -184,14 +185,6 @@ async function review(cwd: string, check: (cwd: string) => Promise<ReviewDocResu
   return { stage: 'review', read, status: 'ready', detail: `the generated blocks are current${gaps}` }
 }
 
-function hostOf(url: string): string | undefined {
-  try {
-    return new URL(url).host
-  } catch {
-    return undefined
-  }
-}
-
 type Protection = 'requires-pull-request' | 'other' | 'none' | 'unreadable'
 
 async function merge(cwd: string, options: FactoryStatusOptions): Promise<FactoryStageStatus> {
@@ -200,12 +193,9 @@ async function merge(cwd: string, options: FactoryStatusOptions): Promise<Factor
   const base = { stage: 'merge' as const, read: [REVIEW_POLICY_FILE, ...(options.remote ? ["the default branch's rules and protection on GitHub"] : [])] }
   if (!options.remote) return { ...base, status: 'unknown', detail: `the repository's rules are read with --remote${policy ? `; ${policy}` : ''}` }
   const gh = options.gh ?? defaultGh
-  const repository = await gh(['repo', 'view', '--json', 'url,nameWithOwner,defaultBranchRef', '--jq', '.url + " " + .nameWithOwner + " " + .defaultBranchRef.name'], cwd)
-  const [url, name, branch] = repository.ok ? repository.stdout.trim().split(' ') : []
-  const host = url ? hostOf(url) : undefined
-  if (!host || !name || !branch) return { ...base, status: 'unknown', detail: 'gh could not name the repository and its default branch (no gh, no login, or no GitHub remote)' }
-  const [owner, repo] = name.split('/').map(encodeURIComponent)
-  const path = `repos/${owner}/${repo}`
+  const repository = await ghRepository(gh, cwd)
+  if (!repository) return { ...base, status: 'unknown', detail: 'gh could not name the repository and its default branch (no gh, no login, or no GitHub remote)' }
+  const { host, name, defaultBranch: branch, apiPath: path } = repository
   const target = `${name}@${branch}`
   const rules = await gh(['api', '--hostname', host, '--paginate', `${path}/rules/branches/${encodeURIComponent(branch)}`, '--jq', '.[].type'], cwd)
   if (!rules.ok) return { ...base, status: 'unknown', detail: `gh could not read the rules of ${target}` }
@@ -225,11 +215,6 @@ async function merge(cwd: string, options: FactoryStatusOptions): Promise<Factor
   return { ...base, status: 'missing', detail: `${branch} has no ruleset or branch protection`, fix }
 }
 
-const defaultGh = async (args: readonly string[], cwd: string): Promise<GhResult> => {
-  const result = await runCaptured(['gh', ...args], cwd, { timeoutMs: 30_000 }).catch((error: Error) => ({ exitCode: 1, timedOut: false, stdout: '', stderr: error.message }))
-  return result.exitCode === 0 && !result.timedOut ? { ok: true, stdout: result.stdout } : { ok: false, stderr: result.stderr }
-}
-
 async function learn(cwd: string): Promise<FactoryStageStatus> {
   const lessons = (await readdir(join(cwd, 'docs/lessons')).catch(() => [] as string[])).filter((name) => name.endsWith('.md'))
   return {
@@ -241,7 +226,8 @@ async function learn(cwd: string): Promise<FactoryStageStatus> {
   }
 }
 
-async function repositoryRoot(cwd: string): Promise<string> {
+/** The checkout's top-level directory, or `cwd` outside a repository. */
+export async function repositoryRoot(cwd: string): Promise<string> {
   const result = await runCaptured(['git', 'rev-parse', '--show-toplevel'], cwd, { timeoutMs: 10_000 }).catch(() => undefined)
   return result && result.exitCode === 0 ? result.stdout.trim() : cwd
 }
