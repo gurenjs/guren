@@ -622,9 +622,10 @@ export class TestApp {
   }
 
   /**
-   * Replace the app's `queue` binding: `Job.dispatch()`, `dispatchAfter()` and
-   * `QueueManager.dispatch()` push to a recording driver, a delayed push counted when it
-   * is pushed. A driver pinned with the deprecated `setQueueDriver()` still wins.
+   * Replace the app's `queue` binding: `QueueManager.dispatch()` pushes to a recording
+   * driver, a delayed push counted when it is pushed. `Job.dispatch()` resolves the default
+   * application's binding, so it is recorded while that is this app; a driver pinned with
+   * the deprecated `setQueueDriver()` still wins.
    */
   fakeQueue(): FakeQueue & Disposable {
     const fake = fakeQueue()
@@ -632,12 +633,15 @@ export class TestApp {
   }
 
   /**
-   * Replace the app's `mail` binding: a sent mail is recorded instead of delivered. A
-   * mail sent with `queue()` is a queued job, which `fakeQueue()` records.
+   * Replace the app's `mail` binding: a sent mail is recorded instead of delivered, with
+   * the default `from` the app configured. A mail sent with `queue()` is a queued job, which
+   * `fakeQueue()` records; notification mail goes through the manager its channel holds.
    */
   fakeMail(): FakeMail & Disposable {
     const fake = fakeMail()
-    return this.bindFake('mail', 'fakeMail', fake, new RecordingMailManager(fake.getTransport()))
+    const real = this.container?.makeOptional('mail')
+    const config = { default: real?.getDefaultTransportName(), from: real?.getDefaultFrom() }
+    return this.bindFake('mail', 'fakeMail', fake, new RecordingMailManager(fake.getTransport(), config, this.container))
   }
 
   /** Replace the app's `notifications` binding: `send*()` is recorded, `shouldSend()` honoured, no channel called. */
@@ -646,7 +650,7 @@ export class TestApp {
     return this.bindFake('notifications', 'fakeNotifications', fake, new RecordingNotificationManager(fake))
   }
 
-  /** Replace the app's `broadcast` binding: `broadcast()` and `broadcastEvent()` are recorded, nothing published. */
+  /** Replace the app's `broadcast` binding: `broadcastEvent()` and every publish through a channel are recorded, nothing delivered. */
   fakeBroadcasts(): FakeBroadcasts & Disposable {
     const fake = fakeBroadcasts()
     return this.bindFake('broadcast', 'fakeBroadcasts', fake, new RecordingBroadcastManager(fake))

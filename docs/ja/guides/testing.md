@@ -297,10 +297,10 @@ interface DatabaseConnection {
 | メソッド | 差し替えるキー | 記録するもの |
 |--------|----------|------------------|
 | `fakeEvents()` | `events` | `emit()` と `emitParallel()`。リスナーは実行されない |
-| `fakeQueue()` | `queue` | `Job.dispatch()`、`dispatchAfter()`、`QueueManager.dispatch()` を含むすべての積み込み。遅延つきのジョブも積んだ時点で数える |
-| `fakeMail()` | `mail` | 送信したすべてのメール。`queue()` で送ったメールはキューに積まれたジョブなので、`fakeQueue()` が記録する |
+| `fakeQueue()` | `queue` | `QueueManager.dispatch()` による積み込み。`Job.dispatch()` と `dispatchAfter()` は、このアプリが既定のアプリ（最後に作られたアプリ）である間だけ記録する。遅延つきのジョブも積んだ時点で数える |
+| `fakeMail()` | `mail` | `mail` のバインディングを通して送ったメール。アプリに設定した既定の `from` も付く。`queue()` で送ったメールはキューに積まれたジョブなので `fakeQueue()` が記録し、通知のメールはチャネルが持つマネージャーを通る |
 | `fakeNotifications()` | `notifications` | `send()`、`sendNow()` と `*ToMany()` の各形、`via()` が返したチャネルも含む。`shouldSend()` は守られ、チャネルは呼ばれない |
-| `fakeBroadcasts()` | `broadcast` | `broadcastEvent()` をクライアントが購読する名前とチャネルで記録し、`broadcast()` も記録する |
+| `fakeBroadcasts()` | `broadcast` | `broadcastEvent()` をクライアントが購読する名前とチャネルで記録する。`broadcast()`、`toChannel()`、`toPrivate()`、`toPresence()` からの送信もすべて記録する |
 
 どのメソッドもアサーションを持つフェイクを返します。必要なテストの中で `using` を使って受け取っておけば、テストの終わりにアプリ本来のサービスに戻ります。
 

@@ -2,6 +2,7 @@ import {
   BroadcastManager,
   EventManager,
   MailManager,
+  MemoryBroadcastDriver,
   NotificationManager,
   QueueManager,
   broadcastChannelsOf,
@@ -9,8 +10,11 @@ import {
 } from '@guren/server'
 import type {
   BroadcastableEvent,
+  BroadcastDriver,
   BroadcastEventOptions,
+  ContainerLike,
   Event,
+  MailConfig,
   MailTransport,
   Notifiable,
   Notification,
@@ -42,7 +46,7 @@ export class RecordingEventManager extends EventManager {
   }
 }
 
-/** Every connection name resolves to the fake driver, so `onConnection()` is recorded too. */
+/** Every `driver(name)` resolves to the fake driver, so a job sent to a named driver is recorded too. */
 export class RecordingQueueManager extends QueueManager {
   constructor(private readonly fakeDriver: QueueDriver) {
     super()
@@ -57,10 +61,14 @@ export class RecordingQueueManager extends QueueManager {
   }
 }
 
-/** Every transport name resolves to the fake transport. `queue()` still goes through the queue. */
+/**
+ * Every transport name resolves to the fake transport. Built with the app's default `from`
+ * and its container, so a message carries the address real delivery would and `queue()`
+ * still goes through the app's queue.
+ */
 export class RecordingMailManager extends MailManager {
-  constructor(private readonly fakeTransport: MailTransport) {
-    super()
+  constructor(private readonly fakeTransport: MailTransport, config: MailConfig, container: ContainerLike | undefined) {
+    super(config, container)
   }
 
   override transport(): MailTransport {
@@ -89,14 +97,32 @@ export class RecordingNotificationManager extends NotificationManager {
   }
 }
 
-/** Names and channels are read as the real manager reads them, so a `live()` prop's event name is what is asserted. */
-export class RecordingBroadcastManager extends BroadcastManager {
+/** A driver that records each publish and delivers none, so no subscriber sees it. */
+class RecordingBroadcastDriver extends MemoryBroadcastDriver {
   constructor(private readonly fake: FakeBroadcasts) {
     super()
   }
 
-  override async broadcast(channelName: string, event: string, data: unknown): Promise<void> {
-    this.fake.record({ name: event, channels: [channelName], data })
+  override async publish(channel: string, event: string, data: unknown): Promise<void> {
+    this.fake.record({ name: event, channels: [channel], data })
+  }
+}
+
+/**
+ * Every driver is the recording one, so `broadcast()`, `toChannel()`, `toPrivate()` and
+ * `toPresence()` are recorded. `broadcastEvent()` is one entry whatever its channels, its
+ * name read as the real manager reads it, so a `live()` prop's event name is what is asserted.
+ */
+export class RecordingBroadcastManager extends BroadcastManager {
+  private readonly recorder: RecordingBroadcastDriver
+
+  constructor(private readonly fake: FakeBroadcasts) {
+    super()
+    this.recorder = new RecordingBroadcastDriver(fake)
+  }
+
+  override driver(): BroadcastDriver {
+    return this.recorder
   }
 
   override async broadcastEvent(event: BroadcastableEvent, _options: BroadcastEventOptions = {}): Promise<void> {

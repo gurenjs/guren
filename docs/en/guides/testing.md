@@ -297,10 +297,10 @@ Tests should not send real mail, run real listeners, push real jobs or publish r
 | Method | Replaces | What is recorded |
 |--------|----------|------------------|
 | `fakeEvents()` | `events` | `emit()` and `emitParallel()`; no listener runs |
-| `fakeQueue()` | `queue` | every push, `Job.dispatch()`, `dispatchAfter()` and `QueueManager.dispatch()` included; a delayed job counts when it is pushed |
-| `fakeMail()` | `mail` | every sent mail; a mail sent with `queue()` is a queued job, which `fakeQueue()` records |
+| `fakeQueue()` | `queue` | every push through `QueueManager.dispatch()`, and `Job.dispatch()` and `dispatchAfter()` while this app is the default application (the last one created); a delayed job counts when it is pushed |
+| `fakeMail()` | `mail` | every mail sent through the `mail` binding, with the app's default `from`; a mail sent with `queue()` is a queued job, which `fakeQueue()` records, and a notification's mail goes through the manager its channel holds |
 | `fakeNotifications()` | `notifications` | `send()`, `sendNow()` and the `*ToMany()` forms, with the channels `via()` named; `shouldSend()` is honoured and no channel is called |
-| `fakeBroadcasts()` | `broadcast` | `broadcastEvent()` under the name and channels a client subscribes to, and `broadcast()` |
+| `fakeBroadcasts()` | `broadcast` | `broadcastEvent()` under the name and channels a client subscribes to, and every publish through `broadcast()`, `toChannel()`, `toPrivate()` and `toPresence()` |
 
 Each returns the fake with its assertions. Bind it with `using` inside the test that needs it, so the app's own service comes back when the test ends:
 

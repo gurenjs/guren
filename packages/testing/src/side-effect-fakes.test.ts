@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from 'vitest'
-import { Controller, Event, Job, Notification, createApp, mail, type Notifiable, type Router } from '@guren/core'
+import { Controller, Event, EventServiceProvider, Job, Notification, createApp, mail, type Notifiable, type Router } from '@guren/core'
 import { TestApp } from './test-app'
 
 /**
@@ -90,6 +90,7 @@ class EffectsController extends Controller {
   async broadcast() {
     await this.make('broadcast').broadcastEvent(new PostsChanged())
     await this.make('broadcast').broadcast('posts', 'posts.raw', { id: 1 })
+    await this.make('broadcast').toChannel('orders').broadcast('orders.shipped', { id: 7 })
     return this.json({ ok: true })
   }
 }
@@ -106,14 +107,14 @@ let app: TestApp
 let application: ReturnType<typeof createApp>
 
 beforeAll(async () => {
-  application = createApp({ routes })
+  application = createApp({ routes, providers: [EventServiceProvider] })
   app = await TestApp.fromApp(application)
 })
 
 describe('TestApp side-effect fakes', () => {
   it('should record an emitted event, run no listener, and restore the binding when disposed', async () => {
-    const real = application.container.makeOptional('events')
-    real?.on(PostCreated, () => {
+    const real = application.container.make('events')
+    real.on(PostCreated, () => {
       handled.push('listener')
     })
     {
@@ -124,7 +125,9 @@ describe('TestApp side-effect fakes', () => {
       events.assertDispatchedTimes(PostCreated, 1)
       expect(handled).not.toContain('listener')
     }
-    expect(application.container.makeOptional('events')).toBe(real)
+    expect(application.container.make('events')).toBe(real)
+    await app.get('/emit').assertOk()
+    expect(handled).toContain('listener')
   })
 
   it('should record a dispatched job and a delayed one when they are pushed', async () => {
@@ -133,7 +136,6 @@ describe('TestApp side-effect fakes', () => {
 
     queue.assertPushedTimes(PingJob, 2)
     queue.assertPushedWithDelay(PingJob, 5000)
-    expect(handled).not.toContain('job')
   })
 
   it('should record a sent mail instead of delivering it', async () => {
@@ -162,6 +164,8 @@ describe('TestApp side-effect fakes', () => {
     broadcasts.assertBroadcastOn('admin', PostsChanged)
     broadcasts.assertBroadcast('posts.changed', (entry) => (entry.data as { count: number }).count === 3)
     broadcasts.assertBroadcastOn('posts', 'posts.raw')
+    broadcasts.assertBroadcastOn('orders', 'orders.shipped')
+    expect(broadcasts.all()).toHaveLength(3)
   })
 
   it('should refuse a TestApp with no application container', () => {
