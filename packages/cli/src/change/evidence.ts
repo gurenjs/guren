@@ -21,7 +21,8 @@ import { loadBaseRecord } from './base-record'
 import { auditChangeRevisions, readHeadRecords, type HeadRecords } from './revision-audit'
 import type { SecurityRecords } from './security-records'
 import type { RedRunObservation } from './red-runs'
-import { PLAYWRIGHT_CONFIG, runBrowserEvidence, type BrowserRunResult } from './browser-evidence'
+import type { BrowserRunOptions, BrowserRunResult } from './browser-evidence'
+import { BROWSER_MAP_DIR, BROWSER_MAP_INDEX } from '../browser-map'
 import type { PlanStepRecord } from '../plan/state'
 import type { PlanTaskDerivation } from '../plan/tasks'
 import { TEST_FILE_PATTERN } from '../discovery'
@@ -137,7 +138,7 @@ export interface ChangeEvidenceOptions {
   /** Defaults to `change:lane`'s own judgement; `records` takes the head's security records, or why there are none. */
   lane?: (cwd: string, base: string, head: string, audit: boolean, deps: boolean, records?: HeadRecordsSink, baseRecord?: string) => Promise<ChangeLaneReport>
   /** Defaults to `runBrowserEvidence()`: asked only for a change a page renders from, in an app with the Playwright config. */
-  browserRun?: (cwd: string, paths: readonly string[], routesOrCatalogs: boolean) => Promise<(BrowserRunResult & { uncovered: string[] }) | { unavailable: string }>
+  browserRun?: (cwd: string, paths: readonly string[], routesOrCatalogs: boolean, options?: BrowserRunOptions) => Promise<(BrowserRunResult & { uncovered: string[] }) | { unavailable: string }>
   /** Defaults to {@link gatherPlanEvidence}: asked only while a plan at the head is not closed. */
   planEvidence?: (cwd: string, lane: ChangeLaneReport) => Promise<PlanEvidence[]>
 }
@@ -376,7 +377,9 @@ function ownVersion(): string | null {
   return null
 }
 
-const BROWSER_CONFIGS = ['playwright.browser.config.ts', 'e2e.browser.config.ts']
+// `change/browser-evidence.ts` runs this config's specs; the behaviour specs' config counts as configured too.
+const PLAYWRIGHT_CONFIG = 'playwright.browser.config.ts'
+const BROWSER_CONFIGS = [PLAYWRIGHT_CONFIG, 'e2e.browser.config.ts']
 
 async function changedPaths(cwd: string, lane: ChangeLaneReport): Promise<string[]> {
   const change = await resolveChange(cwd, lane.base, lane.head)
@@ -416,8 +419,10 @@ export async function collectChangeEvidence(options: ChangeEvidenceOptions): Pro
   if (checkout !== undefined && checkoutAfter !== checkout) {
     hold('checkout-moved', `the checkout moved from ${checkout.slice(0, 12)} to ${checkoutAfter?.slice(0, 12) ?? 'no commit'} while the gate ran, so the gate judged code the change may not hold`)
   }
+  let afterGate: string[] | null = null
   if (dirty !== null && dirty.length === 0) {
     const after = await trackedChanges(cwd)
+    afterGate = after
     if (after === null) hold('checkout-unreadable', 'git status did not answer after the gate, so what the gate rewrote could not be ruled out')
     else if (after.length > 0) hold('gate-rewrote-tree', `the gate rewrote ${after.length} committed ${after.length === 1 ? 'file' : 'files'}, so it judged its own output rather than the commit: ${after.slice(0, 5).map((line) => statusPath(line)).join(', ')}. Commit what codegen writes`)
   }
@@ -443,7 +448,12 @@ export async function collectChangeEvidence(options: ChangeEvidenceOptions): Pro
     const rewritten = await trackedChanges(cwd)
     if (moved !== checkout) hold('checkout-moved', `the checkout moved from ${checkout?.slice(0, 12) ?? 'no commit'} to ${moved?.slice(0, 12) ?? 'no commit'} while ${what} ran, so they may have judged code the change does not hold`)
     else if (rewritten === null) hold('checkout-unreadable', `git status did not answer after ${what} ran, so what they rewrote could not be ruled out`)
-    else if (rewritten.length > 0 && dirty !== null && dirty.length === 0) hold(code, `${what} rewrote ${rewritten.length} committed ${rewritten.length === 1 ? 'file' : 'files'}, so they judged their own output rather than the commit: ${rewritten.slice(0, 5).map((line) => statusPath(line)).join(', ')}`)
+    else if (dirty !== null && dirty.length === 0) {
+      // What the gate rewrote is the gate's hold already; only what changed since is this run's.
+      const before = new Set(afterGate ?? [])
+      const own = rewritten.filter((line) => !before.has(line))
+      if (own.length > 0) hold(code, `${what} rewrote ${own.length} committed ${own.length === 1 ? 'file' : 'files'}, so they judged their own output rather than the commit: ${own.slice(0, 5).map((line) => statusPath(line)).join(', ')}`)
+    }
   }
 
   const atHead = lane?.plans ?? []
@@ -487,7 +497,10 @@ export async function collectChangeEvidence(options: ChangeEvidenceOptions): Pro
     const everything = pages.some((path) => !/(?:^|\/)resources\/js\/pages\//u.test(path))
     let ran: Awaited<ReturnType<NonNullable<ChangeEvidenceOptions['browserRun']>>>
     try {
-      ran = await (options.browserRun ?? runBrowserEvidence)(cwd, pages, everything)
+      // The feature documents browser:map committed at the merge base: a feature the change's routes removed is in them.
+      const listing = await runGitText(cwd, ['ls-tree', '--name-only', `${lane.mergeBase}:./${BROWSER_MAP_DIR}`])
+      const baseFeatureFiles = (listing ?? '').split('\n').filter((name) => name.endsWith('.md')).map((name) => `${BROWSER_MAP_DIR}/${name}`).filter((file) => file !== BROWSER_MAP_INDEX)
+      ran = await (options.browserRun ?? (await import('./browser-evidence')).runBrowserEvidence)(cwd, pages, everything, { baseFeatureFiles })
     } catch (error) {
       ran = { unavailable: `the browser specs could not run: ${firstLine(error)}` }
     }

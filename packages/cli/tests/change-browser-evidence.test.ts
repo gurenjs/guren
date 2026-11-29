@@ -8,32 +8,67 @@ import { judgeChangeLane } from '../src/change/lane'
 import { openChange, resolveChange } from '../src/change/resolve'
 import { createTempRoot } from './helpers'
 
-const report = (tests: Array<{ title: string; status: string; fixme?: true }>, errors: unknown[] = []) => ({
+interface CaseInput {
+  title: string
+  status: string
+  expectedStatus?: string
+  fixme?: true
+  results?: string[]
+  file?: string
+}
+
+const STARTED = '2026-11-29T10:00:00.000Z'
+const report = (tests: CaseInput[], errors: unknown[] = [], startTime = STARTED) => ({
   config: {},
   errors,
-  suites: [{ title: 'smoke.browser.ts', specs: [], suites: [{ title: 'signed in', specs: tests.map((entry) => ({ title: entry.title, tests: [{ status: entry.status, annotations: entry.fixme ? [{ type: 'fixme' }] : [] }] })) }] }],
+  stats: { startTime },
+  suites: [{
+    title: 'smoke.browser.ts',
+    file: 'generated/smoke.browser.ts',
+    specs: [],
+    suites: [{
+      title: 'signed in',
+      specs: tests.map((entry) => ({
+        title: entry.title,
+        ...(entry.file ? { file: entry.file } : {}),
+        tests: [{ status: entry.status, expectedStatus: entry.expectedStatus ?? (entry.status === 'skipped' ? 'skipped' : 'passed'), annotations: entry.fixme ? [{ type: 'fixme' }] : [], results: (entry.results ?? ['passed']).map((status) => ({ status })) }],
+      })),
+    }],
+  }],
 })
 
 describe('readSpecReport', () => {
-  test('should count passed, failed, skipped and fixme cases, a flaky one as failed', () => {
+  test('should count passed, failed, skipped and fixme cases, a flaky one, an expected failure and an interrupted one as failed', () => {
     expect(readSpecReport(report([
       { title: 'posts: GET /posts renders posts/Index', status: 'expected' },
       { title: 'comments: GET /comments renders comments/Index', status: 'unexpected' },
       { title: 'jobs: GET /jobs renders jobs/Index', status: 'flaky' },
+      { title: 'tags: GET /tags renders tags/Index', status: 'expected', expectedStatus: 'failed' },
+      { title: 'users: GET /users renders users/Index', status: 'skipped', results: ['interrupted'] },
       { title: 'drafts: every route rendering it takes a path parameter', status: 'skipped', fixme: true },
       { title: 'archive: skipped', status: 'skipped' },
-    ]))).toEqual({ cases: { passed: 1, failed: 2, skipped: 1, fixme: 1 }, passing: ['posts: GET /posts renders posts/Index'] })
+      // A passing case outside the smoke spec covers no feature.
+      { title: 'posts: seeds the posts', status: 'expected', file: 'posts.browser.ts' },
+    ]))).toEqual({ cases: { passed: 2, failed: 4, skipped: 1, fixme: 1 }, passing: ['posts: GET /posts renders posts/Index'] })
   })
 
-  test('should read nothing from a document that is not a report, or a run with errors outside any test', () => {
-    expect(readSpecReport({ suites: 'x' })).toBeUndefined()
+  test('should read nothing from a document that is not a report, one older than the run, or a run with errors outside any test', () => {
+    expect(readSpecReport({ suites: [] })).toBeUndefined()
     expect(readSpecReport(report([], [{ message: 'webServer did not start' }]))).toBeUndefined()
-    expect(readSpecReport(report([{ title: 'a', status: 'interrupted' }]))).toBeUndefined()
+    expect(readSpecReport(report([{ title: 'a', status: 'bogus' }]))).toBeUndefined()
+    expect(readSpecReport(report([]), new Date('2026-11-29T11:00:00.000Z'))).toBeUndefined()
+    expect(readSpecReport(report([]), new Date(STARTED))).toEqual({ cases: { passed: 0, failed: 0, skipped: 0, fixme: 0 }, passing: [] })
   })
 })
 
 describe('uncoveredFeatures', () => {
-  const features = [{ name: 'posts', pages: ['posts/Index', 'posts/Show'] }, { name: 'jobs', pages: ['jobs/Index'] }]
+  const feature = (name: string, pages: string[], landmarkPages = pages.slice(0, 1)) => ({
+    name,
+    file: `docs/browser/${name}.md`,
+    pages,
+    landmark: { method: 'GET', path: `/${name}`, middleware: [], pages: landmarkPages },
+  })
+  const features = [feature('posts', ['posts/Index', 'posts/Show']), feature('jobs', ['jobs/Index'])]
 
   test('should name a touched feature with no passing smoke case, and a page no feature holds', () => {
     const touched = { pages: new Map([['posts/Show', 'resources/js/pages/posts/Show.tsx'], ['drafts/Index', 'resources/js/pages/drafts/Index.tsx']]), unplaced: [], everything: false }
@@ -45,7 +80,14 @@ describe('uncoveredFeatures', () => {
     const touched = { pages: new Map<string, string>(), unplaced: [], everything: true }
     expect(uncoveredFeatures(features, touched, ['posts: GET /posts renders posts/Index'])).toEqual(['jobs'])
     // A title that only begins with the feature's name is another feature's case.
-    expect(uncoveredFeatures([{ name: 'post', pages: [] }], touched, ['posts: GET /posts renders posts/Index'])).toEqual(['post'])
+    expect(uncoveredFeatures([feature('post', ['post/Index'])], touched, ['posts: GET /posts renders posts/Index'])).toEqual(['post'])
+  })
+
+  test('should not take a landmark rendering two pages as covering either, and name a feature the base documented', () => {
+    const touched = { pages: new Map<string, string>(), unplaced: [], everything: true }
+    expect(uncoveredFeatures([feature('admin', ['admin/Index'], ['admin/Index', 'users/Index'])], touched, ['admin: GET /admin renders admin/Index or users/Index'])).toEqual(['admin'])
+    expect(uncoveredFeatures(features, { ...touched, baseFeatureFiles: ['docs/browser/posts.md', 'docs/browser/billing.md'] }, ['posts: GET /posts renders posts/Index', 'jobs: GET /jobs renders jobs/Index']))
+      .toEqual(["docs/browser/billing.md (a feature at the base that the head's map does not hold)"])
   })
 })
 
