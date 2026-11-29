@@ -1,0 +1,502 @@
+# RFC: The Event Flow: Reading It From the Code and Planning It
+
+**Author:** Guren contributors
+**Date:** 2026-11-29
+**Status:** Draft
+
+## Problem
+
+RFC 0041 gave Guren a board on which a team storms the events of a domain
+before it plans. Two things it needed were left to this RFC, because each
+touches a rule that had to be designed first (RFC 0041, Later work). A third
+came from its open questions.
+
+1. **Guren cannot say what triggers what.** The Application Graph (RFC 0032)
+   has eight node kinds (`GRAPH_KINDS` in
+   `packages/cli/src/application-graph.ts`) and seven relations
+   (`GRAPH_RELATIONS`), and none of them is an event, a listener, a job, a mail
+   or a notification. The one reader that looks at those classes,
+   `packages/cli/src/plan/side-effect-uses.ts`, records which *files* use a
+   class, never the class or member the use sits in, and never pairs an event
+   with its listener. So a board's arrows are checked against nothing, and
+   `board:status` resolves an `event` link by class name alone
+   (`packages/cli/src/board/status.ts`).
+2. **A plan cannot state the event flow.** A side effect carries a required
+   prose `trigger` (`PlanSideEffectSchema` in
+   `packages/cli/src/plan/schema.ts`) that nothing reads but the rendered page.
+   A flow has no `event` node kind (`PLAN_FLOW_NODE_KINDS`), and
+   `buildPlanPrompt()` tells the agent so: "an event appears as the job or the
+   external system that follows it" (`packages/cli/src/plan/prompt.ts`). A
+   behaviour has no expectation that can assert a dispatch
+   (`AcceptanceSchema.expect` holds status, redirect, inertia, errors and
+   database), so an added side effect is closed by the acceptance recorded at
+   approval or by a waiver (`planElementsWithoutBehaviour()` in
+   `packages/cli/src/plan/reach.ts`), never by a test. An `alter` of a side
+   effect has no readable property at all and stays `unjudged`.
+3. **A board has no place in the docs graph.** `docs:graph` draws docs,
+   entities, code and tests, and a board is none of them.
+
+`examples/blog` shows the size of the gap, measured on `main` at `23bca1b9`:
+
+- `PostController.store()` emits `PostCreated` and calls
+  `broadcastEvent(new PostsChanged())`. `update()` broadcasts `PostsChanged`
+  and `PostUpdated`, and `destroy()` broadcasts `PostsChanged`.
+- `ProcessNewPostJob` emits `PostCreated` too, though nothing dispatches the
+  job. In the auth module, `LoginController` emits an event and
+  `RegisterController` and `ForgotPasswordController` dispatch mail jobs.
+- `EventServiceProvider.boot()` registers `LogUserLogin` with
+  `events.listen()` and runs `SendNewPostNotification` from an inline
+  `events.on(PostCreated, …)` handler, which bypasses the listener's
+  `shouldQueue = true`.
+- `SendNewPostNotification` declares `static event = PostCreated`, then calls
+  `notifications.sendNow()` and `broadcast()`.
+- The mails are functions (`sendWelcomeMail()`, called from
+  `SendWelcomeEmailJob`), not classes.
+
+Today the graph shows none of this, `side-effect-uses.ts` reports only the
+files that use these classes, and a plan that adds another event can say how
+it is triggered only in prose.
+
+## Proposed Solution
+
+The design has three parts, shipped in this order (see Phasing): one reader
+of the event flow, the features that read it (the Application Graph, a spec
+view, the board and the docs graph), and the plan's vocabulary for the flow.
+
+### 1. One reader of the event flow
+
+`packages/cli/src/event-flow.ts` reads every call site that dispatches, sends
+or registers an event-flow class, and records each one with where it sits:
+
+```ts
+interface EventFlowSite {
+  form: 'emit' | 'broadcast' | 'listen' | 'dispatch' | 'schedule' | 'send'
+  strength: 'use' | 'unproven' | 'mention' // the split side-effect-uses.ts makes today
+  target: { kind: SideEffectKind; file: string; className: string }
+  owner: SiteOwner                         // the class and member holding the call
+  file: string
+  line: number
+}
+
+type SiteOwner =
+  | { kind: 'controller' | 'job' | 'listener'; file: string; className: string; member: string }
+  | { kind: 'other'; file: string } // a provider, a service, a model, a route file
+```
+
+Beside the sites it records each listener's event, as `{ listener, event,
+via: 'declared' | 'registered', file, line }`.
+
+It keeps the resolution `side-effect-uses.ts` already has: imports followed
+through barrels and namespaces, instances followed through scoped bindings,
+and a mail module without a class named by its exported functions. It adds
+what that reader lacks:
+
+- **The enclosing member.** A new `enclosingClassMember()` in `ast-walk.ts`
+  names the class and member a node sits in, with the members
+  `classActionMembers()` (`controller-methods.ts`) yields for a controller, so
+  a site in `PostController.store` reads as the action the graph already names
+  by `controller:<action>` evidence (`controllerActionSource()`).
+- **The pairing of a listener with its event.** It is read from the
+  listener's `static event` (`via: 'declared'`), whatever registers the
+  listener, and from argument 0 of `on()`/`once()` when the handler constructs
+  or calls a listener (`via: 'registered'`). The pair belongs to the listener
+  whatever file the registration sits in. Because it comes from the class, a
+  listener that `AutoDiscovery` registers is paired as any other. Whether it is
+  *registered* stays the question `plan:status` asks (and reports as unread
+  under `AutoDiscovery`, as `app-detail.ts` does today).
+- **`broadcastEvent()`**, as `form: 'broadcast'`. It is kept apart from
+  `emit` because `BroadcastManager` publishes to its driver and runs no
+  listener.
+
+`side-effect-uses.ts` becomes a view of these sites (files per target, with
+its `use`/`unproven`/`mention` split read from `strength`), so `plan:status`'s
+`wired` and everything below rest on one reading. `loadPlanAppState({ detail:
+true })` carries the sites as `detail.eventFlow`.
+
+A site is **unread** when its target is not a `new X(…)` or a class the
+reader resolves (`this.events.emit(event)` with `event` a parameter), or when
+its file does not parse. An unread site is kept with its file and line and
+never guessed. A site whose owner is `other` is **read**: the reader knows
+what it dispatches, only no graph node stands for its file.
+
+### 2. The event flow in the Application Graph
+
+`GRAPH_KINDS` gains `event`, `listener`, `job`, `mail` and `notification`.
+`GRAPH_RELATIONS` gains four:
+
+| Relation | From | To | Read from |
+| --- | --- | --- | --- |
+| `emits` | controller, job, listener | event | `emit`, `emitParallel`, or `broadcastEvent` (evidence `form`) |
+| `listensTo` | listener | event | `static event`, or an `on()`/`once()`/`listen()` registration (evidence `via`) |
+| `dispatches` | controller, job, listener | job | `Job.dispatch()`, `dispatchAfter()`, `QueueManager.dispatch()`, `Schedule.job()` |
+| `sends` | controller, job, listener | mail, notification | `Mail.send()`/`queue()`, a mail function, `NotificationManager.send*()` |
+
+Nodes are named by `graphId(kind, file, className)`, as the controller and
+model nodes are. An edge from an action carries `source:
+'controller:<action>'`, the convention `handles` and `renders` already use;
+one from a job or listener names its member the same way. A `listensTo` edge
+is keyed on the listener, so a registration in a provider gives one.
+
+A site whose owner is `other` adds no edge and nothing else: it is read, so
+it does not make a section partial, and it does not go to `unresolved`, whose
+every entry `trust-boundary.ts` prints. The guide says that edges start at a
+controller, job or listener. An unread site goes to `unresolved` and makes its
+relation partial, through `unresolve()` in `application-graph-load.ts`, as
+every other unread relation does.
+
+**The schema moves to `schemaVersion: 2`.** Both enums are `z.enum` under
+`schemaVersion: z.literal(1)`, the published
+`assets/application-graph.schema.json` is pinned to them by
+`tests/application-graph.test.ts`, and a consumer validating against it would
+refuse the new values. The error form (`{ schemaVersion, error }`) moves with
+it, in `application-graph-fresh.ts` and in `dev-center.ts`. The CLI is the
+only producer, and its in-repository readers (`freshApplicationGraph()`, the
+Dev Center page with its hard-coded kind options, `dev-mcp`) move in the same
+release.
+
+**Completeness is judged per consumer.** Two commands fail when a coverage
+entry is short of `complete`: `guren graph` through `isCompleteGraph()`, and
+`deps:exposure` through its own `graphComplete` in `dependency-exposure.ts`,
+which exempts the inline-middleware gaps it can account for. Two other
+consumers already name the sections they rest on: `browser:map`
+(`BROWSER_MAP_SECTIONS`) and `change:policy` (`GRAPH_SECTIONS` in
+`change/review-doc.ts`). `isCompleteGraph(graph, sections)` takes that list,
+and `deps:exposure` judges through it with the sections it reads, keeping its
+exemption, so an event file that does not parse never fails a dependency
+report. `guren graph` keeps judging every section, as its guide documents.
+
+**`deps:exposure` keeps its attribution.** Its reach from the server entry
+stops at the files of graph nodes (`nodeFileSet`), and `routesByNode` gives a
+relation it does not list no routes. Were the new nodes in that set, a package
+imported only by a listener or a job would stop being attributed through the
+provider that registers it and read `none-found`. `deps:exposure` therefore
+builds `nodeFileSet` from the RFC 0032 kinds only. Attributing a job's imports
+to the routes whose actions dispatch it is a later change, which these edges
+make possible.
+
+### 3. What else reads the event flow
+
+**`docs/spec/events.md`**, a fifth view in `SPEC_VIEWS`: per module, a table
+of each event with what emits it and what listens to it, and one Mermaid
+flowchart from actions to events, listeners, jobs, mails and notifications.
+
+- Like the other views it reads source only (`event-flow.ts` with no
+  introspection), so it gives the same bytes in the gate and the edit hook.
+- Its `SpecViewSource` patterns cover every file the reader scans (`app/`,
+  `modules/*/app/`, `routes/`, `src/`), or `check --spec --changed` would skip
+  it.
+- A missing view is a failed check the gate counts (`runSpecCheck()`), and the
+  gate does not regenerate views, so a view added outright would turn every
+  application that commits `docs/spec/` red. Each entry of `SPEC_VIEWS` gains
+  `required`. The four views stay `true`, and `events.md` ships `false`: its
+  absence is a warning (`spec-view-missing:events.md`, advisory, with
+  `fix: spec:generate`), while a present, stale `events.md` fails as the others
+  do. It turns `true` in the next major of `@guren/cli`.
+
+**Arrows on a board**, judged by `board:status`. It reads the application
+through `loadPlanAppState({ detail: true })` and no graph, so arrows are read
+from `detail.eventFlow` in that same reading. A route link reaches its action
+through the route's `action` there. Each arrow between two notes whose links
+resolve in the application is read as follows:
+
+| Arrow | Present when the sites hold |
+| --- | --- |
+| command (action or route) → event | an `emit` or `broadcast` in that action |
+| command → job, mail, notification | a `dispatch`, `schedule` or `send` in that action |
+| event → reaction (listener) | the listener paired with that event |
+| reaction (listener) → event, job, mail, notification | an `emit`, `dispatch` or `send` in the listener |
+| event → job, mail, notification | a listener of the event that dispatches or sends it, named as `through <Listener>` |
+
+An arrow is one of four states:
+
+- `present`;
+- `missing`;
+- `unknown`: an unread site sits in the note's action or listener, or a link
+  reads `unknown`;
+- `unjudged`: a pair of kinds the table does not hold, or a note without a
+  resolving link.
+
+The report gains `arrows` under `BOARD_STATUS_REPORT_VERSION` 1, since an
+addition does not bump it (`board/status.ts`), and `dev-center-board.ts`,
+which accepts version 1 only, keeps reading it. The canvas draws a missing
+arrow dashed. Like the note states, it is advisory: no command refuses on it.
+
+**`board:new <title> --from-app [--module <name>] [--event <Class>]`** seeds a
+board from the same reading:
+
+- an `event` note per event;
+- a `command` note per action that emits it (text `Controller.action`) and per
+  job;
+- a `reaction` note per listener;
+- an `external` note per mail and notification;
+- an arrow per pair, and a section per module.
+
+Every note carries its link, and placement is `place.ts`'s. The board is
+written as one document through `serializeBoard()`, not as operations, and is
+refused past any board limit (500 notes, 100 sections, 2000 arrows in
+`board/geometry.ts`) with the counts, naming `--module` and `--event`. The
+command's description, which says it loads no application, says that
+`--from-app` does.
+
+**A board in `docs:graph`.** The node kinds there are a TypeScript union
+(`'doc' | 'entity' | 'code' | 'test'` in `docs-graph.ts`) with no
+`schemaVersion`, printed raw by `docs:graph --json` and the dev MCP tool.
+
+- `'board'` joins the union.
+- A new relation `names` runs from a board to each entity a note links to by a
+  `model` link. `links` means a markdown link in a body, so it is not reused.
+  Every edge carries a `verdict`, and this one's is whether the entity exists.
+- The docs viewer draws the node, as it draws its viewer-only `openplan`
+  nodes.
+- No edge joins a board and a plan: neither file records the other (RFC 0041
+  §3), and this RFC keeps it so.
+
+### 4. The plan states the event flow
+
+**A side effect names what triggers it.** `PlanSideEffectSchema` gains
+`triggeredBy`, a list of element ids, absent rather than empty. The prose
+`trigger` stays required beside it: it carries the conditions an id cannot
+("when the post is published, not saved as a draft"), and replacing it would
+rename every plan that has a side effect.
+
+| Kind | `triggeredBy` names |
+| --- | --- |
+| `event` | the actions, jobs and listeners that emit it |
+| `listener` | exactly one event |
+| `job`, `mail`, `notification` | the actions, jobs and listeners that dispatch or send it |
+
+A §2 check (`plan:trigger-kind`) enforces the table.
+
+The reference table holds this as follows:
+
+- `PlanReferenceDefinition.expected` in `plan/references.ts` becomes a list of
+  sections; every existing entry holds one.
+- `sideEffect.triggeredBy` holds `['actions', 'sideEffects']`, and the kind
+  check runs in `validate.ts` beside `FLOW_KIND_SECTIONS`.
+- `null` stays only where it is today.
+- `REFERENCE_CARRIES_BEHAVIOUR` and `REFERENCE_ORDERS_WORK` are total records,
+  so the new field has an entry in both (it carries no behaviour; its order is
+  below). `tests/plan-references.test.ts` fails until it does.
+
+**`plan:status` reads it against the reader of §1.** Each id is a property of
+the side effect:
+
+- It matches when `detail.eventFlow` has a site of the matching form from that
+  action (`Class.action`) or class to this one.
+- It is built with `existenceMatch()`, so `restsOnReach()` still holds and
+  reading the source lifts nothing on its own. A site found in the code shows
+  the side effect is wired, never that it runs.
+- With `triggeredBy` present, the side effect is `wired` once every planned
+  trigger matches, rather than once any file uses the class, as
+  `sideEffectMount()` judges today.
+- An `alter` gains a readable property, so it is no longer `unjudged` and its
+  readings are recorded at approval like any other `alter`.
+
+**A behaviour can expect a side effect.** `AcceptanceSchema.expect` gains
+`sideEffects: [{ element, times? }]`. The fields:
+
+- `element` names an `event`, `job`, `mail` or `notification`. A listener is
+  left out: under a faked event manager it never runs.
+- `times` absent means at least once, and `times: 0` asserts it did not
+  happen (a validation failure that must not dispatch).
+
+The reference `acceptance.sideEffects` carries a behaviour from the behaviour
+to the side effect, owner to target, as reach already runs. It reaches only
+the side effects it names:
+
+- `behaviourCanReach()` counts every element of a section that a carrying
+  reference may name (`BEHAVIOUR_TARGETS` in `reach.ts`), because those are
+  the elements a behaviour *could* reach. Were `sideEffects` in that set,
+  every side effect of every plan would leave `planElementsWithoutBehaviour()`.
+- That includes listeners, unasserted jobs and the side effects that
+  approved version 1 and 2 plans accepted. They would stop lifting to
+  `accepted`, and `plan:approve` would stop recording them.
+- So the table marks `acceptance.sideEffects` as reaching the elements it
+  names alone. It is left out of `BEHAVIOUR_TARGETS`, and only
+  `behaviourReach()` walks it from the plan's behaviours.
+- A side effect no behaviour asserts stays in `planElementsWithoutBehaviour()`
+  and is accepted at approval as it is today, in every plan version.
+
+A verified step then lifts the side effects its behaviours assert, and a
+listener is still closed by its approval or a waiver.
+
+For that test to be writable, `TestApp` gains fakes:
+
+- `fakeEvents()`, `fakeQueue()`, `fakeMail()`, `fakeNotifications()` and
+  `fakeBroadcasts()`, on `TestApp.fromApp()` only, as `fakeAi()` is.
+- `@guren/testing` has fakes for events (`fakeEvent()`), the queue
+  (`fakeQueue()`) and mail (`fakeMail()`), none wired into `TestApp`, and none
+  for notifications or broadcasts. `broadcastEvent()` publishes straight to the
+  broadcast driver and never reaches the `EventManager`, so an event delivered
+  by broadcast needs its own fake.
+- They are not one container swap. `FakeQueueDriver` and `FakeMailTransport`
+  are a driver and a transport, not the bound managers, and `Job.dispatch()`
+  reads the `setQueueDriver()` pin before the binding, which it takes from the
+  ambient default application (`queue/Job.ts`). Each method installs its fake
+  where that subsystem resolves a dispatch, and restores what it replaced when
+  the test ends. M3 starts by recording that place per subsystem.
+- The `tests` step of `plan:scaffold` writes the fake before the request and
+  the assertion after it.
+- `plan:verify` fails a `tests` command whose carrying case never calls an
+  assertion of the matching fake on the planned class, read by syntax as the
+  route check reads requests (`scanTestCaseRequests()` in
+  `test-requests.ts`). An event expectation is met by an assertion on either
+  `fakeEvents()` or `fakeBroadcasts()`. A behaviour that asserts nothing it
+  planned lifts nothing.
+
+**Work is ordered by imports.** `REFERENCE_ORDERS_WORK` (`plan/tasks.ts`)
+gives `sideEffect.triggeredBy` a direction that depends on the owner's kind:
+
+- A listener imports its event, so the listener's task waits for the event's,
+  as a reference reads.
+- An action or job that emits an event imports it, so for every other kind
+  the emitter's task waits for the side effect's. That reverses the
+  reference, as `column.references` already does for a drop.
+- Side effects are placed by class-name prefix (`decide()`), and one whose
+  name leads to no model lands in Foundation, which never waits. A listener
+  with `triggeredBy` that would land there is placed in its event's task
+  instead, so it is never scaffolded before its event. An emitted side effect
+  in Foundation is written first, which is the order its emitters need.
+
+The scaffold writes nothing into an action for it (an action stub throws
+`notImplemented` before any dispatch could run); its comment names the side
+effects the action triggers, as it names the foreign keys a `fillable`
+leaves out. A listener whose `triggeredBy` names an event in its own root is
+written with `buildListenerSource(className, eventName)`, the argument
+`SIDE_EFFECT_SOURCES` passes nothing to today. That source imports
+`../Events/<Name>`, so a listener whose event sits in another root is written
+without one, as now, and listed.
+
+**A flow gains an `event` node.** `PLAN_FLOW_NODE_KINDS` gains `event`,
+`FLOW_KIND_SECTIONS` maps it to `sideEffects` with the side effect's kind
+checked, and the rendered page gives it a style. The page renders
+`triggeredBy` and `expect.sideEffects` too, which `plan-page-drift.test.ts`
+requires. `buildPlanPrompt()` drops the sentence that says a flow has no event
+node, and its board section writes a note's arrows into `triggeredBy` as well
+as into the prose `trigger`.
+
+**These are plan version 3.** `PLAN_VERSION` becomes 3 and the version rule
+becomes one table:
+
+```ts
+const VERSIONED_CONTENT = [
+  { version: 2, holds: (plan) => hasAny(plan, ['providers', 'config', 'env', 'navigation']) },
+  { version: 3, holds: (plan) => hasTriggers(plan) || hasEventNodes(plan) || hasExpectedSideEffects(plan) },
+]
+```
+
+- `holdsSectionsOfItsVersion()` reads this table, and so do the revision's
+  version move (`SECTIONS_ABSENT_WHEN_EMPTY` in `revision.ts`) and the
+  versions `plan-revise.ts` accepts. The version moves up to the lowest one
+  that holds the plan's content, and never down.
+- `schema.ts` builds `planVersion` from `SUPPORTED_PLAN_VERSIONS`; the line
+  that names `1` and `PLAN_VERSION` would refuse every version 2 plan once
+  `PLAN_VERSION` is 3.
+- A plan that uses none of it keeps its version and its hash, since no new
+  field takes a default and `planDigest()` hashes `planVersion`.
+- The producer prompt writes 3 into every new plan, as it wrote 2. Every
+  object is a `strictObject`, so an older CLI refuses a version 3 plan; the
+  version says why.
+
+### Package boundaries
+
+Most of it is in `@guren/cli`: `event-flow.ts`, the graph readers, the spec
+view, `board/status.ts`, `commands/board.ts`, `docs-graph.ts`, the docs
+viewer, and the plan modules. `@guren/testing` gains the five `TestApp`
+fakes, `fakeNotifications()` and `fakeBroadcasts()`, an additive minor.
+`@guren/server` is unchanged: the board status route already runs
+`board:status` as a child. No new dependency.
+
+### Phasing
+
+| Milestone | Ships | Usable alone |
+| --- | --- | --- |
+| M1 | `event-flow.ts`, `side-effect-uses.ts` over it, graph `schemaVersion: 2`, completeness per consumer | `guren graph` shows the event flow |
+| M2 | `events.md`, arrows in `board:status` and on the canvas, `board:new --from-app`, boards in `docs:graph` | A board is checked against the code, or starts from it |
+| M3 | The `TestApp` fakes, `fakeNotifications()` and `fakeBroadcasts()` | A test asserts a dispatch |
+| M4 | Plan version 3: `triggeredBy`, `expect.sideEffects`, the `event` flow node, the ordering, the scaffold and the prompt | A plan states the flow and a test closes it |
+
+M3 depends on nothing here and can ship first. M4 needs M1 and M3.
+
+### Non-goals
+
+- Tracing events at run time. Everything here is read from source.
+- Queue topology (connections, queues, retries) and broadcasting channels.
+  `channel-types.ts` already reads channels for the client.
+- Checking listener registration order, or whether a queued listener is
+  bypassed (as `examples/blog`'s inline `on()` handler bypasses
+  `shouldQueue`).
+- A board as a gate, or a plan that records its board.
+- Removing the prose `trigger`.
+
+## Alternatives Considered
+
+**A separate event graph (`guren events`).** It would leave
+`schemaVersion: 1` alone. But `browser:map` and `change:policy` already read
+one graph with one snapshot, and an event edge starts at an action, which is a
+node of that graph. Two graphs would mean two snapshots that can disagree
+about the same file.
+
+**Adding the enum values under `schemaVersion: 1`.** The published schema
+would refuse them, and the version field exists to say this.
+
+**`board:status` reading the graph.** The graph has the edges, but
+`board:status` reads the application through `loadPlanAppState()`, and the
+graph would add an introspection child beside that reading, two readings in
+one report. Both read `event-flow.ts`, so the sites are the same either way.
+
+**Letting a route's behaviour reach the events its action emits.** Reach would
+run against the reference, from the action to the side effect. A test that
+asserts a status cannot see a dispatch, so this would close side effects no
+test asserts, the hazard `restsOnReach()` exists to prevent. The expected side
+effect is the reference that carries one, in the direction reach already runs.
+
+**`triggeredBy` as a full `match`.** It would lift a side effect on reading
+the source alone, which is the same hazard.
+
+**Treating a listener under `AutoDiscovery` as partial coverage.** That would
+fail `guren graph` for such an application for good. The pair is read from the
+listener's own `static event`, which `AutoDiscovery` itself reads.
+
+**A `file` node for an emit from a service or provider.** It would give every
+site an edge, but a node per file is a kind with no other use, and the graph's
+nodes are things a route reaches (Open Question 2).
+
+## Migration Path
+
+Nothing breaks for an application that changes nothing:
+
+- A version 1 or 2 plan reads, hashes and lifts as before: the new reference
+  reaches only the side effects a behaviour names, and such plans name none.
+- `triggeredBy`, `expect.sideEffects` and the `event` node exist only in
+  plans that use them.
+- `events.md` is a warning until it is generated.
+- `deps:exposure` attributes as before.
+
+One output changes shape: `guren graph --json` is `schemaVersion: 2`. A
+consumer that switches on `kind` or `relation` sees new values, and one that
+validates against the version 1 schema refuses the output. The guide
+(`docs/*/guides/application-diagnostics.md`) says so. `board:status --json`
+gains `arrows` within its version.
+
+## Open Questions
+
+1. **Does `schemaVersion: 2` need a major of `@guren/cli`?** The repository's
+   rule is breaking changes in majors. The version field exists so a consumer
+   can refuse what it does not know, and the CLI is the only producer, which
+   argues for a minor. A consumer that never checked the field would break
+   silently.
+2. **An emit from a service class.** It is read but adds no edge, which leaves
+   an application that dispatches from services with few edges and its board
+   arrows `missing`. A `service` node kind for a class under `app/Services/`
+   is the narrow alternative.
+3. **Listeners and tests.** With events faked a listener never runs, so no
+   behaviour can close one. A behaviour could instead run with real events and
+   expect what the listener sends, which would need reach from the event to
+   its listener.
+4. **`times: 0` for a delayed job.** `dispatchAfter()` records a push the
+   fake sees at once. Whether `times` counts pushes or runs has to be decided
+   with M3.
+5. **How `--from-app` maps a job.** A job is written as a `command` note here,
+   since it is work the system does; event storming practice is split between
+   that and a `reaction`.
