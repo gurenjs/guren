@@ -120,9 +120,30 @@ export default class extends Controller {
     expect(related(graph, 'emits')).toContain('AnnounceController -> PostCreated')
   })
 
+  test('should read an unread emit in an app with no event-flow class of its own', async () => {
+    const graph = await graphOf({
+      'bunfig.toml': FILES['bunfig.toml']!,
+      'app/Http/Controllers/RelayController.ts': `import { Controller, type Event } from '@guren/core'
+
+export class RelayController extends Controller {
+  relay = async (event: Event) => {
+    await this.make('events').emit(event)
+    return this.json({ ok: true })
+  }
+}
+`,
+    })
+    expect(graph.coverage.emits?.status).toBe('partial')
+  })
+
+  test('should mark a section partial for a class file that does not parse', async () => {
+    const graph = await graphOf({ ...FILES, 'app/Events/Broken.ts': 'export class {' })
+    expect(graph.coverage.event?.reasons.map((reason) => reason.code)).toContain('unparsed')
+  })
+
   test('should keep one node for a source beside its emitted twin, and say the section is partial', async () => {
     const graph = await graphOf({ ...FILES, 'app/Jobs/ProcessPost.js': 'export class ProcessPost {}\n' })
-    expect(graph.nodes.filter((node) => node.kind === 'job')).toHaveLength(1)
+    expect(graph.nodes.filter((node) => node.kind === 'job').map((node) => node.file)).toEqual(['app/Jobs/ProcessPost.ts'])
     expect(related(graph, 'dispatches')).toEqual(['PostController -> ProcessPost'])
     expect(graph.coverage.job?.reasons.map((reason) => reason.code)).toEqual(['source-twin'])
   })

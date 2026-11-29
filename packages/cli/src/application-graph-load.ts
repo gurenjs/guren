@@ -30,6 +30,7 @@ import { readSourceClassIdentities } from './source-class-identities'
 import { scanTestRequests, testCoverage, type TestRequestScan, type TestRequestSite, type UnresolvedReason } from './test-requests'
 
 const SOURCE_EXTENSIONS = new Set(['.ts', '.tsx', '.mts', '.js', '.jsx', '.mjs', '.json'])
+const EMITTED = /\.[cm]?jsx?$/u
 
 type Relation = (typeof GRAPH_RELATIONS)[number]
 type Edge = ApplicationGraphInputs['edges'][number]
@@ -237,11 +238,16 @@ export async function loadApplicationGraph(options: { cwd: string; introspect?: 
   for (const kind of EVENT_FLOW_KINDS) {
     await section(kind, async () => {
       const seen = new Set<string>()
-      for (const { file, className } of await readSourceClassIdentities(cwd, (appRoot) => discoverSideEffectFiles(appRoot, kind))) {
+      // The source ahead of its emitted twin, the rule `import-resolution.ts` resolves an import by.
+      const identities = (await readSourceClassIdentities(cwd, (appRoot) => discoverSideEffectFiles(appRoot, kind)))
+        .sort((left, right) => Number(EMITTED.test(left.file)) - Number(EMITTED.test(right.file)))
+      for (const { file, className } of identities) {
         // A `.ts` beside its emitted `.js` is one module to an import, so the reader would credit both.
         const base = withoutExtension(file)
         if (seen.has(base)) { failure(kind, 'source-twin', file); continue }
         seen.add(base)
+        // A file that does not parse names a class nobody can confirm: the node stays, the section is partial.
+        if (!(await cache.get(resolve(cwd, file)))) failure(kind, 'unparsed', file)
         add(kind, file, className)
         eventFlowTargets.push({ kind, file, className })
       }

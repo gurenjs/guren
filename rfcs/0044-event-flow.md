@@ -156,7 +156,11 @@ for its file.
 | `sends` | controller, job, listener | mail, notification | `Mail.send()`/`queue()`, a mail function, `NotificationManager.send*()` |
 
 Nodes are named by `graphId(kind, file, className)`, as the controller and
-model nodes are. An edge from an action carries `source:
+model nodes are. **Amended in implementation (M1b):** the class name is the
+file's, the name `plan:status` and `board:status` read a side effect by, so a
+file that does not parse leaves its section partial rather than dropping its
+node, and a source beside its emitted twin keeps the source, as
+`import-resolution.ts` resolves an import. An edge from an action carries `source:
 'controller:<action>'`, the convention `handles` and `renders` already use;
 one from a job or listener names its member the same way. A `listensTo` edge
 is keyed on the listener, so a registration in a provider gives one.
