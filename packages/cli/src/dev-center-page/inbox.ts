@@ -1,5 +1,6 @@
 import type { InboxItem, InboxLineReport, InboxReport } from '../dev-center-inbox'
-import { INBOX_JSON_PATH, INBOX_LINE_PATH } from '../dev-center-links'
+import { INBOX_JSON_PATH, INBOX_LINE_PATH, INBOX_REMOTE_PATH } from '../dev-center-links'
+import type { InboxRemoteReading, InboxRemoteReport } from '../dev-center-remote'
 import { commandRow, el } from '../docs-viewer-page/dom'
 
 const KIND_LABEL: Record<InboxItem['kind'], string> = {
@@ -10,6 +11,14 @@ const KIND_LABEL: Record<InboxItem['kind'], string> = {
   'plan-progress': 'In progress',
   lesson: 'Lesson proposed',
   line: 'Line',
+  'held-change': 'Held change',
+  'change-failed': 'Change failed',
+  'change-draft': 'Draft pull request',
+  'change-flowing': 'Flowing',
+  'change-pending': 'Not judged yet',
+  'plan-pr': 'Plan to review',
+  'lesson-pr': 'Lesson proposed',
+  intake: 'Intake',
 }
 
 /** A read that tells a server predating the route (404 with no JSON) from a failure. */
@@ -24,14 +33,39 @@ async function readInboxJson<T>(path: string): Promise<T | 'unmounted'> {
 
 function itemCard(item: InboxItem): HTMLElement {
   const box = el(item.link ? 'a' : 'div', 'g-card plan-card inbox-item')
-  if (item.link) (box as HTMLAnchorElement).href = item.link
+  if (item.link) {
+    const anchor = box as HTMLAnchorElement
+    anchor.href = item.link
+    // A pull request or an issue opens on GitHub, away from the Dev Center.
+    if (item.link.startsWith('https://')) { anchor.target = '_blank'; anchor.rel = 'noopener noreferrer' }
+  }
   box.append(el('span', 'kind', KIND_LABEL[item.kind]), el('h3', 'g-card-title', item.title), el('div', 'meta', item.detail))
   if (item.file) box.append(el('div', 'meta mono', item.file))
   if (item.command) box.append(commandRow(item.command))
   return box
 }
 
+const REMOTE_POLL_MS = 2_000
+const REMOTE_POLLS = 90
+
+/** The remote report, asking again while the server answers `reading`; only the first request may ask for a fresh read. */
+async function readRemoteReport(query: string): Promise<InboxRemoteReport | 'unmounted'> {
+  for (let attempt = 0; attempt < REMOTE_POLLS; attempt++) {
+    const answer = await readInboxJson<InboxRemoteReport | InboxRemoteReading>(attempt === 0 ? `${INBOX_REMOTE_PATH}${query}` : INBOX_REMOTE_PATH)
+    if (answer === 'unmounted' || answer.status !== 'reading') return answer
+    await new Promise((settle) => setTimeout(settle, REMOTE_POLL_MS))
+  }
+  throw new Error(`still reading after ${(REMOTE_POLL_MS * REMOTE_POLLS) / 1000} s`)
+}
+
 /** The title carries the count, so a person sees it from another tab. */
+function collapsed(title: string, items: InboxItem[]): HTMLElement[] {
+  if (!items.length) return []
+  const details = el('details', 'section-gap')
+  details.append(el('summary', '', `${title} (${items.length})`), ...items.map(itemCard))
+  return [details]
+}
+
 function setTitle(count: number): void {
   document.title = count > 0 ? `(${count}) Guren Dev Center` : 'Guren Dev Center'
 }
@@ -63,25 +97,36 @@ export async function loadInbox(parts: { status: HTMLElement; list: HTMLElement;
       setTitle(items.length)
     }
     render()
-    if (report.withAgent.length) {
-      const details = el('details', 'section-gap')
-      details.append(el('summary', '', `With the agent (${report.withAgent.length})`), ...report.withAgent.map(itemCard))
-      agent.append(details)
-    }
+    const withAgent = [...report.withAgent]
+    const flowing: InboxItem[] = []
+    const pending: InboxItem[] = []
+    const renderGroups = () => agent.replaceChildren(...collapsed('With the agent', withAgent), ...collapsed('Flowing', flowing), ...collapsed('Not judged yet', pending))
+    renderGroups()
     unread.append(...report.unread.map((line) => el('li', '', line)))
+    const query = fresh ? '?fresh=1' : ''
     const lineNote = el('li', '', 'Reading the line…')
+    const remoteNote = el('li', '', 'Reading pull requests and issues…')
+    unread.prepend(remoteNote)
     unread.append(lineNote)
-    try {
-      const line = await readInboxJson<InboxLineReport>(fresh ? `${INBOX_LINE_PATH}?fresh=1` : INBOX_LINE_PATH)
-      if (line === 'unmounted') lineNote.textContent = 'The line was not read: this dev server predates it.'
-      else {
-        lineNote.replaceWith(...line.unread.map((reason) => el('li', 'warning', reason)))
-        items.push(...line.items)
-        render()
-      }
-    } catch (error) {
-      lineNote.textContent = `The line was not read: ${error instanceof Error ? error.message : 'read failed'}.`
-    }
+    const readLine = readInboxJson<InboxLineReport>(`${INBOX_LINE_PATH}${query}`).then((line) => {
+      if (line === 'unmounted') { lineNote.textContent = 'The line was not read: this dev server predates it.'; return }
+      lineNote.replaceWith(...line.unread.map((reason) => el('li', 'warning', reason)))
+      items.push(...line.items)
+      render()
+    }, (error: unknown) => { lineNote.textContent = `The line was not read: ${error instanceof Error ? error.message : 'read failed'}.` })
+    // Unread or unavailable, the remote half says so at the top of what was not read: never an empty list.
+    const readRemote = readRemoteReport(query).then((remote) => {
+      if (remote === 'unmounted') { remoteNote.textContent = 'Pull requests and issues were not read: this dev server predates the remote inbox.'; remoteNote.className = 'warning'; return }
+      if (remote.status === 'unavailable') { remoteNote.textContent = `Pull requests and issues were not read: ${remote.reason ?? 'unavailable'}`; remoteNote.className = 'warning'; return }
+      remoteNote.replaceWith(...remote.unread.map((reason) => el('li', 'warning', reason)))
+      items.push(...remote.items)
+      withAgent.push(...remote.withAgent)
+      flowing.push(...remote.flowing)
+      pending.push(...remote.pending)
+      render()
+      renderGroups()
+    }, (error: unknown) => { remoteNote.textContent = `Pull requests and issues were not read: ${error instanceof Error ? error.message : 'read failed'}.`; remoteNote.className = 'warning' })
+    await Promise.all([readLine, readRemote])
   } catch (error) {
     status.textContent = `Inbox unavailable: ${error instanceof Error ? error.message : 'Read failed'}. Refresh to retry.`
     status.className = 'error'

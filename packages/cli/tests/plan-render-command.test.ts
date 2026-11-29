@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { runCommand } from 'citty'
 
 import { builtinSubCommands } from '../src/commands'
-import type { PlanCheckResult } from '../src/plan/validate'
+import { withoutTranslations, type PlanCheckResult } from '../src/plan/validate'
 import { createTempWorkspace, writeWorkspaceFiles, type TempWorkspace } from './helpers'
 import { loadCommentsPlan, PLAN_APP_FILES, PLAN_APP_WITH_COMMENTS, planPageData } from './plan-fixture'
 
@@ -97,8 +97,18 @@ describe('plan:render', () => {
 
     const printed = JSON.parse(lines.join('\n')) as { path: string; checks: PlanCheckResult[] }
     expect(printed.path.endsWith('comments.plan.html')).toBe(true)
-    expect(printed.checks).toEqual(await renderedChecks())
+    // The page carries each finding's Japanese too; --json prints the English alone.
+    expect(printed.checks).toEqual((await renderedChecks()).map(withoutTranslations))
     expect(printed.checks.some((result) => result.status === 'warn')).toBe(true)
+    expect(printed.checks.find((result) => result.key === 'plan:route-authorization')).toEqual({
+      key: 'plan:route-authorization',
+      title: 'Plan route authorization',
+      status: 'warn',
+      message: '"comments.store" mutates and requires authentication, but names no policy or authorization middleware.',
+      suggestion: 'Authentication says who is calling; it does not say they may.',
+      elementId: 'route.comments.store',
+      section: 'routes',
+    })
   })
 
   test('should scan the root --app names while the plan stays where the shell points', async () => {

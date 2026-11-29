@@ -3,6 +3,7 @@ import { readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { withoutBehaviourCheck } from '../src/plan-render'
+import { withoutTranslations } from '../src/plan/validate'
 import type { PlanAppDetail, PlanAppSideEffectDetail } from '../src/plan/app-detail'
 import type { PlanAppState } from '../src/plan/app-state'
 import {
@@ -296,7 +297,9 @@ describe('the acceptance an approval records', () => {
 
 describe('what plan:render and plan:close say of it', () => {
   test('should pin one advisory warning listing what approving accepts, and none for a plan with nothing of the kind', () => {
-    expect(withoutBehaviourCheck(PlanDraftSchema.parse(document()))).toEqual({
+    const check = withoutBehaviourCheck(PlanDraftSchema.parse(document()))!
+
+    expect(withoutTranslations(check)).toEqual({
       key: 'plan:without-behaviour',
       title: 'Completes without a behaviour',
       status: 'warn',
@@ -305,6 +308,7 @@ describe('what plan:render and plan:close say of it', () => {
         "No behaviour can reach these 4 elements, so approving the plan accepts each as complete on its step's verified run, with no waiver at plan:close: commands: command.digest; side effects: job.digest, mail.digest; altered columns: column.post.title.",
       suggestion: "plan:approve records the acceptance for this plan hash only, and plan:status reports each one accepted once its step's run holds.",
     })
+    expect(check.translations?.ja?.message).toEndWith('コマンド: command.digest。副作用: job.digest, mail.digest。変更するカラム: column.post.title。')
     expect(withoutBehaviourCheck(PlanDraftSchema.parse(document({ models: [], sideEffects: [], commands: [] })))).toBeUndefined()
   })
 

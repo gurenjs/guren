@@ -1,7 +1,8 @@
 /** What stands above the tabs: the plan's own prose, its scope, and the findings that block it. */
 
-import { byId, el, link, list } from './dom'
-import { ariaLabel, t, tel } from './locale'
+import { checkNote, checkSpan, checkText, statusBadge } from './checks'
+import { byId, clear, el, link, list } from './dom'
+import { ariaLabel, localise, phrased, t, tel } from './locale'
 import type { PlanPagePayload } from './payload'
 
 function scopeBlock(title: string, items: readonly string[]): HTMLDivElement {
@@ -70,15 +71,19 @@ export function renderPinned({ checks, breaking }: PlanPagePayload): void {
   pinned.appendChild(tel('h2', null, 'pinned.heading'))
   for (const result of blocking) {
     const item = el('div', 'pinned-item')
-    item.appendChild(
-      tel('span', null, result.elementId ? 'pinned.checkOn' : 'pinned.check', {
-        status: el('span', 'badge badge-' + result.status, result.status),
-        title: result.title,
-        element: result.elementId ? link(result.elementId) : null,
-      }),
-    )
-    item.appendChild(el('p', 'note', result.message))
-    if (result.suggestion) item.appendChild(el('p', 'note', result.suggestion))
+    localise(() => {
+      clear(item)
+      const text = checkText(result)
+      item.appendChild(
+        phrased('span', null, result.elementId ? 'pinned.checkOn' : 'pinned.check', {
+          status: statusBadge(result.status),
+          title: checkSpan(text.title),
+          element: result.elementId ? link(result.elementId) : null,
+        }),
+      )
+      item.appendChild(checkNote(text.message))
+      if (text.suggestion) item.appendChild(checkNote(text.suggestion))
+    })
     pinned.appendChild(item)
   }
   for (const item of breaking) {
