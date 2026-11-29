@@ -36,7 +36,7 @@ The command reads the event flow [`guren graph`](./application-diagnostics.md#th
 | a listener | `reaction` |
 | a mail or a notification | `external` |
 
-An arrow joins each pair the code shows, dashed where it queues a job, and each module gets a section of its own. A call made from any other class, such as a service, has no note. `--module billing` keeps one module (`--module app` keeps the project root), and `--event PostCreated` keeps that event, what causes it, its listeners and what they send. A flow past a board's limits is refused with the counts, so narrow it with one of the two. The command imports none of your code. It lists each call it could not follow to a class, with its file and line, since the board may miss that arrow.
+An arrow joins each pair the code shows, dashed where it queues a job or a mail, and each module gets a section of its own. A call made from any other class, such as a service, or from a controller method that is not an action, has no note; the command lists the second kind. `--module billing` keeps one module (`--module app` keeps the project root), and `--event PostCreated` keeps that event, what causes it, its listeners and what they send. A flow past a board's limits is refused with the counts, so narrow it with one of the two. The command imports none of your code. It lists each call it could not follow to a class, with its file and line, since the board may miss that arrow.
 
 ## Note kinds
 

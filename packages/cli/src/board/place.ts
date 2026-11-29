@@ -116,34 +116,42 @@ export function placeSection(draft: Board): Pick<BoardSection, 'x' | 'y' | 'widt
   return rect.y + rect.height <= BOARD_EXTENT ? rect : undefined
 }
 
-/** Rows of one column of a laid-out section before its next notes start a column beside it. */
-const LAYERED_ROWS = 6
+/** Rows of one column of a laid-out section; a longer column of a flow wraps into the next. */
+export const LAYERED_ROWS = 6
 
 /**
- * A new section below everything on the board, holding `layers` (notes not yet on it) left to
- * right, each a column (a long one wraps into the columns beside it), as `board:new --from-app`
- * lays out a module. False, with nothing changed, when the board has no room for it.
+ * Where a laid-out section of `width` × `height` goes: below the sections of the rightmost
+ * column of sections, else at the top of a new column right of everything. Undefined past the board.
  */
-export function placeLayeredSection(draft: Board, section: { id: string; title: string }, layers: readonly BoardNote[][]): boolean {
-  const rect = draft.sections.length < BOARD_MAX_SECTIONS ? placeSection(draft) : undefined
-  if (!rect) return false
-  const cells: Array<{ note: BoardNote; column: number; row: number }> = []
-  let column = 0
-  for (const layer of layers) {
-    layer.forEach((note, index) => cells.push({ note, column: column + Math.floor(index / LAYERED_ROWS), row: index % LAYERED_ROWS }))
-    column += Math.ceil(layer.length / LAYERED_ROWS)
-  }
-  const rows = Math.max(1, ...cells.map((cell) => cell.row + 1))
-  const width = Math.max(DEFAULT_SECTION_SIZE.width, 2 * SECTION_INSET.side + column * CELL.width)
+function layeredRect(draft: Board, width: number, height: number): Pick<BoardSection, 'x' | 'y'> | undefined {
+  const columnX = Math.max(BOARD_MARGIN, ...draft.sections.map((section) => section.x))
+  const inColumn = draft.sections.filter((section) => section.x === columnX)
+  const below = inColumn.length === 0 ? BOARD_MARGIN : Math.max(...inColumn.map((section) => section.y + section.height)) + SECTION_GAP
+  if (columnX + width <= BOARD_EXTENT && below + height <= BOARD_EXTENT) return { x: columnX, y: below }
+  const right = Math.max(...draft.sections.map((section) => section.x + section.width), ...draft.notes.map((note) => note.x + NOTE_SIZE.width)) + SECTION_GAP
+  if (right + width <= BOARD_EXTENT && BOARD_MARGIN + height <= BOARD_EXTENT) return { x: right, y: BOARD_MARGIN }
+  return undefined
+}
+
+/**
+ * A new section holding `columns` (notes not yet on the board, at most {@link LAYERED_ROWS} each)
+ * left to right, an empty column kept as a gap, as `board:new --from-app` lays out a module, so
+ * every module's sections share one column grid. False, with nothing changed, when it does not fit.
+ */
+export function placeLayeredSection(draft: Board, section: { id: string; title: string }, columns: readonly (readonly BoardNote[])[]): boolean {
+  if (draft.sections.length >= BOARD_MAX_SECTIONS) return false
+  const rows = Math.max(1, ...columns.map((column) => column.length))
+  const width = Math.max(DEFAULT_SECTION_SIZE.width, 2 * SECTION_INSET.side + columns.length * CELL.width)
   const height = SECTION_INSET.top + rows * CELL.height + SECTION_INSET.bottom
-  if (rect.x + width > BOARD_EXTENT || rect.y + height > BOARD_EXTENT) return false
-  draft.sections.push({ ...section, x: rect.x, y: rect.y, width, height })
-  for (const { note, column: at, row } of cells) {
-    note.x = rect.x + SECTION_INSET.side + at * CELL.width
-    note.y = rect.y + SECTION_INSET.top + row * CELL.height
+  const at = layeredRect(draft, width, height)
+  if (!at) return false
+  draft.sections.push({ ...section, ...at, width, height })
+  columns.forEach((column, index) => column.forEach((note, row) => {
+    note.x = at.x + SECTION_INSET.side + index * CELL.width
+    note.y = at.y + SECTION_INSET.top + row * CELL.height
     note.section = section.id
     draft.notes.push(note)
-  }
+  }))
   return true
 }
 

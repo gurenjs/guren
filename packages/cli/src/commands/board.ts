@@ -34,13 +34,16 @@ function plural(count: number, noun: string): string {
 
 /** Where the board may miss an arrow: each call not followed to a class, and each file that did not parse, the first few by place. */
 function missedArrows(seeded: SeededBoard): string[] {
-  const places = [...seeded.unread.map((entry) => `${entry.file}:${entry.line} (${entry.form})`), ...seeded.unparsed.map((file) => `${file} (did not parse)`)]
-  if (places.length === 0) return []
-  const shown = places.slice(0, 10)
+  const listed = (heading: string, places: string[]): string[] => {
+    if (places.length === 0) return []
+    const shown = places.slice(0, 10)
+    return [heading, ...shown.map((place) => `  ${place}`), ...(places.length > shown.length ? [`  and ${places.length - shown.length} more (--json lists them all)`] : [])]
+  }
+  const unread = [...seeded.unread.map((entry) => `${entry.file}:${entry.line} (${entry.form})`), ...seeded.unparsed.map((file) => `${file} (did not parse)`)]
+  const outside = seeded.outsideActions.map((call) => `${call.file}:${call.line} (${call.member})`)
   return [
-    `The board may miss arrows from ${plural(places.length, 'place')} the reader could not follow to a class:`,
-    ...shown.map((place) => `  ${place}`),
-    ...(places.length > shown.length ? [`  and ${places.length - shown.length} more (--json lists them all)`] : []),
+    ...listed(`The board may miss arrows from ${plural(unread.length, 'place')} the reader could not follow to a class:`, unread),
+    ...listed(`Left out ${plural(outside.length, 'call')} made in a controller member that is no action (the action calling it has no arrow):`, outside),
   ]
 }
 
@@ -85,7 +88,7 @@ export const boardNewCommand = defineCommand({
     app: appArg,
     json: {
       type: 'boolean',
-      description: 'Print { slug, file } as JSON, with { notes, arrows, sections, unread, unparsed } under --from-app.',
+      description: 'Print { slug, file } as JSON, with { notes, arrows, sections, unread, unparsed, outsideActions } under --from-app.',
       default: false,
     },
   },
@@ -105,6 +108,7 @@ export const boardNewCommand = defineCommand({
         sections: seeded.board.sections.length,
         unread: seeded.unread.map(({ file: at, line, form }) => ({ file: at, line, form })),
         unparsed: seeded.unparsed,
+        outsideActions: seeded.outsideActions,
       }
       console.log(JSON.stringify({ slug, file, ...counts }, null, 2))
       return

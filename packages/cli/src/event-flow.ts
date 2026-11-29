@@ -68,6 +68,8 @@ export type EventFlowOwner =
 
 export interface EventFlowSite {
   form: EventFlowForm
+  /** A `send` that enqueues (`mail.queue()`) rather than sends now; absent otherwise. */
+  queued?: true
   strength: Exclude<Reference, 'mention'>
   target: SideEffectTarget
   owner: EventFlowOwner
@@ -346,9 +348,9 @@ function scanFile(root: string, filePath: string, file: string, ast: File, targe
     }
   }
   const lineOf = (node: BabelNode): number => (node.loc as { start: { line: number } } | undefined)?.start.line ?? 0
-  const site = (hits: Target[], form: EventFlowForm, strength: Exclude<Reference, 'mention'>, node: BabelNode): void => {
+  const site = (hits: Target[], form: EventFlowForm, strength: Exclude<Reference, 'mention'>, node: BabelNode, queued?: true): void => {
     note(hits, strength)
-    for (const target of hits) scan.sites.push({ form, strength, target, owner: members.at(-1), file, line: lineOf(node) })
+    for (const target of hits) scan.sites.push({ form, ...(queued ? { queued } : {}), strength, target, owner: members.at(-1), file, line: lineOf(node) })
   }
   const registers = (listeners: Target[], strength: Exclude<Reference, 'mention'>, node: BabelNode): void => {
     site(listeners, 'listen', strength, node)
@@ -492,10 +494,10 @@ function scanFile(root: string, filePath: string, file: string, ast: File, targe
   }
 
   /** The uses a call makes, each with the form it takes. */
-  const uses = (call: BabelNode, scopes: Scope[]): Array<{ hits: Target[]; form: EventFlowForm }> => {
+  const uses = (call: BabelNode, scopes: Scope[]): Array<{ hits: Target[]; form: EventFlowForm; queued?: true }> => {
     const callee = unwrapTypeAssertion(call.callee as BabelNode)
     const args = call.arguments as BabelNode[]
-    const found: Array<{ hits: Target[]; form: EventFlowForm }> = [{ hits: sendingFunction(callee, scopes), form: 'send' }]
+    const found: Array<{ hits: Target[]; form: EventFlowForm; queued?: true }> = [{ hits: sendingFunction(callee, scopes), form: 'send' }]
     if (!isMember(callee)) return found
     const method = memberName(callee)
     if (method === undefined) return found
@@ -506,7 +508,7 @@ function scanFile(root: string, filePath: string, file: string, ast: File, targe
     }
     if (EMITS.has(method)) found.push({ hits: ofKind(instancesOf(args[0], scopes), 'event'), form: 'emit' })
     if (method === 'listen' && args[0]) found.push({ hits: ofKind(classesNamed(args[0], scopes), 'listener'), form: 'listen' })
-    if (MAIL_SENDS.has(method)) found.push({ hits: ofKind(instancesOf(chainRoot(subject), scopes), 'mail'), form: 'send' })
+    if (MAIL_SENDS.has(method)) found.push({ hits: ofKind(instancesOf(chainRoot(subject), scopes), 'mail'), form: 'send', ...(method === 'queue' ? { queued: true as const } : {}) })
     if (NOTIFICATION_SENDS.has(method)) found.push({ hits: ofKind(instancesOf(args[1], scopes), 'notification'), form: 'send' })
     return found
   }
@@ -634,8 +636,8 @@ function scanFile(root: string, filePath: string, file: string, ast: File, targe
       const method = isMember(callee) ? memberName(callee) : undefined
       const args = node.arguments as BabelNode[]
       const resolved = new Set<EventFlowForm>()
-      for (const { hits, form } of uses(node, scopes)) {
-        site(hits, form, 'use', node)
+      for (const { hits, form, queued } of uses(node, scopes)) {
+        site(hits, form, 'use', node, queued)
         if (hits.length > 0) resolved.add(form)
       }
       if (method === 'broadcastEvent') {

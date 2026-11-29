@@ -9,11 +9,14 @@
 import { CliError } from '../cli-error'
 import { moduleNameFromRelPath } from '../discovery'
 import { readSideEffectTargets, scanEventFlow, type EventFlow, type EventFlowForm, type EventFlowOwner, type EventFlowUnread, type ModuleSideEffectTarget } from '../event-flow'
+import { readControllerGraph } from '../application-graph-controllers'
 import { ParseCache } from '../parse-cache'
-import { layerGraph } from '../plan/flow'
+import { isUnreadable } from '../plan/app-state'
+import { planControllerSections } from '../plan/graph-controllers'
 import { BOARD_MAX_ARROWS, BOARD_MAX_NOTES, BOARD_MAX_SECTIONS, type BoardNoteKind } from './geometry'
-import { placeLayeredSection } from './place'
+import { LAYERED_ROWS, placeLayeredSection } from './place'
 import { compareIds, emptyBoard, type Board, type BoardArrow, type BoardLink, type BoardNote } from './schema'
+import { layerBoard } from './text'
 
 /** The `--module` value naming the project root, as `guren context --module app` takes it. */
 export const ROOT_MODULE = 'app'
@@ -25,11 +28,28 @@ export interface SeedBoardOptions {
   module?: string
   /** An event's class name: that event, what causes it, its listeners and what they send. */
   event?: string
+  /**
+   * The controller actions the app has, keyed by {@link actionKey}: a call in any other member of
+   * a controller (a private helper) gets no note, since `board:status` would read its link missing.
+   * Every member counts when absent.
+   */
+  actions?: ReadonlySet<string>
+}
+
+/** A call the seed left out because the controller member holding it is no action. */
+export interface OutsideAction {
+  file: string
+  line: number
+  member: string
 }
 
 export type SeedBoardResult =
-  | { board: Board }
+  | { board: Board; outsideActions: OutsideAction[] }
   | { refused: string }
+
+export function actionKey(name: string, module: string | null): string {
+  return `${module ?? ''}\0${name}`
+}
 
 const NOTE_KIND: Record<ModuleSideEffectTarget['kind'] | 'action', BoardNoteKind> = {
   action: 'command',
@@ -104,14 +124,20 @@ export function seedBoardFromFlow(targets: readonly ModuleSideEffectTarget[], fl
     // One call that waits makes the arrow synchronous; it is async only when every call queues.
     edges.set(key, { from, to, queued: (known?.queued ?? true) && queued })
   }
+  const outsideActions: OutsideAction[] = []
   for (const site of flow.sites) {
     if (site.form === 'listen') continue
     const to = targetKey(site.target)
     const owner = ownerNode(site.owner)
     if (!owner || !nodes.has(to) || owner.key === to) continue
-    if (owner.kind === 'action') nodes.set(owner.key, owner)
-    else if (!nodes.has(owner.key)) continue
-    addEdge(owner.key, to, QUEUED.has(site.form))
+    if (owner.kind === 'action') {
+      if (options.actions && !options.actions.has(actionKey(owner.name, owner.module))) {
+        outsideActions.push({ file: site.file, line: site.line, member: owner.name })
+        continue
+      }
+      nodes.set(owner.key, owner)
+    } else if (!nodes.has(owner.key)) continue
+    addEdge(owner.key, to, QUEUED.has(site.form) || site.queued === true)
   }
   for (const listen of flow.listens) {
     const from = targetKey(listen.event)
@@ -155,28 +181,48 @@ export function seedBoardFromFlow(targets: readonly ModuleSideEffectTarget[], fl
   }
 
   const boardArrows: BoardArrow[] = arrows.map((edge) => ({ from: ids.get(edge.from)!, to: ids.get(edge.to)!, ...(edge.queued ? { kind: 'async' as const } : {}) }))
-  const order = [...taken].sort(compareIds)
-  const entered = new Set(boardArrows.map((arrow) => arrow.to))
-  const { column } = layerGraph([...order.filter((id) => !entered.has(id)), ...order.filter((id) => entered.has(id))], boardArrows)
+  const notes = chosen.map((node) => ({ node, note: noteOf(node, ids.get(node.key)!) }))
+  // The outline's own layering, so `board:show` reads the flow in the order the canvas draws it.
+  const { column } = layerBoard({ notes: notes.map(({ note }) => note), arrows: boardArrows })
+  const layerOf = (note: BoardNote): number => column.get(note.id) ?? 0
+
+  // One column grid for every section: a layer is as wide as its longest stretch in any module,
+  // so an arrow between modules still runs from a cause to what it causes.
+  const widths = new Map<number, number>()
+  for (const module of modules) {
+    const counts = new Map<number, number>()
+    for (const { node, note } of notes) if (node.module === module) counts.set(layerOf(note), (counts.get(layerOf(note)) ?? 0) + 1)
+    for (const [layer, count] of counts) widths.set(layer, Math.max(widths.get(layer) ?? 0, Math.ceil(count / LAYERED_ROWS)))
+  }
+  const offsets = new Map<number, number>()
+  let next = 0
+  for (const layer of [...widths.keys()].sort((a, b) => a - b)) {
+    offsets.set(layer, next)
+    next += widths.get(layer)!
+  }
 
   const board = emptyBoard(options.title, options.locale)
   const sectionIds = new Set<string>()
   for (const module of modules) {
     const id = uniqueId(sectionName(module), sectionIds)
     sectionIds.add(id)
-    const layers = new Map<number, BoardNote[]>()
-    for (const node of chosen.filter((candidate) => candidate.module === module)) {
-      const id = ids.get(node.key)!
-      const at = column.get(id) ?? 0
-      layers.set(at, [...(layers.get(at) ?? []), noteOf(node, id)])
+    const columns: BoardNote[][] = []
+    const filled = new Map<number, number>()
+    for (const { node, note } of notes) {
+      if (node.module !== module) continue
+      const layer = layerOf(note)
+      const index = filled.get(layer) ?? 0
+      filled.set(layer, index + 1)
+      const at = offsets.get(layer)! + Math.floor(index / LAYERED_ROWS)
+      while (columns.length <= at) columns.push([])
+      columns[at]!.push(note)
     }
-    const ordered = [...layers.entries()].sort(([a], [b]) => a - b).map(([, notes]) => notes)
-    if (!placeLayeredSection(board, { id, title: module ?? 'Application' }, ordered)) {
+    if (!placeLayeredSection(board, { id, title: module ?? 'Application' }, columns)) {
       return { refused: `The code's event flow does not fit on one board's canvas. Narrow it with --module <name> or --event <Class>.` }
     }
   }
   board.arrows = boardArrows
-  return { board }
+  return { board, outsideActions }
 }
 
 export interface SeededBoard {
@@ -185,16 +231,25 @@ export interface SeededBoard {
   unread: EventFlowUnread[]
   /** Files that did not parse, whose calls are missing. */
   unparsed: string[]
+  /** Calls in a controller member that is no action, left off the board. */
+  outsideActions: OutsideAction[]
 }
 
-/** The application's source read (nothing imported) and seeded; a refusal or an unreadable source is a `CliError`. */
-export async function seedBoardFromApp(appRoot: string, options: SeedBoardOptions): Promise<SeededBoard> {
-  const read = await readSideEffectTargets(appRoot)
-    .then(async (targets) => ({ targets, flow: (await scanEventFlow(appRoot, new ParseCache(), targets)).flow }))
+/**
+ * The application's source read (nothing imported) and seeded, with the actions the controller
+ * scan `board:status` reads finds; a refusal or an unreadable source is a `CliError`.
+ */
+export async function seedBoardFromApp(appRoot: string, options: Omit<SeedBoardOptions, 'actions'>): Promise<SeededBoard> {
+  const cache = new ParseCache()
+  const read = await Promise.all([readSideEffectTargets(appRoot), readControllerGraph(appRoot, cache)])
+    .then(async ([targets, controllers]) => ({ targets, controllers, flow: (await scanEventFlow(appRoot, cache, targets)).flow }))
     .catch((error: unknown) => { throw new CliError(`The code's event flow could not be read: ${error instanceof Error ? error.message : String(error)}`) })
-  const seeded = seedBoardFromFlow(read.targets, read.flow, options)
+  // A controller file that did not parse leaves the actions unknown; every member then counts.
+  const { actions } = planControllerSections(read.controllers)
+  const known = isUnreadable(actions) ? undefined : new Set(actions.map((entry) => actionKey(entry.name, entry.module)))
+  const seeded = seedBoardFromFlow(read.targets, read.flow, { ...options, ...(known ? { actions: known } : {}) })
   if ('refused' in seeded) throw new CliError(seeded.refused)
-  return { board: seeded.board, unread: read.flow.unread, unparsed: read.flow.unparsed }
+  return { board: seeded.board, unread: read.flow.unread, unparsed: read.flow.unparsed, outsideActions: seeded.outsideActions }
 }
 
 function inModule(node: Node, module: string | undefined): boolean {

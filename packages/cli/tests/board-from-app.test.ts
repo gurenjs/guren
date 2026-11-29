@@ -1,8 +1,9 @@
 import { describe, expect, test } from 'bun:test'
 
-import { seedBoardFromFlow } from '../src/board/from-app'
+import { actionKey, seedBoardFromFlow } from '../src/board/from-app'
 import { liesIn } from '../src/board/geometry'
 import { BoardSchema, type Board } from '../src/board/schema'
+import { layerBoard } from '../src/board/text'
 import type { EventFlow, EventFlowOwner, ModuleSideEffectTarget } from '../src/event-flow'
 
 /** A board seeded from the event flow (RFC 0044 §3, `board:new --from-app`), on a flow of its own. */
@@ -121,6 +122,57 @@ describe('seedBoardFromFlow', () => {
     expect(arrowsOf(seed({}, TARGETS, flow))).toContain('order_controller_store ~> ship_order')
     const waited: EventFlow = { ...FLOW, sites: [...FLOW.sites, site('send', store, SHIP_ORDER)] }
     expect(arrowsOf(seed({}, TARGETS, waited))).toContain('order_controller_store -> ship_order')
+  })
+
+  test('should draw a queued mail send async', () => {
+    const queued: EventFlow = { ...FLOW, sites: FLOW.sites.map((entry) => (entry.target === RECEIPT_MAIL ? { ...entry, queued: true as const } : entry)) }
+    expect(arrowsOf(seed({}, TARGETS, queued))).toContain('send_receipt ~> receipt_mail')
+  })
+
+  test('should leave out a call made in a controller member that is no action, and say where', () => {
+    const helper = site('emit', action('OrderController', '#announce'), ORDER_PLACED)
+    const flow: EventFlow = { ...FLOW, sites: [...FLOW.sites, { ...helper, line: 42 }] }
+    const actions = new Set([actionKey('OrderController.store', null), actionKey('InvoiceController.pay', 'billing')])
+    const result = seedBoardFromFlow(TARGETS, flow, { title: 'x', locale: 'en', actions })
+    if ('refused' in result) throw new Error(result.refused)
+    expect(result.board.notes.map((note) => note.text)).not.toContain('OrderController.#announce')
+    expect(result.outsideActions).toEqual([{ file: 'app/Http/Controllers/OrderController.ts', line: 42, member: 'OrderController.#announce' }])
+  })
+
+  test('should keep a flow running left to right across module sections', () => {
+    const PAID = target('event', 'Paid', 'billing')
+    const THANK = target('listener', 'ThankCustomer')
+    const flow: EventFlow = {
+      sites: [site('emit', action('InvoiceController', 'pay', 'billing'), PAID)],
+      listens: [{ listener: THANK, event: PAID, via: 'declared', file: THANK.file, line: 1 }],
+      unread: [],
+      unparsed: [],
+    }
+    const board = seed({}, [PAID, THANK], flow)
+    const x = (id: string) => board.notes.find((note) => note.id === id)!.x
+    expect(x('invoice_controller_pay')).toBeLessThan(x('paid'))
+    expect(x('paid')).toBeLessThan(x('thank_customer'))
+  })
+
+  test('should place notes in the layers board:show orders them by', () => {
+    const [A, B, C] = ['A', 'B', 'C'].map((name) => target('job', name))
+    const flow: EventFlow = {
+      sites: [site('dispatch', owner(A!), C!), site('dispatch', owner(A!), B!), site('dispatch', owner(B!), C!), site('dispatch', owner(C!), B!)],
+      listens: [],
+      unread: [],
+      unparsed: [],
+    }
+    const board = seed({}, [A!, B!, C!], flow)
+    const { column } = layerBoard(board)
+    const byX = [...board.notes].sort((a, b) => a.x - b.x).map((note) => column.get(note.id))
+    expect(byX).toEqual([...byX].sort((a, b) => a! - b!))
+  })
+
+  test('should start a column of sections beside the first when they no longer fit one above another', () => {
+    const targets = Array.from({ length: 81 }, (_, index) => target('event', 'Happened', `mod${index}`))
+    const board = seed({}, targets, { sites: [], listens: [], unread: [], unparsed: [] })
+    expect(board.sections).toHaveLength(81)
+    expect(new Set(board.sections.map((section) => section.x)).size).toBe(2)
   })
 
   test('should narrow --event to one module when --module is given too', () => {
