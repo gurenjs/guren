@@ -19,7 +19,7 @@
     },
     "examples/agents": {
       "name": "@guren/example-agents",
-      "version": "0.1.39",
+      "version": "0.1.40",
       "dependencies": {
         "@ai-sdk/anthropic": "^4.0.78",
         "@ai-sdk/typesafe-ai": "^3.0.3",
@@ -53,7 +53,7 @@
     },
     "examples/api": {
       "name": "@guren/example-api",
-      "version": "0.1.71",
+      "version": "0.1.72",
       "dependencies": {
         "@guren/cli": "workspace:*",
         "@guren/core": "workspace:*",
@@ -108,14 +108,14 @@
     },
     "packages/cli": {
       "name": "@guren/cli",
-      "version": "2.41.0",
+      "version": "2.42.0",
       "bin": {
         "guren": "./dist/bin.js",
       },
       "dependencies": {
         "@babel/parser": "^7.24.7",
         "@guren/orm": "^2.17.1",
-        "@guren/server": "^2.40.0",
+        "@guren/server": "^2.41.0",
         "@modelcontextprotocol/server": "^2.4.0",
         "citty": "^0.1.6",
         "consola": "^3.4.2",
@@ -176,7 +176,7 @@
     },
     "packages/create-app": {
       "name": "create-guren-app",
-      "version": "1.22.4",
+      "version": "1.22.5",
       "bin": {
         "create-guren-app": "./dist/cli.js",
       },
@@ -408,7 +408,7 @@
     },
     "packages/server": {
       "name": "@guren/server",
-      "version": "2.40.0",
+      "version": "2.41.0",
       "dependencies": {
         "@guren/orm": "^2.17.1",
         "chalk": "^5.3.0",
@@ -473,7 +473,7 @@
     },
     "web": {
       "name": "web",
-      "version": "0.1.71",
+      "version": "0.1.72",
       "dependencies": {
         "@guren/cli": "workspace:*",
         "@guren/core": "workspace:*",

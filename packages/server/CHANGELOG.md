@@ -1,5 +1,27 @@
 # @guren/server
 
+## 2.41.0
+
+### Minor Changes
+
+- 9c1d344: The Dev Center's inbox reads open pull requests and issues through your own `gh` login (RFC 0040 §12). Each open pull request (at most 30) is sorted by the change record the Change workflow uploaded for its head, from the newest run whose record names that head and a base on the pull request's base branch:
+
+  - a floor of medium or high, or a hold, is a held change waiting on you;
+  - a failed run, a failed gate or a draft pull request is listed under "With the agent";
+  - a low change with no hold is listed under "Flowing";
+  - a pull request with no readable record yet is listed under "Not judged yet".
+
+  A pull request that changes a plan without its approvals, and a draft lesson at a pull request's head, are listed too, and so is an open issue (at most 50) with no assignee and no label. With no `gh`, no login or no GitHub remote, the inbox says so above the list. `@guren/server` mounts the new `/_guren/inbox/remote.json` route.
+
+- 79740ef: The Dev Center opens on an inbox (RFC 0040 §12). It lists every decision the line waits on that the checkout can tell:
+
+  - plans to review, stalled steps and plans ready to close, judged as the plan page judges them, each decision as a command quoted for the shell with `--app`;
+  - plans that would not read;
+  - draft lessons under `docs/lessons/`;
+  - the stages `guren factory:status` reads as `missing`, with the command where the fix is one.
+
+  Plans an agent can continue are listed apart, and the tab title carries the count. Pull requests and issues are not read yet, and the inbox says so under the list rather than reading as empty. `@guren/server` mounts the two new routes, `/_guren/inbox.json` and `/_guren/inbox/line.json`; with an older server the inbox says to update.
+
 ## 2.40.0
 
 ### Minor Changes
