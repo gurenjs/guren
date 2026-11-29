@@ -93,11 +93,15 @@ through barrels and namespaces, instances followed through scoped bindings,
 and a mail module without a class named by its exported functions. It adds
 what that reader lacks:
 
-- **The enclosing member.** A new `enclosingClassMember()` in `ast-walk.ts`
-  names the class and member a node sits in, with the members
-  `classActionMembers()` (`controller-methods.ts`) yields for a controller, so
-  a site in `PostController.store` reads as the action the graph already names
-  by `controller:<action>` evidence (`controllerActionSource()`).
+- **The enclosing member.** ~~A new `enclosingClassMember()` in `ast-walk.ts`
+  names the class and member a node sits in~~ **Amended in implementation
+  (M1a):** the reader's own walk keeps the class and member it is inside, since
+  it already enters every class body and function to scope bindings, and a
+  second walk per site would read each file again. A member is a method or a
+  property, as `classActionMembers()` (`controller-methods.ts`) yields a
+  controller's actions, so a site in `PostController.store` reads as the action
+  the graph already names by `controller:<action>` evidence
+  (`controllerActionSource()`).
 - **The pairing of a listener with its event.** It is read from the
   listener's `static event` (`via: 'declared'`), whatever registers the
   listener, and from argument 0 of `on()`/`once()` when the handler constructs
@@ -110,16 +114,34 @@ what that reader lacks:
   `emit` because `BroadcastManager` publishes to its driver and runs no
   listener.
 
-`side-effect-uses.ts` becomes a view of these sites (files per target, with
+~~`side-effect-uses.ts` becomes a view of these sites (files per target, with
 its `use`/`unproven`/`mention` split read from `strength`), so `plan:status`'s
-`wired` and everything below rest on one reading. `loadPlanAppState({ detail:
-true })` carries the sites as `detail.eventFlow`.
+`wired` and everything below rest on one reading.~~ **Amended in
+implementation (M1a):** the scanner moved to `event-flow.ts`, and
+`scanEventFlow()` returns the per-file `uses` beside the sites from the same
+pass, so `plan:status`'s `wired` and everything below rest on one reading. A
+mention never becomes a site, so the split is kept as it was rather than read
+from `strength`. `loadPlanAppState({ detail: true })` carries the sites as
+`detail.eventFlow`. An `other` owner keeps the class and member when the call
+sits in one (`EventServiceProvider.boot`).
 
 A site is **unread** when its target is not a `new X(…)` or a class the
 reader resolves (`this.events.emit(event)` with `event` a parameter), or when
 its file does not parse. An unread site is kept with its file and line and
-never guessed. A site whose owner is `other` is **read**: the reader knows
-what it dispatches, only no graph node stands for its file.
+never guessed. **Amended in implementation (M1a):** a subject is read only
+when it is a `new` or a literal, so a conditional or a spread is unread too.
+A call is taken for an event-flow call only in the framework's own shape, by
+arity (`emit(event)`, `queue.dispatch(Job, payload)`, `schedule.job(Job, payload)`,
+`notifications.send(to, notification)`, any `broadcastEvent()`), so that
+`socket.emit(name, data)` or `store.dispatch(action)` is not listed. A
+listener's `static event` the reader cannot resolve is an unread `listen`, and
+so is an `on()`/`once()` handler that runs an app listener for an event the
+reader cannot name. A mail sent from a builder chain is not judged, nor is
+`events.listen(L)` with `L` unresolved, which has the shape of
+`server.listen(port)`. The scan runs whatever targets the app has, since an
+event from a package is no less unread for that. A site whose owner is `other`
+is **read**: the reader knows what it dispatches, only no graph node stands
+for its file.
 
 ### 2. The event flow in the Application Graph
 
@@ -425,7 +447,7 @@ floor, so the M3 changeset raises it by hand. No new dependency.
 
 | Milestone | Ships | Usable alone |
 | --- | --- | --- |
-| M1 | `event-flow.ts`, `side-effect-uses.ts` over it, graph `schemaVersion: 2`, completeness per consumer | `guren graph` shows the event flow |
+| M1 | `event-flow.ts` (the scanner moved there), graph `schemaVersion: 2`, completeness per consumer | `guren graph` shows the event flow |
 | M2 | `events.md`, arrows in `board:status` and on the canvas, `board:new --from-app`, boards in `docs:graph` | A board is checked against the code, or starts from it |
 | M3 | The `TestApp` fakes, `fakeNotifications()` and `fakeBroadcasts()` | A test asserts a dispatch |
 | M4 | Plan version 3: `triggeredBy`, `expect.sideEffects`, the `event` flow node, the ordering, the scaffold and the prompt | A plan states the flow and a test closes it |

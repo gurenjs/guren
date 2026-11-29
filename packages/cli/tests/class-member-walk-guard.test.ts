@@ -11,7 +11,8 @@ const SRC_DIR = fileURLToPath(new URL('../src', import.meta.url))
  * same way every time: `Router` dispatches to `store = async () => {}` exactly
  * as to `async store() {}`, so class-field actions get reported as absent.
  */
-const OWNS_THE_RULE = new Set(['controller-methods.ts'])
+// event-flow.ts names the member a site sits in as its walk enters it, a class field through its own branch; it finds no actions.
+const OWNS_THE_RULE = new Set(['controller-methods.ts', 'event-flow.ts'])
 
 /** Quoted, so prose spelling the name in backticks is not flagged. */
 const TYPE_TEST = /['"]ClassMethod['"]/
