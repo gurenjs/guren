@@ -169,7 +169,7 @@ Open `.claude/settings.json`. The part that matters is the three hooks:
 {
   "hooks": {
     "SessionStart": [
-      { "hooks": [{ "type": "command", "command": "cd \"${CLAUDE_PROJECT_DIR}\" && bunx guren context 2>/dev/null || true" }] }
+      { "hooks": [{ "type": "command", "command": "cd \"${CLAUDE_PROJECT_DIR}\" && { bunx guren context 2>/dev/null; bunx guren dev-center --ensure 2>/dev/null | grep '^Dev Center: '; } || true" }] }
     ],
     "PostToolUse": [
       {
@@ -184,7 +184,7 @@ Open `.claude/settings.json`. The part that matters is the three hooks:
 }
 ```
 
-- **`SessionStart`** injects the output of `bunx guren context` into the agent's context before its first turn: a map of every model, route, controller and page, ending with a digest of the framework's API signatures. The agent starts knowing what the project is, without reading `node_modules`.
+- **`SessionStart`** injects the output of `bunx guren context` into the agent's context before its first turn: a map of every model, route, controller and page, ending with a digest of the framework's API signatures. The agent starts knowing what the project is, without reading `node_modules`. The same hook then runs `bunx guren dev-center --ensure`, which starts the Dev Center for the checkout when none is running and prints its address.
 - **`PostToolUse`** runs after every file edit. If the file is a route, controller, model, schema or page, `.claude/hooks/check-after-edit.ts` runs `guren check` and hands any findings back to the agent with the edit's result, so the fix happens in the same turn. It never blocks the edit, because a change that spans several files looks unfinished between its edits; whether the turn may end is the `Stop` hook's call.
 - **`Stop`** runs when the agent tries to end a turn with uncommitted changes. `.claude/hooks/gate-on-stop.ts` runs `guren gate`; if any stage fails, the stop is blocked once and the findings come back. The agent cannot declare a change done while the gate is red.
 

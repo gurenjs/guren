@@ -1,5 +1,7 @@
 This project ships with an agent harness wired into `.claude/settings.json`:
-a `SessionStart` hook injects the `guren context` project map, and a
+a `SessionStart` hook injects the `guren context` project map and prints the
+address of the Dev Center (`guren dev-center --ensure` starts one when none
+runs), where the person follows plans and boards, and a
 `PostToolUse` hook (`.claude/hooks/check-after-edit.ts`) re-runs `guren check`
 after edits to routes, controllers, models, schema, or pages, and runs oxlint on
 the edited file when the app has an `.oxlintrc.json` (`bunx guren add lint`

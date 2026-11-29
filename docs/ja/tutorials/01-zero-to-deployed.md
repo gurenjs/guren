@@ -171,7 +171,7 @@ bunx guren gate
 {
   "hooks": {
     "SessionStart": [
-      { "hooks": [{ "type": "command", "command": "cd \"${CLAUDE_PROJECT_DIR}\" && bunx guren context 2>/dev/null || true" }] }
+      { "hooks": [{ "type": "command", "command": "cd \"${CLAUDE_PROJECT_DIR}\" && { bunx guren context 2>/dev/null; bunx guren dev-center --ensure 2>/dev/null | grep '^Dev Center: '; } || true" }] }
     ],
     "PostToolUse": [
       {
@@ -186,7 +186,7 @@ bunx guren gate
 }
 ```
 
-- **`SessionStart`** は、エージェントの最初のターンが始まる前に、`bunx guren context` の出力をコンテキストに読み込ませます。出力はすべてのモデル、ルート、コントローラー、ページをまとめた地図で、最後にフレームワークの API シグネチャの要約が付いています。これでエージェントは、`node_modules` を読まなくても、プロジェクトの構成を把握した状態で作業を始められます。
+- **`SessionStart`** は、エージェントの最初のターンが始まる前に、`bunx guren context` の出力をコンテキストに読み込ませます。出力はすべてのモデル、ルート、コントローラー、ページをまとめた地図で、最後にフレームワークの API シグネチャの要約が付いています。これでエージェントは、`node_modules` を読まなくても、プロジェクトの構成を把握した状態で作業を始められます。続けて同じ hook が `bunx guren dev-center --ensure` を実行し、このチェックアウトの Dev Center が動いていなければ起動して、そのアドレスを表示します。
 - **`PostToolUse`** は、ファイルを編集するたびに実行されます。編集したファイルがルート、コントローラー、モデル、スキーマ、ページのいずれかであれば、`.claude/hooks/check-after-edit.ts` が `guren check` を実行し、指摘を編集の結果と一緒にエージェントに返します。そのため、修正も同じターンの中で済みます。複数のファイルにまたがる変更は途中の編集では未完成に見えるので、この hook は編集を止めません。ターンの終了を止めるかどうかは、次の `Stop` hook が判断します。
 - **`Stop`** は、コミットしていない変更を残したままエージェントがターンを終えようとしたときに実行されます。`.claude/hooks/gate-on-stop.ts` が `guren gate` を実行し、どれかのステージが失敗すれば、ターンの終了を一度だけ止めて指摘をエージェントに返します。ゲートが失敗している間は、エージェントは変更を完了と報告できません。
 

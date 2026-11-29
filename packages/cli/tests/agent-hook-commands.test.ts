@@ -86,7 +86,7 @@ describe('legacy hook commands in an existing .claude/settings.json', () => {
     const result = await installAgentHarness({ cwd: dir, mode: 'sync' })
 
     expect(result.skipped).toContain('.claude/settings.json')
-    expect(result.legacyHookCommands).toEqual(LEGACY_CLAUDE_HOOK_COMMANDS.map((entry) => ({ path: '.claude/settings.json', ...entry })))
+    expect(result.legacyHookCommands).toEqual(LEGACY_CLAUDE_HOOK_COMMANDS.filter((entry) => before.includes(JSON.stringify(entry.from))).map((entry) => ({ path: '.claude/settings.json', ...entry })))
     expect(await readFile(join(dir, '.claude/settings.json'), 'utf8')).toBe(before)
   })
 
@@ -94,6 +94,12 @@ describe('legacy hook commands in an existing .claude/settings.json', () => {
     await writeSettings(legacySettings)
     expect((await installAgentHarness({ cwd: dir, mode: 'sync', dryRun: true })).legacyHookCommands).toHaveLength(3)
     expect((await installAgentHarness({ cwd: dir, mode: 'init' })).legacyHookCommands).toHaveLength(3)
+  })
+
+  test('the anchored context command of the release before the Dev Center is reported too', async () => {
+    await writeSettings({ hooks: { SessionStart: [{ hooks: [{ type: 'command', command: 'cd "${CLAUDE_PROJECT_DIR}" && bunx guren context 2>/dev/null || true' }] }] } })
+    const [reported] = (await installAgentHarness({ cwd: dir, mode: 'sync' })).legacyHookCommands
+    expect(reported?.to).toContain('bunx guren dev-center --ensure')
   })
 
   test('the replacement, pasted in, clears the report', async () => {
