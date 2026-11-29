@@ -38,6 +38,7 @@ import { introspectCommand } from './commands/introspect'
 import { graphCommand } from './commands/graph'
 import { depsExposureCommand, depsWhyCommand } from './commands/deps'
 import { changeEvidenceCommand, changeLaneCommand, changePolicyCommand, changeRecordsCommand } from './commands/change'
+import { factoryStatusCommand } from './commands/factory'
 import { browserDoctorCommand, browserMapCommand, browserRecordCommand, browserServeCommand } from './commands/browser'
 import { runtimeErrorsCommand } from './commands/runtime-errors'
 import { planCommand, planRenderCommand, planStatusCommand, planVerifyCommand, planNextCommand, planScaffoldCommand, planApproveCommand, planWaiveCommand, planReviseCommand, planCloseCommand } from './commands/plan'
@@ -1902,6 +1903,7 @@ export const builtinSubCommands = {
   'change:lane': changeLaneCommand,
   'change:evidence': changeEvidenceCommand,
   'change:policy': changePolicyCommand,
+  'factory:status': factoryStatusCommand,
   'change:records': changeRecordsCommand,
   'browser:map': browserMapCommand,
   'browser:serve': browserServeCommand,

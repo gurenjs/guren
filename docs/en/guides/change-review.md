@@ -181,6 +181,29 @@ A change is eligible for low when its floor is low and nothing holds it. Credent
 
 `--routes` is the gate's, `--base-record` is `change:lane`'s, and `--no-deps` and `--no-audit` skip the dependency scans (the gate's and the advisories of both sides) and the audit of both sides. With the audit on, `record.json` carries the head's security records whatever the change touched, which is what a later change reads as its base record; the workflow `guren add review` writes downloads the one a push run on the default branch stored for the merge base and passes it, so a pull request stacked on another branch has none to read. `record.json` also carries each plan's evidence and the browser aggregate by ids, states, counts and codes, never a reason or a test's title. `plans.status` says whether the evidence was gathered: when it was, each plan the change touches has its tasks, step outcomes, red-run states and open elements, how many unnamed touches it has and whether its evidence was unavailable, and `untouched` counts the others; when it was not (an unreadable change, `--no-audit`), every plan that is not closed is listed as unavailable. `browser.coverage` says what its `uncovered` count is (features the map judged, the changed paths of an app with no browser config, or nothing judged), and behaviour failures are counted by the runner's codes, any other text recorded as `UNKNOWN`. The JSON files are redacted value by value, so they always parse. These are the numbers the share of `unobserved` red runs and of `unjudged` readers is to be counted from across changes.
 
+## `factory:status`
+
+```bash
+bunx guren factory:status
+```
+
+`factory:status` reports, for each stage of the line, whether the application has what that stage needs: `ready`, `partial`, `missing` or `unknown`, with what it read and the command that moves the stage on. It writes no file and exits 0 whatever it finds. The review stage reads the application the way `change:policy --check` does, so the command runs the application's registration.
+
+| Stage | What it reads | Ready when |
+| --- | --- | --- |
+| intake | `feature` and `defect` under the repository's `.github/ISSUE_TEMPLATE/`, as Markdown or an issue form | both exist and are not empty (`guren add review` writes them) |
+| plan | `docs/plans/` and the root's `*.plan.json` | a plan file exists |
+| implement | the agent harness and the `fix` skill of each installed agent | every installed agent has its `fix` skill (`agent:init`, `agent:sync`) |
+| verify | every workflow under the repository's `.github/workflows/` | an enabled step's `run:` calls `change:evidence`; one calling only the bare gate is `partial` |
+| review | `REVIEW.md` and the files `change:policy` keeps beside it | `change:policy --check` finds every generated block current; an application that does not read is `unknown` |
+| merge | `guren.review.ts`, and with `--remote` the default branch's rulesets and branch protection through `gh` | the branch needs a pull request and the review policy reads; without `--remote`, with no `gh` or login, or with branch protection the token cannot read, `unknown` |
+| release, operate, maintain | nothing yet | always `unknown` in this version |
+| learn | `docs/lessons/` | a lesson is kept there |
+
+At merge, it does not read who may bypass a ruleset, or whether agents open pull requests under the owner's login, which the native floor does not hold. For an application below the repository root, the hints name the files to add at the root, since GitHub reads `.github/` there alone.
+
+`--json` prints the report, and `--app` names the application when it is not the current directory.
+
 ## `change:records`
 
 ```bash
