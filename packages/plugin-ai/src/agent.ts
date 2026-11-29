@@ -26,6 +26,7 @@ import {
   appToolDefinitions,
   appTools,
   approveToolCall,
+  isLiveConfirmationTool,
   liveConfirmationPolicy,
   type AppToolDefinition,
   type AppToolDenial,
@@ -33,7 +34,7 @@ import {
 } from './app-tools'
 import { readAgentContext, setAgentContext, type AgentContext } from './context'
 import type { AiManager } from './manager'
-import { CONVERSATION_HEADER } from './protocol'
+import { CONVERSATION_HEADER, WORKER_RUN } from './protocol'
 import { RunAgentJob, registeredAgent } from './queue'
 import { resolveRuntime } from './runtime'
 import type { AgentToolInput, AgentToolName, AgentToolOutput, AgentToolScope, AiProviderName, Granted } from './types'
@@ -69,6 +70,9 @@ export interface AgentAnswer {
   /** Shown to the model with a refusal. */
   reason?: string
 }
+
+/** One answer, or every question a step asked at once, each answered. */
+export type AgentAnswers = AgentAnswer | readonly AgentAnswer[]
 
 export interface QueueOptions {
   provider?: AiProviderName
@@ -152,13 +156,16 @@ export type InferAgentOutput<T> = T extends { output: OutputInterface<infer O, u
 export interface BoundAgent<T extends Agent> {
   /** The constructed instance, principal and container already set. */
   readonly agent: T
-  /** A message, or an {@link AgentAnswer} to a confirmation waiting in the conversation. */
-  prompt(input: string | AgentAnswer, options?: PromptOptions): Promise<AgentResponse<InferAgentOutput<T>>>
+  /**
+   * A message, or the answers to the confirmations waiting in the conversation: one
+   * {@link AgentAnswer}, or one per question when the model asked several at once.
+   */
+  prompt(input: string | AgentAnswers, options?: PromptOptions): Promise<AgentResponse<InferAgentOutput<T>>>
   /**
    * `prompt()` as a UI-message stream `Response` for `useChat`, with the conversation id in the
    * `X-Guren-Conversation` header when the call starts or continues one (RFC 0029 §4).
    */
-  stream(input: string | AgentAnswer, options?: PromptOptions): Promise<Response>
+  stream(input: string | AgentAnswers, options?: PromptOptions): Promise<Response>
   /**
    * Run `prompt()` on a worker (RFC 0029 §6), which emits `AgentResponded` when the model answers.
    * The class must be registered with `aiPlugin({ agents })`. The principal travels as it is now,
@@ -360,26 +367,37 @@ export function bindAgent<T extends Agent>(
     return requested ?? conversation
   }
 
-  const run = async (input: string | AgentAnswer, options: PromptOptions, conversation: string | undefined) => {
+  const run = async (input: string | AgentAnswers, options: PromptOptions, conversation: string | undefined) => {
     // Settled before `model()`: a refused conversation must reach no model, and a fake's script.
     const history = await openConversation(requestedConversation(options.conversation, conversation))
+    // Only a user reading the conversation can answer, and only a turn whose output is text can stop on a question.
+    const asks = history !== undefined
+      && principal?.kind === 'user'
+      && !output
+      && (options as { [WORKER_RUN]?: boolean })[WORKER_RUN] !== true
     // A message starts the turn; an answer resumes the one waiting on it, with no new user message.
-    const lead: ModelMessage = typeof input === 'string'
-      ? { role: 'user', content: input }
-      : answerMessage(input, history?.messages)
-    // Only where the user can answer: without a conversation the turn could not be resumed.
-    const toolApproval = history ? liveConfirmationPolicy(tools) : undefined
-    const loop = new ToolLoopAgent({
-      // First, so the class's own model, instructions and tools win over a stray key.
-      ...instance.settings,
-      id: agentName,
-      model: scope.manager.model(options.provider ?? instance.provider),
-      instructions: instance.instructions,
-      tools,
-      ...(output ? { output } : {}),
-      stopWhen: instance.stopWhen ?? stepCountIs(DEFAULT_STOP_WHEN),
-      ...(toolApproval ? { toolApproval } : {}),
-    })
+    const answered = typeof input === 'string'
+      ? undefined
+      : await answerMessage(input, history?.messages, asks)
+    const lead: ModelMessage = answered ? answered.message : { role: 'user', content: input as string }
+    const toolApproval = asks ? liveConfirmationPolicy(tools) : undefined
+    let loop: ToolLoopAgent<never, ToolSet>
+    try {
+      loop = new ToolLoopAgent({
+        // First, so the class's own model, instructions and tools win over a stray key.
+        ...instance.settings,
+        id: agentName,
+        model: scope.manager.model(options.provider ?? instance.provider),
+        instructions: instance.instructions,
+        tools,
+        ...(output ? { output } : {}),
+        stopWhen: instance.stopWhen ?? stepCountIs(DEFAULT_STOP_WHEN),
+        ...(toolApproval ? { toolApproval } : {}),
+      }) as ToolLoopAgent<never, ToolSet>
+    } catch (error) {
+      answered?.release()
+      throw error
+    }
     const abort = options.signal ? { abortSignal: options.signal } : {}
     const call = {
       ...(history ? { messages: [...history.messages, lead] } : { prompt: input as string }),
@@ -400,37 +418,82 @@ export function bindAgent<T extends Agent>(
         await history.store.append(history.id, history.owner, turn)
       }
     }
-    return { history, loop, call, continueCall, persistTurn }
+    // The marks an answer added end with the run that resumes it, whatever that run comes to.
+    const release = () => answered?.release()
+    return { history, loop, call, continueCall, persistTurn, release }
   }
 
   /**
-   * The tool message carrying `answer`, checked against the stored conversation: the
-   * request must be there, unanswered, with no later turn. Only then is the approved
-   * call marked, so its `execute` runs confirmed (RFC 0043 §1.2).
+   * The tool message carrying the answers, checked against the stored conversation: every
+   * question the step asked must be answered at once, each still waiting and asked about a
+   * tool `appTools()` confirms in a conversation. Only then are the approved calls marked,
+   * each for its stored arguments, so their `execute` runs confirmed (RFC 0043 §1.2).
    */
-  const answerMessage = (answer: AgentAnswer, messages: readonly ModelMessage[] | undefined): ModelMessage => {
+  const answerMessage = async (
+    input: AgentAnswers,
+    messages: readonly ModelMessage[] | undefined,
+    asks: boolean,
+  ): Promise<{ message: ModelMessage; release(): void }> => {
     if (!messages) {
       throw new Error(
         `${agentName} was given an answer with no conversation. A confirmation waits in the conversation `
         + 'that asked it: pass that conversation with continue(id) or { conversation: id }.',
       )
     }
-    const request = findApprovalRequest(messages, answer.approval)
-    if (!request) {
+    const answers: readonly AgentAnswer[] = isAnswerList(input) ? input : [input]
+    const first = answers[0]
+    const pending = first ? pendingApprovalRequests(messages, first.approval) : undefined
+    if (!first || !pending) {
       throw new Error(
-        `${agentName} has no confirmation "${answer.approval}" waiting in this conversation. It may have been `
+        `${agentName} has no confirmation "${first?.approval ?? ''}" waiting in this conversation. It may have been `
         + 'answered already, or the conversation went on past it.',
       )
     }
-    if (answer.approved) approveToolCall(instance, request.toolCallId)
+    const byId = new Map(pending.map((request) => [request.approvalId, request]))
+    const given = new Set<string>()
+    for (const answer of answers) {
+      if (!byId.has(answer.approval) || given.has(answer.approval)) {
+        throw new Error(
+          `${agentName} has no confirmation "${answer.approval}" waiting beside the others answered here, or it was `
+          + 'answered twice.',
+        )
+      }
+      given.add(answer.approval)
+    }
+    const missing = pending.filter((request) => !given.has(request.approvalId)).map((request) => request.approvalId)
+    if (missing.length > 0) {
+      throw new Error(
+        `${agentName} asked ${pending.length} questions in one step, and each needs an answer in the same call. `
+        + `Unanswered: ${missing.join(', ')}.`,
+      )
+    }
+    for (const request of pending) {
+      if (!asks || !isLiveConfirmationTool(tools, request.toolName)) {
+        throw new Error(
+          `${agentName} cannot take an answer for "${request.approvalId}": it was not asked by a confirm tool `
+          + 'this agent asks about in a conversation.',
+        )
+      }
+    }
+    const releases: Array<() => void> = []
+    for (const answer of answers) {
+      if (!answer.approved) continue
+      const request = byId.get(answer.approval)!
+      releases.push(await approveToolCall(instance, request.toolCallId, request.input))
+    }
     return {
-      role: 'tool',
-      content: [{
-        type: 'tool-approval-response',
-        approvalId: answer.approval,
-        approved: answer.approved,
-        ...(answer.reason !== undefined ? { reason: answer.reason } : {}),
-      }],
+      message: {
+        role: 'tool',
+        content: answers.map((answer) => ({
+          type: 'tool-approval-response' as const,
+          approvalId: answer.approval,
+          approved: answer.approved,
+          ...(answer.reason !== undefined ? { reason: answer.reason } : {}),
+        })),
+      },
+      release: () => {
+        for (const release of releases) release()
+      },
     }
   }
 
@@ -439,20 +502,28 @@ export function bindAgent<T extends Agent>(
     continue: (id) => bound(id),
     history,
     prompt: async (input, options = {}) => {
-      const { history, loop, call, continueCall, persistTurn } = await run(input, options, conversation)
-      const rounds = [await loop.generate(call)]
-      const responseMessages = [...rounds[0]!.responseMessages]
-      const maxContinuations = instance.maxContinuations ?? DEFAULT_MAX_CONTINUATIONS
-      while (
-        instance.continueWhen
-        && rounds.length <= maxContinuations
-        && instance.continueWhen(rounds.at(-1)!.steps.at(-1) as StepResult<ToolSet>)
-      ) {
-        // Aborted between calls, the turn fails as one aborted mid-call does, storing nothing.
-        options.signal?.throwIfAborted()
-        const next = await loop.generate(continueCall(responseMessages))
-        rounds.push(next)
-        responseMessages.push(...next.responseMessages)
+      const { history, loop, call, continueCall, persistTurn, release } = await run(input, options, conversation)
+      const rounds: Array<Awaited<ReturnType<typeof loop.generate>>> = []
+      const responseMessages: ModelMessage[] = []
+      try {
+        rounds.push(await loop.generate(call))
+        responseMessages.push(...rounds[0]!.responseMessages)
+        const maxContinuations = instance.maxContinuations ?? DEFAULT_MAX_CONTINUATIONS
+        while (
+          instance.continueWhen
+          && rounds.length <= maxContinuations
+          // A turn waiting on a question waits for its answer, not a continuation.
+          && !asksQuestion(rounds.at(-1)!.steps.at(-1) as StepResult<ToolSet>)
+          && instance.continueWhen(rounds.at(-1)!.steps.at(-1) as StepResult<ToolSet>)
+        ) {
+          // Aborted between calls, the turn fails as one aborted mid-call does, storing nothing.
+          options.signal?.throwIfAborted()
+          const next = await loop.generate(continueCall(responseMessages))
+          rounds.push(next)
+          responseMessages.push(...next.responseMessages)
+        }
+      } finally {
+        release()
       }
       await persistTurn(responseMessages)
       const last = rounds.at(-1)!
@@ -474,23 +545,35 @@ export function bindAgent<T extends Agent>(
     },
     stream: async (input, options = {}) => {
       refuseStreamingOutput('stream()')
-      const { history, loop, call, persistTurn } = await run(input, options, conversation)
-      const result = await loop.stream({
-        ...call,
-        onEnd: async (event) => {
-          // The SDK still ends a stream aborted after a finished step, with that partial turn.
-          if (options.signal?.aborted) return
-          // The response has already started, so a storage failure has no status to set; the body waits for this.
-          try {
-            await persistTurn(event.responseMessages)
-          } catch (error) {
-            console.error(`[@guren/plugin-ai] ${agentName} could not store its turn in conversation "${history?.id}".`, redactQueryParams(error))
-          }
-        },
-      })
+      const { history, loop, call, persistTurn, release } = await run(input, options, conversation)
+      // The SDK's stream reports no error or abort to the agent, so those two release here.
+      options.signal?.addEventListener('abort', release, { once: true })
+      let result: Awaited<ReturnType<typeof loop.stream>>
+      try {
+        result = await loop.stream({
+          ...call,
+          onEnd: async (event) => {
+            release()
+            // The SDK still ends a stream aborted after a finished step, with that partial turn.
+            if (options.signal?.aborted) return
+            // The response has already started, so a storage failure has no status to set; the body waits for this.
+            try {
+              await persistTurn(event.responseMessages)
+            } catch (error) {
+              console.error(`[@guren/plugin-ai] ${agentName} could not store its turn in conversation "${history?.id}".`, redactQueryParams(error))
+            }
+          },
+        })
+      } catch (error) {
+        release()
+        throw error
+      }
       return result.toUIMessageStreamResponse({
         // The SDK's default, named so a reloaded history masks a tool error to the same text.
-        onError: () => MASKED_ERROR_TEXT,
+        onError: () => {
+          release()
+          return MASKED_ERROR_TEXT
+        },
         ...(history ? { headers: { [CONVERSATION_HEADER]: history.id } } : {}),
       })
     },
@@ -593,29 +676,52 @@ export function bindAgent<T extends Agent>(
   return bound(undefined)
 }
 
+interface PendingApprovalRequest {
+  approvalId: string
+  toolCallId: string
+  toolName: string
+  /** The stored call's arguments: what the user saw, and what an approval is bound to. */
+  input: unknown
+}
+
 /**
- * The `tool-approval-request` for `approvalId` in the stored conversation, while it still
- * waits: no response to it and no user message after the turn that asked it.
+ * Every question still waiting in the assistant message that asked `approvalId`: unanswered,
+ * with no user message after it, and with its stored tool call. `undefined` when `approvalId`
+ * itself is not one of them.
  */
-function findApprovalRequest(
+function pendingApprovalRequests(
   messages: readonly ModelMessage[],
   approvalId: string,
-): { toolCallId: string } | undefined {
+): PendingApprovalRequest[] | undefined {
   const at = messages.findIndex((message) =>
     message.role === 'assistant'
     && typeof message.content !== 'string'
     && message.content.some((part) => part.type === 'tool-approval-request' && part.approvalId === approvalId))
   if (at === -1) return undefined
-  for (const later of messages.slice(at + 1)) {
-    if (later.role === 'user') return undefined
-    if (later.role === 'tool' && later.content.some((part) => part.type === 'tool-approval-response' && part.approvalId === approvalId)) {
-      return undefined
-    }
-  }
   const asked = messages[at]!
   if (asked.role !== 'assistant' || typeof asked.content === 'string') return undefined
-  const request = asked.content.find((part) => part.type === 'tool-approval-request' && part.approvalId === approvalId)
-  return request?.type === 'tool-approval-request' ? { toolCallId: request.toolCallId } : undefined
+  const later = messages.slice(at + 1)
+  if (later.some((message) => message.role === 'user')) return undefined
+  const answered = new Set(later.flatMap((message) =>
+    message.role === 'tool' ? message.content.flatMap((part) => part.type === 'tool-approval-response' ? [part.approvalId] : []) : []))
+  const calls = new Map(asked.content.flatMap((part) => part.type === 'tool-call' ? [[part.toolCallId, part] as const] : []))
+  const pending: PendingApprovalRequest[] = []
+  for (const part of asked.content) {
+    if (part.type !== 'tool-approval-request' || answered.has(part.approvalId)) continue
+    const toolCall = calls.get(part.toolCallId)
+    if (!toolCall) return undefined
+    pending.push({ approvalId: part.approvalId, toolCallId: part.toolCallId, toolName: toolCall.toolName, input: toolCall.input })
+  }
+  return pending.some((request) => request.approvalId === approvalId) ? pending : undefined
+}
+
+function isAnswerList(input: AgentAnswers): input is readonly AgentAnswer[] {
+  return Array.isArray(input)
+}
+
+/** Whether a step ended on a question to the user, which only an answer resumes. */
+function asksQuestion(step: StepResult<ToolSet> | undefined): boolean {
+  return step?.content.some((part) => part.type === 'tool-approval-request') ?? false
 }
 
 /**

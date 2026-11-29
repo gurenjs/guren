@@ -9,6 +9,7 @@ export type {
   AgentClass,
   AgentPrincipalInput,
   AgentAnswer,
+  AgentAnswers,
   AgentResponse,
   AgentSource,
   AnonymousAgentOptions,

@@ -9,6 +9,7 @@ import type {
   Agent,
   AgentClass,
   AgentAnswer,
+  AgentAnswers,
   AgentPrincipalInput,
   AgentResponse,
   AiEvaluationModel,
@@ -59,8 +60,8 @@ export interface FakeAiRecordedToolCall {
 export interface FakeAiCall {
   /** The message; empty for a call that answered a confirmation, which `answer` carries. */
   input: string
-  /** The `AgentAnswer` passed in place of a message (RFC 0043 §1.2). */
-  answer?: AgentAnswer
+  /** The answers passed in place of a message (RFC 0043 §1.2), one per question asked. */
+  answer?: readonly AgentAnswer[]
   principal: AgentPrincipalInput
   /** Empty until the prompt settles (for `stream()`, until its body is read), and when no step finished. */
   toolCalls: FakeAiRecordedToolCall[]
@@ -482,10 +483,10 @@ export class FakeAi implements AiManager, Disposable {
   }
 
   private recording<T extends Agent>(name: string, principal: AgentPrincipalInput, bound: BoundAgent<T>): BoundAgent<T> {
-    const record = async <R>(input: string | AgentAnswer, run: (call: FakeAiCall) => Promise<R>): Promise<R> => {
+    const record = async <R>(input: string | AgentAnswers, run: (call: FakeAiCall) => Promise<R>): Promise<R> => {
       const call: FakeAiCall = typeof input === 'string'
         ? { input, principal, toolCalls: [] }
-        : { input: '', answer: input, principal, toolCalls: [] }
+        : { input: '', answer: Array.isArray(input) ? [...input] : [input as AgentAnswer], principal, toolCalls: [] }
       // Recorded on entry: a call that throws was still made.
       listFor(this.recorded, name).push(call)
       try {

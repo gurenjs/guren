@@ -368,8 +368,10 @@ refuses every call to a `confirm` tool.
 
 ### Asking in a conversation
 
-When an in-process agent runs in a conversation (`prompt()` or `stream()` with
-`conversation`), the user is reading it, so the question goes there. The turn
+When an in-process agent runs as a user in a conversation (`prompt()` or
+`stream()` with `conversation`), the user is reading it, so the question goes
+there. A queued run, a service principal's run and an agent with an `output`
+schema take the path in [Asking later](#asking-later) instead. The turn
 ends on the question, stored in the conversation and shown by `useChat` as a
 tool part in the `approval-requested` state. The route's rehearsal runs first,
 so a call the route would refuse is answered with that refusal instead.
@@ -381,9 +383,14 @@ await ai.agent(SupportAgent).as(user).continue(conversationId).stream({ approval
 ```
 
 `approval` is the request's `approvalId`, and it must be waiting in that
-conversation, which only its owner can continue. An approved call runs once
-for the arguments the model asked with. A declined one runs nothing, and the
-model reads the refusal.
+conversation, which only its owner can continue. When the model asked several
+questions in one step, pass an array with one answer for each. An approved call
+runs for the arguments the model asked with. A declined one runs nothing, and
+the model reads the refusal.
+
+An answer is not claimed atomically. Two deliveries of the same answer that
+arrive together both run the call, and if the turn fails after the call ran,
+the question can be answered again. Disable the buttons once one is pressed.
 
 ### Asking later
 

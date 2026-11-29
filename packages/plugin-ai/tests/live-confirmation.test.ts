@@ -3,6 +3,7 @@
 process.env.APP_KEY = 'base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='
 
 import { describe, expect, test } from 'bun:test'
+import { Output } from 'ai'
 import { z } from 'zod'
 import type { Router } from '@guren/core'
 
@@ -35,9 +36,19 @@ class Clerk extends Agent {
   }
 }
 
+class Looping extends Clerk {
+  static override agentName = 'looping'
+  override continueWhen = () => true
+}
+
+class Typed extends Clerk {
+  static override agentName = 'typed'
+  output = Output.object({ schema: z.object({ ok: z.boolean() }) })
+}
+
 const USER = { id: 7 }
 
-function approvalRequests(response: AgentResponse<string>): Array<{ approvalId: string; toolCallId: string }> {
+function approvalRequests(response: Pick<AgentResponse<unknown>, 'steps'>): Array<{ approvalId: string; toolCallId: string }> {
   return response.steps.flatMap((step) =>
     step.content.flatMap((part) =>
       part.type === 'tool-approval-request' ? [{ approvalId: part.approvalId, toolCallId: part.toolCall.toolCallId }] : []))
@@ -46,10 +57,10 @@ function approvalRequests(response: AgentResponse<string>): Array<{ approvalId: 
 async function askedInConversation(input: Record<string, unknown> = { id: 5 }) {
   cancelled = []
   const h = await bootHarness({ routes: confirmRoute, conversations: { driver: 'memory' } })
-  h.script([{ toolCalls: [{ name: 'orders_cancel', input }] }, { text: 'Done.' }])
+  const model = h.script([{ toolCalls: [{ name: 'orders_cancel', input }] }, { text: 'Done.' }])
   const clerk = h.manager.agent(Clerk).as(USER)
   const asked = await clerk.prompt('Cancel the order.', { conversation: true })
-  return { h, clerk, asked, conversation: asked.conversationId! }
+  return { model, clerk, asked, conversation: asked.conversationId! }
 }
 
 describe('a confirm tool in a conversation', () => {
@@ -73,13 +84,42 @@ describe('a confirm tool in a conversation', () => {
     expect(answered.text).toBe('Done.')
   })
 
-  test('should run nothing when the user declines', async () => {
-    const { clerk, asked, conversation } = await askedInConversation()
+  test('should run nothing when the user declines, and store the refusal for the model', async () => {
+    const { model, clerk, asked, conversation } = await askedInConversation()
     const [request] = approvalRequests(asked)
 
     await clerk.continue(conversation).prompt({ approval: request!.approvalId, approved: false, reason: 'Not now.' })
 
     expect(cancelled).toEqual([])
+    const shown = await clerk.history(conversation)
+    expect(shown!.flatMap((message) => message.parts).some((part) => 'state' in part && part.state === 'output-denied')).toBe(true)
+    // The resumed model call carries the refusal in place of a result.
+    expect(JSON.stringify(model.doGenerateCalls.at(-1)!.prompt)).toContain('execution-denied')
+  })
+
+  test('should take every question of a step in one call, and run only the approved ones', async () => {
+    cancelled = []
+    const h = await bootHarness({ routes: confirmRoute, conversations: { driver: 'memory' } })
+    h.script([
+      { toolCalls: [{ name: 'orders_cancel', input: { id: 1 } }, { name: 'orders_cancel', input: { id: 2 } }] },
+      { text: 'Done.' },
+    ])
+    const clerk = h.manager.agent(Clerk).as(USER)
+    const asked = await clerk.prompt('Cancel both.', { conversation: true })
+    const [first, second] = approvalRequests(asked)
+    const conversation = asked.conversationId!
+
+    await expect(clerk.continue(conversation).prompt({ approval: first!.approvalId, approved: true })).rejects.toThrow(
+      `Unanswered: ${second!.approvalId}`,
+    )
+    expect(cancelled).toEqual([])
+
+    await clerk.continue(conversation).prompt([
+      { approval: first!.approvalId, approved: true },
+      { approval: second!.approvalId, approved: false },
+    ])
+
+    expect(cancelled).toEqual([1])
   })
 
   test('should refuse an answer to a confirmation that is not waiting', async () => {
@@ -103,6 +143,42 @@ describe('a confirm tool in a conversation', () => {
     await expect(clerk.prompt({ approval: request!.approvalId, approved: true })).rejects.toThrow(
       'was given an answer with no conversation',
     )
+    expect(cancelled).toEqual([])
+  })
+
+  test('should stop on the question rather than continue the turn', async () => {
+    cancelled = []
+    const h = await bootHarness({ routes: confirmRoute, conversations: { driver: 'memory' } })
+    h.script([{ toolCalls: [{ name: 'orders_cancel', input: { id: 4 } }] }, { text: 'Done.' }])
+
+    const asked = await h.manager.agent(Looping).as(USER).prompt('Cancel it.', { conversation: true })
+
+    expect(approvalRequests(asked)).toHaveLength(1)
+    expect(cancelled).toEqual([])
+  })
+
+  test('should not ask for an agent whose output is structured, which refuses the call instead', async () => {
+    cancelled = []
+    const h = await bootHarness({ routes: confirmRoute, conversations: { driver: 'memory' } })
+    h.script([{ toolCalls: [{ name: 'orders_cancel', input: { id: 5 } }] }, { text: '{"ok":false}' }])
+
+    const response = await h.manager.agent(Typed).as(USER).prompt('Cancel it.', { conversation: true })
+
+    expect(approvalRequests(response)).toEqual([])
+    expect(response.output).toEqual({ ok: false })
+    expect(cancelled).toEqual([])
+  })
+
+  test('should not ask in a conversation a service principal owns', async () => {
+    cancelled = []
+    const h = await bootHarness({ routes: confirmRoute, conversations: { driver: 'memory' } })
+    h.script([{ toolCalls: [{ name: 'orders_cancel', input: { id: 3 } }] }, { text: 'Done.' }])
+
+    const response = await h.manager.agent(Clerk).as({ kind: 'service', id: 'nightly' }).prompt('Cancel it.', { conversation: true })
+
+    expect(approvalRequests(response)).toEqual([])
+    const outputs = response.steps.flatMap((step) => step.toolResults.map((result) => result.output))
+    expect((outputs[0] as { denied: string }).denied).toBe('confirmation')
     expect(cancelled).toEqual([])
   })
 

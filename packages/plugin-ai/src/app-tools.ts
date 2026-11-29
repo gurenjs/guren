@@ -77,10 +77,30 @@ export function liveConfirmationPolicy(tools: ToolSet): Record<string, ToolAppro
   return Object.keys(policy).length > 0 ? policy : undefined
 }
 
-/** Mark a tool call the user approved, so its `execute` runs confirmed. */
-export function approveToolCall(agent: object, toolCallId: string): void {
+/** Whether `toolName` in `tools` is a `confirm` tool this module asks about in a conversation. */
+export function isLiveConfirmationTool(tools: ToolSet, toolName: string): boolean {
+  const candidate = Object.prototype.hasOwnProperty.call(tools, toolName) ? tools[toolName] : undefined
+  return candidate !== undefined && liveConfirmations.has(candidate)
+}
+
+/**
+ * Mark a tool call the user approved for the arguments they saw, so its `execute` runs
+ * confirmed. A request whose arguments cannot be fingerprinted is marked for nothing.
+ * @returns a function removing the mark, for the end of the answering run.
+ */
+export async function approveToolCall(agent: object, toolCallId: string, input: unknown): Promise<() => void> {
   const context = readAgentContext(agent)
-  ;(context.approvedToolCalls ??= new Set()).add(toolCallId)
+  const fingerprint = isRecord(input) ? await fingerprintOf(input) : undefined
+  if (fingerprint === undefined) return () => {}
+  const marks = (context.approvedToolCalls ??= new Map())
+  marks.set(toolCallId, fingerprint)
+  return () => {
+    if (marks.get(toolCallId) === fingerprint) marks.delete(toolCallId)
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 /** What the model reads when a gate refused the call. Nothing was executed. */
@@ -117,11 +137,13 @@ export function appToolDefinitions(agent: object, names: readonly string[]): App
     inputSchema: derivedTool.inputSchema,
     annotations: derivedTool.annotations,
     execute: async (args, options) => {
-      // Only the call the user approved, and only once.
-      const approved = derivedTool.confirm !== undefined
-        && options?.toolCallId !== undefined
-        && context.approvedToolCalls?.delete(options.toolCallId) === true
-      const confirmed = approved ? await fingerprintOf(args) : undefined
+      // Only the call the user approved, once, and for the arguments they saw.
+      const expected = derivedTool.confirm !== undefined && options?.toolCallId !== undefined
+        ? context.approvedToolCalls?.get(options.toolCallId)
+        : undefined
+      if (expected !== undefined) context.approvedToolCalls!.delete(options!.toolCallId!)
+      const actual = expected !== undefined ? await fingerprintOf(args) : undefined
+      const confirmed = actual !== undefined && actual === expected ? actual : undefined
       return toToolResult(
         derivedTool,
         await pipeline.invoke({ tool: derivedTool, args, ...(confirmed ? { confirmed } : {}) }),

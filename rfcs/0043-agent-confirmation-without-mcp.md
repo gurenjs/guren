@@ -161,6 +161,31 @@ fingerprint of its own arguments only when its `toolCallId` is the approved
 one. A call the model makes again with other arguments, or another call in the
 same step, is asked about anew.
 
+**Amended in implementation:** the mark carries the fingerprint of the stored
+request's arguments, and `execute` runs confirmed only when its own arguments
+fingerprint the same, so a reused or duplicated `toolCallId` confirms nothing.
+Every mark an answer adds is removed when the answering run ends, whatever it
+comes to.
+
+**Amended in implementation**, from review:
+
+- The live confirmer asks only in a run bound to a user principal, whose class
+  has no `output` schema (a turn ending on a question has no output to parse),
+  and that is not a worker's `queue()` or `broadcast()` run. Every other run
+  takes §2's path.
+- A step may ask several questions at once, and the SDK resumes only once each
+  is answered. `prompt()` and `stream()` therefore take `AgentAnswer |
+  readonly AgentAnswer[]` and refuse a set that leaves one of the step's
+  questions unanswered, naming it.
+- An answer is accepted only for a question a `confirm` tool of this agent's
+  `appTools()` asked, never for a provider-executed tool's.
+- `continueWhen` does not continue a turn that ended on a question.
+- A single-use answer rests on the stored conversation, which has no
+  compare-and-set: two deliveries of one answer that load the conversation
+  before either stores its turn both run the call, and a turn that fails after
+  the call ran stores nothing, so the question can be answered again. See Open
+  Question 5.
+
 Why the approval is trusted without `experimental_toolApprovalSecret`: the SDK
 secret guards against a client that sends a forged history. Here the client
 sends only an approval id and a boolean; the request it names is read from the
@@ -333,3 +358,8 @@ two edits, which the guide lists.
    `agentConfirmationAnswerableBy()` refuses any other record (§2.3).
 4. **Expiry.** Approvals default to one hour. A confirmation addressed to a
    user who may read a notification the next morning might want longer.
+5. **Single use of a live answer.** Above: the store cannot claim an answer
+   atomically, and a turn that fails after the approved call ran can be
+   answered again. Measured on ai 7.0.107: on resume the approved call runs
+   before the first step, reported by `onToolExecutionEnd` and not by
+   `onStepEnd`, and its result leads the turn's response messages.
