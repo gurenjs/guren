@@ -23,17 +23,26 @@ export const devCenterCommand = defineCommand({
       return
     }
     if (args.ensure) {
-      const { state, started } = await ensureDevCenter({ cwd })
-      console.log(args.json ? JSON.stringify({ ...state, started }, null, 2) : `Dev Center: ${state.url}`)
+      try {
+        const { state, started } = await ensureDevCenter({ cwd })
+        console.log(args.json ? JSON.stringify({ url: state.url, pid: state.pid, cwd: state.cwd, started }, null, 2) : `Dev Center: ${state.url}`)
+      } catch (error) {
+        // On stdout with the same prefix, so the session-start hook, which keeps only that line, says why.
+        console.log(args.json ? JSON.stringify({ error: (error as Error).message }) : `Dev Center: not started (${(error as Error).message})`)
+        process.exitCode = 1
+      }
       return
     }
     const port = args.port === undefined ? 0 : Number(args.port)
     if (!Number.isInteger(port) || port < 0 || port > 65_535) throw new Error(`--port must be a port number, not ${args.port}`)
-    const serving = await serveDevCenter({ cwd, port })
-    console.log(args.json ? JSON.stringify(serving.state, null, 2) : `Dev Center: ${serving.state.url}`)
-    await new Promise<void>((settle) => {
-      const shutdown = () => { void serving.stop().finally(settle) }
-      for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.once(signal, shutdown)
-    })
+    const result = await serveDevCenter({ cwd, port })
+    if ('running' in result) {
+      console.log(`Dev Center is already running for this checkout: ${result.running.url}`)
+      return
+    }
+    const { serving } = result
+    console.log(args.json ? JSON.stringify({ url: serving.state.url, pid: serving.state.pid, cwd: serving.state.cwd }, null, 2) : `Dev Center: ${serving.state.url}`)
+    for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.once(signal, () => void serving.stop())
+    await serving.closed
   },
 })

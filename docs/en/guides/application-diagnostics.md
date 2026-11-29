@@ -211,14 +211,19 @@ It listens on `127.0.0.1` at a port the system picks, prints the address, and
 records it in `.guren/dev-center/server.json` (git-ignored). It reads the same
 files as the mounted Dev Center and builds the graph through the same child
 process, so plans, boards and the graph work. The runtime errors and the UI
-catalog's preview need the running application and show as unavailable until
-`bun run dev` starts. It answers only a loopback peer, a loopback `Host` and a
-loopback `Origin`, takes its two writes only from its own origin, and refuses
+catalog's preview come from the running application: they stay unavailable at
+this address, and the Dev Center that `bun run dev` mounts on the app's own port
+shows them. It answers only a loopback peer, a loopback `Host` and a loopback
+`Origin`, takes its two writes only from its own origin, and refuses
 `NODE_ENV=production`.
 
 `--ensure` prints the address of the one running for the checkout, starting one
-in the background when none answers. The Claude Code harness's `SessionStart`
-hook runs it, so every session's context carries the link. `--stop` stops it.
+in the background when none answers; its output goes to
+`.guren/dev-center/server.log`. One checkout gets one server, however many
+sessions ask at once. The Claude Code harness's `SessionStart` hook runs it, so
+the session's context carries the link. In an app whose `.claude/settings.json`
+predates the hook, `agent:sync` prints the command to paste in. `--stop` stops
+the server through a token only its record holds.
 
 ### Plans
 

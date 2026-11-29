@@ -1029,14 +1029,14 @@ function reportAgentHarnessResult(result: AgentHarnessResult): void {
     )
   }
   for (const path of new Set(result.legacyHookCommands.map((entry) => entry.path))) {
-    // Every sync, unlike the init-only merge hints: these hooks fail, they are not merely absent.
+    // Every sync, unlike the init-only merge hints: the commands are there and out of date.
     // JSON-quoted, so each side pastes into the file as a whole, escaped value.
     const edits = result.legacyHookCommands
       .filter((entry) => entry.path === path)
       .map((entry) => `  ${JSON.stringify(entry.from)}\n  -> ${JSON.stringify(entry.to)}`)
     consola.warn(
-      `${path} runs Guren hooks from the session cwd, ` +
-        'which breaks once the agent changes into a subdirectory. The file is yours, so it was left alone; ' +
+      `${path} carries Guren hook commands an earlier harness wrote: the current ones run from the project ` +
+        'directory, and the session start also starts the Dev Center. The file is yours, so it was left alone; ' +
         `replace each "command" value:\n${edits.join('\n')}`,
     )
   }

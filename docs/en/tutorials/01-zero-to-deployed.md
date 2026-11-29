@@ -169,7 +169,7 @@ Open `.claude/settings.json`. The part that matters is the three hooks:
 {
   "hooks": {
     "SessionStart": [
-      { "hooks": [{ "type": "command", "command": "cd \"${CLAUDE_PROJECT_DIR}\" && { bunx guren context 2>/dev/null; bunx guren dev-center --ensure 2>/dev/null; } || true" }] }
+      { "hooks": [{ "type": "command", "command": "cd \"${CLAUDE_PROJECT_DIR}\" && { bunx guren context 2>/dev/null; bunx guren dev-center --ensure 2>/dev/null | grep '^Dev Center: '; } || true" }] }
     ],
     "PostToolUse": [
       {

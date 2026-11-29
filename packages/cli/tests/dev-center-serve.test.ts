@@ -1,11 +1,12 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test'
-import { mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { isLoopbackAddress as serverLoopbackAddress, isLoopbackOrigin as serverLoopbackOrigin } from '../../server/src/http/middleware/loopback-guard'
 import {
   DEV_CENTER_HEALTH_PATH,
   DEV_CENTER_STATE_FILE,
+  DEV_CENTER_STOP_PATH,
   devCenterAnswers,
   ensureDevCenter,
   guardDevCenterRequest,
@@ -41,12 +42,27 @@ async function checkout(): Promise<string> {
 }
 
 const answered = { fetch: async () => new Response('handled') }
+
+async function serve(cwd: string): Promise<ServingDevCenter> {
+  const result = await serveDevCenter({ cwd, handler: answered })
+  if (!('serving' in result)) throw new Error(`expected to serve, found ${result.running.url}`)
+  serving.push(result.serving)
+  return result.serving
+}
+
+const TOKEN = 'a'.repeat(64)
 const peer = (address: string | null) => ({ requestIP: () => (address === null ? null : { address }) })
-const identity = { pid: 4242, cwd: '/app' }
-const guard = (path: string, init: RequestInit & { host?: string; peer?: string | null } = {}) => {
+const guard = (path: string, init: RequestInit & { host?: string; peer?: string | null; onStop?: () => void } = {}) => {
   const headers = new Headers(init.headers)
   headers.set('host', init.host ?? '127.0.0.1:4000')
+  const identity = { pid: 4242, cwd: '/app', token: TOKEN, onStop: init.onStop }
   return guardDevCenterRequest(new Request(`http://127.0.0.1:4000${path}`, { ...init, headers }), peer(init.peer === undefined ? '127.0.0.1' : init.peer), identity, answered)
+}
+
+const record = (cwd: string, overrides: Record<string, unknown> = {}) => ({ schemaVersion: 1, url: 'http://127.0.0.1:9/_guren', pid: process.pid, cwd, token: TOKEN, version: null, startedAt: '2026-11-29T00:00:00.000Z', ...overrides })
+async function writeState(cwd: string, state: unknown): Promise<void> {
+  await mkdir(join(cwd, '.guren/dev-center'), { recursive: true })
+  await writeFile(join(cwd, DEV_CENTER_STATE_FILE), JSON.stringify(state))
 }
 
 describe('guardDevCenterRequest (RFC 0040 §12)', () => {
@@ -77,11 +93,24 @@ describe('guardDevCenterRequest (RFC 0040 §12)', () => {
     expect((await guard('/_guren', { method: 'DELETE' })).status).toBe(405)
   })
 
-  test('should send the root to the page, answer its health with its identity, and serve /_guren only', async () => {
-    const root = await guard('/')
-    expect(root.status).toBe(302)
-    expect(root.headers.get('location')).toBe('http://127.0.0.1:4000/_guren')
-    expect(await (await guard(DEV_CENTER_HEALTH_PATH)).json()).toEqual({ schemaVersion: 1, ...identity })
+  test('should stop only for the record\'s token, sent by a client that is no page', async () => {
+    let stops = 0
+    const onStop = () => { stops++ }
+    expect((await guard(DEV_CENTER_STOP_PATH, { method: 'POST', onStop })).status).toBe(403)
+    expect((await guard(DEV_CENTER_STOP_PATH, { method: 'POST', onStop, headers: { 'x-guren-dev-center-token': 'b'.repeat(64) } })).status).toBe(403)
+    expect((await guard(DEV_CENTER_STOP_PATH, { method: 'POST', onStop, headers: { 'x-guren-dev-center-token': TOKEN, origin: 'http://127.0.0.1:4000' } })).status).toBe(403)
+    expect((await guard(DEV_CENTER_STOP_PATH, { method: 'POST', onStop, headers: { 'x-guren-dev-center-token': TOKEN } })).status).toBe(202)
+    await Bun.sleep(50)
+    expect(stops).toBe(1)
+  })
+
+  test('should send the root to the page, answer its health with a digest of its token, and serve /_guren only', async () => {
+    const page = await guard('/')
+    expect(page.status).toBe(302)
+    expect(page.headers.get('location')).toBe('http://127.0.0.1:4000/_guren')
+    const health = (await (await guard(DEV_CENTER_HEALTH_PATH)).json()) as Record<string, unknown>
+    expect(health).toMatchObject({ pid: 4242, cwd: '/app' })
+    expect(health.token).not.toBe(TOKEN)
     expect((await guard('/api/posts')).status).toBe(404)
   })
 })
@@ -89,17 +118,26 @@ describe('guardDevCenterRequest (RFC 0040 §12)', () => {
 describe('serveDevCenter, ensureDevCenter, stopDevCenter', () => {
   test('should serve on a loopback port and record the address until it stops', async () => {
     const cwd = await checkout()
-    const server = await serveDevCenter({ cwd, handler: answered })
+    const server = await serve(cwd)
     const state = await readDevCenterState(cwd)
 
-    expect(state).toMatchObject({ url: server.state.url, pid: process.pid, cwd })
+    expect(state).toEqual(server.state)
     expect(state?.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/_guren$/)
     expect(await (await fetch(state!.url)).text()).toBe('handled')
     expect(await readFile(join(cwd, '.guren/dev-center/.gitignore'), 'utf8')).toBe('*\n')
 
     await server.stop()
+    await server.closed
     expect(await readDevCenterState(cwd)).toBeUndefined()
     expect(await devCenterAnswers(state!)).toBe(false)
+  })
+
+  test('should yield to a server already answering for the checkout', async () => {
+    const cwd = await checkout()
+    const first = await serve(cwd)
+    const second = await serveDevCenter({ cwd, handler: answered })
+
+    expect(second).toEqual({ running: first.state })
   })
 
   test('should refuse to serve under NODE_ENV=production', async () => {
@@ -112,36 +150,77 @@ describe('serveDevCenter, ensureDevCenter, stopDevCenter', () => {
     }
   })
 
-  test('should start one Dev Center for a checkout and hand the same address to the next session', async () => {
+  test('should replace a link at the record\'s path rather than write through it, and refuse a linked directory', async () => {
+    const cwd = await checkout()
+    const outside = join(await checkout(), 'precious.txt')
+    await writeFile(outside, 'keep me\n')
+    await mkdir(join(cwd, '.guren/dev-center'), { recursive: true })
+    await symlink(outside, join(cwd, DEV_CENTER_STATE_FILE))
+    await serve(cwd)
+
+    expect(await readFile(outside, 'utf8')).toBe('keep me\n')
+    expect((await lstat(join(cwd, DEV_CENTER_STATE_FILE))).isSymbolicLink()).toBe(false)
+
+    const linked = await checkout()
+    await mkdir(join(linked, '.guren'), { recursive: true })
+    await symlink(await checkout(), join(linked, '.guren/dev-center'))
+    await expect(serveDevCenter({ cwd: linked, handler: answered })).rejects.toThrow('symbolic link')
+  })
+
+  test('should read no record that names another checkout, another address or no token', async () => {
+    const cwd = await checkout()
+    for (const forged of [record('/elsewhere'), record(cwd, { url: 'http://evil.test:80/_guren' }), record(cwd, { url: 'http://127.0.0.1:4000/_guren/../x' }), record(cwd, { token: undefined })]) {
+      await writeState(cwd, forged)
+      expect(await readDevCenterState(cwd)).toBeUndefined()
+    }
+    await writeState(cwd, record(cwd))
+    expect(await readDevCenterState(cwd)).toMatchObject({ cwd })
+  })
+
+  test('should start one Dev Center for a checkout, however many sessions ask at once', async () => {
     const cwd = await checkout()
     let starts = 0
     const start = () => {
       starts++
-      void serveDevCenter({ cwd, handler: answered }).then((server) => serving.push(server))
+      void serve(cwd)
     }
-    const first = await ensureDevCenter({ cwd, start, timeoutMs: 5000 })
-    const second = await ensureDevCenter({ cwd, start, timeoutMs: 5000 })
+    const [first, second] = await Promise.all([ensureDevCenter({ cwd, start, timeoutMs: 5000 }), ensureDevCenter({ cwd, start, timeoutMs: 5000 })])
+    const third = await ensureDevCenter({ cwd, start, timeoutMs: 5000 })
 
-    expect(first.started).toBe(true)
-    expect(second).toEqual({ state: first.state, started: false })
     expect(starts).toBe(1)
+    expect(second.state).toEqual(first.state)
+    expect(third).toEqual({ state: first.state, started: false })
   })
 
   test('should start a new one over a record whose server no longer answers', async () => {
     const cwd = await checkout()
-    await mkdir(join(cwd, '.guren/dev-center'), { recursive: true })
-    const stale = { schemaVersion: 1, url: 'http://127.0.0.1:9/_guren', pid: 2_147_483_000, cwd, version: null, startedAt: '2026-11-29T00:00:00.000Z' }
-    await writeFile(join(cwd, DEV_CENTER_STATE_FILE), JSON.stringify(stale))
-    const result = await ensureDevCenter({ cwd, timeoutMs: 5000, start: () => void serveDevCenter({ cwd, handler: answered }).then((server) => serving.push(server)) })
+    await writeState(cwd, record(cwd))
+    const result = await ensureDevCenter({ cwd, timeoutMs: 5000, start: () => void serve(cwd) })
 
     expect(result.started).toBe(true)
-    expect(result.state.url).not.toBe(stale.url)
+    expect(result.state.token).not.toBe(TOKEN)
+  })
+
+  test('should report a start that exited before recording its address at once, not at the deadline', async () => {
+    const cwd = await checkout()
+    const began = Date.now()
+
+    await expect(ensureDevCenter({ cwd, timeoutMs: 10_000, start: () => ({ exited: Promise.resolve(3) }) })).rejects.toThrow('exited with code 3')
+    expect(Date.now() - began).toBeLessThan(5000)
+  })
+
+  test('should stop a running server through its token and wait until it no longer answers', async () => {
+    const cwd = await checkout()
+    const server = await serve(cwd)
+
+    expect(await stopDevCenter(cwd)).toBe('stopped')
+    await server.closed
+    expect(await readDevCenterState(cwd)).toBeUndefined()
   })
 
   test('should signal nothing for a record whose server no longer answers, and remove it', async () => {
     const cwd = await checkout()
-    await mkdir(join(cwd, '.guren/dev-center'), { recursive: true })
-    await writeFile(join(cwd, DEV_CENTER_STATE_FILE), JSON.stringify({ schemaVersion: 1, url: 'http://127.0.0.1:9/_guren', pid: process.pid, cwd, version: null, startedAt: '2026-11-29T00:00:00.000Z' }))
+    await writeState(cwd, record(cwd))
 
     expect(await stopDevCenter(cwd)).toBe('not-running')
     expect(await readDevCenterState(cwd)).toBeUndefined()
