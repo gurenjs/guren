@@ -1,5 +1,66 @@
 # @guren/cli
 
+## 2.42.0
+
+### Minor Changes
+
+- f684e5c: `board:status` reads each arrow on a board against the application's event flow (RFC 0044 §3). An arrow is judged when both its notes link something the app has:
+
+  - an action or route emitting, broadcasting, dispatching or sending what the next note links;
+  - a job or listener doing the same;
+  - an event handled by a listener;
+  - an event reaching a job, mail or notification through one of its listeners, named as `through <Listener>`.
+
+  Each arrow is `present`, `missing`, `unknown` (its source holds a call the reader could not follow to a class) or `unjudged`. The text output lists the judged arrows and `--json` carries them as `arrows`, an addition within report version 1.
+
+  The Dev Center canvas draws a missing arrow dotted in the warning colour and an unknown one dotted in grey, says why on hover, and counts the missing arrows under the board. An older CLI's report, which has no `arrows`, draws as before.
+
+- 3ae2ab9: `guren docs:graph` and the docs viewer draw each event-storming board under `docs/boards/` as a `board` node, joined by a new `names` relation to every model its notes link to. An edge to a model the app does not have is a warning.
+- 1ba3f9b: `guren board:new --from-app` seeds an event-storming board from the code's event flow: an event note per event, a command note per action that causes something and per job, a reaction per listener, an external note per mail and notification, an arrow per pair and a section per module, each note linked to its element. `--module` and `--event` narrow it.
+- 9c1d344: The Dev Center's inbox reads open pull requests and issues through your own `gh` login (RFC 0040 §12). Each open pull request (at most 30) is sorted by the change record the Change workflow uploaded for its head, from the newest run whose record names that head and a base on the pull request's base branch:
+
+  - a floor of medium or high, or a hold, is a held change waiting on you;
+  - a failed run, a failed gate or a draft pull request is listed under "With the agent";
+  - a low change with no hold is listed under "Flowing";
+  - a pull request with no readable record yet is listed under "Not judged yet".
+
+  A pull request that changes a plan without its approvals, and a draft lesson at a pull request's head, are listed too, and so is an open issue (at most 50) with no assignee and no label. With no `gh`, no login or no GitHub remote, the inbox says so above the list. `@guren/server` mounts the new `/_guren/inbox/remote.json` route.
+
+- 79740ef: The Dev Center opens on an inbox (RFC 0040 §12). It lists every decision the line waits on that the checkout can tell:
+
+  - plans to review, stalled steps and plans ready to close, judged as the plan page judges them, each decision as a command quoted for the shell with `--app`;
+  - plans that would not read;
+  - draft lessons under `docs/lessons/`;
+  - the stages `guren factory:status` reads as `missing`, with the command where the fix is one.
+
+  Plans an agent can continue are listed apart, and the tab title carries the count. Pull requests and issues are not read yet, and the inbox says so under the list rather than reading as empty. `@guren/server` mounts the two new routes, `/_guren/inbox.json` and `/_guren/inbox/line.json`; with an older server the inbox says to update.
+
+- 307549b: The plan review page (`plan:render`, and the Dev Center's review) shows each check in Japanese when it is switched to `ja`: the name, the message and the suggestion, in the **確認が必要な項目** panel and on the element's card, and the `pass` / `warn` / `fail` badges as 通過 / 警告 / 失敗. This covers every check the plan validator emits, plus the two advisories `plan:render` pins (the elements accepted without a behaviour, and the delegation forecast).
+
+  The English text and the check keys are unchanged. `plan:render --json`, `plan:approve` and `check --plan` print what they printed before, and the page in `en` reads as it did. A reason another part of the CLI words in English, such as why a command is refused or why a section could not be read, is quoted in English inside the Japanese sentence. A finding with no Japanese is shown in English.
+
+- e1719c6: `spec:generate` writes a fifth view, `docs/spec/events.md` (RFC 0044 §3). It shows:
+
+  - per module, each event with what emits, broadcasts and listens to it;
+  - each job, mail and notification with what dispatches or sends it;
+  - one Mermaid flowchart of the whole app.
+
+  It is read from source alone, as the other views are, and carries no line numbers, so an edit above a call does not move it.
+
+  In an app that already commits `docs/spec/`, a missing `events.md` is an advisory warning (`spec-view-missing:events.md`, fixed by `spec:generate`) until it is generated, so upgrading turns no gate red. A committed `events.md` that is out of date fails like any other view.
+
+- 861b1d3: The Change workflow `guren add review` writes installs the browsers before `change:evidence` runs: Playwright's Chromium (`bunx playwright install --with-deps chromium`) when `playwright.browser.config.ts` exists, and the behaviour specs' engine (`bunx e2e-web install chromium --with-deps`) when `e2e.browser.config.ts` exists, each conditioned with `hashFiles()`. On a runner with no browser the browser evidence reported nothing and the change stayed held. A workflow written by an earlier version needs the two steps added, or `bunx guren add review --force`.
+- 51c7c1c: `plan:render` and `plan:approve` show the delegation forecast (RFC 0040 §5): the elements whose implementation `change:lane` will hold at medium or high, read from the plan alone, as the advisory `plan:lane-forecast` (`forecast` in `plan:approve --json`). It is a lower bound: an added file is low only where a scaffold step or a command of the plan writes it.
+- 5bd4f2f: `change:evidence`'s `record.json` carries the plan and browser evidence the run gathered (RFC 0040 §4): `plans` (each touched plan's tasks, step outcomes, red-run states, open elements and an `unnamed` count, or every open plan as unavailable when nothing was gathered) and `browser` (cases, coverage with its `uncovered` count, and behaviour failures counted by code), as ids, states, counts and codes only. The JSON files are redacted value by value, so they always parse. `RECORD_VERSION` stays 1.
+- cc3bf48: Add `guren factory:status` (RFC 0040 §12): each stage of the line (intake, plan, implement, verify, review, merge, release, operate, maintain, learn) as `ready`, `partial`, `missing` or `unknown`, with what was read and the command that moves it on. `--remote` reads the repository's branch rules through `gh`. It writes nothing and exits 0 (`--json`, `--app`).
+- 0593f0e: Add `guren dev-center` (RFC 0040 §12): the Dev Center served by itself on `127.0.0.1`, with no database and no boot, behind the same loopback, `Origin` and `Host` guards the app mounts; it refuses `NODE_ENV=production`. Its record is `.guren/dev-center/server.json`. `--ensure` prints the running one's address or starts one detached, and `--stop` stops it; the Claude harness's SessionStart hook runs `--ensure` after `guren context`.
+
+### Patch Changes
+
+- Updated dependencies [9c1d344]
+- Updated dependencies [79740ef]
+  - @guren/server@2.41.0
+
 ## 2.41.0
 
 ### Minor Changes
