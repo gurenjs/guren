@@ -352,7 +352,9 @@ makes pending questions be asked again.
 | MCP client on protocol `2026-07-28` that declares form elicitation | Asked |
 | MCP client on an earlier protocol version, or without form elicitation | Refused, with a message naming the reason |
 | A view in an [MCP Apps](./mcp-apps.md) host | As the endpoint: asked or refused through the host |
-| [In-process agents](./ai-agents.md) and [durable agents](./durable-agents.md) | Refused: there is no person to ask |
+| [In-process agents](./ai-agents.md) running in a conversation | Asked in the conversation (see [Asking in a conversation](#asking-in-a-conversation)) |
+| In-process agents bound to a user, with no conversation | Asked later through a confirmation store when one is configured, else refused (see [Asking later](#asking-later)) |
+| In-process agents bound to a service, and [durable agents](./durable-agents.md) | Refused: no user to ask. Use [`approval: 'required'`](#approval-gated-tools) for a person to answer |
 | WebMCP (`@guren/plugin-webmcp`) | The tool is not registered, whatever `expose` says |
 | `bunx guren tool:call` | Asked in a terminal. Elsewhere refused unless you pass `--confirm` |
 | `app.agent().call()` in tests | Throws unless the test passes `{ confirm: true }` |
@@ -363,6 +365,67 @@ reach matters more than the question, leave `confirm` off.
 
 An app with no valid `APP_KEY` cannot sign the question. It warns at boot and
 refuses every call to a `confirm` tool.
+
+### Asking in a conversation
+
+When an in-process agent runs as a user in a conversation (`prompt()` or
+`stream()` with `conversation`), the user is reading it, so the question goes
+there. A queued run, a service principal's run and an agent with an `output`
+schema take the path in [Asking later](#asking-later) instead. The turn
+ends on the question, stored in the conversation and shown by `useChat` as a
+tool part in the `approval-requested` state. The route's rehearsal runs first,
+so a call the route would refuse is answered with that refusal instead.
+
+The user's answer is the next turn, passed in place of a message:
+
+```ts manual
+await ai.agent(SupportAgent).as(user).continue(conversationId).stream({ approval: approvalId, approved: true })
+```
+
+`approval` is the request's `approvalId`, and it must be waiting in that
+conversation, which only its owner can continue. When the model asked several
+questions in one step, pass an array with one answer for each. An approved call
+runs for the arguments the model asked with. A declined one runs nothing, and
+the model reads the refusal.
+
+The answer and the approved calls' results are stored as soon as those calls
+have run, before the model is called again. If the model then fails, the
+answer is already spent, and the conversation carries on from the stored
+results with the next message. An answer is not claimed atomically, though:
+two deliveries of the same answer that arrive together both run the call, so
+disable the buttons once one is pressed.
+
+### Asking later
+
+An in-process agent running with no conversation has nobody to show the
+question to. Give `aiPlugin()` a confirmation store, and when the agent runs as
+a user (`as(user)`), a call to a `confirm` tool waits for that user instead of
+being refused:
+
+```ts manual
+aiPlugin({ confirmations: { store: confirmationStore, notify: tellTheUser } })
+```
+
+The store has the shape of an [approval queue](#approval-gated-tools) store,
+and the flow is the same: the call files a record and `notify` tells the user.
+The user then answers in your app, and the next identical call runs once.
+
+A run bound to a service principal, and a durable agent, which runs as its own
+service principal, have no user to ask, so they are still refused. Declare
+`approval: 'required'` for a tool such an agent needs a person to answer.
+
+Three rules keep the two kinds of record apart:
+
+- Give confirmations their own store. Passing the approval store fails at boot,
+  since one store would let users approve their own calls.
+- A confirmation record carries `kind: 'confirmation'`, and your store must
+  persist it.
+- In the route that records the answer, check
+  `agentConfirmationAnswerableBy(record, user)` first. It accepts only a
+  confirmation record that was asked of that user.
+
+For a tool that also needs approval, the user is asked first. Their answer is
+used only once the approver has answered too.
 
 In the [audit trail](#the-audit-trail), the question and a declined answer are
 each a denial with reason `confirmation`. `guren_preflight` reports

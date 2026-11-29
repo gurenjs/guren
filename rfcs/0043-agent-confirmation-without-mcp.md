@@ -60,6 +60,15 @@ can answer in:
 | `queue()`, `broadcast()`, `prompt()` with no conversation, durable agents | **Deferred**: a confirmation record the principal answers later (§2) | Refused, as today, with a hint naming `confirmations` |
 | `as(null)` | None | Refused, as today |
 
+**Amended in implementation:** durable agents ~~are deferred~~ stay refused, and
+so does an in-process run bound to a service principal. A durable agent runs as
+its own service principal (`service:agent:<name>:<instance>`), so a deferred
+record would be addressed to the agent, and no person passes
+`agentConfirmationAnswerableBy()` for it: the call would wait forever. Deferral
+needs a user principal to ask. A durable agent that needs a person's answer uses
+`approval: 'required'`; asking the user a durable agent acts for would need that
+user on the call, which is a design of its own.
+
 Both end in the same pipeline input RFC 0042 defined:
 `AgentInvocation.confirmed`, the fingerprint of the arguments the user agreed
 to. The pipeline's confirmation step does not change, so the guarantees of RFC
@@ -152,6 +161,35 @@ fingerprint of its own arguments only when its `toolCallId` is the approved
 one. A call the model makes again with other arguments, or another call in the
 same step, is asked about anew.
 
+**Amended in implementation:** the mark carries the fingerprint of the stored
+request's arguments, and `execute` runs confirmed only when its own arguments
+fingerprint the same, so a reused or duplicated `toolCallId` confirms nothing.
+Every mark an answer adds is removed when the answering run ends, whatever it
+comes to.
+
+**Amended in implementation**, from review:
+
+- The live confirmer asks only in a run bound to a user principal, whose class
+  has no `output` schema (a turn ending on a question has no output to parse),
+  and that is not a worker's `queue()` or `broadcast()` run. Every other run
+  takes §2's path.
+- A step may ask several questions at once, and the SDK resumes only once each
+  is answered. `prompt()` and `stream()` therefore take `AgentAnswer |
+  readonly AgentAnswer[]` and refuse a set that leaves one of the step's
+  questions unanswered, naming it.
+- An answer is accepted only for a question a `confirm` tool of this agent's
+  `appTools()` asked, never for a provider-executed tool's.
+- `continueWhen` does not continue a turn that ended on a question.
+- A single-use answer rests on the stored conversation, which has no
+  compare-and-set: two deliveries of one answer that load the conversation
+  before either stores its turn both run the call. A turn that fails after the
+  call ran is covered: the answer and the approved calls' results are stored in
+  the first step's `prepareStep`, which runs after those calls and before the
+  first model call, so a later failure leaves a whole call and result behind
+  and the answer spent. This is the one turn that stores something when it
+  fails, against RFC 0029's rule that a failed turn stores nothing. See Open
+  Question 5.
+
 Why the approval is trusted without `experimental_toolApprovalSecret`: the SDK
 secret guards against a client that sends a forged history. Here the client
 sends only an approval id and a boolean; the request it names is read from the
@@ -170,10 +208,11 @@ aiPlugin({
   approvals: { store: approvalStore, notify: notifyApprovers },
   confirmations: { store: confirmationStore, notify: notifyThePrincipal },
 })
-agentsPlugin({
-  confirmations: { store: confirmationStore, notify: notifyThePrincipal },
-})
 ```
+
+**Amended in implementation:** only `aiPlugin()` takes `confirmations`. The
+proposal also showed `agentsPlugin({ confirmations })`, dropped for the reason
+in the amendment under the table above.
 
 The store has the `AgentApprovalStore` interface, so an existing table
 implementation serves for both, and the record is an `AgentApprovalRequest`.
@@ -246,7 +285,9 @@ two stores share a table (Open Question 3). `notify` receives the record, whose
   from `toToolResult`). A later run, whether the user's next prompt or a
   scheduled one, that calls the tool with the same arguments spends the
   answer.
-- **Durable agents.** `tool-client.ts` maps a `confirmation` denial with
+- ~~**Durable agents.**~~ **Amended in implementation:** not built; durable
+  agents stay refused (see the amendment under the table in the introduction to
+  this section). The design was: `tool-client.ts` maps a `confirmation` denial with
   `body.status === 'pending'` to `{ pending: true, requestId }`, as it maps an
   approval, and the ledger parks it. `checkPendingApprovals()` asks the
   confirmation store about such rows and retries an answered one.
@@ -259,7 +300,7 @@ two stores share a table (Open Question 3). `notify` receives the record, whose
 | --- | --- |
 | `@guren/server` (and `@guren/core`) | `gateConfirmation()`, `AGENT_CONFIRMATION_KEY_PURPOSE`, `agentConfirmationAnswerableBy()`, the `confirmations` pipeline option (minor) |
 | `@guren/plugin-ai` | `toolApproval` for marked tools, `AgentAnswer`, `confirmations` (minor) |
-| `@guren/plugin-agents` | `confirmations`, the ledger's second store, `kind` on the settled event (minor) |
+| ~~`@guren/plugin-agents`~~ | ~~`confirmations`, the ledger's second store, `kind` on the settled event (minor)~~ No change: durable agents stay refused |
 | `@guren/cli` | The chat scaffold's answer schema and buttons, and a `guren check` warning when one plugin call passes the same identifier as `approvals.store` and `confirmations.store` (minor) |
 
 ## Alternatives Considered
@@ -301,11 +342,15 @@ two edits, which the guide lists.
 
 ## Open Questions
 
-1. **Re-evaluation on resume.** The SDK documents that it re-evaluates the
+1. ~~**Re-evaluation on resume.** The SDK documents that it re-evaluates the
    approval policy before running a call reconstructed from history. If it
    calls the `toolApproval` function again on the resumed request, the
    rehearsal runs twice and meters twice. To measure in implementation; the
-   function can return `'not-applicable'` for the approved `toolCallId`.
+   function can return `'not-applicable'` for the approved `toolCallId`.~~
+   **Resolved in implementation:** it does. `validateApprovedToolApprovals()` in
+   ai 7.0.107 calls the policy again for every approved call and overrides the
+   answer only on `denied`. The policy returns `'not-applicable'` for a
+   `toolCallId` the answer marked, so the rehearsal runs once per question.
 2. **`broadcast()` runs.** A broadcast run streams to a page that could answer
    live, but the run has no request to resume from. Deferred for now.
 3. ~~**A shared table.** §2.1 catches one store object passed twice, not two
@@ -317,3 +362,10 @@ two edits, which the guide lists.
    `agentConfirmationAnswerableBy()` refuses any other record (§2.3).
 4. **Expiry.** Approvals default to one hour. A confirmation addressed to a
    user who may read a notification the next morning might want longer.
+5. **Single use of a live answer.** Above: the store cannot claim an answer
+   atomically, so two deliveries arriving together both run the call. Closing
+   that needs a claim on `ConversationStore`, a new store method. A turn that
+   fails after the call ran is handled by storing early (§1.3 amendment).
+   Measured on ai 7.0.107: on resume the approved call runs before the first
+   step, reported by `onToolExecutionEnd` and not by `onStepEnd`, and the
+   first step's `prepareStep` receives its result as `responseMessages`.

@@ -143,7 +143,7 @@ What the evidence could not establish is a hold:
 - committed files the gate's codegen rewrote;
 - a change it could not read (a shallow clone) or that holds no commit (a head behind its base);
 - a plan the change is under that falls short of the table below;
-- in this version, browser evidence for a change to a page, a routes file or a translation catalog;
+- for a change to a page, a routes file or a translation catalog, a browser run that falls short (below);
 - where `REVIEW.md` exists, a block `change:policy --check` finds stale or an application it cannot read for that check.
 
 For each plan at the head that is not closed, `evidence.json` records the plan's evidence. The change's tasks have their steps run by `plan:verify` on the checkout as on a fresh clone: no `.guren/plans/` state file is read or written, and the red runs below are carried in its place. The evidence also records the red run of each behaviour of the tasks the change contains, which is what a fresh clone has no record of. A task is in the change when a commit of the change (one the head has and the base branch does not, merges aside) names one of its step ids in its message, as the `plan-implement` skill commits. With `--no-audit` nothing is run and the red runs are not observed. Each behaviour is one of:
@@ -166,6 +166,16 @@ Each plan is held where a row is short:
 | The plan reads at the head and is the checkout's, its steps could run, and its decision log reads | `plan-evidence-unavailable` |
 
 Whatever tasks the commits name, the change is held (`plan-tasks-unnamed`) when it touches a task of the plan no commit names a step of: a fact of the change declared by one of its elements, or a test file the change adds, edits or removes carrying one of its behaviours. A plan the change touches in neither way holds nothing. The steps run in the checkout after the gate, so a checkout they move or files they rewrite hold the change too (`checkout-moved`, `plan-rewrote-tree`); running `change:evidence` locally runs them there, `db:migrate` included. No `.guren/plans/` state file is read, as a fresh clone has none, so the table's state-file row is the decision log's. With `--no-audit` the gate still runs, but no step of a plan does, and every plan that is not closed holds the change. `evidence.md` lists each plan with its tasks, steps, red runs and open elements under Plans.
+
+For a change to a page, a routes file or a translation catalog, an application with `playwright.browser.config.ts` (`guren add browser-tests`) has its `test:browser` script run once, under a run `browser:record` opens, so the config writes `spec-report.json` there. `browser` in `evidence.json` counts its cases (`passed`, `failed`, `skipped`, `fixme`; a flaky case, an expected failure and an interrupted one count as failed) and names the features the change touches with no passing case, by the browser map. A feature is covered by its own case in the generated smoke spec, titled as the map titles it now, on a landmark that renders one page only. A routes file or a catalog touches every feature, a changed page no feature holds is named by its path, and so is a feature the merge base's `docs/browser/` documents and the head's map does not hold. The change is held:
+
+- `browser-failed`: a case did not pass;
+- `browser-report-unavailable`: the script is missing, did not finish, wrote no report of this run this version reads, exited non-zero with no case failing, or the browser map did not read or is incomplete;
+- `browser-uncovered`: a touched feature has no passing case, or the application has no browser configuration;
+- `browser-rewrote-tree`, `checkout-moved`: the run rewrote committed files or moved the checkout;
+- `browser-evidence-unavailable`: under `--no-audit`, which runs no browser spec.
+
+Behaviour specs (`test:behaviours:ci`) are not run yet. A CI job needs Playwright's browsers installed for the run to report. Run locally, the specs drive the app on the local database `browser:serve` accepts, the setup signs the browser account in, and Playwright's own `spec-report.json` under `.guren/browser/` is not redacted.
 
 A change is eligible for low when its floor is low and nothing holds it. Credentials a failing command printed (a URL's user information, a secret-named `NAME=value`) are masked in every file.
 
