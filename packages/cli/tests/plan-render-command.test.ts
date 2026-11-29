@@ -54,6 +54,8 @@ describe('plan:render', () => {
     const findings = (await renderedChecks()).filter((result) => result.status !== 'pass')
     expect(findings.map((finding) => `${finding.status} ${finding.key} ${finding.elementId ?? ''}`).sort()).toEqual([
       'warn plan:acceptance route.comments.destroy',
+      // The plan edits the post model and page, which a person still reads (RFC 0040 §5).
+      'warn plan:lane-forecast ',
       'warn plan:route-authorization route.comments.store',
     ])
   })
