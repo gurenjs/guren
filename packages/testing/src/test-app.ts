@@ -5,12 +5,25 @@ import type {
   I18nPluginOptions,
   RouteDefinition,
   Router,
+  ServiceBindings,
   ServiceProviderConstructor,
 } from '@guren/server'
 import { TestResponse } from './http'
 import { testingHeaderValue } from './testing-header'
 import { TestAgent, type AgentTestBridge } from './agent'
 import { createFakeAi, preloadFakeAiRuntime, type FakeAi } from './ai'
+import { fakeBroadcasts, type FakeBroadcasts } from './broadcast'
+import { fakeEvent, type FakeEvent } from './event'
+import { fakeMail, type FakeMail } from './mail'
+import { fakeNotifications, type FakeNotifications } from './notifications'
+import { fakeQueue, type FakeQueue } from './queue'
+import {
+  RecordingBroadcastManager,
+  RecordingEventManager,
+  RecordingMailManager,
+  RecordingNotificationManager,
+  RecordingQueueManager,
+} from './side-effect-managers'
 
 type BootCallback = (app: Hono) => void | Promise<void>
 type ProviderLike = { register?(): unknown; boot?(): unknown }
@@ -596,6 +609,64 @@ export class TestApp {
       )
     }
     return createFakeAi(this.container)
+  }
+
+  /**
+   * Replace the app's `events` binding: `emit()` and `emitParallel()` are recorded and
+   * no listener runs. Disposing restores the binding (`using events = app.fakeEvents()`).
+   * Code that resolved the manager before the fake was bound keeps the real one.
+   */
+  fakeEvents(): FakeEvent & Disposable {
+    const fake = fakeEvent()
+    return this.bindFake('events', 'fakeEvents', fake, new RecordingEventManager(fake))
+  }
+
+  /**
+   * Replace the app's `queue` binding: `Job.dispatch()`, `dispatchAfter()` and
+   * `QueueManager.dispatch()` push to a recording driver, a delayed push counted when it
+   * is pushed. A driver pinned with the deprecated `setQueueDriver()` still wins.
+   */
+  fakeQueue(): FakeQueue & Disposable {
+    const fake = fakeQueue()
+    return this.bindFake('queue', 'fakeQueue', fake, new RecordingQueueManager(fake.getDriver()))
+  }
+
+  /**
+   * Replace the app's `mail` binding: a sent mail is recorded instead of delivered. A
+   * mail sent with `queue()` is a queued job, which `fakeQueue()` records.
+   */
+  fakeMail(): FakeMail & Disposable {
+    const fake = fakeMail()
+    return this.bindFake('mail', 'fakeMail', fake, new RecordingMailManager(fake.getTransport()))
+  }
+
+  /** Replace the app's `notifications` binding: `send*()` is recorded, `shouldSend()` honoured, no channel called. */
+  fakeNotifications(): FakeNotifications & Disposable {
+    const fake = fakeNotifications()
+    return this.bindFake('notifications', 'fakeNotifications', fake, new RecordingNotificationManager(fake))
+  }
+
+  /** Replace the app's `broadcast` binding: `broadcast()` and `broadcastEvent()` are recorded, nothing published. */
+  fakeBroadcasts(): FakeBroadcasts & Disposable {
+    const fake = fakeBroadcasts()
+    return this.bindFake('broadcast', 'fakeBroadcasts', fake, new RecordingBroadcastManager(fake))
+  }
+
+  private bindFake<K extends 'events' | 'queue' | 'mail' | 'notifications' | 'broadcast', F extends object>(
+    key: K,
+    method: string,
+    fake: F,
+    manager: ServiceBindings[K],
+  ): F & Disposable {
+    if (!this.container) {
+      throw new Error(
+        `This TestApp has no application container, so it has no \`${key}\` binding to fake. `
+          + `${method}() needs TestApp.fromApp(app); TestApp.fromFetch()/fromWorkers() `
+          + 'are handed a bare fetch function.',
+      )
+    }
+    const binding = this.container.fake(key, manager)
+    return Object.assign(fake, { [Symbol.dispose]: () => binding[Symbol.dispose]() })
   }
 
   private async attachContainer(container: Container | undefined): Promise<void> {

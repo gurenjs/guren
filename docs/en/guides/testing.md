@@ -292,12 +292,21 @@ Before you write that connection:
 
 ## Faking Services
 
-Tests should not send real mail, run real listeners or push real jobs. `@guren/testing` ships a fake for each: `fakeEvent()`, `fakeMail()` and `fakeQueue()`. Bind one on the app your project exports with `app.container.fake()`, inside the test that needs it:
+Tests should not send real mail, run real listeners, push real jobs or publish real broadcasts. A `TestApp` built with `fromApp()` replaces each service for one test:
+
+| Method | Replaces | What is recorded |
+|--------|----------|------------------|
+| `fakeEvents()` | `events` | `emit()` and `emitParallel()`; no listener runs |
+| `fakeQueue()` | `queue` | every push, `Job.dispatch()`, `dispatchAfter()` and `QueueManager.dispatch()` included; a delayed job counts when it is pushed |
+| `fakeMail()` | `mail` | every sent mail; a mail sent with `queue()` is a queued job, which `fakeQueue()` records |
+| `fakeNotifications()` | `notifications` | `send()`, `sendNow()` and the `*ToMany()` forms, with the channels `via()` named; `shouldSend()` is honoured and no channel is called |
+| `fakeBroadcasts()` | `broadcast` | `broadcastEvent()` under the name and channels a client subscribes to, and `broadcast()` |
+
+Each returns the fake with its assertions. Bind it with `using` inside the test that needs it, so the app's own service comes back when the test ends:
 
 ```ts
 import { beforeAll, test } from 'bun:test'
-import { MailManager, createQueueManager } from '@guren/core'
-import { TestApp, fakeEvent, fakeMail, fakeQueue } from '@guren/testing'
+import { TestApp } from '@guren/testing'
 import app from '../src/app.js'
 import { OrderPlaced } from '../app/Events/OrderPlaced.js'
 import { ProcessOrderJob, type ProcessOrderPayload } from '../app/Jobs/ProcessOrderJob.js'
@@ -309,8 +318,7 @@ beforeAll(async () => {
 })
 
 test('placing an order announces it', async () => {
-  const events = fakeEvent()
-  using _events = app.container.fake('events', events.getManager())
+  using events = http.fakeEvents()
 
   const client = await http.withCsrf()
   await client.post('/orders', { sku: 'book' }).assertRedirect('/orders')
@@ -319,10 +327,7 @@ test('placing an order announces it', async () => {
 })
 
 test('placing an order mails a receipt', async () => {
-  const mail = fakeMail()
-  const manager = new MailManager({ default: 'fake', from: { email: 'shop@example.com', name: 'Shop' } })
-  manager.registerTransport('fake', () => mail.getTransport())
-  using _mail = app.container.fake('mail', manager)
+  using mail = http.fakeMail()
 
   const client = await http.withCsrf()
   await client.post('/orders', { sku: 'book', email: 'ada@example.com' }).assertRedirect('/orders')
@@ -332,11 +337,7 @@ test('placing an order mails a receipt', async () => {
 })
 
 test('placing an order queues the processing job', async () => {
-  const queue = fakeQueue()
-  using _queue = app.container.fake(
-    'queue',
-    createQueueManager({ default: 'fake', drivers: { fake: () => queue.getDriver() } }),
-  )
+  using queue = http.fakeQueue()
 
   const client = await http.withCsrf()
   await client.post('/orders', { sku: 'book' }).assertRedirect('/orders')
@@ -347,9 +348,11 @@ test('placing an order queues the processing job', async () => {
 
 The example assumes an app created with `createApp({ auth })`, which checks CSRF tokens. `http.withCsrf()` fetches `/` once and returns a `TestApp` that sends the session cookie and CSRF token on every later request, so a `POST` passes the check the way a browser's would. In an app without `auth` nothing checks CSRF, `withCsrf()` throws because no token is issued, and you call `http.post()` directly.
 
-### Binding a fake
+A fake replaces the binding, so code that resolved the service before the test bound it keeps the real one. A controller that calls `this.make('events')` in its action sees the fake; a provider that took the manager in `boot()` does not. `TestApp.fromFetch()` and `fromWorkers()` have no container, and these methods throw there.
 
-Each container key holds a manager, and each fake sits one level below it, so it goes in wrapped:
+### Binding a fake by hand
+
+The `fake*()` methods bind a manager that records. To bind one yourself on the app's container, for example in a test that has no `TestApp`, each container key holds a manager, and each fake sits one level below it, so it goes in wrapped:
 
 | Key | The manager it holds | How to bind the fake |
 |-----|----------------------|----------------------|
@@ -419,7 +422,31 @@ Two rules about when to bind:
 | `assertNothingPushed()` | No job was pushed |
 | `pushed(job)` | The recorded pushes of the job |
 
-All three also have `clear()`, for a fake kept across tests.
+**FakeNotifications:**
+
+| Method | Description |
+|--------|-------------|
+| `assertSent(notification, callback?)` | The notification was sent; with a callback, one recorded entry matches it |
+| `assertSentTimes(notification, count)` | The notification was sent exactly `count` times |
+| `assertSentTo(notifiable, notification)` | The notification was sent to this notifiable, compared with `===` |
+| `assertNotSent(notification)` | The notification was not sent |
+| `assertNothingSent()` | No notification was sent |
+| `sent(notification)` | The recorded entries: the instance, the notifiable, its `channels` and whether it was `queued` |
+
+**FakeBroadcasts:**
+
+Each method takes an event class or the broadcast name a client listens for.
+
+| Method | Description |
+|--------|-------------|
+| `assertBroadcast(event, callback?)` | It was broadcast; with a callback, one recorded entry matches it |
+| `assertBroadcastTimes(event, count)` | It was broadcast exactly `count` times; one `broadcastEvent()` counts once, whatever its channels |
+| `assertBroadcastOn(channel, event)` | It was broadcast on the channel |
+| `assertNotBroadcast(event)` | It was not broadcast |
+| `assertNothingBroadcast()` | Nothing was broadcast |
+| `broadcastsOf(event)` | The recorded entries: `name`, `channels`, `data` and the `event` instance |
+
+All five also have `clear()`, for a fake kept across tests.
 
 ## Running Tests
 

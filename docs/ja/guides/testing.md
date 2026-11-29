@@ -292,12 +292,21 @@ interface DatabaseConnection {
 
 ## サービスのフェイク
 
-テストの中で本物のメールを送ったり、本物のリスナーを動かしたり、本物のジョブを積んだりするのは避けます。`@guren/testing` には、それぞれのフェイクとして `fakeEvent()`、`fakeMail()`、`fakeQueue()` があります。フェイクが必要なテストの中で、プロジェクトが export しているアプリに `app.container.fake()` でバインドしてください。
+テストの中で本物のメールを送ったり、本物のリスナーを動かしたり、本物のジョブを積んだり、本物の broadcast を流したりするのは避けます。`fromApp()` で作った `TestApp` には、テスト 1 つの間だけサービスを差し替えるメソッドがあります。
+
+| メソッド | 差し替えるキー | 記録するもの |
+|--------|----------|------------------|
+| `fakeEvents()` | `events` | `emit()` と `emitParallel()`。リスナーは実行されない |
+| `fakeQueue()` | `queue` | `Job.dispatch()`、`dispatchAfter()`、`QueueManager.dispatch()` を含むすべての積み込み。遅延つきのジョブも積んだ時点で数える |
+| `fakeMail()` | `mail` | 送信したすべてのメール。`queue()` で送ったメールはキューに積まれたジョブなので、`fakeQueue()` が記録する |
+| `fakeNotifications()` | `notifications` | `send()`、`sendNow()` と `*ToMany()` の各形、`via()` が返したチャネルも含む。`shouldSend()` は守られ、チャネルは呼ばれない |
+| `fakeBroadcasts()` | `broadcast` | `broadcastEvent()` をクライアントが購読する名前とチャネルで記録し、`broadcast()` も記録する |
+
+どのメソッドもアサーションを持つフェイクを返します。必要なテストの中で `using` を使って受け取っておけば、テストの終わりにアプリ本来のサービスに戻ります。
 
 ```ts
 import { beforeAll, test } from 'bun:test'
-import { MailManager, createQueueManager } from '@guren/core'
-import { TestApp, fakeEvent, fakeMail, fakeQueue } from '@guren/testing'
+import { TestApp } from '@guren/testing'
 import app from '../src/app.js'
 import { OrderPlaced } from '../app/Events/OrderPlaced.js'
 import { ProcessOrderJob, type ProcessOrderPayload } from '../app/Jobs/ProcessOrderJob.js'
@@ -309,8 +318,7 @@ beforeAll(async () => {
 })
 
 test('placing an order announces it', async () => {
-  const events = fakeEvent()
-  using _events = app.container.fake('events', events.getManager())
+  using events = http.fakeEvents()
 
   const client = await http.withCsrf()
   await client.post('/orders', { sku: 'book' }).assertRedirect('/orders')
@@ -319,10 +327,7 @@ test('placing an order announces it', async () => {
 })
 
 test('placing an order mails a receipt', async () => {
-  const mail = fakeMail()
-  const manager = new MailManager({ default: 'fake', from: { email: 'shop@example.com', name: 'Shop' } })
-  manager.registerTransport('fake', () => mail.getTransport())
-  using _mail = app.container.fake('mail', manager)
+  using mail = http.fakeMail()
 
   const client = await http.withCsrf()
   await client.post('/orders', { sku: 'book', email: 'ada@example.com' }).assertRedirect('/orders')
@@ -332,11 +337,7 @@ test('placing an order mails a receipt', async () => {
 })
 
 test('placing an order queues the processing job', async () => {
-  const queue = fakeQueue()
-  using _queue = app.container.fake(
-    'queue',
-    createQueueManager({ default: 'fake', drivers: { fake: () => queue.getDriver() } }),
-  )
+  using queue = http.fakeQueue()
 
   const client = await http.withCsrf()
   await client.post('/orders', { sku: 'book' }).assertRedirect('/orders')
@@ -349,9 +350,11 @@ test('placing an order queues the processing job', async () => {
 
 `auth` を使わないアプリでは CSRF を検査しないうえ、トークンが発行されないので `withCsrf()` は例外を投げます。その場合は `http.post()` をそのまま呼んでください。
 
-### フェイクのバインド
+フェイクはバインディングを差し替えるので、テストがバインドする前にサービスを解決したコードは本物を持ち続けます。アクションの中で `this.make('events')` を呼ぶコントローラーにはフェイクが渡りますが、`boot()` でマネージャーを受け取ったプロバイダーには渡りません。`TestApp.fromFetch()` と `fromWorkers()` にはコンテナがないので、これらのメソッドは例外を投げます。
 
-コンテナの各キーにはマネージャーが入っていて、フェイクはその 1 段下の部品にあたります。そのため、マネージャーに包んでからバインドします。
+### フェイクを自分でバインドする
+
+`fake*()` のメソッドは、記録するマネージャーをバインドしています。`TestApp` を使わないテストなどで、アプリのコンテナに自分でバインドすることもできます。コンテナの各キーにはマネージャーが入っていて、フェイクはその 1 段下の部品にあたるので、マネージャーに包んでからバインドします。
 
 | キー | 入っているマネージャー | フェイクのバインド方法 |
 |------|------------------------|------------------------|
@@ -421,7 +424,31 @@ test('placing an order queues the processing job', async () => {
 | `assertNothingPushed()` | ジョブが 1 つも積まれていない |
 | `pushed(job)` | 記録されたそのジョブの積み込みを返す |
 
-3 つとも `clear()` を持っているので、複数のテストで同じフェイクを使い回すときは記録を消せます。
+**FakeNotifications:**
+
+| メソッド | 説明 |
+|--------|-------------|
+| `assertSent(notification, callback?)` | 通知が送信された。callback を渡した場合は、記録のどれかがそれに一致する |
+| `assertSentTimes(notification, count)` | 通知がちょうど `count` 回送信された |
+| `assertSentTo(notifiable, notification)` | 通知がこの notifiable に送信された。`===` で比べる |
+| `assertNotSent(notification)` | 通知が送信されていない |
+| `assertNothingSent()` | 通知が 1 つも送信されていない |
+| `sent(notification)` | 記録を返す。インスタンス、notifiable、`channels`、キューに積まれたか（`queued`）を持つ |
+
+**FakeBroadcasts:**
+
+どのメソッドも、イベントクラスか、クライアントが購読する broadcast の名前を受け取ります。
+
+| メソッド | 説明 |
+|--------|-------------|
+| `assertBroadcast(event, callback?)` | broadcast された。callback を渡した場合は、記録のどれかがそれに一致する |
+| `assertBroadcastTimes(event, count)` | ちょうど `count` 回 broadcast された。`broadcastEvent()` 1 回は、チャネルがいくつでも 1 回と数える |
+| `assertBroadcastOn(channel, event)` | そのチャネルに broadcast された |
+| `assertNotBroadcast(event)` | broadcast されていない |
+| `assertNothingBroadcast()` | 何も broadcast されていない |
+| `broadcastsOf(event)` | 記録を返す。`name`、`channels`、`data`、`event` のインスタンスを持つ |
+
+5 つとも `clear()` を持っているので、複数のテストで同じフェイクを使い回すときは記録を消せます。
 
 ## テストの実行
 
