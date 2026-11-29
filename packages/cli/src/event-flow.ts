@@ -579,6 +579,7 @@ function scanFile(root: string, filePath: string, file: string, ast: File, targe
         for (const param of params) visitPatternValues(param, inner, registering)
         visit(contents, inner, registering)
       }
+      // Names the member this function is, not an action: a class field's value is named in the ClassProperty branch.
       if (type === 'ClassMethod' || type === 'ClassPrivateMethod') withMember(keyName(node), read)
       else read()
       return
