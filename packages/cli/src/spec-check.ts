@@ -2,7 +2,7 @@ import { resolve } from 'node:path'
 import { readIfExists, directoryExists } from './discovery'
 import { generateSpecArtifacts, SPEC_VIEWS, type SpecViewDescriptor } from './spec-generate'
 import { SPEC_DIR } from './spec-artifact'
-import { check, formatFixCommand, routesCommandFix, type CheckResult } from './check-result'
+import { advisory, check, formatFixCommand, routesCommandFix, type CheckResult } from './check-result'
 import { escapeRegExp } from './utils'
 
 export interface SpecCheckOptions {
@@ -55,9 +55,21 @@ export async function runSpecCheck(options: SpecCheckOptions): Promise<CheckResu
   const fix = routesCommandFix('spec:generate', routesFile)
   const results: CheckResult[] = []
 
-  for (const artifact of artifacts) {
+  for (const [index, artifact] of artifacts.entries()) {
     const specPath = `${SPEC_DIR}/${artifact.fileName}`
     const key = `spec-drift:${artifact.fileName}`
+    const view = views[index]!
+    const committed = await readIfExists(cwd, specPath)
+
+    // Ahead of the degraded case: an optional view nobody generated gates nothing, readable or not.
+    if (committed === null && view.required === false) {
+      const why = artifact.degraded ? ` It could not be regenerated either: ${artifact.degraded}` : ''
+      results.push({
+        ...advisory(`spec-view-missing:${artifact.fileName}`, specPath, 'warn', `${specPath} is a view this version added and is not generated yet.${why}`, `Run: ${formatFixCommand(fix)}`, specPath),
+        fix,
+      })
+      continue
+    }
 
     if (artifact.degraded) {
       // A degraded regeneration cannot be byte-compared: the drift it reports could only
@@ -67,8 +79,6 @@ export async function runSpecCheck(options: SpecCheckOptions): Promise<CheckResu
       )
       continue
     }
-
-    const committed = await readIfExists(cwd, specPath)
     if (committed === artifact.content) {
       results.push(check(key, specPath, 'pass', `${specPath} matches the code.`, undefined, specPath))
       continue

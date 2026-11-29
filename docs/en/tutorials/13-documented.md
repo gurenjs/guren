@@ -25,7 +25,7 @@ bun run codegen
 bunx guren spec:generate
 ```
 
-Four files under `docs/spec/`, and each is a view of something you already have:
+Five files under `docs/spec/`, and each is a view of something you already have:
 
 | File | Derived from |
 |---|---|
@@ -33,6 +33,7 @@ Four files under `docs/spec/`, and each is a view of something you already have:
 | `domain.md` | `app/Models/`: the classes, what each one is, and the relations between them |
 | `screens.md` | routes, controllers and pages: every route, the action behind it, and the page component it renders with the props it passes |
 | `modules.md` | every source file's imports: which part of the app depends on which |
+| `events.md` | your events, listeners, jobs, mail and notifications: what emits, broadcasts, dispatches or sends each, and which listener handles which event |
 
 Open `docs/spec/er.md`. It is a mermaid diagram and a table per table, and it knows about `posts`, `users`, `comments`, `tags`, `postTags` (the `post_tags` table), `links` and `attachments` because you wrote them, not because anyone described them. Open `docs/spec/screens.md` and look for the page you built in chapter 4: its `Props` type is quoted from your own source.
 
@@ -42,7 +43,7 @@ Each file opens with a line telling you not to edit it, and frontmatter recordin
 bunx guren check --spec
 ```
 
-Four passes: each committed file matches what regenerating it right now would produce. Commit them, because a derived file that is not committed cannot drift and cannot be reviewed either:
+Five passes: each committed file matches what regenerating it right now would produce. Commit them, because a derived file that is not committed cannot drift and cannot be reviewed either:
 
 ```bash run
 git add -A
@@ -65,10 +66,10 @@ bunx guren check --spec
 ERROR  [fail] docs/spec/er.md: docs/spec/er.md is out of date with the code.
        → Run: bunx guren spec:generate
 
-Results: 3 passed, 0 warnings, 1 failures
+Results: 4 passed, 0 warnings, 1 failures
 ```
 
-The check does not diff the file against a stored hash. It regenerates all four views in memory from your current code and compares bytes. So this fails for a sentence you added by hand, and it fails in exactly the same way when you add a column to `db/schema.ts` and forget to regenerate. The document cannot be wrong, because the only way to change it is to change the code.
+The check does not diff the file against a stored hash. It regenerates all five views in memory from your current code and compares bytes. So this fails for a sentence you added by hand, and it fails in exactly the same way when you add a column to `db/schema.ts` and forget to regenerate. The document cannot be wrong, because the only way to change it is to change the code.
 
 ```bash run
 bunx guren spec:generate
@@ -84,7 +85,8 @@ That is the maintenance rule, and it is one line: **after any structural change,
 |---|---|
 | `db/schema.ts` | `er.md`, `modules.md` |
 | a model or its relations | `er.md`, `domain.md`, `modules.md` |
-| a route, controller or page | `screens.md`, `modules.md` (run `codegen` first) |
+| a route, controller or page | `screens.md`, `modules.md` (run `codegen` first), and `events.md` when an action emits, dispatches or sends |
+| an event, listener, job, mail or notification | `events.md`, `modules.md` |
 | any source file at all | `modules.md` |
 
 The last row makes the table academic in practice: run `bunx guren codegen && bunx guren spec:generate` and let it sort itself out. `guren gate` runs the check, so the answer to "did I forget?" is the same command you already run before every commit.
@@ -435,7 +437,7 @@ Watch the YAML, because this one bites: `issues: [412, #398]` loses everything a
 
 ## Where you are
 
-- Four generated views of your app, committed, and a build that fails when they stop matching the code.
+- Five generated views of your app, committed, and a build that fails when they stop matching the code.
 - Two documents nobody could have generated, linked to the model and the files they govern, with those links checked.
 - A `@docs` tag pointing from the controller back at the document, so the connection is visible from either end.
 - An entity bundle (`guren context Post`) that now carries the decisions along with the code, which is what an agent reads before it changes anything.
@@ -451,7 +453,7 @@ Watch the YAML, because this one bites: `issues: [412, #398]` loses everything a
 
 ## Exercises
 
-1. On a branch, add a column to `db/schema.ts` and run `bunx guren gate`. Which of the four views drifted, and which did not? Explain the ones that did not from what each view reads. Throw the branch and the edit away, not just the branch.
+1. On a branch, add a column to `db/schema.ts` and run `bunx guren gate`. Which of the five views drifted, and which did not? Explain the ones that did not from what each view reads. Throw the branch and the edit away, not just the branch.
 2. This app made a decision that is still undocumented: tags are normalised in the validator rather than in the model. Write the ADR, link it to `Post`, and make `bunx guren check --docs` pass. Then say what a future reader gains from that file that the code alone would not have told them.
 
 <details>

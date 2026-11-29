@@ -207,7 +207,7 @@ bunx guren add ui button --force  # 手元のコピーを現在のテンプレ�
 | `docs:graph` | OKF docs のリレーショングラフ。文書・エンティティ・コードパスがノードで、検証済みのリレーションがエッジになる。`--entity <Model>` / `--path <file>` で周辺だけに絞れるので、リネームの前に「これを規定している docs はどれか」を調べられる | `bunx guren docs:graph --path app/Http/Controllers/PostController.ts` |
 | `deps:why <name>` | `bun.lock` から、そのパッケージのインストール済みの版をすべて出力する。版ごとに、どの直接の依存からどの経路で入ったかと、`bun install --production` でも入るかを示す。アプリにそのパッケージがないときや、lockfile を最後まで読めないときは exit 1 | `bunx guren deps:why hono` |
 | `deps:exposure` | インストールされている各パッケージについて、それを import しているアプリのファイル (それを持ち込む直接の依存を import しているファイルを含む)、そのファイルが動く場所 (server、client、SSR、build、test)、Application Graph をたどって届くルートを出力する。`@guren` のパッケージだけが持ち込むものは `framework` として 1 回だけ示す。`--package <name>` で絞り込み、`--json` で版付きの文書を出力する。出力の最後に、結果が確かめずに頼っているものを並べる (JSON では `trustBoundary`)。読み取りが 1 つでも不完全なら exit 1 | `bunx guren deps:exposure --package marked` |
-| `spec:generate` | `docs/spec/` にある導出スペックビュー(ER 図・ドメインモデル・画面一覧・モジュールマップ)を生成し直す。詳しくは[スペックアンカード開発](./spec-anchored.md)を参照 | `bunx guren spec:generate` |
+| `spec:generate` | `docs/spec/` にある導出スペックビュー(ER 図・ドメインモデル・画面一覧・モジュールマップ・イベントの流れ)を生成し直す。詳しくは[スペックアンカード開発](./spec-anchored.md)を参照 | `bunx guren spec:generate` |
 
 レビューのためのコマンド(`change:lane`、`change:evidence`、`change:records`、`change:policy`)は[変更のレビュー](./change-review.md)で説明しています。
 

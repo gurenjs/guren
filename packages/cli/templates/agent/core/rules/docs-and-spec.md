@@ -96,10 +96,10 @@ it renders the same data `guren context` and `guren check --docs` use.
 ## Generated spec views (docs/spec/)
 
 If `docs/spec/` exists, it holds generated views (ER diagram, domain
-model, screens, module map). They are derived from code and drift-gated:
+model, screens, module map, event flow). They are derived from code and drift-gated:
 
 ```bash
-bunx guren spec:generate     # regenerate after schema/model/route/page changes
+bunx guren spec:generate     # regenerate after schema/model/route/page/event changes
 bunx guren check --spec      # verify (CI gate; exits non-zero on drift)
 ```
 
