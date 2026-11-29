@@ -1,8 +1,10 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { mkdir, rm, writeFile } from 'node:fs/promises'
+import { readFileSync } from 'node:fs'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
-import { changeRecord, planEvidenceHolds, renderEvidenceMarkdown, type ChangeEvidence, type PlanEvidence } from '../src/change/evidence'
+import { changeRecord, planEvidenceHolds, renderEvidenceMarkdown, writeChangeEvidence, type ChangeEvidence, type PlanEvidence } from '../src/change/evidence'
 import { observedRedRunRecord } from '../src/plan-verify'
 import { PlanSchema } from '../src/plan/schema'
 import { planDigest, planStatePath } from '../src/plan/state'
@@ -56,8 +58,8 @@ describe('planEvidenceHolds (RFC 0040 §4)', () => {
     const summary = renderEvidenceMarkdown({
       schemaVersion: 1,
       gate: { cwd: '.', ok: true, changed: false, stages: [] },
-      plans: { atHead: [], evidence: [evidence({ open: [{ id: 'policy.comment', state: 'waived' }] }), evidence({ file: 'docs/plans/other/plan.json', tasks: [] }), evidence({ file: 'docs/plans/posts/plan.json', tasks: [], unnamed: ['model.post declares schema-changed'] })] },
-      browser: { configured: false, report: 'unavailable', cases: { passed: 0, failed: 0, skipped: 0, fixme: 0 }, uncovered: [] },
+      plans: { atHead: [], evidence: [evidence({ open: [{ id: 'policy.comment', state: 'waived' }] }), evidence({ file: 'docs/plans/other/plan.json', tasks: [] }), evidence({ file: 'docs/plans/posts/plan.json', tasks: [], unnamed: ['model.post declares schema-changed'] })], status: 'gathered' },
+      browser: { configured: false, report: 'unavailable', cases: { passed: 0, failed: 0, skipped: 0, fixme: 0 }, uncovered: [], coverage: 'not-measured' },
       migrationImpact: 'none',
       holds: [],
       eligible: false,
@@ -74,39 +76,73 @@ describe('planEvidenceHolds (RFC 0040 §4)', () => {
 })
 
 describe('the record of plan and browser evidence', () => {
-  test('should keep ids, states and counts, and no reason or title', async () => {
-    const evidence = {
-      schemaVersion: 1,
-      gate: { cwd: '.', ok: true, changed: false, stages: [] },
-      plans: { atHead: [], evidence: [evidence_({ redRuns: [{ id: 'AC-comments-1', state: 'unobserved', commit: 'abc', reason: 'its test does not pass at the head' }], unnamed: ['tests/posts.test.ts carries [AC-posts-1]'], unavailable: 'its decision log did not read: x' })] },
-      browser: {
-        configured: true,
-        report: 'read',
-        cases: { passed: 3, failed: 1, skipped: 0, fixme: 1 },
-        uncovered: ['posts'],
-        behaviours: { report: 'read', failures: [{ title: 'comments > AC-comments-2 refuses an empty body', codes: ['REPLAY_STALE'] }] },
-      },
-      migrationImpact: 'none',
-      holds: [],
-      eligible: false,
-      securityRecords: { unavailable: 'x', code: 'no-audit' },
-    } as unknown as ChangeEvidence
-    const record = await changeRecord(process.cwd(), 'a', 'b', evidence, false)
+  const evidenceWith = (fields: Record<string, unknown>) => ({
+    schemaVersion: 1,
+    gate: { cwd: '.', ok: true, changed: false, stages: [] },
+    plans: { atHead: [], evidence: [], status: 'gathered' },
+    browser: { configured: false, report: 'unavailable', cases: { passed: 0, failed: 0, skipped: 0, fixme: 0 }, uncovered: [], coverage: 'not-measured' },
+    migrationImpact: 'none',
+    holds: [],
+    eligible: false,
+    securityRecords: { unavailable: 'x', code: 'no-audit' },
+    ...fields,
+  }) as unknown as ChangeEvidence
 
-    expect(record.plans).toEqual([{
-      file: PLAN,
-      hash: 'h1',
-      standing: 'open',
-      tasks: [TASK],
-      steps: [{ id: `${TASK}/http`, outcome: 'verified', staleContext: false }],
-      redRuns: [{ id: 'AC-comments-1', state: 'unobserved', commit: 'abc' }],
-      open: [],
-      unnamed: 1,
-      unavailable: true,
-    }])
-    expect(record.browser).toEqual({ configured: true, report: 'read', cases: { passed: 3, failed: 1, skipped: 0, fixme: 1 }, uncovered: 1, behaviours: { report: 'read', failures: [{ codes: ['REPLAY_STALE'] }] } })
-    const text = JSON.stringify(record)
-    for (const words of ['its test does not pass', 'carries [AC-posts-1]', 'decision log', 'refuses an empty body']) expect([words, text.includes(words)]).toEqual([words, false])
+  test('should keep ids, states and counts of the plans the change touches, and no reason', async () => {
+    const touched = evidence_({ redRuns: [{ id: 'AC-comments-1', state: 'unobserved', commit: 'abc', reason: 'its test does not pass at the head' }], open: [{ id: 'policy.comment', state: 'waived' }], unnamed: ['tests/posts.test.ts carries [AC-posts-1]'], unavailable: 'its decision log did not read: x' })
+    const untouched = evidence_({ file: 'docs/plans/drafts/plan.json', tasks: [], steps: [], redRuns: [] })
+    const record = await changeRecord(process.cwd(), 'a', 'b', evidenceWith({ plans: { atHead: [], evidence: [touched, untouched], status: 'gathered' } }), false)
+
+    expect(record.plans).toEqual({
+      status: 'gathered',
+      evidence: [{
+        file: PLAN,
+        hash: 'h1',
+        standing: 'open',
+        tasks: [TASK],
+        steps: [{ id: `${TASK}/http`, outcome: 'verified', staleContext: false }],
+        redRuns: [{ id: 'AC-comments-1', state: 'unobserved', commit: 'abc' }],
+        open: [{ id: 'policy.comment', state: 'waived' }],
+        unnamed: 1,
+        unavailable: true,
+      }],
+      untouched: 1,
+    })
+  })
+
+  test('should list every plan not closed as unavailable when nothing was gathered', async () => {
+    const atHead = [{ file: PLAN, hash: 'h1', standing: 'open' }, { file: 'docs/plans/old/plan.json', hash: 'h2', standing: 'closed' }]
+    const record = await changeRecord(process.cwd(), 'a', 'b', evidenceWith({ plans: { atHead, evidence: [], status: 'not-gathered' } }), false)
+    expect(record.plans).toEqual({ status: 'not-gathered', evidence: [{ file: PLAN, hash: 'h1', standing: 'open', tasks: [], steps: [], redRuns: [], open: [], unnamed: 0, unavailable: true }], untouched: 0 })
+  })
+
+  test('should count behaviour failures by the runner\'s codes, any other text as UNKNOWN, and say what coverage was judged', async () => {
+    const browser = {
+      configured: true,
+      report: 'read',
+      cases: { passed: 3, failed: 2, skipped: 0, fixme: 1 },
+      uncovered: ['posts'],
+      coverage: 'measured',
+      behaviours: { report: 'read', failures: [{ title: 'comments > AC-comments-2 refuses an empty body', codes: ['REPLAY_STALE'] }, { title: 'x', codes: ['REPLAY_STALE', 'Customer lookup failed for alice@example.com'] }] },
+    }
+    const record = await changeRecord(process.cwd(), 'a', 'b', evidenceWith({ browser }), false)
+    expect(record.browser).toEqual({ configured: true, report: 'read', cases: browser.cases, coverage: { status: 'measured', uncovered: 1 }, behaviours: { report: 'read', failures: { REPLAY_STALE: 2, UNKNOWN: 1 } } })
+    expect(JSON.stringify(record)).not.toContain('alice@example.com')
+    expect(JSON.stringify(record)).not.toContain('refuses an empty body')
+  })
+
+  test('should write a record that parses whatever its strings look like, a secret in them redacted', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'guren-record-'))
+    try {
+      const plan = evidence_({ file: 'docs/plans/PASSWORD=foo"bar/plan.json' })
+      const evidence = evidenceWith({ plans: { atHead: [], evidence: [plan], status: 'gathered' } })
+      await writeChangeEvidence(dir, dir, evidence, await changeRecord(dir, 'a', 'b', evidence, false))
+      const record = JSON.parse(await readFile(join(dir, 'record.json'), 'utf8')) as { plans: { evidence: Array<{ file: string }> } }
+      expect(record.plans.evidence[0]!.file).toBe('docs/plans/PASSWORD=[redacted]"bar/plan.json')
+      expect(() => JSON.parse(readFileSync(join(dir, 'evidence.json'), 'utf8'))).not.toThrow()
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
   })
 })
 
