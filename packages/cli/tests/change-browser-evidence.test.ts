@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 
-import { readSpecReport, uncoveredFeatures } from '../src/change/browser-evidence'
+import { readBehaviourReport, readSpecReport, uncoveredFeatures } from '../src/change/browser-evidence'
 import { collectChangeEvidence, type ChangeEvidenceOptions } from '../src/change/evidence'
 import { judgeChangeLane } from '../src/change/lane'
 import { openChange, resolveChange } from '../src/change/resolve'
@@ -58,6 +58,74 @@ describe('readSpecReport', () => {
     expect(readSpecReport(report([{ title: 'a', status: 'bogus' }]))).toBeUndefined()
     expect(readSpecReport(report([]), new Date('2026-11-29T11:00:00.000Z'))).toBeUndefined()
     expect(readSpecReport(report([]), new Date(STARTED))).toEqual({ cases: { passed: 0, failed: 0, skipped: 0, fixme: 0 }, passing: [] })
+  })
+})
+
+const COMMIT = 'a'.repeat(40)
+const SPEC = 'tests/browser/behaviours/generated/comments.e2e.ts'
+const replayed = { kind: 'agent', cache: { mode: 'self-finalized', replayedActions: 2, totalActions: 2 } }
+const passedAttempt = { status: 'passed', steps: [replayed] }
+const behaviour = (title: string, fields: Record<string, unknown>) => ({ kind: 'test', file: SPEC, titlePath: ['comments', title], attempts: [passedAttempt], ...fields })
+const behaviourReport = (results: Array<Record<string, unknown>>, run: Record<string, unknown> = {}) => ({
+  schemaVersion: 'report-1',
+  run: { startedAt: STARTED, status: 'failed', errors: [], vcs: { commit: COMMIT }, results, serialGroups: [], ...run },
+})
+const read = (document: unknown, extra: Parameters<typeof readBehaviourReport>[1] = {}) => readBehaviourReport(document, { since: new Date(STARTED), commit: COMMIT, expectedFiles: [SPEC], ...extra })
+
+describe('readBehaviourReport', () => {
+  test('should count the behaviour specs, naming each that did not pass with its codes', () => {
+    expect(read(behaviourReport([
+      behaviour('AC-comments-1 stores a comment', { status: 'passed' }),
+      behaviour('AC-comments-2 refuses an empty body', { status: 'failed', attempts: [{ status: 'failed', error: { code: 'REPLAY_STALE' }, steps: [] }] }),
+      behaviour('AC-comments-3 redirects a guest', { status: 'flaky', attempts: [{ status: 'failed', error: { code: 'LOCATOR_NOT_FOUND' } }, passedAttempt] }),
+      behaviour('AC-comments-4 forbids another user', { status: 'skipped', skip: { cause: 'explicit', reason: 'no outcome a locator can check' }, attempts: [] }),
+      behaviour('AC-comments-5 lists them', { status: 'skipped', skip: { cause: 'setup-failed', reason: 'setup' }, attempts: [] }),
+      behaviour('AC-comments-6 fails on purpose', { status: 'passed', expectedFailure: { reason: 'known' } }),
+      // A step the agent ran live passed, but no recording answered for it.
+      behaviour('AC-comments-7 edits it', { status: 'passed', attempts: [{ status: 'passed', steps: [{ kind: 'agent', cache: { mode: 'missed', reason: 'no-entry', replayedActions: 0, totalActions: 3 } }] }] }),
+      // A skip after a failed attempt hides the failure.
+      behaviour('AC-comments-8 deletes it', { status: 'skipped', skip: { cause: 'explicit', reason: 'fixture missing' }, attempts: [{ status: 'failed', error: { code: 'ASSERTION_FAILED' } }] }),
+      { kind: 'setup', file: 'tests/browser/behaviours/auth.setup.e2e.ts', titlePath: ['sign in'], status: 'passed', attempts: [{ status: 'passed', steps: [] }] },
+    ]))).toEqual({
+      cases: { passed: 1, failed: 6, skipped: 1, fixme: 0 },
+      failures: [
+        { title: 'comments > AC-comments-2 refuses an empty body', codes: ['REPLAY_STALE'] },
+        { title: 'comments > AC-comments-3 redirects a guest', codes: ['LOCATOR_NOT_FOUND'] },
+        { title: 'comments > AC-comments-5 lists them', codes: ['skipped'] },
+        { title: 'comments > AC-comments-6 fails on purpose', codes: ['passed'] },
+        { title: 'comments > AC-comments-7 edits it', codes: ['LIVE_STEP'] },
+        { title: 'comments > AC-comments-8 deletes it', codes: ['ASSERTION_FAILED'] },
+      ],
+    })
+  })
+
+  test('should read a serial member by its group\'s records, and a failed setup as a failure but no behaviour', () => {
+    const report = behaviourReport([
+      behaviour('AC-comments-1 stores a comment', { status: 'failed', serialGroupId: 'g1', testId: 't1', attempts: [] }),
+      { kind: 'setup', file: 'tests/browser/behaviours/auth.setup.e2e.ts', titlePath: ['sign in'], status: 'failed', attempts: [{ status: 'failed', error: { code: 'LOGIN_FAILED' } }] },
+    ], { serialGroups: [{ id: 'g1', attempts: [{ members: [{ testId: 't1', status: 'failed', error: { code: 'REPLAY_STALE' }, steps: [] }] }] }] })
+    expect(read(report)).toEqual({
+      cases: { passed: 0, failed: 1, skipped: 0, fixme: 0 },
+      failures: [{ title: 'comments > AC-comments-1 stores a comment', codes: ['REPLAY_STALE'] }, { title: 'setup: sign in', codes: ['LOGIN_FAILED'] }],
+    })
+  })
+
+  test('should read a run that ended in an error when it shows the failure, and nothing when it shows none', () => {
+    const stale = behaviourReport([behaviour('AC-comments-2 refuses an empty body', { status: 'failed', attempts: [{ status: 'failed', error: { code: 'REPLAY_STALE' } }] })], { status: 'error' })
+    expect(read(stale)?.failures).toEqual([{ title: 'comments > AC-comments-2 refuses an empty body', codes: ['REPLAY_STALE'] }])
+    expect(read(behaviourReport([behaviour('AC-comments-1 stores a comment', { status: 'passed' })], { status: 'error' }))).toBeUndefined()
+    expect(read(behaviourReport([behaviour('AC-comments-1 stores a comment', { status: 'passed' })], { status: 'passed', errors: [{ code: 'INVALID_CONFIG' }] }))).toBeUndefined()
+  })
+
+  test('should read nothing from another schema, an older run, another commit, or a run missing a generated spec', () => {
+    const green = behaviourReport([behaviour('AC-comments-1 stores a comment', { status: 'passed' })], { status: 'passed' })
+    expect(read(green)).toEqual({ cases: { passed: 1, failed: 0, skipped: 0, fixme: 0 }, failures: [] })
+    expect(read({ ...green, schemaVersion: 'report-2' })).toBeUndefined()
+    expect(read(green, { since: new Date('2026-11-29T11:00:00.000Z') })).toBeUndefined()
+    expect(read(green, { commit: 'b'.repeat(40) })).toBeUndefined()
+    expect(read(green, { expectedFiles: [SPEC, 'tests/browser/behaviours/generated/posts.e2e.ts'] })).toBeUndefined()
+    // A pass with no attempt is no reading of a pass.
+    expect(read(behaviourReport([behaviour('AC-comments-1 stores a comment', { status: 'passed', attempts: [] })], { status: 'passed' }))?.cases.failed).toBe(1)
   })
 })
 
@@ -167,6 +235,20 @@ describe('change:evidence on a change a page renders from', () => {
 
     expect(browserHolds((await evidenceOf(repo, base, head, async () => ({ ...passing, cases: { ...passing.cases, failed: 1 } }))).holds)).toEqual(['browser-failed'])
     expect(browserHolds((await evidenceOf(repo, base, head, async () => ({ ...passing, uncovered: ['posts'] }))).holds)).toEqual(['browser-uncovered'])
+    // Behaviour specs count in the same aggregate and hold on their own failures and unread reports.
+    const stale = await evidenceOf(repo, base, head, async () => ({ ...passing, behaviours: { cases: { passed: 1, failed: 1, skipped: 0, fixme: 0 }, failures: [{ title: 'comments > AC-comments-2', codes: ['REPLAY_STALE'] }] } }))
+    expect(browserHolds(stale.holds)).toEqual(['browser-failed'])
+    expect(stale.holds.find((hold) => hold.code === 'browser-failed')?.message).toContain('comments > AC-comments-2 (REPLAY_STALE)')
+    expect(stale.browser.cases).toEqual({ passed: 4, failed: 1, skipped: 0, fixme: 0 })
+    expect(stale.browser.behaviours).toEqual({ report: 'read', failures: [{ title: 'comments > AC-comments-2', codes: ['REPLAY_STALE'] }] })
+    const noBehaviours = await evidenceOf(repo, base, head, async () => ({ ...passing, behaviours: { unavailable: 'the behaviour specs wrote no report.json (exit 2)' } }))
+    expect(browserHolds(noBehaviours.holds)).toEqual(['browser-report-unavailable'])
+    expect(noBehaviours.browser.cases).toEqual(passing.cases)
+    expect(noBehaviours.browser.behaviours).toEqual({ report: 'unavailable', failures: [], reason: 'the behaviour specs wrote no report.json (exit 2)' })
+    // The behaviour specs are judged whatever the Playwright specs showed.
+    const both = await evidenceOf(repo, base, head, async () => ({ unavailable: 'the browser map is incomplete', behaviours: { cases: { passed: 0, failed: 1, skipped: 0, fixme: 0 }, failures: [{ title: 'comments > AC-comments-2', codes: ['REPLAY_STALE'] }] } }))
+    expect(browserHolds(both.holds).sort()).toEqual(['browser-failed', 'browser-report-unavailable'])
+
     const unread = await evidenceOf(repo, base, head, async () => ({ unavailable: 'the browser specs wrote no spec-report.json (exit 1)' }))
     expect(browserHolds(unread.holds)).toEqual(['browser-report-unavailable'])
     expect(unread.browser).toMatchObject({ report: 'unavailable', reason: 'the browser specs wrote no spec-report.json (exit 1)' })
