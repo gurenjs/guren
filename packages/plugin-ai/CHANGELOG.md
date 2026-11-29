@@ -1,5 +1,19 @@
 # @guren/plugin-ai
 
+## 0.7.0
+
+### Minor Changes
+
+- faf95b2: A chat can now answer the confirmations an agent asks in it (RFC 0043 §1.2). `ChatRequestSchema` accepts a user turn (`ChatTurnSchema`) or `{ conversation, answers }` (`ChatAnswerSchema`). `createChatTransport()` posts the answers that `addToolApprovalResponse()` recorded on the last assistant message, and `@guren/plugin-ai/client` re-exports `lastAssistantMessageIsCompleteWithApprovalResponses` for `useChat({ sendAutomaticallyWhen })`. `make:ai-agent --chat` writes a controller and routes on `ChatRequestSchema`, and an `AgentChat` that shows each question with **Run it** and **Cancel**. An `AgentChat.tsx` copied by an earlier release is the app's own and is not rewritten. Copy the new one with `--force`, or add the buttons by hand. `ChatRequestSchema` refuses a body that carries both a message and answers. Because its body is a union, forms codegen writes no `<slug>SendForm` for a route on it; the scaffolded chat uses none. While a question waits, the scaffolded chat holds new messages, and an answer that fails to send says to reload the page, since only the stored conversation knows whether the tool ran.
+- 19b37cc: An in-process agent running in a conversation now asks the user about a `confirm` tool in that conversation (RFC 0043 §1). The route's rehearsal runs first. When it passes, the turn ends on an AI SDK tool approval request, which is stored in the conversation and shown by `useChat` as a tool part in the `approval-requested` state. This applies to a run bound to a user, whose class has no `output` schema, outside a queued run. The user answers on that conversation with `prompt()` or `stream()`, passing an `AgentAnswer` (`{ approval, approved, reason? }`) in place of a message, or an array of them when one step asked several questions. The approved call then runs for the arguments the model asked with. The answer and the approved calls' results are stored before the model is called again, so a model failure after the call ran leaves the answer spent. An answer is not claimed atomically, though: two deliveries of the same answer arriving together both run the call. The answer is checked against the stored conversation, so a client cannot forge one for a call nobody asked about. A chat whose page sends only messages shows the request without buttons until it sends an answer. `fakeAi()` records such a call with `input: ''` and the answers under `answer`.
+- fe660da: An in-process agent bound to a user can now call a `confirm` tool (RFC 0043 §2). Configure `aiPlugin({ confirmations: { store, notify } })`. The call then files a record for the user the run acts for, and the next identical call runs once that user confirms. A run bound to a service principal is still refused, because nobody can answer for it. Without `confirmations`, a `confirm` tool is refused as before, and the message names the option to set. The plugin refuses to boot when the confirmation store is the approval store.
+
+### Patch Changes
+
+- Updated dependencies [0248b8d]
+- Updated dependencies [dfaf556]
+  - @guren/core@1.30.0
+
 ## 0.6.0
 
 ### Minor Changes
