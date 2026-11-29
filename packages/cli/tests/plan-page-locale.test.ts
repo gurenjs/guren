@@ -350,7 +350,9 @@ describe('findings in ja', () => {
     },
   ]
 
-  const page = (uiLocale: 'en' | 'ja'): Page => open({ checks: TRANSLATED, uiLocale })
+  const UNTRANSLATED: PlanCheckResult = { key: 'plan:ids', title: 'Plan document', status: 'warn', message: 'Two ids repeat.' }
+
+  const page = (uiLocale: 'en' | 'ja'): Page => open({ checks: [...TRANSLATED, UNTRANSLATED], uiLocale })
 
   test('should name and say each finding of the panel in Japanese, its element still a link', () => {
     const pinned = page('ja').byId('pinned')
@@ -374,6 +376,21 @@ describe('findings in ja', () => {
 
     expect(pinned.textContent).toContain('アクション「destroy」は変更されますが')
     expect(pinned.textContent).toContain('An altered action may change no shape a scanner reads.')
+  })
+
+  test('should mark an English title shown in ja as English', () => {
+    const title = page('ja').byId('pinned').all().find((node) => node.tag === 'span' && node.textContent === 'Plan document')
+
+    expect(title?.getAttribute('lang')).toBe('en')
+  })
+
+  test('should fall back to the English of a translation that is blank', () => {
+    const blank: PlanCheckResult = { ...TRANSLATED[0]!, translations: { ja: { title: ' ', message: '', suggestion: ' ' } } }
+    const pinned = open({ checks: [blank], uiLocale: 'ja' }).byId('pinned')
+
+    expect(pinned.textContent).toContain('警告 Plan route authorization (route.comments.store)')
+    expect(pinned.textContent).toContain('mutates and requires authentication')
+    expect(pinned.textContent).toContain('Authentication says who is calling')
   })
 
   test('should mark each line with the language it is in', () => {

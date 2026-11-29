@@ -1,6 +1,6 @@
 /** What stands above the tabs: the plan's own prose, its scope, and the findings that block it. */
 
-import { checkNote, checkText, statusBadge } from './checks'
+import { checkNote, checkSpan, checkText, statusBadge } from './checks'
 import { byId, clear, el, link, list } from './dom'
 import { ariaLabel, localise, phrased, t, tel } from './locale'
 import type { PlanPagePayload } from './payload'
@@ -77,7 +77,7 @@ export function renderPinned({ checks, breaking }: PlanPagePayload): void {
       item.appendChild(
         phrased('span', null, result.elementId ? 'pinned.checkOn' : 'pinned.check', {
           status: statusBadge(result.status),
-          title: text.title.text,
+          title: checkSpan(text.title),
           element: result.elementId ? link(result.elementId) : null,
         }),
       )

@@ -87,10 +87,22 @@ describe('the Japanese of the plan checks', () => {
   })
 
   test('should have a Japanese reason for every reason the lane forecast gives', () => {
-    const entries = planLaneForecast(failingPlan())
+    const document = loadCommentsPlan() as Record<string, any>
+    const post = document.models.find((model: { id: string }) => model.id === 'model.post')
+    post.columns.push(
+      { id: 'column.post.summary', change: { kind: 'add' }, name: 'summary', type: 'text', nullable: true, unique: false, index: false },
+      { id: 'column.post.legacy', change: { kind: 'drop', reason: 'unused' }, name: 'legacy', type: 'text', nullable: true, unique: false, index: false },
+    )
+    document.policies[0].change = { kind: 'drop', reason: 'comments go public' }
+    document.commands = [{ id: 'command.migrate', command: 'bun run db:migrate', reason: 'r' }]
+    const entries = planLaneForecast(PlanDraftSchema.parse(document))
 
-    expect(entries.length).toBeGreaterThan(0)
-    expect(entries.filter((entry) => laneForecastReasonJa(entry.reason) === undefined)).toEqual([])
+    expect(new Set(entries.map((entry) => entry.reason)).size).toBeGreaterThan(4)
+    for (const entry of entries) {
+      const ja = laneForecastReasonJa(entry.reason)
+      expect(ja?.trim()).toBeTruthy()
+      expect(ja).not.toBe(entry.reason)
+    }
   })
 })
 

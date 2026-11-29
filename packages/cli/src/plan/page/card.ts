@@ -3,7 +3,7 @@
 import type { PlanChangeKind } from '../diagram'
 import type { PlanChange } from '../schema'
 import type { PlanCheckResult } from '../validate'
-import { checkText, statusBadge } from './checks'
+import { checkSpan, checkText, statusBadge } from './checks'
 import { anchorId, clear, el, groupBy, idMap, isNode, link, list } from './dom'
 import { impactNote, indexImpact } from './impact'
 import { localise, t, tel, words } from './locale'
@@ -132,9 +132,11 @@ export function card(options: CardOptions): HTMLElement {
     localise(() => {
       clear(line)
       const text = checkText(result)
-      line.setAttribute('lang', text.message.lang)
       line.appendChild(statusBadge(result.status))
-      line.appendChild(document.createTextNode(' ' + text.title.text + ': ' + text.message.text))
+      line.appendChild(document.createTextNode(' '))
+      line.appendChild(checkSpan(text.title))
+      line.appendChild(document.createTextNode(': '))
+      line.appendChild(checkSpan(text.message))
     })
     node.appendChild(line)
   }

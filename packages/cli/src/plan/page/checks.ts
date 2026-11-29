@@ -26,8 +26,10 @@ export interface CheckText {
 export function checkText(result: PlanCheckResult): CheckText {
   const locale = currentLocale()
   const translated = locale === 'en' ? undefined : result.translations?.[locale]
-  const line = (own: string | undefined, english: string): CheckLine => (own ? { text: own, lang: locale } : { text: english, lang: 'en' })
-  const suggestion = translated?.suggestion ? { text: translated.suggestion, lang: locale } : result.suggestion ? { text: result.suggestion, lang: 'en' } : undefined
+  // A blank translation is none: it would draw the finding with no words.
+  const said = (text: string | undefined): text is string => text !== undefined && text.trim() !== ''
+  const line = (own: string | undefined, english: string): CheckLine => (said(own) ? { text: own, lang: locale } : { text: english, lang: 'en' })
+  const suggestion = said(translated?.suggestion) ? { text: translated.suggestion, lang: locale } : result.suggestion ? { text: result.suggestion, lang: 'en' } : undefined
   return {
     title: line(translated?.title, result.title),
     message: line(translated?.message, result.message),
@@ -41,6 +43,13 @@ export function statusBadge(status: CheckStatus): HTMLSpanElement {
 
 export function checkNote(line: CheckLine): HTMLParagraphElement {
   const node = el('p', 'note', line.text)
+  node.setAttribute('lang', line.lang)
+  return node
+}
+
+/** One field inside a sentence the page frames, carrying its own language. */
+export function checkSpan(line: CheckLine): HTMLSpanElement {
+  const node = el('span', null, line.text)
   node.setAttribute('lang', line.lang)
   return node
 }

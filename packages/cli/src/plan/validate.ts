@@ -145,7 +145,7 @@ export function settleBuiltFindings(plan: PlanDraft | Plan, app: PlanAppState, c
     const factJa = collision ? 'プランが置いたため、名前がすでにあります' : 'プランが削除したため、名前がなくなっています'
     return withJapanese(
       { ...result, status: 'pass' as const, message: `Built by this plan: ${fact}, and the application reads as the plan leaves this element.` },
-      { message: `このプランが作ったものです。${factJa}。アプリケーションは、この要素をプランが残す状態のとおりに読めます。` },
+      { message: `このプランの作業が反映されています。${factJa}。アプリケーションは、この要素をプランが残す状態のとおりに読めます。` },
     )
   })
   return { checks: settled, built: [...built] }
