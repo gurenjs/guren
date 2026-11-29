@@ -38,6 +38,23 @@ describe('planLaneForecast (RFC 0040 §5)', () => {
     expect(entries.filter(([id]) => String(id).startsWith('column.comment.'))).toEqual([])
   })
 
+  test('should read what the declaration matcher cannot own: a module model, a renamed table or route, an edited route, a provider file', () => {
+    const entries = forecast((document) => {
+      document.models.push({ id: 'model.invoice', change: { kind: 'add' }, name: 'Invoice', table: 'invoices', module: 'billing', columns: [], relationships: [], fillable: [] })
+      const post = document.models.find((model: { id: string }) => model.id === 'model.post')
+      post.tableRenamedFrom = 'blog_posts'
+      document.routes[0].change = { kind: 'rename', from: 'comments.create' }
+      document.routes[1].change = { kind: 'alter' }
+      document.planVersion = 2
+      document.providers = [{ id: 'provider.queue', change: { kind: 'add' }, className: 'QueueProvider', purpose: 'binds the queue' }]
+    })
+    expect(entries).toContainEqual(['model.invoice', 'add', 'medium', 'file-added'])
+    expect(entries).toContainEqual(['model.post', 'alter', 'high', 'migration-destructive'])
+    expect(entries).toContainEqual(['route.comments.store', 'rename', 'medium', 'route-changed'])
+    expect(entries).toContainEqual(['route.comments.destroy', 'alter', 'medium', 'source-edited'])
+    expect(entries).toContainEqual(['provider.queue', 'add', 'medium', 'file-added'])
+  })
+
   test('should read a single-file generator as declared and a blueprint as read by a person', () => {
     expect(forecast((document) => {
       document.commands = [
