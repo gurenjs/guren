@@ -95,7 +95,7 @@ function chatControllerTemplate(className: string, slug: string, agentImport: st
   return buildControllerSource({
     className: `${className}ChatController`,
     imports: [
-      "import { ChatTurnSchema } from '@guren/plugin-ai'",
+      "import { ChatRequestSchema } from '@guren/plugin-ai'",
       "import { z } from 'zod'",
       "import { pages } from '@/.guren/pages.gen'",
       `import { ${className} } from '${agentImport}'`,
@@ -116,14 +116,20 @@ function chatControllerTemplate(className: string, slug: string, agentImport: st
       },
       {
         name: 'chat',
-        comment: ['One turn: the server replays the stored history, so the client sends only its new message.'],
-        body: `    const { conversation, message } = await this.validateBody(ChatTurnSchema)
+        comment: [
+          'One turn: the server replays the stored history, so the client sends only its new message,',
+          'or its answers to the confirmations the last turn asked.',
+        ],
+        body: `    const turn = await this.validateBody(ChatRequestSchema)
     const user = await this.auth.userOrFail<{ id: string | number }>()
 
     return this.make('ai')
       .agent(${className})
       .as(user)
-      .stream(message, { conversation: conversation ?? true, signal: this.request.raw.signal })`,
+      .stream('answers' in turn ? turn.answers : turn.message, {
+        conversation: turn.conversation ?? true,
+        signal: this.request.raw.signal,
+      })`,
       },
     ],
   })
@@ -136,11 +142,11 @@ function chatRoutesTemplate(className: string, slug: string, paths: AgentChatFil
     contract: `{ name: '${slug}.chat', middlewares: [${AUTH_MIDDLEWARE}] }`,
   })
   const send = routeCall('router', 'post', `/${slug}/chat`, `[${controller}, 'chat']`, {
-    contract: `{ name: '${slug}.send', body: ChatTurnSchema, middlewares: [${AUTH_MIDDLEWARE}] }`,
+    contract: `{ name: '${slug}.send', body: ChatRequestSchema, middlewares: [${AUTH_MIDDLEWARE}] }`,
   })
   return buildRoutesSource({
     coreImports: ['requireAuthenticated'],
-    imports: ["import { ChatTurnSchema } from '@guren/plugin-ai'", `import ${controller} from '${importSpecifier(paths.routes, paths.controller)}'`],
+    imports: ["import { ChatRequestSchema } from '@guren/plugin-ai'", `import ${controller} from '${importSpecifier(paths.routes, paths.controller)}'`],
     registrar: paths.registrar,
     body: [show, send],
   })

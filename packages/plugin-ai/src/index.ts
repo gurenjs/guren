@@ -22,7 +22,8 @@ export type {
   QueueOptions,
 } from './agent'
 
-export { ChatTurnSchema } from './chat'
+export { ChatAnswerSchema, ChatRequestSchema, ChatTurnSchema } from './chat'
+export type { ChatAnswerTurn, ChatRequest, ChatTurn } from './chat'
 export { toUIMessages } from './ui-messages'
 export type { ToUIMessagesOptions } from './ui-messages'
 export { AGENT_CHUNK_EVENT } from './protocol'
