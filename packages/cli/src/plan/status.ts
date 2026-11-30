@@ -261,7 +261,7 @@ function unreadableAlterReason(properties: PlanPropertyStatus[], reachable: bool
   if (setAside.length > 0) {
     return `Every planned property that matches already held when the plan was approved, so none shows the change: state the change in a property the application did not hold, or ${lift}.`
   }
-  // An altered side effect plans no property, so the acceptance path is all there is to name.
+  // No property read the change (none planned, or each `unknown` with its own reason), so the acceptance path is all there is to name.
   return reachable ? 'No planned property of this change has a reader.' : `No planned property of this change has a reader: ${lift}.`
 }
 
@@ -1330,7 +1330,12 @@ class StatusContext {
       ...(triggers ? { properties: () => triggers.properties.map((property) => (property.verdict === 'differ' ? withholding(property, notes.get(property)) : property)) } : {}),
       // Removing the last use, or a planned trigger's call, is what unwires it, and a use sits in the file that makes it.
       mount: {
-        verdict: (found) => (triggers ? triggerMount(triggers) : this.sideEffectMount(effect, found)),
+        verdict: (found) => {
+          if (!triggers) return this.sideEffectMount(effect, found)
+          const byTriggers = triggerMount(triggers)
+          // A listener's `static event` pairs it whatever registers it; whether anything does is still the use rule's.
+          return byTriggers === 'mounted' && effect.kind === 'listener' ? this.sideEffectMount(effect, found) : byTriggers
+        },
         files: (found) => [...new Set([...found.usedIn, ...(triggers?.files ?? [])])].sort(),
       },
     })

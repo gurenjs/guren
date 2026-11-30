@@ -21,7 +21,7 @@ const FLOW: EventFlow = {
   unparsed: [],
 }
 
-function detail(flow: EventFlow | { unreadable: string } | undefined): PlanAppDetail {
+function detail(flow: EventFlow | { unreadable: string } | undefined, listenerUses: string[] = ['app/Providers/EventServiceProvider.ts']): PlanAppDetail {
   const entry = (effect: SideEffectTarget, usedIn: string[] = []) => ({ className: effect.className, module: null, file: effect.file, usedIn, unprovenIn: [], mentionedIn: [] })
   return {
     routes: [],
@@ -38,7 +38,7 @@ function detail(flow: EventFlow | { unreadable: string } | undefined): PlanAppDe
     resourcePayloads: [],
     policies: [],
     routeFiles: [],
-    sideEffects: { event: [entry(PLACED, [CONTROLLER_FILE])], listener: [entry(RECEIPT, ['app/Providers/EventServiceProvider.ts'])], job: [entry(SHIP, [CONTROLLER_FILE])], mail: [], notification: [] },
+    sideEffects: { event: [entry(PLACED, [CONTROLLER_FILE])], listener: [entry(RECEIPT, listenerUses)], job: [entry(SHIP, [CONTROLLER_FILE])], mail: [], notification: [] },
     ...(flow ? { eventFlow: flow } : {}),
   } as unknown as PlanAppDetail
 }
@@ -81,7 +81,7 @@ describe('plan:status on a side effect with triggeredBy', () => {
     const job = only(status.elements, 'j')
     expect(job.state).toBe('present')
     expect(job.properties?.map((property) => property.verdict)).toEqual(['differ'])
-    expect(job.notes).toContain('Not wired: nothing in OrderController.store dispatches ShipOrder.')
+    expect(job.notes).toContain('Not wired: nothing in OrderController.store itself dispatches ShipOrder.')
   })
 
   test('should leave it unconfirmed where the trigger holds a call the reader could not follow, or the flow did not read', () => {
@@ -94,6 +94,20 @@ describe('plan:status on a side effect with triggeredBy', () => {
     const blind = only(judgePlan(plan([effect('e', 'event', 'OrderPlaced', { kind: 'add' }, ['a'])]), planAppState({ detail: detail({ unreadable: 'app/Http could not be listed' }) })).elements, 'e')
     expect(blind.state).toBe('present')
     expect(blind.properties?.[0]).toMatchObject({ verdict: 'unknown', reason: 'the event flow could not be read (app/Http could not be listed)' })
+  })
+
+  test('should not wire a listener its static event pairs while nothing registers it', () => {
+    const listener = only(judgePlan(plan([effect('e', 'event', 'OrderPlaced', { kind: 'existing' }), effect('l', 'listener', 'SendReceipt', { kind: 'add' }, ['e'])]), planAppState({ detail: detail(FLOW, []) })).elements, 'l')
+    expect(listener.properties?.map((property) => property.verdict)).toEqual(['match'])
+    expect(listener.state).toBe('present')
+    expect(listener.notes).toContain("Not confirmed as wired: nothing in the application's source registers it.")
+  })
+
+  test('should leave a listener unpaired by a file that did not parse unknown, since a registration may sit there', () => {
+    const unparsed: EventFlow = { ...FLOW, listens: [], unparsed: ['app/Providers/EventServiceProvider.ts'] }
+    const listener = only(judgePlan(plan([effect('e', 'event', 'OrderPlaced', { kind: 'existing' }), effect('l', 'listener', 'SendReceipt', { kind: 'add' }, ['e'])]), planAppState({ detail: detail(unparsed) })).elements, 'l')
+    expect(listener.properties?.[0]).toMatchObject({ verdict: 'unknown', reason: 'app/Providers/EventServiceProvider.ts did not parse, and a listener registration may sit there' })
+    expect(listener.state).toBe('present')
   })
 
   test('should keep wiring a side effect with no triggeredBy by any use of its class', () => {

@@ -495,7 +495,12 @@ own, `plan:expected-side-effect`. The version rule is `VERSIONED_CONTENT` and
 **Amended in implementation (M4b):** `plan:status` reads each trigger
 through `readTriggers()` (`plan/trigger-status.ts`): a site of the form the
 side effect takes from the action's `Class.action` or the class, in the
-trigger's module, or for a listener a pairing with its event. A trigger with no
+trigger's module, or for a listener a pairing with its event, read through
+`event-flow-match.ts`, the matcher `board:status` reads a board's arrows by. A
+listener's `static event` pairs it whatever registers it, so a listener is
+wired only once its triggers match and the use rule also finds it registered.
+Any unparsed file leaves a missing pairing `unknown`, since an `on()`
+registration may sit in any file. A trigger with no
 such call is a `differ` that withholds the mount, as an unused validator does,
 so the side effect reads `present` with a note rather than `drifted` while the
 work is under way; a call the reader could not follow, or a file it could not
