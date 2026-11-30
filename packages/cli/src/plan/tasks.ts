@@ -353,6 +353,8 @@ const REFERENCE_ORDERS_WORK: Record<PlanReferenceField, boolean> = {
   'task.covers': false,
   'acceptance.route': false,
   'acceptance.inertia': false,
+  'acceptance.sideEffects': false,
+  'sideEffect.triggeredBy': false,
 }
 
 const ORDERING_FIELDS = Object.entries(REFERENCE_ORDERS_WORK)

@@ -161,6 +161,7 @@
 
   "sideEffects.kind": "Kind",
   "sideEffects.trigger": "Trigger",
+  "sideEffects.triggeredBy": "Triggered by",
   "sideEffects.description": "Description",
   "providers.purpose": "Purpose",
   "config.file": "File",
@@ -190,6 +191,10 @@
   "acceptance.has": "{table} has {values}",
   "acceptance.hasNo": "{table} has no {values}",
   "acceptance.renders": "renders {page}",
+  "acceptance.sideEffect": "{element} happens",
+  "acceptance.sideEffectOnce": "{element} happens exactly once",
+  "acceptance.sideEffectTimes": "{element} happens {times} times",
+  "acceptance.sideEffectNever": "{element} does not happen",
   "acceptance.alreadyHolds": "holds already",
   "acceptance.alreadyHoldsNote": "It guards what the application does before this plan: its test is not asked to fail first, and must pass once the work is done.",
 

@@ -6,7 +6,7 @@ This page describes the plan file itself: its sections, element ids and changes,
 
 | Field | Holds |
 |---|---|
-| `planVersion` | `2`; a plan with no `providers`, `config`, `env` or `navigation` may keep `1` |
+| `planVersion` | `3`; a plan with no `triggeredBy`, `event` flow node or `expect.sideEffects` may keep `2`, and one with no `providers`, `config`, `env` or `navigation` either may keep `1` |
 | `title`, `summary`, `locale` | What the plan is about, and the language its prose is written in (`en`, `ja`), view labels excepted |
 | `scope` | `goals` and `nonGoals` |
 | `assumptions`, `questions` | What the plan decided without being told, and what it could not decide |
@@ -100,7 +100,7 @@ A task intent names an entity, the elements it covers, and the behaviours that p
 }
 ```
 
-`kind` is one of `success`, `validation`, `unauthenticated`, `forbidden`, `not-found` and `state`. The checks count them on the routes the plan adds or alters: a route with a validator and no `validation` behaviour, or with authentication and no `unauthenticated` one, is reported. `expect` takes `status`, `redirect`, `inertia`, `errors` and `database`; request `input` and database values are written as `{ "name": "body", "json": "\"Nice post\"" }`, the value as JSON text.
+`kind` is one of `success`, `validation`, `unauthenticated`, `forbidden`, `not-found` and `state`. The checks count them on the routes the plan adds or alters: a route with a validator and no `validation` behaviour, or with authentication and no `unauthenticated` one, is reported. `expect` takes `status`, `redirect`, `inertia`, `errors`, `database` and `sideEffects` (see [Side effects and their triggers](#side-effects-and-their-triggers)); request `input` and database values are written as `{ "name": "body", "json": "\"Nice post\"" }`, the value as JSON text.
 
 Each behaviour becomes a test whose title carries its id in brackets. Start acceptance ids with `AC-`: `plan:verify` reports a bracketed `AC-` token that the plan does not declare, which is how a mistyped id gets caught.
 
@@ -131,6 +131,36 @@ A behaviour that holds before the plan's work carries `"alreadyHolds": true`. Th
 The `tests` step asks every behaviour's test to fail before the implementation exists, which a test of what already holds cannot do. A marked behaviour is asked for its test only, and the step that runs the tests still needs it to pass. Leave the mark off when the plan adds the guard itself: that test fails until the work is done. An `existing` route needs no `unauthenticated` behaviour at all.
 
 `plan:render` warns on its page, which the Dev Center review shows, about a behaviour whose test may pass before its implementation exists: one with nothing to set up, on a route that exists already or that an earlier task mounts. On a route that exists, mark it if it guards what already holds, or give it a setup or an expectation that only the planned work meets. On a route an earlier task adds, move it to that task, whose tests step sees it fail. A mark is a warning too where the behaviour cannot hold yet: nothing answers its route, an earlier task of the plan adds the route, or the plan puts authentication on a route the application serves without it today.
+
+## Side effects and their triggers
+
+A side effect is a job, event, listener, mail or notification. Beside the prose `trigger`, it can name what causes it by id in `triggeredBy`:
+
+```json
+{
+  "id": "event.commentPosted",
+  "change": { "kind": "add" },
+  "kind": "event",
+  "name": "CommentPosted",
+  "trigger": "A comment is stored, not when a draft is saved.",
+  "triggeredBy": ["action.comments.store"],
+  "description": "Announces the new comment."
+}
+```
+
+| Kind | `triggeredBy` names |
+|---|---|
+| `event` | the actions, jobs and listeners that emit it |
+| `listener` | exactly one event, the one it handles |
+| `job`, `mail`, `notification` | the actions, jobs and listeners that dispatch or send it |
+
+`trigger` stays required, since it carries the conditions an id cannot. Leave `triggeredBy` out when nothing in the plan causes the side effect; an empty list is refused. The checks hold every id to the table (`plan:trigger-kind`).
+
+A behaviour can expect a side effect in `expect.sideEffects`, by id: `{ "element": "event.commentPosted" }` means it happens at least once, and `"times"` asks for an exact count, `0` for one that must not happen, such as a job a rejected request must not dispatch. A listener is never one, since it does not run while a test fakes events.
+
+A flow can draw an event as an `event` node naming its side effect, which has to be an event.
+
+These three need `planVersion` `3`, and a release that reads only versions 1 and 2 refuses them. `plan:revise` moves a plan to `3` when it adds one. `plan:status` still judges a side effect `wired` by any use of its class, and reads `triggeredBy` against the code in a later release.
 
 ## Questions
 

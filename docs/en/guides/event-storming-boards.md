@@ -131,7 +131,7 @@ The prompt quotes the board's outline after your request, and you can add a requ
 
 | Note | In the plan |
 |---|---|
-| `event`, `reaction` | a side effect, whose trigger comes from the arrows into the note |
+| `event`, `reaction` | a side effect, whose `trigger` and `triggeredBy` come from the arrows into the note |
 | `command` | a route and the action it calls |
 | `aggregate` | a model |
 | `view` | a view |

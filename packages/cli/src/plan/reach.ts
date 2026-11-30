@@ -4,7 +4,7 @@
  */
 
 import { listPlanReferences, PLAN_REFERENCES, type PlanReferenceField } from './references'
-import { listPlanElementEntries, type Plan, type PlanDraft } from './schema'
+import { listPlanElementEntries, type Plan, type PlanDraft, type PlanElementSection } from './schema'
 import { listPlanSteps, planElementParents, type PlanTaskDerivation } from './tasks'
 
 /**
@@ -36,6 +36,8 @@ const REFERENCE_CARRIES_BEHAVIOUR: Record<PlanReferenceField, boolean> = {
   'question.affects': false,
   'flow.node': false,
   'task.covers': false,
+  'sideEffect.triggeredBy': false,
+  'acceptance.sideEffects': false,
 }
 
 /**
@@ -76,7 +78,7 @@ export function behaviourCarriers(plan: PlanDraft | Plan, derivation: PlanTaskDe
 }
 
 /** The sections a carrying reference may name; `null` is a reference that may name any element. */
-const BEHAVIOUR_TARGETS = new Set(PLAN_REFERENCES.filter((entry) => REFERENCE_CARRIES_BEHAVIOUR[entry.field]).map((entry) => entry.expected))
+const BEHAVIOUR_TARGETS = new Set(PLAN_REFERENCES.filter((entry) => REFERENCE_CARRIES_BEHAVIOUR[entry.field]).flatMap((entry): Array<PlanElementSection | null> => (entry.expected === null ? [null] : [...entry.expected])))
 
 /**
  * The elements some behaviour could reach, were one added: every element of a section a carrying

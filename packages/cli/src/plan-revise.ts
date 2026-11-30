@@ -22,7 +22,7 @@ import { readPlanRevisionRecords, writePlanRevisionRecord } from './plan/revisio
 import { readSavedPlanFeedback, savedFeedbackFile } from './plan/saved-feedback'
 import { createPlanRevision, diffPlans, type PlanReopenedElement, type PlanRevisionRejection, type PlanRevisionOp } from './plan/revision'
 import { hasBaseline, planBaseline, PlanDraftSchema, planSchemaFor, type Plan, type PlanDraft } from './plan/schema'
-import { ENTRY_SECTIONS_VERSION } from './plan/version'
+import { versionFor } from './plan/version'
 import { planSlug } from './plan/state'
 
 export const PLAN_REVISE_REPORT_VERSION = 1
@@ -152,12 +152,11 @@ async function readEditedPlan(
       `The edited plan on ${origin} has ${hasBaseline(parsed.data) ? 'a different baseline' : 'no baseline'} from ${parentPath}${hasBaseline(parent) ? '' : ', which is a draft'}. A revision carries the baseline over unchanged; copy the plan with its baseline as it stands and edit the copy.`,
     )
   }
-  // No op names `planVersion`: a revision moves it only when it adds the first entry of a version 2 section.
-  const holdsEntries = parsed.data.providers !== undefined || parsed.data.config !== undefined || parsed.data.env !== undefined || parsed.data.navigation !== undefined
-  const version = parent.planVersion < ENTRY_SECTIONS_VERSION && holdsEntries ? ENTRY_SECTIONS_VERSION : parent.planVersion
+  // No op names `planVersion`: a revision moves it only to the lowest version that reads the content it adds.
+  const version = versionFor(parsed.data, parent.planVersion)
   if (parsed.data.planVersion !== version) {
     throw new CliError(
-      `The edited plan on ${origin} declares planVersion ${parsed.data.planVersion}, and the revision would give it ${version}. A revision moves planVersion only when it adds the first providers, config, env or navigation entry; leave it as ${version}.`,
+      `The edited plan on ${origin} declares planVersion ${parsed.data.planVersion}, and the revision would give it ${version}. A revision moves planVersion only when it adds what a newer version reads (a providers, config, env or navigation entry; a side effect's triggeredBy, a flow's event node or a behaviour's expect.sideEffects); leave it as ${version}.`,
     )
   }
   return { child: parsed.data, raw }
