@@ -31,6 +31,7 @@ import { resourceFieldProperties, validatorFieldProperties } from './field-statu
 import { differ, existenceMatch, match, unknown, type PlanPropertyStatus, type PlanPropertyVerdict } from './property-status'
 import { behaviourCanReach } from './reach'
 import { readTriggers, type TriggerReading } from './trigger-status'
+import { registeredFor, type FlowClass } from '../event-flow-match'
 import {
   listPlanAlterIds,
   type PlanAction,
@@ -170,6 +171,8 @@ interface Judgement {
   files?: () => string[]
   /** No reader exists for this kind of element at all. */
   unjudged?: string
+  /** An `alter` whose properties are what wires it: one no property could settle is held on its mount, never `unjudged`. */
+  confirmsByMount?: true
   notes?: string[]
 }
 
@@ -319,6 +322,14 @@ function conclude(judgement: Judgement, credit: AlterCredit, reachable: Readonly
 
   // An entry the definition is not wired for shows nothing, whatever its properties read (RFC 0040 §5).
   if (section === 'navigation' && judgement.mount && change.kind === 'alter' && readable.length === 0) {
+    const mount = judgement.mount.verdict()
+    if (mount !== 'mounted') {
+      notes.push(`Not confirmed as wired: ${mount.unconfirmed}.`)
+      return result('present')
+    }
+  }
+  // A trigger the reader could not settle cannot complete an alter wired by its triggers.
+  if (change.kind === 'alter' && readable.length === 0 && judgement.confirmsByMount && judgement.mount && properties.some((property) => property.verdict === 'unknown' && !SET_ASIDE.has(property))) {
     const mount = judgement.mount.verdict()
     if (mount !== 'mounted') {
       notes.push(`Not confirmed as wired: ${mount.unconfirmed}.`)
@@ -648,9 +659,9 @@ class StatusContext {
     names: PlanAppNames,
     noun: PlanNoun,
     classes: T[] | PlanAppUnreadable | undefined,
-    judge: { properties?: (found: T | undefined) => PlanPropertyStatus[]; mount?: { verdict: (found: T) => PlanAppMount; files: (found: T) => string[] } },
+    judge: { properties?: (found: T | undefined) => PlanPropertyStatus[]; mount?: { verdict: (found: T) => PlanAppMount; files: (found: T) => string[] }; confirmsByMount?: true },
   ): PlanElementStatus {
-    const { properties, mount } = judge
+    const { properties, mount, confirmsByMount } = judge
     // A scan that could not read the directory is no answer, whatever the section's names say.
     const judged = classes !== undefined && isUnreadable(classes) ? classes : names
     const readable = classes === undefined || isUnreadable(classes) ? undefined : classes
@@ -667,6 +678,7 @@ class StatusContext {
       properties: properties && (() => properties(found())),
       mount: mount && { verdict: () => mount.verdict(found()!), files: () => mount.files(found()!) },
       files: () => classFiles(readable, element.name, element.module),
+      ...(confirmsByMount ? { confirmsByMount } : {}),
     })
   }
 
@@ -1327,14 +1339,13 @@ class StatusContext {
     const triggers = readTriggers(this.plan, effect, this.detail ? (this.detail.eventFlow ?? { unreadable: 'the application was read without its event flow' }) : undefined)
     const notes = new Map(triggers?.missing.map(({ property, note }) => [property, note]))
     return this.named('sideEffects', effect, names, { plural: `${effect.kind} classes`, singular: effect.kind }, classes, {
-      ...(triggers ? { properties: () => triggers.properties.map((property) => (property.verdict === 'differ' ? withholding(property, notes.get(property)) : property)) } : {}),
+      ...(triggers ? { properties: () => triggers.properties.map((property) => (property.verdict === 'differ' ? withholding(property, notes.get(property)) : property)), confirmsByMount: true as const } : {}),
       // Removing the last use, or a planned trigger's call, is what unwires it, and a use sits in the file that makes it.
       mount: {
         verdict: (found) => {
           if (!triggers) return this.sideEffectMount(effect, found)
           const byTriggers = triggerMount(triggers)
-          // A listener's `static event` pairs it whatever registers it; whether anything does is still the use rule's.
-          return byTriggers === 'mounted' && effect.kind === 'listener' ? this.sideEffectMount(effect, found) : byTriggers
+          return byTriggers === 'mounted' && effect.kind === 'listener' ? this.listenerRegistration(effect, found) : byTriggers
         },
         files: (found) => [...new Set([...found.usedIn, ...(triggers?.files ?? [])])].sort(),
       },
@@ -1451,6 +1462,25 @@ class StatusContext {
   private entryFiles(): string[] {
     const lists = this.detail?.entryLists
     return lists && !('unreadable' in lists) ? [lists.file] : []
+  }
+
+  /**
+   * A listener's `static event` pairs it whatever registers it, so a listener whose triggers match is
+   * wired only once something registers it for each planned event (`registeredFor()`): an `on()`
+   * handler for another event, or a use that may register it, does not settle it.
+   */
+  private listenerRegistration(effect: PlanSideEffect, found: PlanAppSideEffectDetail): PlanAppMount {
+    const flow = this.detail?.eventFlow
+    if (flow === undefined || 'unreadable' in flow) return { unconfirmed: 'the event flow was not read' }
+    const self: FlowClass = { kind: 'listener', className: effect.name, module: effect.module ?? null }
+    const events = (effect.triggeredBy ?? []).flatMap((id) => this.plan.sideEffects.filter((candidate) => candidate.id === id && candidate.kind === 'event'))
+    const unregistered = events.find((event) => !registeredFor(flow, self, { kind: 'event', className: event.name, module: event.module ?? null }))
+    if (unregistered === undefined) return 'mounted'
+    const unread = this.detail?.sideEffectUsesUnread?.listener
+    if (unread) return { unconfirmed: `nothing the scan read registers it for ${unregistered.name}, and ${unread}` }
+    const unproven = found.unprovenIn[0]
+    if (unproven) return { unconfirmed: `${unproven} refers to it in an on() or once() handler whose event is not an event class, which may or may not register it` }
+    return { unconfirmed: `nothing registers it for ${unregistered.name}: an events.listen() of it, or an on(${unregistered.name}, …) handler running it` }
   }
 
   /**

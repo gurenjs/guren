@@ -58,7 +58,7 @@ function resolve(link: BoardLink, app: PlanAppState): FlowEnd | 'absent' | { unr
   if (isUnreadable(section)) return { unread: section.unreadable }
   // The source ahead of its emitted twin, as the reader scans it, so a link binds the class the flow read.
   const found = withoutSourceTwins(section).kept.find((entry) => entry.className === link.name && entry.module === (link.module ?? null))
-  return found ? { kind: link.kind, className: found.className, module: found.module } : 'absent'
+  return found ? { kind: link.kind, className: found.className, module: found.module, file: found.file } : 'absent'
 }
 
 /** Why an event's listeners may be more than the flow paired: `pairingDoubt()`, or a listener's own doubt. */
@@ -73,7 +73,7 @@ function uncertainListeners(flow: EventFlow, event: FlowClass, also?: (listener:
 }
 
 function listenerOf(className: string, file: string): FlowClass {
-  return { kind: 'listener', className, module: moduleNameFromRelPath(file) }
+  return { kind: 'listener', className, module: moduleNameFromRelPath(file), file }
 }
 
 function judge(flow: EventFlow, source: FlowEnd, target: FlowClass): Pick<BoardArrowStatus, 'state' | 'through' | 'reason'> {

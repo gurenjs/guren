@@ -498,7 +498,9 @@ side effect takes from the action's `Class.action` or the class, in the
 trigger's module, or for a listener a pairing with its event, read through
 `event-flow-match.ts`, the matcher `board:status` reads a board's arrows by. A
 listener's `static event` pairs it whatever registers it, so a listener is
-wired only once its triggers match and the use rule also finds it registered.
+wired only once its triggers match and something registers it for each planned
+event (`registeredFor()`): an `on(event, …)` handler running it, or an
+`events.listen()` of it where its `static event` is that event.
 Any unparsed file leaves a missing pairing `unknown`, since an `on()`
 registration may sit in any file. A trigger with no
 such call is a `differ` that withholds the mount, as an unused validator does,

@@ -13,9 +13,15 @@ const PLACED = target('event', 'OrderPlaced', 'Events')
 const RECEIPT = target('listener', 'SendReceipt', 'Listeners')
 const SHIP = target('job', 'ShipOrder', 'Jobs')
 const store: EventFlowOwner = { kind: 'controller', file: CONTROLLER_FILE, className: 'OrderController', member: 'store' }
+const PROVIDER = 'app/Providers/EventServiceProvider.ts'
+const provider: EventFlowOwner = { kind: 'other', file: PROVIDER }
 
 const FLOW: EventFlow = {
-  sites: [{ form: 'emit', strength: 'use', target: PLACED, owner: store, file: CONTROLLER_FILE, line: 9 }],
+  sites: [
+    { form: 'emit', strength: 'use', target: PLACED, owner: store, file: CONTROLLER_FILE, line: 9 },
+    // `events.listen(SendReceipt)`, which registers it for its own `static event`.
+    { form: 'listen', strength: 'use', target: RECEIPT, owner: provider, file: PROVIDER, line: 7 },
+  ],
   listens: [{ listener: RECEIPT, event: PLACED, via: 'declared', file: RECEIPT.file, line: 4 }],
   unread: [],
   unparsed: [],
@@ -97,10 +103,29 @@ describe('plan:status on a side effect with triggeredBy', () => {
   })
 
   test('should not wire a listener its static event pairs while nothing registers it', () => {
-    const listener = only(judgePlan(plan([effect('e', 'event', 'OrderPlaced', { kind: 'existing' }), effect('l', 'listener', 'SendReceipt', { kind: 'add' }, ['e'])]), planAppState({ detail: detail(FLOW, []) })).elements, 'l')
+    const unregistered: EventFlow = { ...FLOW, sites: FLOW.sites.filter((site) => site.form !== 'listen') }
+    const listener = only(judgePlan(plan([effect('e', 'event', 'OrderPlaced', { kind: 'existing' }), effect('l', 'listener', 'SendReceipt', { kind: 'add' }, ['e'])]), planAppState({ detail: detail(unregistered, []) })).elements, 'l')
     expect(listener.properties?.map((property) => property.verdict)).toEqual(['match'])
     expect(listener.state).toBe('present')
-    expect(listener.notes).toContain("Not confirmed as wired: nothing in the application's source registers it.")
+    expect(listener.notes).toContain('Not confirmed as wired: nothing registers it for OrderPlaced: an events.listen() of it, or an on(OrderPlaced, …) handler running it.')
+  })
+
+  test('should not take an on() handler for another event as the registration for the planned one', () => {
+    const CANCELLED = target('event', 'OrderCancelled', 'Events')
+    const elsewhere: EventFlow = {
+      ...FLOW,
+      sites: [FLOW.sites[0]!, { form: 'listen', strength: 'use', target: RECEIPT, owner: provider, file: PROVIDER, line: 12 }],
+      listens: [...FLOW.listens, { listener: RECEIPT, event: CANCELLED, via: 'registered', file: PROVIDER, line: 12 }],
+    }
+    const listener = only(judgePlan(plan([effect('e', 'event', 'OrderPlaced', { kind: 'existing' }), effect('l', 'listener', 'SendReceipt', { kind: 'add' }, ['e'])]), planAppState({ detail: detail(elsewhere) })).elements, 'l')
+    expect(listener.state).toBe('present')
+  })
+
+  test('should hold an altered side effect whose trigger could not be read on its mount, never unjudged', () => {
+    const altered = plan([effect('e', 'event', 'OrderPlaced', { kind: 'alter' }, ['a'])])
+    const element = only(judgePlan(altered, planAppState({ detail: detail({ unreadable: 'app/Http could not be listed' }) }), []).elements, 'e')
+    expect(element.state).toBe('present')
+    expect(element.notes).toContain('Not confirmed as wired: the event flow could not be read (app/Http could not be listed).')
   })
 
   test('should leave a listener unpaired by a file that did not parse unknown, since a registration may sit there', () => {

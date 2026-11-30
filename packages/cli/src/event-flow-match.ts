@@ -20,6 +20,8 @@ export interface FlowClass {
   kind: FlowSideEffectKind
   className: string
   module: string | null
+  /** The class's file where the caller resolved one, which tells apart two classes of one name in one root. */
+  file?: string
 }
 
 /** The forms that cause each kind of side effect a call can cause; a listener is paired, never caused. */
@@ -31,6 +33,7 @@ export const CAUSE_FORMS: Record<FlowSentKind, readonly EventFlowForm[]> = {
 }
 
 export function isFlowClass(target: Pick<SideEffectTarget, 'kind' | 'className' | 'file'>, end: FlowClass): boolean {
+  if (end.file !== undefined) return target.kind === end.kind && target.file === end.file
   return target.kind === end.kind && target.className === end.className && moduleNameFromRelPath(target.file) === end.module
 }
 
@@ -40,7 +43,8 @@ export function ownsCall(owner: EventFlowOwner, source: FlowEnd): boolean {
     return owner.kind === 'controller' && `${owner.className}.${owner.member}` === source.action
       && (source.module === undefined || moduleNameFromRelPath(owner.file) === source.module)
   }
-  return (source.kind === 'job' || source.kind === 'listener') && owner.kind === source.kind && owner.className === source.className && moduleNameFromRelPath(owner.file) === source.module
+  if (source.kind !== 'job' && source.kind !== 'listener') return false
+  return owner.kind === source.kind && isFlowClass({ kind: owner.kind, className: owner.className, file: owner.file }, source)
 }
 
 /** The site where `source` causes `target`, if the reader found one. */
@@ -53,6 +57,19 @@ export function findPairing(flow: EventFlow, listener: FlowClass, event: FlowCla
   return flow.listens.find((listen) => isFlowClass(listen.listener, listener) && isFlowClass(listen.event, event))
 }
 
+/**
+ * Whether something registers `listener` for `event`: an `on(event, …)` handler running it, or a
+ * use that registers the class by its own `static event` (`events.listen()`, a construction the
+ * dispatcher reads) where that names `event`. An `on()` for another event does not count.
+ */
+export function registeredFor(flow: EventFlow, listener: FlowClass, event: FlowClass): boolean {
+  const handlerAt = (file: string, line: number): boolean =>
+    flow.listens.some((listen) => listen.via === 'registered' && listen.file === file && listen.line === line && isFlowClass(listen.listener, listener))
+  if (flow.listens.some((listen) => listen.via === 'registered' && isFlowClass(listen.listener, listener) && isFlowClass(listen.event, event))) return true
+  const declared = flow.listens.some((listen) => listen.via === 'declared' && isFlowClass(listen.listener, listener) && isFlowClass(listen.event, event))
+  return declared && flow.sites.some((site) => site.form === 'listen' && site.strength === 'use' && isFlowClass(site.target, listener) && !handlerAt(site.file, site.line))
+}
+
 /** Why a missing call from `source` cannot be ruled out: an unread call there, or its own file unparsed. */
 export function callDoubt(flow: EventFlow, source: FlowEnd): string | undefined {
   const unread = flow.unread.find((entry) => ownsCall(entry.owner, source))
@@ -60,7 +77,8 @@ export function callDoubt(flow: EventFlow, source: FlowEnd): string | undefined 
   // A call is owned by the file it sits in, so only the source's own file can hide one.
   const className = source.kind === 'action' ? source.action.split('.')[0] : source.className
   const module = source.module
-  const unparsed = flow.unparsed.find((file) => classNameFromPath(file) === className && (module === undefined || moduleNameFromRelPath(file) === module))
+  const own = source.kind === 'action' ? undefined : source.file
+  const unparsed = flow.unparsed.find((file) => (own !== undefined ? file === own : classNameFromPath(file) === className && (module === undefined || moduleNameFromRelPath(file) === module)))
   return unparsed ? `${unparsed} did not parse` : undefined
 }
 
