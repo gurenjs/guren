@@ -98,3 +98,15 @@ jobs:
           path: .guren/evidence/record.json
           # No retention-days: the record is the base later changes are compared with, so it keeps the repository's own limit.
           overwrite: true
+
+      # What the Dev Center's change page reads for this pull request (RFC 0040 §12): the facts and the reading list,
+      # with no changed line, no command output and no hold message, so a failing check's text is not uploaded.
+      - name: Change
+        if: ${{ !cancelled() && hashFiles('.guren/evidence/change.json') != '' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: guren-change-${{ env.HEAD }}
+          path: .guren/evidence/change.json
+          retention-days: 30
+          overwrite: true

@@ -1,7 +1,7 @@
 import type { GraphNode, GurenApplicationGraph, GraphResult } from '../application-graph'
 import type { PlanEvidence, StepBrowserEvidence, StepEvidence } from '../dev-center-evidence'
 import type { PlanReadiness } from '../dev-center-readiness'
-import { BOARDS_PAGE_PATH, boardSlugFromPath, browserScreenshotPath, MCP_APPS_PAGE_PATH, planEvidencePath, planPagePath, planReadinessPath, planReviewPath, planSlugFromPath, savedReviewPrompt, UI_CATALOG_PAGE_PATH, type PlanDecision } from '../dev-center-links'
+import { BOARDS_PAGE_PATH, boardSlugFromPath, changeRoute, browserScreenshotPath, MCP_APPS_PAGE_PATH, planEvidencePath, planPagePath, planReadinessPath, planReviewPath, planSlugFromPath, savedReviewPrompt, UI_CATALOG_PAGE_PATH, type PlanDecision } from '../dev-center-links'
 import type { PlanOverview } from '../docs-viewer-plans'
 import { commandRow } from '../docs-viewer-page/dom'
 import type { RuntimeErrorResult } from '../runtime-errors'
@@ -9,6 +9,7 @@ import { gurenCommandLine } from '../shell-quote'
 import { loadBoard, loadBoards } from './boards'
 import { card, readJson } from './dom'
 import { loadInbox } from './inbox'
+import { loadChange } from './change'
 import { startMcpAppsPreview } from './mcp-apps'
 import { loadUiCatalog } from './ui'
 import { attentionDecision, planAttention, sortPlans, STEP_TONE, stepRuntimeErrors, stepsByTask, verifiedCount, type DevCenterPlan, type PlanAttention } from './plans'
@@ -480,7 +481,14 @@ refresh.onclick = () => { void loadGraph() }
 errorsButton.onclick = () => { void loadErrors() }
 const planPage = planSlugFromPath(location.pathname)
 const boardPage = boardSlugFromPath(location.pathname)
-if (location.pathname === BOARDS_PAGE_PATH) {
+const changePage = changeRoute(location.pathname)?.id
+if (changePage !== undefined) {
+  element('home').hidden = true
+  element('change-view').hidden = false
+  const parts = { status: element('change-status'), title: element('change-title'), body: element('change-body'), button: element<HTMLButtonElement>('refresh-change') }
+  parts.button.onclick = () => { void loadChange(changePage, parts, true) }
+  void loadChange(changePage, parts)
+} else if (location.pathname === BOARDS_PAGE_PATH) {
   element('home').hidden = true
   element('boards-view').hidden = false
   document.title = 'Boards · Guren Dev Center'

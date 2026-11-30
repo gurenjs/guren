@@ -31,16 +31,22 @@ async function readInboxJson<T>(path: string): Promise<T | 'unmounted'> {
   return body
 }
 
+function link(href: string, text: string, className: string): HTMLAnchorElement {
+  const anchor = el('a', className, text)
+  anchor.href = href
+  // A pull request or an issue opens on GitHub, away from the Dev Center.
+  if (href.startsWith('https://')) { anchor.target = '_blank'; anchor.rel = 'noopener noreferrer' }
+  return anchor
+}
+
+/** A card whose title carries its link, so a second link (GitHub's) sits beside it rather than inside it. */
 function itemCard(item: InboxItem): HTMLElement {
-  const box = el(item.link ? 'a' : 'div', 'g-card plan-card inbox-item')
-  if (item.link) {
-    const anchor = box as HTMLAnchorElement
-    anchor.href = item.link
-    // A pull request or an issue opens on GitHub, away from the Dev Center.
-    if (item.link.startsWith('https://')) { anchor.target = '_blank'; anchor.rel = 'noopener noreferrer' }
-  }
-  box.append(el('span', 'kind', KIND_LABEL[item.kind]), el('h3', 'g-card-title', item.title), el('div', 'meta', item.detail))
+  const box = el('div', 'g-card plan-card inbox-item')
+  const title = el('h3', 'g-card-title')
+  title.append(item.link ? link(item.link, item.title, '') : item.title)
+  box.append(el('span', 'kind', KIND_LABEL[item.kind]), title, el('div', 'meta', item.detail))
   if (item.file) box.append(el('div', 'meta mono', item.file))
+  if (item.external?.startsWith('https://')) box.append(link(item.external, 'Open on GitHub', 'meta'))
   if (item.command) box.append(commandRow(item.command))
   return box
 }

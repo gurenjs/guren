@@ -724,6 +724,30 @@ export function renderEvidenceMarkdown(evidence: ChangeEvidence): string {
 }
 
 /** Writes the three files into `target`, which ignores itself when it is the application's `.guren/evidence/`. */
+/**
+ * What the Dev Center's change page reads for a pull request (RFC 0040 §12), which the Change workflow uploads: the
+ * facts, the reading list, the gate's stage names and statuses, the holds by code and lane, the plan and browser
+ * aggregates. No command output and no hold message, which carry a failing check's own text.
+ */
+export function changePageEvidence(evidence: ChangeEvidence, record: ChangeRecord): Record<string, unknown> {
+  const lane = evidence.lane
+  return {
+    schemaVersion: 1,
+    lane: {
+      base: lane?.base ?? record.base,
+      mergeBase: lane?.mergeBase ?? record.mergeBase,
+      head: lane?.head ?? record.head,
+      ...(lane ? { floor: lane.floor, facts: lane.facts.map(({ code, lane: factLane, files, declaredBy, message }) => ({ code, lane: factLane, files, message, ...(declaredBy ? { declaredBy } : {}) })) } : {}),
+    },
+    gate: { ok: evidence.gate.ok, stages: evidence.gate.stages.map((stage) => ({ name: stage.name, status: stage.status })) },
+    holds: evidence.holds.map(({ code, lane: holdLane }) => ({ code, lane: holdLane })),
+    eligible: evidence.eligible,
+    plans: { evidence: record.plans.evidence },
+    browser: { configured: record.browser.configured, report: record.browser.report, cases: record.browser.cases },
+    ...(evidence.readingList ? { readingList: evidence.readingList } : {}),
+  }
+}
+
 export async function writeChangeEvidence(cwd: string, dir: string, evidence: ChangeEvidence, record: ChangeRecord): Promise<string> {
   const target = resolve(cwd, dir)
   await mkdir(target, { recursive: true })
@@ -737,6 +761,7 @@ export async function writeChangeEvidence(cwd: string, dir: string, evidence: Ch
   const files: Array<[string, string]> = [
     ['evidence.json', json(evidence)],
     ['record.json', json(record)],
+    ['change.json', json(changePageEvidence(evidence, record))],
     ['evidence.md', redactSecrets(renderEvidenceMarkdown(evidence))],
   ]
   // Each file on its own: one that cannot be written leaves the others to be.
