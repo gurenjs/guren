@@ -3239,6 +3239,17 @@ and closing stay CLI acts, the feedback route stays the Dev Center's only
 write ~~.~~ that records a decision (amended by RFC 0041 §2), and nothing the
 page sends reaches a command that writes.
 
+**Amended by RFC 0040 §12 (2026-12-01), deciding in the Dev Center.** Under
+`GUREN_DECISIONS=1`, which no template or hook sets, `guren dev-center` opens a
+decisions listener on a loopback port of its own, and a check that would go
+through links a confirmation there. Clicking it runs `plan:approve`,
+`plan:close` or `plan:waive --reason` after reading the plan again and running
+the dry run; the page on the application's origin still runs nothing and never
+holds the listener's token. The paragraph below states the limit that remains:
+the confirmation is separated from scripts in the application's pages, not
+from an agent that drives a browser. The mounted Dev Center opens no listener
+yet.
+
 The buttons do not execute because nothing here can tell the person from the
 agent. The Dev Center is mounted under `GUREN_MCP=1`, and `browser:serve`
 starts the app with that flag for the agent's own browser verification (RFC
