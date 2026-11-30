@@ -268,12 +268,12 @@ link is kept only when it points at the repository's own host.
 
 ### Change page
 
-`/_guren/changes/<id>` shows one change, opening with the reading list `change:evidence` builds (see [Change Review](./change-review.md#changeevidence)): each item with its question and its locations, then the floor and holds, the facts, the gate stages, the plans with their steps and red runs, the browser cases, and a link to the full diff.
+`/_guren/changes/<id>` shows one change, opening with the reading list `change:evidence` builds (see [Change Review](./change-review.md#changeevidence)): each item with its question and its locations, then the floor and holds, the facts, the gate stages, the plans with their steps and red runs, the browser case counts, and the full diff.
 
-- `/_guren/changes/local` reads this checkout's last `change:evidence` from `.guren/evidence/evidence.json`. When that change is not eligible for low, the inbox lists it.
-- `/_guren/changes/<number>` reads a pull request through `gh`: what the newest Change run on its head uploaded for its base, `guren-evidence-<head>` where the workflow uploads it, else `guren-record-<head>`, which carries codes and lanes only and no reading list. Locations link to the head on GitHub, a deleted file's to the merge base. The inbox opens each pull request here.
+- `/_guren/changes/local` reads this checkout's last `change:evidence` from `.guren/evidence/evidence.json`, refusing a link there. When that change is not eligible for low and was written for the commit the checkout is at, the inbox lists it; evidence written for another commit is shown with a note saying so. Its full diff is the `git diff` command to run.
+- `/_guren/changes/<number>` reads a pull request through `gh`, from the newest Change run of that pull request on its head, never an older one: `guren-change-<head>` where the workflow uploads it, else `guren-record-<head>`, of which only codes and lanes are shown, with no reading list. A run that did not succeed is said so, and its change is not shown as eligible. Locations link to the head on GitHub, a deleted file's to the merge base. The inbox opens each pull request here and keeps a link to GitHub beside it.
 
-Every value read is checked field by field and written as text. A run still going, or none, is said in place of the change.
+What a run uploaded is rebuilt field by field before the page sees it: an artifact is listed with its size and refused past 8 MB before it is downloaded, only its one file is read from the archive, and every value is written as text.
 
 ### Plans
 

@@ -24,7 +24,8 @@ async function readChange(id: string, fresh: boolean): Promise<ChangeRead | 'unm
 function location(view: ChangeView, list: ReadingList, item: ReadingItem, hunk?: ReadingHunk): HTMLElement {
   const label = `${item.file}${hunk ? `:${hunk.start}${hunk.end === hunk.start ? '' : `-${hunk.end}`}` : ''}${item.side === 'base' ? ' (base)' : ''}`
   const prefix = item.side === 'base' ? view.links.baseBlob : view.links.blob
-  if (!prefix || !prefix.startsWith('https://') || !prefix.endsWith('/')) return el('code', 'mono', label)
+  const unsafe = item.file.split('/').some((segment) => segment === '..' || segment === '.')
+  if (!prefix || !prefix.startsWith('https://') || !prefix.endsWith('/') || unsafe) return el('code', 'mono', label)
   const anchor = el('a', 'mono', label)
   const path = ((item.outsideApp ? '' : list.appPrefix) + item.file).split('/').map(encodeURIComponent).join('/')
   anchor.href = `${prefix}${path}${hunk && hunk.start > 0 ? `#L${hunk.start}${hunk.end === hunk.start ? '' : `-L${hunk.end}`}` : ''}`
@@ -65,6 +66,14 @@ function readingItem(view: ChangeView, list: ReadingList, item: ReadingItem): HT
   return box
 }
 
+function externalLink(href: string, label: string): HTMLAnchorElement {
+  const anchor = el('a', '', label)
+  anchor.href = href
+  anchor.target = '_blank'
+  anchor.rel = 'noopener noreferrer'
+  return anchor
+}
+
 function section(title: string, ...body: Node[]): HTMLElement {
   const block = el('section', 'section-gap')
   block.append(el('h2', 'g-title', title), ...body)
@@ -97,10 +106,15 @@ export async function loadChange(id: string, parts: { status: HTMLElement; title
   try {
     const result = await readChange(id, fresh)
     if (result === 'unmounted') { status.textContent = 'This dev server predates the change page; update @guren/core.'; return }
-    if ('status' in result) { status.textContent = result.status === 'unavailable' ? result.reason : 'Still reading.'; return }
+    if ('status' in result) {
+      status.textContent = result.status === 'unavailable' ? result.reason : 'Still reading.'
+      // A change the page cannot read still opens on GitHub.
+      if (result.status === 'unavailable' && result.links?.pull?.startsWith('https://')) body.append(externalLink(result.links.pull, 'Open the pull request on GitHub'))
+      return
+    }
     title.textContent = id === 'local' ? 'This checkout\'s change' : `#${id}${result.title ? ` ${result.title}` : ''}`
     document.title = `${title.textContent} · Guren Dev Center`
-    status.textContent = `${result.floor ? `Floor ${result.floor}` : 'Floor unknown'}${result.eligible ? ', eligible for low' : ''} · read from ${result.source === 'local' ? `${'.guren/evidence/evidence.json'}` : result.source === 'evidence' ? 'the evidence its run uploaded' : 'the record its run uploaded'}${result.head ? ` at ${result.head.slice(0, 12)}` : ''}`
+    status.textContent = `${result.floor ? `Floor ${result.floor}` : 'Floor unknown'}${result.eligible ? ', eligible for low' : ''} · read from ${result.source === 'local' ? `${'.guren/evidence/evidence.json'}` : result.source === 'change' ? 'the change its run uploaded' : 'the record its run uploaded'}${result.head ? ` at ${result.head.slice(0, 12)}` : ''}`
     for (const note of result.notes) body.append(el('p', 'meta warning', note))
     body.append(readingSection(result))
     body.append(section('Holds', list(result.holds.map((hold) => `${hold.code} (${hold.lane})${hold.message ? `: ${hold.message}` : ''}`), 'Nothing holds this change.')))
@@ -121,13 +135,9 @@ export async function loadChange(id: string, parts: { status: HTMLElement; title
       body.append(section('Browser', el('p', 'meta', result.browser.configured ? `Report ${result.browser.report}${cases ? `: ${cases}` : ''}.` : 'No browser tests are configured.')))
     }
     const diff = el('p', 'meta')
-    if (result.links.files?.startsWith('https://')) {
-      const anchor = el('a', '', 'The full diff on GitHub')
-      anchor.href = result.links.files
-      anchor.target = '_blank'
-      anchor.rel = 'noopener noreferrer'
-      diff.append(anchor)
-    } else if (result.mergeBase && result.head) diff.append('The full diff: ', el('code', 'mono', `git diff ${result.mergeBase.slice(0, 12)} ${result.head.slice(0, 12)}`))
+    if (result.links.files?.startsWith('https://')) diff.append(externalLink(result.links.files, 'The full diff on GitHub'))
+    else if (result.mergeBase && result.head) diff.append('The full diff, to run here: ', el('code', 'mono', `git diff ${result.mergeBase.slice(0, 12)} ${result.head.slice(0, 12)}`))
+    if (result.links.pull?.startsWith('https://')) diff.append(' · ', externalLink(result.links.pull, 'the pull request'))
     body.append(section('Full diff', diff))
   } catch (error) {
     status.textContent = `Change unavailable: ${error instanceof Error ? error.message : 'read failed'}. Refresh to retry.`

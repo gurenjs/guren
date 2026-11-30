@@ -20,7 +20,21 @@ bunx guren add review
 
 - `guren.review.ts`(レビューのポリシー。後述)。
 - `REVIEW.md`。Claude Code Review が読むファイルで、レビューする人に向けたルールと、`bunx guren change:policy` がアプリケーションから生成するブロックが入ります。ブロックに並ぶのは、`change:lane` が常に `high` にするもの、機密の列を持つモデル、データを変えるルートと通るミドルウェアやアクションが名前を出す Policy(Policy が実際に確認されている保証ではなく、どこを読むかの手がかりです)、エージェントが呼べるルートと公開先です。一度できたら、書き換わるのは `change:policy` が生成するブロックだけです。アプリケーションを読み込めないときは書きません。何も読めていないブロックが、最新の内容のように見えてしまうためです。
-- `.github/workflows/change.yml` は、プルリクエストの head のコミット(GitHub のマージコミットではない)を履歴ごとチェックアウトし、どのブランチにも残っていない base(force push の後など)も取得して証拠を集めます。プルリクエストの base を付け替えたときも実行し直します。マージベースの記録は、既定のブランチへの push で走った実行が保存したものだけを `actions: read` の権限でダウンロードし、`--base-record` に渡します。プルリクエストはこの記録を書けないからです。そのうえで `evidence.md` をジョブの要約に足し、`record.json` を `guren-record-<head の SHA>` としてアップロードします。Dev Center の change ページが読む `evidence.json` も、`guren-evidence-<head の SHA>` として 30 日間アップロードします。ジョブが失敗するのは gate が失敗したときだけです。失敗したときも要約と記録は残り、アップロードの失敗でジョブは失敗しません。ランナーから npm のレジストリに届かないときは、証拠のステップに `--no-deps` を足します。
+- `.github/workflows/change.yml` は、プルリクエストの head のコミット(GitHub のマージコミットではない)を履歴ごとチェックアウトし、どのブランチにも残っていない base(force push の後など)も取得して証拠を集めます。プルリクエストの base を付け替えたときも実行し直します。マージベースの記録は、既定のブランチへの push で走った実行が保存したものだけを `actions: read` の権限でダウンロードし、`--base-record` に渡します。プルリクエストはこの記録を書けないからです。そのうえで `evidence.md` をジョブの要約に足し、`record.json` を `guren-record-<head の SHA>` としてアップロードします。Dev Center の change ページが読む `change.json` も、`guren-change-<head の SHA>` として 30 日間アップロードします。中身は fact と読む順のリストで、コマンドの出力と hold のメッセージは入れません。このステップより前に書いたワークフローには、次のステップを手で足せます。
+
+```yaml
+      - name: Change
+        if: ${{ !cancelled() && hashFiles('.guren/evidence/change.json') != '' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: guren-change-${{ env.HEAD }}
+          path: .guren/evidence/change.json
+          retention-days: 30
+          overwrite: true
+```
+
+ジョブが失敗するのは gate が失敗したときだけです。失敗したときも要約と記録は残り、アップロードの失敗でジョブは失敗しません。ランナーから npm のレジストリに届かないときは、証拠のステップに `--no-deps` を足します。
 - `.github/pull_request_template.md` は、issue と計画を求め、プルリクエストに表示される文で、レビューする人に `lane:` ラベルを 1 つ付けてもらいます。付けるのは、レビューする人自身が必要だと考えたレビューの重さで、ワークフローが出した下限とは別に選びます。`gh pr create --body` で作ったプルリクエストはテンプレートを使わないので、ジョブの要約にも同じ依頼を出します。
 - `.github/ISSUE_TEMPLATE/feature.md` と `defect.md`。
 - エージェントのハーネスに Cursor が入っているアプリ(`bunx guren agent:init --target cursor`)では `APPROVAL_POLICY.md` も書きます。Cursor の PR Routing & Approval が読むファイルで、Change の証拠が `eligible for low` のプルリクエストだけを承認するように指示します。このとき `change:policy` は `.cursor/BUGBOT.md` も保ちます。Bugbot がレビューのたびに読み込むファイルで、中身は REVIEW.md と同じブロックです。書いたルールも含めたファイル全体が Bugbot の読む 30,000 文字を超えるときは、常に人が読むものだけに絞ります。それでも超えるときはどちらのファイルも書かずに止まります。

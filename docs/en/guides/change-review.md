@@ -20,7 +20,20 @@ bunx guren add review
 
 - `guren.review.ts`, the review policy (below).
 - `REVIEW.md`, which Claude Code Review reads: your rules for a reviewer, and a block `bunx guren change:policy` generates from the application (what `change:lane` always puts at `high`, the models with sensitive columns, the routes that change data with the middleware and the policies their action names, which says where to look rather than that a policy is enforced, and the routes agents can call on the surfaces they are exposed to). Once it exists, only its generated block is rewritten, by `change:policy`. It is not written when the application does not load, since a block describing nothing would read as current.
-- `.github/workflows/change.yml` checks out the pull request's head commit (not GitHub's merge commit) with its full history, fetches a base no branch keeps (after a force push), runs the evidence again when a pull request is retargeted to another base, downloads the record a push run on the default branch stored for the merge base and passes it as `--base-record` (with `actions: read`, and only from such a run, since a pull request writes none of them), adds `evidence.md` to the job summary, uploads `record.json` as `guren-record-<head sha>`, and uploads `evidence.json` as `guren-evidence-<head sha>` for 30 days, which the Dev Center's change page reads. The job fails only when the gate fails: the summary and the record are kept when it does, and a failed upload does not fail it. Add `--no-deps` to the evidence step if the runner cannot reach the npm registry.
+- `.github/workflows/change.yml` checks out the pull request's head commit (not GitHub's merge commit) with its full history, fetches a base no branch keeps (after a force push), runs the evidence again when a pull request is retargeted to another base, downloads the record a push run on the default branch stored for the merge base and passes it as `--base-record` (with `actions: read`, and only from such a run, since a pull request writes none of them), adds `evidence.md` to the job summary, uploads `record.json` as `guren-record-<head sha>`, and uploads `change.json` as `guren-change-<head sha>` for 30 days, which the Dev Center's change page reads: the facts and the reading list, with no command output and no hold message. A workflow written before this step can add it by hand:
+
+```yaml
+      - name: Change
+        if: ${{ !cancelled() && hashFiles('.guren/evidence/change.json') != '' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: guren-change-${{ env.HEAD }}
+          path: .guren/evidence/change.json
+          retention-days: 30
+          overwrite: true
+```
+ The job fails only when the gate fails: the summary and the record are kept when it does, and a failed upload does not fail it. Add `--no-deps` to the evidence step if the runner cannot reach the npm registry.
 - `.github/pull_request_template.md` asks for the issue and the plan, and asks the reviewer, in text the pull request shows, for one `lane:` label: the review the change needed in their own judgement, whatever floor the workflow printed. The job summary repeats the request, since a pull request opened with `gh pr create --body` never uses the template.
 - `.github/ISSUE_TEMPLATE/feature.md` and `defect.md`.
 - For an app whose agent harness includes Cursor (`bunx guren agent:init --target cursor`), `APPROVAL_POLICY.md`, which Cursor's PR Routing & Approval reads: approve only a pull request whose Change evidence reads `eligible for low`. `change:policy` then also keeps `.cursor/BUGBOT.md`, which Bugbot includes on every review, with the same block, cut to what is always read by a person when the whole file, your rules included, would pass the 30,000 characters Bugbot reads; one that passes it even so is refused, and neither file is written.

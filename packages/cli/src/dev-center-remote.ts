@@ -5,14 +5,13 @@
  * whose record names that head and a base on the pull request's base branch. Remote text is data: the page writes it
  * as text, and a link is kept only when it is an https URL on the repository's host.
  */
-import { mkdtemp, open, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join, posix, relative, sep } from 'node:path'
+import { posix, relative, sep } from 'node:path'
 
-import { createSharedRead, INBOX_VERSION, inboxResponse, type InboxItem } from './dev-center-inbox'
+import { createSharedRead, INBOX_VERSION, inboxResponse, UNREAD_REUSE_MS, type InboxItem } from './dev-center-inbox'
 import { changePagePath } from './dev-center-links'
 import { parseDocFrontmatter } from './docs-frontmatter'
 import { repositoryRoot } from './factory-status'
+import { readArtifactJson } from './github-artifact'
 import { defaultGh, ghRepository, type GhRepository, type GhRunner } from './github-cli'
 import { isPlanFileName } from './plan-check'
 import { planSiblingPath } from './plan/beside'
@@ -127,29 +126,6 @@ export function recordVerdict(value: unknown): RecordVerdict | undefined {
   return { head: record.head, base: record.base, floor: record.floor as RecordVerdict['floor'], holds: holds as string[], gateOk: record.gate?.ok === true }
 }
 
-/** One JSON file of a run's artifact, read through one handle so the file measured is the file read; `undefined` when absent or past `limit` bytes. */
-export async function readArtifactJson(gh: GhRunner, repo: string, runId: number, artifact: string, file: string, cwd: string, limit: number): Promise<unknown | undefined> {
-  const dir = await mkdtemp(join(tmpdir(), 'guren-artifact-'))
-  try {
-    const result = await gh(['run', 'download', String(runId), '--repo', repo, '--name', artifact, '--dir', dir], cwd)
-    if (!result.ok) return undefined
-    const handle = await open(join(dir, file), 'r').catch(() => undefined)
-    if (!handle) return undefined
-    try {
-      const info = await handle.stat()
-      if (!info.isFile() || info.size > limit) return undefined
-      const buffer = Buffer.alloc(limit + 1)
-      const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0)
-      return bytesRead > limit ? undefined : parseJson(buffer.subarray(0, bytesRead).toString('utf8'))
-    } finally {
-      await handle.close()
-    }
-  } finally {
-    await rm(dir, { recursive: true, force: true })
-  }
-}
-
-const downloadRecordDefault: NonNullable<RemoteOptions['downloadRecord']> = (gh, repo, runId, sha, cwd) => readArtifactJson(gh, repo, runId, `guren-record-${sha}`, 'record.json', cwd, RECORD_BYTES_LIMIT)
 
 type Sorted = { bucket: 'items' | 'withAgent' | 'flowing' | 'pending'; item: InboxItem }
 
@@ -172,8 +148,9 @@ export async function baseOnBranch(gh: GhRunner, repository: GhRepository, base:
  * not change the base) and one whose record answers another base are passed over, so neither hides an earlier verdict.
  */
 async function sortPull(pull: PullRequest, context: Context): Promise<Sorted> {
-  // Each pull request opens on its change page, which links to GitHub from there.
-  const base = { title: `#${pull.number} ${pull.title}`, link: changePagePath(pull.number) }
+  // Each pull request opens on its change page; GitHub stays one link away for a change the page cannot read.
+  const external = safeLink(pull.url, context.repository)
+  const base = { title: `#${pull.number} ${pull.title}`, link: changePagePath(pull.number), ...(external ? { external } : {}) }
   const pending = (detail: string): Sorted => ({ bucket: 'pending', item: { kind: 'change-pending', ...base, detail } })
   if (pull.isDraft) return { bucket: 'withAgent', item: { kind: 'change-draft', ...base, detail: 'A draft pull request: the agent has not handed it over.' } }
   const listed = await context.gh(['run', 'list', '--repo', context.repo, '--workflow', CHANGE_WORKFLOW, '--event', 'pull_request', '--commit', pull.headRefOid, '--limit', String(RUNS_PER_HEAD), '--json', 'databaseId,status,conclusion'], context.cwd)
@@ -275,7 +252,8 @@ export async function readInboxRemote(cwd: string, options: RemoteOptions = {}):
   const gh = options.gh ?? defaultGh
   const repository = await ghRepository(gh, cwd)
   if (!repository) return unavailable('gh could not name the repository (no gh, no login, or no GitHub remote), so pull requests and issues are not read.')
-  const context: Context = { repository, repo: `${repository.host}/${repository.name}`, gh, cwd, download: options.downloadRecord ?? downloadRecordDefault }
+  const download: Context['download'] = options.downloadRecord ?? ((runner, _repo, runId, sha, root) => readArtifactJson({ gh: runner, repository, runId, artifact: `guren-record-${sha}`, file: 'record.json', cwd: root, limit: RECORD_BYTES_LIMIT }))
+  const context: Context = { repository, repo: `${repository.host}/${repository.name}`, gh, cwd, download }
   const root = options.repositoryRoot ?? (await repositoryRoot(cwd))
   const prefix = relative(root, cwd).split(sep).join('/')
   const report: InboxRemoteReport = { schemaVersion: INBOX_VERSION, status: 'read', items: [], withAgent: [], flowing: [], pending: [], unread: [] }
@@ -293,7 +271,7 @@ export const REMOTE_WAIT_MS = 7_000
  * the next request tries again. A request waits `REMOTE_WAIT_MS` at most, then answers `reading` while the read goes on.
  */
 export function createRemoteHandler(cwd: string, options: RemoteOptions = {}, now: () => number = Date.now, waitMs = REMOTE_WAIT_MS): (request: Request) => Promise<Response> {
-  const read = createSharedRead(() => readInboxRemote(cwd, options), REMOTE_REUSE_MS, now, (report) => report.status === 'read')
+  const read = createSharedRead(() => readInboxRemote(cwd, options), (report) => (report.status === 'read' ? REMOTE_REUSE_MS : UNREAD_REUSE_MS), now)
   return (request) => inboxResponse(async () => {
     const reading = read(new URL(request.url).searchParams.get('fresh') === '1')
     let timer: ReturnType<typeof setTimeout> | undefined

@@ -24,6 +24,8 @@ export interface InboxItem {
   detail: string
   /** The page that holds the decision, when there is one. */
   link?: string
+  /** The same item on GitHub, an https URL on the repository's host, when `link` is the Dev Center's own page. */
+  external?: string
   /** The command that makes or checks the decision, as the person would type it. */
   command?: string
   /** The file the item was read from, app-relative. */
@@ -104,7 +106,8 @@ const RUNNABLE_FIX = /^bunx guren [^<>|;&$`]*$/u
 
 /** This checkout's last `change:evidence`, when it is not eligible for low: the change it judged waits on a person. */
 export function inboxFromLocalChange(change: ChangeRead): InboxItem[] {
-  if ('status' in change || change.eligible !== false) return []
+  // Evidence written for another commit than the checkout's describes a change the checkout has moved off.
+  if ('status' in change || change.eligible !== false || change.stale) return []
   const why = [`floor ${change.floor ?? 'unknown'}`, ...(change.holds.length ? [`held by ${change.holds.map((hold) => hold.code).join(', ')}`] : []), ...(change.gate && !change.gate.ok ? ['the gate failed'] : [])].join(', ')
   return [{ kind: 'held-change', title: 'This checkout\'s last change:evidence', detail: `Read it before it goes out: ${why}.`, link: changePagePath('local') }]
 }
@@ -154,22 +157,25 @@ export const LINE_REUSE_MS = 30_000
 const HEADERS = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' }
 
 /**
- * One read shared by every request that arrives while it runs, and its answer reused for `reuseMs` unless the
- * caller asks for a fresh one (the Refresh button). A read that fails, or whose answer `keep` refuses, is not kept.
+ * One read shared by every request that arrives while it runs, and its answer reused for `reuseMs(answer)` unless the
+ * caller asks for a fresh one (the Refresh button); a read that fails is not kept. An answer that says nothing was read
+ * gets a short time, so a page polling every few seconds does not start a read on each poll.
  */
-export function createSharedRead<T>(read: () => Promise<T>, reuseMs: number, now: () => number = Date.now, keep: (value: T) => boolean = () => true): (fresh: boolean) => Promise<T> {
-  let current: { promise: Promise<T>; settledAt?: number } | undefined
+export function createSharedRead<T>(read: () => Promise<T>, reuseMs: number | ((value: T) => number), now: () => number = Date.now): (fresh: boolean) => Promise<T> {
+  let current: { promise: Promise<T>; settledAt?: number; keepFor?: number } | undefined
   return (fresh) => {
-    const stale = current?.settledAt !== undefined && (fresh || now() - current.settledAt > reuseMs)
+    const stale = current?.settledAt !== undefined && (fresh || now() - current.settledAt > (current.keepFor ?? 0))
     if (!current || stale) {
-      const entry: { promise: Promise<T>; settledAt?: number } = { promise: read() }
-      const drop = () => { if (current === entry) current = undefined }
-      entry.promise.then((value) => { if (keep(value)) entry.settledAt = now(); else drop() }, drop)
+      const entry: { promise: Promise<T>; settledAt?: number; keepFor?: number } = { promise: read() }
+      entry.promise.then((value) => { entry.keepFor = typeof reuseMs === 'number' ? reuseMs : reuseMs(value); entry.settledAt = now() }, () => { if (current === entry) current = undefined })
       current = entry
     }
     return current.promise
   }
 }
+
+/** How long an answer that read nothing (no `gh`, a run still going) is reused: long enough to cover a poll. */
+export const UNREAD_REUSE_MS = 5_000
 
 export function inboxResponse(read: () => Promise<unknown>): Promise<Response> {
   return read().then(

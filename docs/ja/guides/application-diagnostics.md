@@ -148,12 +148,12 @@ PR と issue は、自分の `gh` のログインで読みます。PR は 30 件
 
 ### change ページ
 
-`/_guren/changes/<id>` は 1 つの変更を見せるページで、先頭は `change:evidence` が作る読む順のリストです([変更のレビュー](./change-review.md#changeevidence)を参照)。各項目の問いと場所のあとに、下限と hold、fact、ゲートの段階、計画のステップと red run、ブラウザのケース、diff 全体へのリンクが続きます。
+`/_guren/changes/<id>` は 1 つの変更を見せるページで、先頭は `change:evidence` が作る読む順のリストです([変更のレビュー](./change-review.md#changeevidence)を参照)。各項目の問いと場所のあとに、下限と hold、fact、ゲートの段階、計画のステップと red run、ブラウザのケースの件数、diff 全体が続きます。
 
-- `/_guren/changes/local` は、このチェックアウトで最後に実行した `change:evidence` を `.guren/evidence/evidence.json` から読みます。その変更が low の対象でなければ、inbox にも出ます。
-- `/_guren/changes/<番号>` は、PR を `gh` で読みます。読むのは、head に対する最新の Change ワークフローの実行が、その base について置いたものです。ワークフローがアップロードしていれば `guren-evidence-<head>` を、なければ `guren-record-<head>` を読みます。後者はコードと lane だけで、読む順のリストを持ちません。場所は GitHub の head の行に、削除されたファイルはマージベースの行にリンクします。inbox の PR は、どれもこのページで開きます。
+- `/_guren/changes/local` は、このチェックアウトで最後に実行した `change:evidence` を `.guren/evidence/evidence.json` から読みます。そこがリンクになっているときは読みません。その変更が low の対象でなく、今のチェックアウトのコミットについて書かれたものなら、inbox にも出ます。別のコミットについて書かれた証拠は、その旨を添えて表示します。diff 全体は、実行する `git diff` のコマンドで示します。
+- `/_guren/changes/<番号>` は、PR を `gh` で読みます。読むのは、その PR の head に対する最新の Change ワークフローの実行だけで、それより古い実行は読みません。ワークフローがアップロードしていれば `guren-change-<head>` を、なければ `guren-record-<head>` を読みます。後者はコードと lane だけを出し、読む順のリストは出しません。成功しなかった実行はその旨を出し、その変更を low の対象としては扱いません。場所は GitHub の head の行に、削除されたファイルはマージベースの行にリンクします。inbox の PR はこのページで開き、GitHub へのリンクも横に残します。
 
-読んだ値はフィールドごとに確かめ、文字として出します。実行中のときや実行がないときは、変更の代わりにそのことを出します。
+実行がアップロードしたものは、ページに渡す前にフィールドごとに組み立て直します。artifact はサイズを確かめ、8 MB を超えるものはダウンロードしません。アーカイブからは決まった 1 ファイルだけを読み、どの値も文字として出します。
 
 ### 計画
 
