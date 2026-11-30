@@ -46,7 +46,8 @@ export function parserPluginCandidates(filePath?: string): ParserPlugin[][] {
   const jsxOrder = prefersJsx(filePath) ? [true, false] : [false, true]
   return jsxOrder.flatMap((jsx) =>
     DECORATOR_PLUGINS.map((dialect) => {
-      const plugins: ParserPlugin[] = ['typescript', dialect, 'decoratorAutoAccessors']
+      // `using` needs the plugin below @babel/parser 7.28, which the declared range admits.
+      const plugins: ParserPlugin[] = ['typescript', dialect, 'decoratorAutoAccessors', 'explicitResourceManagement']
       if (jsx) plugins.push('jsx')
       return plugins
     }),

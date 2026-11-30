@@ -9,6 +9,7 @@ import { join } from 'node:path'
 
 import { ParseCache } from '../parse-cache'
 import { mayReach, scanTestCaseRequests, testCoverage, type FakeAssertion, type FakeKind, type TestCaseRequests, type TestCaseScan, type TestRequestRoute, type UnresolvedReason } from '../test-requests'
+import { EXPECTABLE_SIDE_EFFECTS } from './expected-side-effects'
 import type { Plan, PlanAcceptance, PlanDraft, PlanSideEffect } from './schema'
 
 export interface BehaviourRequestFindings {
@@ -39,7 +40,7 @@ const UNRESOLVED: Record<UnresolvedReason, string> = {
   routeOrder: 'a route registered before it that may answer first',
 }
 
-/** The fakes an expected side effect is asserted on: an event reaches listeners or a broadcast. A mail's class never reaches `fakeMail()`. */
+/** The fakes an expected side effect is asserted on: an event reaches listeners or a broadcast. */
 const FAKES_OF: Partial<Record<PlanSideEffect['kind'], readonly FakeKind[]>> = { event: ['events', 'broadcasts'], job: ['queue'], notification: ['notifications'] }
 const FAKE_MEMBER: Record<FakeKind, string> = { events: 'fakeEvents()', broadcasts: 'fakeBroadcasts()', queue: 'fakeQueue()', notifications: 'fakeNotifications()' }
 const HAPPENS: Partial<Record<PlanSideEffect['kind'], string>> = { event: 'dispatched', job: 'pushed', notification: 'sent' }
@@ -48,7 +49,8 @@ const HAPPENS: Partial<Record<PlanSideEffect['kind'], string>> = { event: 'dispa
 function meets(assertion: FakeAssertion, effect: PlanSideEffect, times: number | undefined): boolean {
   if (!FAKES_OF[effect.kind]?.includes(assertion.fake)) return false
   if (assertion.className !== null && assertion.className !== effect.name) return false
-  if (times === 0) return assertion.says === 'never' || (assertion.says === 'times' && assertion.times === 0)
+  // An event emitted and not broadcast passes every broadcast assertion that it never happened.
+  if (times === 0) return assertion.fake !== 'broadcasts' && (assertion.says === 'never' || (assertion.says === 'times' && assertion.times === 0))
   if (times === undefined) return assertion.says === 'happens' || (assertion.says === 'times' && (assertion.times ?? 0) > 0)
   return assertion.says === 'times' && assertion.times === times
 }
@@ -59,7 +61,7 @@ function describeExpected(effect: PlanSideEffect, times: number | undefined): st
   return `${effect.name} is ${verb}${times === undefined ? '' : ` ${times} time${times === 1 ? '' : 's'}`}`
 }
 
-/** Each side effect `behaviour` expects that no carrying case asserts on its fake, as a miss or as unread. */
+/** Each side effect `behaviour` expects that no carrying case requesting its route asserts on its fake, as a miss or as unread. */
 function judgeExpected(
   plan: BehaviourPlan,
   behaviour: PlanAcceptance,
@@ -69,7 +71,7 @@ function judgeExpected(
 ): void {
   for (const expected of behaviour.expect.sideEffects ?? []) {
     const effect = plan.sideEffects.find((candidate) => candidate.id === expected.element)
-    const fakes = effect === undefined ? undefined : FAKES_OF[effect.kind]
+    const fakes = effect === undefined || !EXPECTABLE_SIDE_EFFECTS.has(effect.kind) ? undefined : FAKES_OF[effect.kind]
     if (effect === undefined || fakes === undefined) {
       // plan:approve refuses these; a draft that names one lifts nothing through it.
       findings.unasserted.push(`[${behaviour.id}] expects ${expected.element}, which no fake asserts by class: expect an event, job or notification`)
@@ -95,7 +97,14 @@ function describeRoute(route: TestRequestRoute): string {
  * path segment filled at runtime reaches a constrained parameter here: whether the value
  * passes the constraint is the run's to find, as a 404.
  */
-export function judgeBehaviourRequests(plan: BehaviourPlan, ids: readonly string[], scan: TestCaseScan, carriers: ReadonlyMap<string, readonly string[]>): BehaviourRequestFindings {
+export function judgeBehaviourRequests(
+  plan: BehaviourPlan,
+  ids: readonly string[],
+  scan: TestCaseScan,
+  carriers: ReadonlyMap<string, readonly string[]>,
+  // A `tests:fail` run is not held to them: a class the step cannot import yet leaves its assertion to write.
+  options: { sideEffects?: boolean } = {},
+): BehaviourRequestFindings {
   const findings: BehaviourRequestFindings = { misses: [], unreadable: [], unasserted: [], unreadAssertions: [] }
   const behaviours = new Map(plan.tasks.flatMap((task) => task.acceptance.map((behaviour) => [behaviour.id, behaviour] as const)))
   for (const id of ids) {
@@ -117,8 +126,9 @@ export function judgeBehaviourRequests(plan: BehaviourPlan, ids: readonly string
       for (const site of scan.opaqueTitles) if (site.file === file) opaque.add(`${file}:${site.line} a test titled ${site.text}`)
     }
     const coverages = cases.map((entry) => testCoverage(entry, [route], { runtimeFillsConstraints: true }))
-    if (coverages.some((coverage) => (coverage.byRoute.get(0)?.length ?? 0) > 0)) {
-      judgeExpected(plan, behaviour, cases, opaque, findings)
+    const requesting = cases.filter((_, index) => (coverages[index]!.byRoute.get(0)?.length ?? 0) > 0)
+    if (requesting.length > 0) {
+      if (options.sideEffects !== false) judgeExpected(plan, behaviour, requesting, opaque, findings)
       continue
     }
 
@@ -144,10 +154,16 @@ export function judgeBehaviourRequests(plan: BehaviourPlan, ids: readonly string
 }
 
 /** Reads the selected files per test case and judges each of `ids`. */
-export async function readBehaviourRequests(root: string, plan: BehaviourPlan, ids: readonly string[], selection: BehaviourTestSelection): Promise<BehaviourRequestFindings> {
+export async function readBehaviourRequests(
+  root: string,
+  plan: BehaviourPlan,
+  ids: readonly string[],
+  selection: BehaviourTestSelection,
+  options: { sideEffects?: boolean } = {},
+): Promise<BehaviourRequestFindings> {
   const wanted = new Set(ids)
   const scan = await scanTestCaseRequests(root, selection.files.map((file) => join(root, file)), new ParseCache(), (token) => wanted.has(token))
-  return judgeBehaviourRequests(plan, ids, scan, selection.carriers)
+  return judgeBehaviourRequests(plan, ids, scan, selection.carriers, options)
 }
 
 /** Whether the findings leave every behaviour's test requesting its route and asserting what it expects. */

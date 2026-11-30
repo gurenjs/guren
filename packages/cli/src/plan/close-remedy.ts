@@ -7,6 +7,7 @@
 import type { Plan, PlanDraft } from './schema'
 import { awaitsVerification, type PlanElementState, type PlanElementStatus } from './status'
 import { listPlanSteps, type PlanTaskDerivation } from './tasks'
+import { EXPECTABLE_SIDE_EFFECTS } from './expected-side-effects'
 import { behaviourCanReach, behaviourCarriers, planElementsWithoutBehaviour } from './reach'
 import { cannotFingerprint, restsOnReach } from './verification'
 
@@ -53,7 +54,7 @@ export function describeCloseBlockers(
     reachable: behaviourCanReach(plan),
     withoutBehaviour: new Set(planElementsWithoutBehaviour(plan).map((entry) => entry.id)),
     accepted,
-    expectable: new Map(plan.sideEffects.filter((effect) => EXPECTABLE.has(effect.kind)).map((effect) => [effect.id, effect.name])),
+    expectable: new Map(plan.sideEffects.filter((effect) => EXPECTABLE_SIDE_EFFECTS.has(effect.kind)).map((effect) => [effect.id, effect.name])),
   }
   for (const { step } of listPlanSteps(derivation)) for (const id of step.elementIds) context.owners.set(id, step.id)
   return elements.map((element) => {
@@ -63,8 +64,6 @@ export function describeCloseBlockers(
     return { id: element.id, state: element.state, ...(why ? { holds: why.replace(/\.$/u, '') } : {}), moves: closeRemedy(element, context) }
   })
 }
-
-const EXPECTABLE: ReadonlySet<string> = new Set(['event', 'job', 'notification'])
 
 /** The line pair `plan:close` refuses with and `plan:next` lists. */
 export function formatCloseBlocker(blocker: CloseBlocker): string {

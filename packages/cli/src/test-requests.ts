@@ -36,7 +36,7 @@ interface AssertionShape {
   classAt: number | 'list' | null
 }
 
-/** Every `assert*` member of each fake; `tests/test-requests.test.ts` pins them to the classes of `@guren/testing`. */
+/** Every `assert*` member of each fake; `tests/plan-expected-side-effects.test.ts` pins them to the classes of `@guren/testing`. */
 export const FAKE_ASSERTIONS: Readonly<Record<FakeKind, Readonly<Record<string, AssertionShape>>>> = {
   events: {
     assertDispatched: { says: 'happens', classAt: 0 },
@@ -143,8 +143,8 @@ interface Receivers {
   /** Bindings holding what such a call returned, and which kind of call it was. */
   foreign: Map<string, ForeignReason>
   agents: Set<string>
-  /** Bindings holding a fake a `TestApp` bound. */
-  fakes: Map<string, FakeKind>
+  /** Bindings holding a fake a `TestApp` bound; `mixed` for a name bound to two kinds in the file. */
+  fakes: Map<string, FakeKind | 'mixed'>
 }
 
 type ForeignReason = Extract<UnresolvedReason, 'unknownReceiver' | 'localReceiver'>
@@ -252,7 +252,7 @@ function isAgent(value: unknown, receivers: Receivers): boolean {
 }
 
 /** The fake `value` is: a binding of one, or a `fake*()` call on a `TestApp`. */
-function fakeKind(value: unknown, receivers: Receivers): FakeKind | undefined {
+function fakeKind(value: unknown, receivers: Receivers): FakeKind | 'mixed' | undefined {
   const node = unwrapTypeAssertion(value as BabelNode)
   if (!node) return undefined
   if (node.type === 'Identifier') return receivers.fakes.get(node.name as string)
@@ -280,7 +280,15 @@ function collectReceivers(ast: File, local: ReadonlySet<string>): Receivers {
     fakes: new Map(),
   }
   const addTo = (set: Set<string>, name: string): boolean => (set.has(name) ? false : (set.add(name), true))
+  const bindFake = (name: string, value: unknown): boolean => {
+    const fake = fakeKind(value, receivers)
+    const current = receivers.fakes.get(name)
+    if (fake === undefined || current === fake || current === 'mixed') return false
+    receivers.fakes.set(name, current === undefined ? fake : 'mixed')
+    return true
+  }
   const bind = (name: string, value: unknown): boolean => {
+    if (bindFake(name, value)) return true
     if (isTestApp(value, receivers)) return addTo(receivers.names, name)
     if (isAgent(value, receivers)) return addTo(receivers.agents, name)
     const reason = foreignReason(value, receivers)
@@ -300,14 +308,7 @@ function collectReceivers(ast: File, local: ReadonlySet<string>): Receivers {
         const init = node.init as BabelNode | null
         if (init && (init.type === 'ArrowFunctionExpression' || init.type === 'FunctionExpression')) {
           if (returnsTestApp(init, receivers)) changed = addTo(receivers.functions, name) || changed
-        } else if (init) {
-          const fake = fakeKind(init, receivers)
-          if (fake !== undefined && !receivers.fakes.has(name)) {
-            receivers.fakes.set(name, fake)
-            changed = true
-          }
-          changed = bind(name, init) || changed
-        }
+        } else if (init) changed = bind(name, init) || changed
       } else if (node.type === 'AssignmentExpression' && (node.left as BabelNode).type === 'Identifier') {
         changed = bind((node.left as BabelNode).name as string, node.right) || changed
       } else if (node.type === 'FunctionDeclaration' && node.id && returnsTestApp(node, receivers)) {
@@ -370,7 +371,7 @@ type ScannedCall =
   /** A call handing a `TestApp` (or its agent) to code the file may not show, which could request anything. */
   | { kind: 'handoff'; site: TestRequestSite; callee?: string }
   | { kind: 'assertions'; assertions: FakeAssertion[] }
-  | { kind: 'unreadAssertion'; assertion: UnreadFakeAssertion }
+  | { kind: 'unreadAssertions'; assertions: UnreadFakeAssertion[] }
 
 function calleeText(callee: BabelNode): string | undefined {
   if (callee.type === 'Identifier') return callee.name as string
@@ -403,13 +404,19 @@ function classImports(ast: File): Map<string, string> {
   return classes
 }
 
-/** An `assert*` call on a fake, with each class it names; a class argument that is a name of no such import asserts another class. */
+/** An `assert*` call on a fake, with each class it names through an import of a module of that name. */
 function scanAssertion(member: { object: BabelNode; name: string; line: number }, args: BabelNode[], file: string, receivers: Receivers, classes: ReadonlyMap<string, string>): ScannedCall | undefined {
   const fake = fakeKind(member.object, receivers)
-  if (fake === undefined || !Object.hasOwn(FAKE_ASSERTIONS[fake], member.name)) return undefined
-  const { says, classAt } = FAKE_ASSERTIONS[fake][member.name]!
+  if (fake === undefined) return undefined
   const site = { file, line: member.line }
-  const unread = (reason: string): ScannedCall => ({ kind: 'unreadAssertion', assertion: { ...site, text: `${member.name}(…)`, fake, reason } })
+  if (fake === 'mixed') {
+    const kinds = (Object.keys(FAKE_ASSERTIONS) as FakeKind[]).filter((kind) => Object.hasOwn(FAKE_ASSERTIONS[kind], member.name))
+    const reason = 'its receiver is a name the file binds to more than one kind of fake'
+    return kinds.length === 0 ? undefined : { kind: 'unreadAssertions', assertions: kinds.map((kind) => ({ ...site, text: `${member.name}(…)`, fake: kind, reason })) }
+  }
+  if (!Object.hasOwn(FAKE_ASSERTIONS[fake], member.name)) return undefined
+  const { says, classAt } = FAKE_ASSERTIONS[fake][member.name]!
+  const unread = (reason: string): ScannedCall => ({ kind: 'unreadAssertions', assertions: [{ ...site, text: `${member.name}(…)`, fake, reason }] })
   if (classAt === null) return { kind: 'assertions', assertions: [{ ...site, text: `${member.name}()`, fake, says, className: null }] }
   const listed = classAt === 'list' ? unwrapTypeAssertion(args[0] as BabelNode) : undefined
   if (classAt === 'list' && listed?.type !== 'ArrayExpression') return unread('its classes are not an array the file spells')
@@ -419,7 +426,7 @@ function scanAssertion(member: { object: BabelNode; name: string; line: number }
     const node = unwrapTypeAssertion(argument)
     if (node?.type !== 'Identifier') return unread('its class argument is not a name')
     const className = classes.get(node.name as string)
-    if (className === undefined) continue
+    if (className === undefined) return unread(`its class ${node.name as string} is not imported from a module of that name`)
     let times: number | undefined
     if (says === 'times') {
       const count = unwrapTypeAssertion(args[(classAt as number) + 1] as BabelNode)
@@ -653,7 +660,7 @@ function scanCases(ast: File, file: string, accept: (token: string) => boolean, 
       if (call.kind === 'request') entry.requests.push(call.request)
       else if (call.kind === 'unresolved') entry.unresolved.push(call.request)
       else if (call.kind === 'assertions') entry.assertions.push(...call.assertions)
-      else if (call.kind === 'unreadAssertion') entry.unreadAssertions.push(call.assertion)
+      else if (call.kind === 'unreadAssertions') entry.unreadAssertions.push(...call.assertions)
       else if (call.callee === undefined || !functions.has(call.callee)) entry.handedOff.push(call.site)
     }
     for (const token of tokens) scan.cases.set(token, [...(scan.cases.get(token) ?? []), entry])

@@ -12,6 +12,7 @@ import { collectionSlug } from '../inflect'
 import { quoteString } from '../schema-columns'
 import { escapeTemplateLiteral, importSpecifier, isBindingName, PATH_PARAM_PATTERN, quoteObjectKey } from '../utils'
 import { alreadyHoldingIds, bracketedTokens, isAcceptanceId, SKELETON_BOOT_FAILED } from './acceptance-status'
+import { EXPECTABLE_SIDE_EFFECTS, fakedUpstream } from './expected-side-effects'
 import type { PlanScaffoldFile } from './scaffold'
 import type { PlanScaffoldUnwritten } from './scaffold-http'
 import type { PlanAcceptance, PlanColumn, PlanDraft, PlanModel, PlanRoute, PlanSideEffect } from './schema'
@@ -267,7 +268,7 @@ class TestsEmitter {
   private sideEffectFor(id: string): { effect: PlanSideEffect; reason?: undefined } | { effect?: undefined; reason: string } {
     const effect = this.plan.sideEffects.find((candidate) => candidate.id === id)
     if (!effect) return { reason: `the plan declares no side effect ${id}` }
-    if (!FAKES[effect.kind]) return { reason: `no fake records a ${effect.kind} by its class` }
+    if (!EXPECTABLE_SIDE_EFFECTS.has(effect.kind) || !FAKES[effect.kind]) return { reason: `no fake records a ${effect.kind} by its class` }
     if (effect.module) return { reason: `${effect.name} is in the module ${effect.module}, whose classes a root test does not import` }
     const file = this.app.sideEffectFiles?.[`${effect.kind}:${effect.name}`]
     if (file === undefined) return { reason: `no file at ${SIDE_EFFECT_DIRS[effect.kind]}/${effect.name}.ts exports ${effect.name} yet, so the test cannot import it` }
@@ -331,8 +332,17 @@ class TestsEmitter {
     const fakes = new Map<string, string>()
     const asserted: string[] = []
     let effectsFailUnrouted = false
+    const expectedIds = new Set((behaviour.expect.sideEffects ?? []).map((entry) => entry.element))
     for (const expected of behaviour.expect.sideEffects ?? []) {
       const detail = `sideEffects ${expected.element}${expected.times === undefined ? '' : ` times ${expected.times}`}`
+      const planned = this.plan.sideEffects.find((candidate) => candidate.id === expected.element)
+      const upstream = planned && fakedUpstream(this.plan, planned, expectedIds)
+      if (planned && upstream) {
+        // A faked event runs no listener and a faked job never runs, so this test cannot see what they would send.
+        this.leave(behaviour, detail, `${planned.name} is sent behind ${upstream.name}, which this test fakes: assert it in a second test carrying this id that does not fake ${upstream.name}`, asserted)
+        if (expected.times !== 0) effectsFailUnrouted = true
+        continue
+      }
       const found = this.sideEffectFor(expected.element)
       const fake = found.effect && FAKES[found.effect.kind]
       if (!found.effect || !fake) this.leave(behaviour, detail, found.reason ?? 'no fake records it', asserted)

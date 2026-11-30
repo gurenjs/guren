@@ -69,8 +69,6 @@ describe('the fake assertion check of plan:verify', () => {
     const unasserted = ['[AC-comments-1] no test carrying it asserts that CommentPosted is dispatched on fakeEvents() or fakeBroadcasts()']
     expect((await judge(once, testFile('  using events = app.fakeEvents()', ''))).unasserted).toEqual(unasserted)
     expect((await judge(once, testFile('  using events = app.fakeEvents()', '  events.assertNotDispatched(CommentPosted)'))).unasserted).toEqual(unasserted)
-    const barrel = HEAD.replace("'../app/Events/CommentPosted'", "'../app/Events'")
-    expect((await judge(once, testFile('  using events = app.fakeEvents()', '  events.assertDispatched(CommentPosted)', barrel))).unasserted).toEqual(unasserted)
     const failure = behaviourRequestFailure(await judge(once, testFile('', '')))
     expect(failure?.reason).toBe('a behaviour\'s test does not assert, on the fake the request runs under, a side effect the behaviour expects')
   })
@@ -81,6 +79,35 @@ describe('the fake assertion check of plan:verify', () => {
     expect(await judge(twice, testFile('  using events = app.fakeEvents()', '  events.assertDispatchedTimes(CommentPosted, 2)'))).toEqual(clean)
     const never = planExpecting([{ element: 'event.CommentPosted', times: 0 }])
     expect(await judge(never, testFile('  using events = app.fakeEvents()', '  events.assertNothingDispatched()'))).toEqual(clean)
+  })
+
+  test('should not pass an assertion in a case that requests nothing, nor a broadcast absence for an event that must not happen', async () => {
+    const elsewhere = { 'tests/comments.test.ts': `${HEAD}\ntest('[AC-comments-1] requests', async () => {\n  await app.post('/posts/1/comments', { body: 'hi' }).assertRedirect()\n})\ntest('[AC-comments-1] asserts', () => {\n  using events = app.fakeEvents()\n  events.assertDispatched(CommentPosted)\n})\n` }
+    expect((await judge(once, elsewhere)).unasserted).toHaveLength(1)
+    const never = planExpecting([{ element: 'event.CommentPosted', times: 0 }])
+    expect((await judge(never, testFile('  using broadcasts = app.fakeBroadcasts()', '  broadcasts.assertNothingBroadcast()'))).unasserted).toHaveLength(1)
+  })
+
+  test('should read a fake assigned in a hook, and report a class or a receiver it cannot resolve apart from a miss', async () => {
+    const hooked = { 'tests/comments.test.ts': `${HEAD.replace("import { test }", 'import { beforeEach, test }')}\nlet events: ReturnType<TestApp['fakeEvents']>\nbeforeEach(() => {\n  events = app.fakeEvents()\n})\ntest('[AC-comments-1] a signed-in user can comment', async () => {\n  await app.post('/posts/1/comments', { body: 'hi' }).assertRedirect()\n  events.assertDispatched(CommentPosted)\n})\n` }
+    expect(await judge(once, hooked)).toEqual(clean)
+    const barrel = HEAD.replace("'../app/Events/CommentPosted'", "'../app/Events'")
+    const unresolved = await judge(once, testFile('  using events = app.fakeEvents()', '  events.assertDispatched(CommentPosted)', barrel))
+    expect(unresolved.unasserted).toEqual([])
+    expect(unresolved.unreadAssertions[0]).toContain('its class CommentPosted is not imported from a module of that name')
+    const mixed = { 'tests/comments.test.ts': `${HEAD}\ntest('other', () => {\n  using fake = app.fakeQueue()\n  void fake\n})\ntest('[AC-comments-1] a signed-in user can comment', async () => {\n  using fake = app.fakeEvents()\n  await app.post('/posts/1/comments', { body: 'hi' }).assertRedirect()\n  fake.assertDispatched(CommentPosted)\n})\n` }
+    expect((await judge(once, mixed)).unreadAssertions[0]).toContain('its receiver is a name the file binds to more than one kind of fake')
+  })
+
+  test('should not hold a tests:fail run to the assertion, whose class the step may not import yet', async () => {
+    counter += 1
+    const dir = join(ROOT, `app-${counter}`)
+    const files = testFile('', '')
+    await writeWorkspaceFiles(dir, files)
+    const carriers = await readBracketedTokenFiles(dir, Object.keys(files).map((file) => join(dir, file)), (token) => token === 'AC-comments-1')
+    const selection = { files: Object.keys(files), carriers }
+    expect((await readBehaviourRequests(dir, once, ['AC-comments-1'], selection, { sideEffects: false })).unasserted).toEqual([])
+    expect((await readBehaviourRequests(dir, once, ['AC-comments-1'], selection)).unasserted).toHaveLength(1)
   })
 
   test('should report a count it cannot read apart from a miss', async () => {
@@ -126,6 +153,21 @@ describe('the tests step of an expected side effect', () => {
     expect((await judge(plan, { [output.file.path]: removed })).unasserted).toEqual(['[AC-comments-1] no test carrying it asserts that CommentPosted is dispatched on fakeEvents() or fakeBroadcasts()'])
   })
 
+  test('should leave one sent behind an event the same test fakes as an unwritten() call, which the checks warn about', () => {
+    const document = { ...loadCommentsPlan(), planVersion: 3, sideEffects: [
+      effect('event.CommentPosted', 'event', ['action.comments.store']),
+      effect('listener.NotifyAuthor', 'listener', ['event.CommentPosted']),
+      effect('notification.NewComment', 'notification', ['listener.NotifyAuthor']),
+    ] } as Record<string, any>
+    document.tasks[0].acceptance[0].expect.sideEffects = [{ element: 'event.CommentPosted' }, { element: 'notification.NewComment' }]
+    const plan = PlanDraftSchema.parse(document)
+    const output = emit(plan, { 'event:CommentPosted': 'app/Events/CommentPosted.ts', 'notification:NewComment': 'app/Notifications/NewComment.ts' })
+    expect(output.unwritten).toContainEqual({ element: 'AC-comments-1', detail: 'sideEffects notification.NewComment', reason: 'NewComment is sent behind CommentPosted, which this test fakes: assert it in a second test carrying this id that does not fake CommentPosted' })
+    expect(output.file.contents).not.toContain('fakeNotifications()')
+    const warned = validatePlan(plan, planAppState()).filter((result) => result.key === 'plan:expected-side-effect')
+    expect(warned.map((result) => [result.elementId, result.status])).toEqual([['AC-comments-1', 'warn']])
+  })
+
   test('should leave one whose class it cannot import, or whose name the file binds, as an unwritten() call', () => {
     const plan = planExpecting([{ element: 'event.CommentPosted' }])
     expect(emit(plan, {}).unwritten).toContainEqual({ element: 'AC-comments-1', detail: 'sideEffects event.CommentPosted', reason: 'no file at app/Events/CommentPosted.ts exports CommentPosted yet, so the test cannot import it' })
@@ -141,6 +183,12 @@ describe('the reach of an expected side effect', () => {
     expect(behaviourCanReach(plan).has('job.IndexComment')).toBe(false)
     expect(planElementsWithoutBehaviour(plan).map((entry) => entry.id)).toEqual(expect.arrayContaining(['job.IndexComment', 'mail.CommentMail']))
     expect(planElementsWithoutBehaviour(plan).map((entry) => entry.id)).not.toContain('event.CommentPosted')
+  })
+
+  test('should reach nothing through an expectation that a side effect never happens, which a test passes before it exists', () => {
+    const plan = planExpecting([{ element: 'job.IndexComment', times: 0 }])
+    expect(behaviourReach(plan, ['AC-comments-1']).has('job.IndexComment')).toBe(false)
+    expect(planElementsWithoutBehaviour(plan).map((entry) => entry.id)).toContain('job.IndexComment')
   })
 
   test('should refuse a behaviour that expects a mail, which no test can assert by class', () => {

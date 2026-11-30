@@ -45,12 +45,16 @@ const REFERENCE_CARRIES_BEHAVIOUR: Record<PlanReferenceField, boolean | 'named'>
 /**
  * The elements the behaviours `acceptanceIds` exercise: what the carrying references reach
  * from them, and the controller of every action reached. A side effect is reached only where a
- * behaviour's `expect.sideEffects` names it.
+ * behaviour's `expect.sideEffects` names it as happening.
  */
 export function behaviourReach(plan: PlanDraft | Plan, acceptanceIds: Iterable<string>): Set<string> {
+  // `times: 0` asserts an absence, which a test passes before the side effect exists, so it shows nothing of it.
+  const absent = new Set(plan.tasks.flatMap((task) => task.acceptance.flatMap((behaviour) =>
+    (behaviour.expect.sideEffects ?? []).filter((entry) => entry.times === 0).map((entry) => `${behaviour.id}\0${entry.element}`))))
   const edges = new Map<string, string[]>()
   for (const reference of listPlanReferences(plan)) {
     if (REFERENCE_CARRIES_BEHAVIOUR[reference.field] === false) continue
+    if (reference.field === 'acceptance.sideEffects' && absent.has(`${reference.from.id}\0${reference.to}`)) continue
     edges.set(reference.from.id, [...(edges.get(reference.from.id) ?? []), reference.to])
   }
   const parents = planElementParents(plan)

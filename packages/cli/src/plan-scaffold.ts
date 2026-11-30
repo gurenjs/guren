@@ -44,6 +44,7 @@ import { exportedNames, readValidatorExports } from './plan/app-detail'
 import { requirePlanApproval } from './plan/approvals'
 import { writeFileAtomic } from './plan/beside'
 import { entityDocPath } from './plan/close-docs'
+import { EXPECTABLE_SIDE_EFFECTS } from './plan/expected-side-effects'
 import {
   emitPlanScaffold,
   plannedProviderFilePath,
@@ -172,14 +173,13 @@ function refuseStep(stepId: string, refusals: readonly string[], hint: string): 
   refuse([`plan:scaffold cannot write ${stepId}:`, ...refusals.map((line) => `  ${line}`), hint])
 }
 
-/** The root's model classes, and the app-relative file each is declared in, which the emitted files import. */
 /** `<kind>:<Class>` → the app-relative file a test imports an expected side effect from (RFC 0044 §4). */
 async function rootSideEffectFiles(root: string): Promise<Record<string, string>> {
-  const kinds = (['event', 'job', 'notification'] as const)
-  const found = await Promise.all(kinds.map(async (kind) => (await exportingClassFiles(root, kind)).map((file) => [`${kind}:${classNameFromPath(file)}`, file] as const)))
+  const found = await Promise.all([...EXPECTABLE_SIDE_EFFECTS].map(async (kind) => (await exportingClassFiles(root, kind)).map((file) => [`${kind}:${classNameFromPath(file)}`, file] as const)))
   return Object.fromEntries(found.flat())
 }
 
+/** The root's model classes, and the app-relative file each is declared in, which the emitted files import. */
 async function rootModelFiles(root: string, cache: ParseCache): Promise<Record<string, string>> {
   const models = (await discoverModelClasses(root, cache)).filter((model) => model.module === null)
   return Object.fromEntries(models.map((model) => [model.className, toPosixRelative(root, model.filePath)]))

@@ -541,9 +541,14 @@ name; anything else stays an `unwritten()` call. `plan:verify` reads the
 assertions in `judgeBehaviourRequests()`, so the drift re-check and the red
 runs of `change:evidence` hold to them too: an assertion of the opposite
 polarity, or another count than `times`, meets nothing, and one whose class or
-count is not spelled is reported apart. The assertion tables are
-`FAKE_ASSERTIONS` in `test-requests.ts`, pinned to the classes of
-`@guren/testing`.
+count is not spelled is reported apart. Only a `tests` command checks them, in a
+case that requests the route: a `tests:fail` run may precede the class. An
+entry with `times: 0` carries no reach, since its assertion passes before the
+side effect exists, and an expectation sent behind an event or job the same
+behaviour expects (`fakedUpstream()` in `plan/expected-side-effects.ts`) is a
+warning and an `unwritten()` call, since a test faking the first runs nothing
+that sends it. The assertion tables are `FAKE_ASSERTIONS` in
+`test-requests.ts`, pinned to the classes of `@guren/testing`.
 
 ### Package boundaries
 

@@ -121,7 +121,7 @@ Warning, advisory (the approval stands):
 
 この仕組みは改ざんを検出するためのもので、正しさを証明するものではありません。ファイルに書かれたリクエストは、実際に実行されるかどうかに関係なく通ります。
 
-副作用を期待する振る舞い（`expect.sideEffects`）では、その id を持つどれかのテストに、副作用のアサーションも必要です。アサーションは、テストが `TestApp` から用意した偽物に対して書きます。イベントは `fakeEvents()` か `fakeBroadcasts()`、ジョブは `fakeQueue()`、通知は `fakeNotifications()` です。クラスは、`import { CommentPosted } from '../app/Events/CommentPosted'` のように、同じ名前のモジュールからの import で指定します。アサーションの内容は計画と合っている必要があります。起きること（`assertDispatched`、`assertPushed`、`assertSent`）、起きないこと（`assertNot…`、すべてのクラスなら `assertNothing…`）、計画の `times` が示す回数（`…Times`）のどれかです。逆の内容のアサーションはないものと同じ扱いで、コマンドが失敗します。クラスや回数がファイルに書かれていないアサーションも、別の理由で失敗します。この確認があるので、検証が通ったステップで、振る舞いが期待する副作用を完了にできます。
+`tests` コマンドでは、副作用を期待する振る舞い（`expect.sideEffects`）の id を持ち、ルートにリクエストするテストに、副作用のアサーションも必要です。アサーションは、テストが `TestApp` から用意した偽物に対して書きます。イベントは `fakeEvents()` か `fakeBroadcasts()`、ジョブは `fakeQueue()`、通知は `fakeNotifications()` です。クラスは、`import { CommentPosted } from '../app/Events/CommentPosted'` のように、同じ名前のモジュールからの import で指定します。アサーションの内容は計画と合っている必要があります。起きること（`assertDispatched`、`assertPushed`、`assertSent`）、起きないこと（`assertNot…`、すべてのクラスなら `assertNothing…`）、計画の `times` が示す回数（`…Times`）のどれかです。逆の内容のアサーションはないものと同じ扱いで、コマンドが失敗します。起きてはいけないイベントに対する `assertNothingBroadcast()` も同じです。イベントは、発行されてもブロードキャストされないことがあるためです。クラス、回数、偽物がファイルから読み取れないアサーションも、別の理由で失敗します。`tests:fail` コマンドではアサーションを確認しません。テストで確かめるクラスが、後のステップまで存在しないことがあるためです。この確認があるので、検証が通ったステップで、振る舞いが期待する副作用を完了にできます。
 
 ## ステップの結果の詳細
 

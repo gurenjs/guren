@@ -179,9 +179,9 @@ describe('applyVerification with an approval that accepted elements without a be
   test('should hold one the approval did not accept, naming the re-approval, and keep the waiver alone where no approval stands', () => {
     const unaccepted = liftJob({ accepted: new Set() })
     expect(unaccepted).toMatchObject({ state: 'wired', hold: { kind: 'unreached' } })
-    expect(unaccepted.hold?.note).toEndWith('the approval of this hash did not accept it as complete without one, so approve the plan again (plan:approve records that), or waive it.')
+    expect(unaccepted.hold?.note).toEndWith('since the approval of this hash did not accept it as complete without one, approve the plan again (plan:approve records that), or waive it.')
 
-    expect(liftJob().hold?.note).toEndWith('no behaviour can reach it, so waive it.')
+    expect(liftJob().hold?.note).toEndWith("no behaviour names it in expect.sideEffects, so name it there and assert it in that behaviour's test, or waive it.")
   })
 
   test('should keep an accepted element accepted under a waiver, which it does not need', () => {

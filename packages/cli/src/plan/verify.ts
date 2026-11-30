@@ -343,7 +343,7 @@ export class PlanVerifier {
     }
     const { missing, findings: carried } = carrierFindings(found.step.acceptanceIds, carriers)
     // A test rewritten to request nothing still fails, so the red run it verified on proves nothing about it now.
-    const requests = await this.requestCheck(found.step)
+    const requests = await this.requestCheck(found.step, false)
     const findings = [...carried, ...capFindings(requests?.findings ?? [])]
     const reason = carried.length > 0 ? NOT_CARRIED : requests?.reason
     const command: PlanCommandRecord = {
@@ -570,10 +570,13 @@ export class PlanVerifier {
     return { files, carriers, label: `bun test ${files.join(' ')}`.trimEnd() }
   }
 
-  /** Whether each behaviour's test still requests its route, read once per test-file set: `undefined` when all do. */
-  private requestCheck(step: PlanDerivedStep): Promise<ReturnType<typeof behaviourRequestFailure>> {
-    return memoized(this.requestChecks, this.testKey(step), async () =>
-      behaviourRequestFailure(await readBehaviourRequests(this.options.root, this.plan, step.acceptanceIds, await this.selection(step))))
+  /**
+   * Whether each behaviour's test still requests its route, and with `sideEffects` asserts what it expects on a
+   * fake, read once per test-file set: `undefined` when all do. Only `tests` asks for the assertions (RFC 0044 §4).
+   */
+  private requestCheck(step: PlanDerivedStep, sideEffects: boolean): Promise<ReturnType<typeof behaviourRequestFailure>> {
+    return memoized(this.requestChecks, `${this.testKey(step)}\0${sideEffects}`, async () =>
+      behaviourRequestFailure(await readBehaviourRequests(this.options.root, this.plan, step.acceptanceIds, await this.selection(step), { sideEffects })))
   }
 
   /** The one run over the step's files, memoized as a promise so two commands on one key share it. */
@@ -613,7 +616,7 @@ export class PlanVerifier {
       return { label: 'bun test', status: 'fail', reason: `no test file carries ${ids.map((id) => `[${id}]`).join(', ')} as a literal token`, findings: [] }
     }
     // Before the run: a test emptied until it fails, or until it passes, is what this catches, and no run can.
-    const requests = await this.requestCheck(step)
+    const requests = await this.requestCheck(step, command === 'tests')
     if (requests) return { label: `not run: the requests ${files.join(', ')} makes were read`, status: 'fail', reason: requests.reason, findings: capFindings(requests.findings) }
     const carried = command === 'tests:fail' ? this.carried(step) : new Map<string, PlanRedRun>()
     const holding = command === 'tests:fail' ? ids.filter((id) => this.holding.has(id) && !carried.has(id)) : []
