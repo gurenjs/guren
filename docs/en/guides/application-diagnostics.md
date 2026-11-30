@@ -275,6 +275,19 @@ link is kept only when it points at the repository's own host.
 
 What a run uploaded is rebuilt field by field before the page sees it: an artifact is listed with its size and refused past 8 MB before it is downloaded, only its one file is read from the archive, and every value is written as text.
 
+### Line page
+
+`/_guren/line` shows each stage of the line as `guren factory:status --remote` reads it: its state, what it read, and the command that moves it on, so the merge stage is judged where `gh` can read the repository's rules. One read answers every tab for 30 seconds. The numbers of RFC 0040 §11 come from `change:stats`, which this version does not have, and the page says so.
+
+### When to look
+
+`guren inbox` prints one line: how many decisions wait on a person, and the Dev Center's address, starting the Dev Center when none runs. `--remote` also counts pull requests and issues through `gh`. The harness tells the agent to end each hand-off with that line, so the person learns the count with the work.
+
+```bash
+bunx guren inbox
+# Inbox: 2 waiting on a person: http://127.0.0.1:52011/_guren (pull requests and issues are counted with --remote)
+```
+
 ### Plans
 
 The top of the page lists the plans not closed at their current hash, with the

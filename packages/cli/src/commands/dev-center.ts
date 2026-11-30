@@ -2,6 +2,7 @@ import { resolve } from 'node:path'
 
 import { defineCommand } from '../define-command'
 import { ensureDevCenter, serveDevCenter, stopDevCenter } from '../dev-center-serve'
+import { formatInboxLine, inboxSummary } from '../inbox-line'
 
 export const devCenterCommand = defineCommand({
   meta: {
@@ -44,5 +45,21 @@ export const devCenterCommand = defineCommand({
     console.log(args.json ? JSON.stringify({ url: serving.state.url, pid: serving.state.pid, cwd: serving.state.cwd }, null, 2) : `Dev Center: ${serving.state.url}`)
     for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.once(signal, () => void serving.stop())
     await serving.closed
+  },
+})
+
+export const inboxCommand = defineCommand({
+  meta: {
+    name: 'inbox',
+    description: 'Print how many decisions wait on a person and the Dev Center\'s address, as one line to end a hand-off with (RFC 0040 §12). Starts the Dev Center when none answers. --remote also counts pull requests and issues through gh.',
+  },
+  args: {
+    remote: { type: 'boolean', description: 'Also read the open pull requests and issues through gh.' },
+    json: { type: 'boolean', description: 'Print the counts as JSON.' },
+    app: { type: 'string', description: 'The application root, when not the current directory.' },
+  },
+  async run({ args }) {
+    const summary = await inboxSummary(resolve(args.app ?? process.cwd()), { remote: args.remote === true })
+    console.log(args.json ? JSON.stringify(summary, null, 2) : formatInboxLine(summary))
   },
 })

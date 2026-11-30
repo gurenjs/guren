@@ -6,8 +6,10 @@ import { handleBoardListRequest, handleBoardRequest } from './dev-center-board'
 import { createInboxHandler, type InboxSources } from './dev-center-inbox'
 import { createRemoteHandler, type RemoteOptions } from './dev-center-remote'
 import { createChangeHandler, readChange, type ChangeReadOptions } from './dev-center-change'
+import { createLineHandler } from './dev-center-line'
+import type { FactoryStatusReport } from './factory-status'
 import { handleEvidenceRequest, serveBrowserScreenshot } from './dev-center-evidence'
-import { boardRoute, BOARDS_JSON_PATH, INBOX_JSON_PATH, INBOX_LINE_PATH, INBOX_REMOTE_PATH, changeRoute, BOARDS_PAGE_PATH, boardSlugFromPath, browserScreenshotRoute, MCP_APPS_PAGE_PATH, MCP_APPS_SANDBOX_PATH, mcpAppsSandboxOrigin, planEvidenceSlug, planReadinessRoute, planSlugFromPath, reviewRoute, UI_CATALOG_JSON_PATH, UI_CATALOG_PAGE_PATH } from './dev-center-links'
+import { boardRoute, BOARDS_JSON_PATH, INBOX_JSON_PATH, INBOX_LINE_PATH, INBOX_REMOTE_PATH, changeRoute, LINE_JSON_PATH, LINE_PAGE_PATH, BOARDS_PAGE_PATH, boardSlugFromPath, browserScreenshotRoute, MCP_APPS_PAGE_PATH, MCP_APPS_SANDBOX_PATH, mcpAppsSandboxOrigin, planEvidenceSlug, planReadinessRoute, planSlugFromPath, reviewRoute, UI_CATALOG_JSON_PATH, UI_CATALOG_PAGE_PATH } from './dev-center-links'
 import { handleReadinessRequest, type ReadinessRunner } from './dev-center-readiness'
 import { handleReviewRequest } from './dev-center-review'
 import { devCenterShell } from './dev-center-shell'
@@ -31,6 +33,8 @@ export function createDevCenterHandler(options: {
   remote?: RemoteOptions
   /** The `gh` the change page reads a pull request's evidence through, for tests. */
   change?: ChangeReadOptions
+  /** `factory:status` for the line page, for tests; defaults to a `--remote` read. */
+  line?: (cwd: string) => Promise<FactoryStatusReport>
   /** The app's Vite dev server, which renders the catalog's preview. */
   viteUrl?: () => string | undefined
 }): { fetch(request: Request): Promise<Response> } {
@@ -41,6 +45,7 @@ export function createDevCenterHandler(options: {
   const inbox = createInboxHandler(options.cwd, { plans: loadPlans, localChange: (root) => readChange(root, 'local'), ...options.inbox })
   const remote = createRemoteHandler(options.cwd, options.remote)
   const change = createChangeHandler(options.cwd, options.change)
+  const line = createLineHandler(options.cwd, options.line)
   const viteUrl = options.viteUrl ?? (() => process.env.VITE_DEV_SERVER_URL)
   let running: Promise<GraphResult> | undefined
   let queued: Promise<GraphResult> | undefined
@@ -89,6 +94,7 @@ export function createDevCenterHandler(options: {
       if (path === BOARDS_JSON_PATH) return handleBoardListRequest(options.cwd, options.boards)
       if (path === INBOX_JSON_PATH || path === INBOX_LINE_PATH) return inbox(request)
       if (path === INBOX_REMOTE_PATH) return remote(request)
+      if (path === LINE_JSON_PATH) return line(request)
       const changed = changeRoute(path)
       if (changed?.resource === 'json') return change(changed.id, request)
       if (path === UI_CATALOG_JSON_PATH) {
@@ -97,7 +103,7 @@ export function createDevCenterHandler(options: {
       }
       // A plan page is the same shell; the page looks its slug up in plans.json and never reads a path from it.
       const page = path === '/_guren' || path === '/_guren/' || path === UI_CATALOG_PAGE_PATH || path === MCP_APPS_PAGE_PATH || planSlugFromPath(path) !== undefined
-        || path === BOARDS_PAGE_PATH || boardSlugFromPath(path) !== undefined || changeRoute(path)?.resource === 'page'
+        || path === BOARDS_PAGE_PATH || boardSlugFromPath(path) !== undefined || changeRoute(path)?.resource === 'page' || path === LINE_PAGE_PATH
       if (!page) return new Response('Not found', { status: 404, headers })
       const html = devCenterShell()
       const scripts = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script\b[^>]*>/gi)]

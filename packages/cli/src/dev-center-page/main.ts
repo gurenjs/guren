@@ -1,7 +1,7 @@
 import type { GraphNode, GurenApplicationGraph, GraphResult } from '../application-graph'
 import type { PlanEvidence, StepBrowserEvidence, StepEvidence } from '../dev-center-evidence'
 import type { PlanReadiness } from '../dev-center-readiness'
-import { BOARDS_PAGE_PATH, boardSlugFromPath, changeRoute, browserScreenshotPath, MCP_APPS_PAGE_PATH, planEvidencePath, planPagePath, planReadinessPath, planReviewPath, planSlugFromPath, savedReviewPrompt, UI_CATALOG_PAGE_PATH, type PlanDecision } from '../dev-center-links'
+import { BOARDS_PAGE_PATH, boardSlugFromPath, changeRoute, LINE_PAGE_PATH, browserScreenshotPath, MCP_APPS_PAGE_PATH, planEvidencePath, planPagePath, planReadinessPath, planReviewPath, planSlugFromPath, savedReviewPrompt, UI_CATALOG_PAGE_PATH, type PlanDecision } from '../dev-center-links'
 import type { PlanOverview } from '../docs-viewer-plans'
 import { commandRow } from '../docs-viewer-page/dom'
 import type { RuntimeErrorResult } from '../runtime-errors'
@@ -10,6 +10,7 @@ import { loadBoard, loadBoards } from './boards'
 import { card, readJson } from './dom'
 import { loadInbox } from './inbox'
 import { loadChange } from './change'
+import { loadLine } from './line'
 import { startMcpAppsPreview } from './mcp-apps'
 import { loadUiCatalog } from './ui'
 import { attentionDecision, planAttention, sortPlans, STEP_TONE, stepRuntimeErrors, stepsByTask, verifiedCount, type DevCenterPlan, type PlanAttention } from './plans'
@@ -482,7 +483,14 @@ errorsButton.onclick = () => { void loadErrors() }
 const planPage = planSlugFromPath(location.pathname)
 const boardPage = boardSlugFromPath(location.pathname)
 const changePage = changeRoute(location.pathname)?.id
-if (changePage !== undefined) {
+if (location.pathname === LINE_PAGE_PATH) {
+  element('home').hidden = true
+  element('line-view').hidden = false
+  document.title = 'Line · Guren Dev Center'
+  const parts = { status: element('line-status'), body: element('line-body'), button: element<HTMLButtonElement>('refresh-line') }
+  parts.button.onclick = () => { void loadLine(parts, true) }
+  void loadLine(parts)
+} else if (changePage !== undefined) {
   element('home').hidden = true
   element('change-view').hidden = false
   const parts = { status: element('change-status'), title: element('change-title'), body: element('change-body'), button: element<HTMLButtonElement>('refresh-change') }
