@@ -36,7 +36,7 @@ describe('planBesideExclusions', () => {
     ])
   })
 
-  test('should add the plan, its approvals, its decision log and its revisions directory with records', () => {
+  test('should add the plan, its approvals, its decision log, its proposal and its revisions directory with records', () => {
     const excluded = planBesideExclusions('/app', '/app/comments.plan.json', { records: true })
 
     expect(excluded.filter((pathspec) => pathspec.startsWith(':(exclude,literal)'))).toEqual([
@@ -44,6 +44,7 @@ describe('planBesideExclusions', () => {
       ':(exclude,literal)comments.plan.json',
       ':(exclude,literal)comments.approvals.json',
       ':(exclude,literal)comments.decisions.json',
+      ':(exclude,literal)comments.proposal.json',
       ':(exclude,literal)comments.revisions',
     ])
     expect(planBesideExclusions('/app', '/app/docs/plans/comments/plan.json', { records: true })).toContain(':(exclude,literal)docs/plans/comments/revisions')
