@@ -104,7 +104,9 @@ EOF
 - Feedback applies to the page it came from: render again after every change,
   report as in step 2, and have the person review the new page.
 - After approval, the plan changes only through `plan:revise`, and the person
-  approves it again.
+  approves it again. A proposed plan the reviewer sends back changes the same
+  way: revise it, then run `plan:approve --propose` again and push both to the
+  same pull request.
 
 ## 4. Hand off
 

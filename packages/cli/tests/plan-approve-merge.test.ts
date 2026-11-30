@@ -5,7 +5,9 @@ import { join } from 'node:path'
 import type { GhResult, GhRunner } from '../src/github-cli'
 import { approvingReviewer, formatPlanFromMerge, planApproveFromMerge } from '../src/plan-approve-merge'
 import { planApproveFile } from '../src/plan-approve'
+import { planReviseFile } from '../src/plan-revise'
 import { planApprovalsPath, readPlanApprovalStanding, requirePlanApproval } from '../src/plan/approvals'
+import { readOpenPlan } from '../src/plan/open-plan'
 import { planMergeApprovalPath, planProposalPath, readPlanProposal } from '../src/plan/proposal'
 import { PlanSchema } from '../src/plan/schema'
 import { createTempRoot, writeWorkspaceFiles } from './helpers'
@@ -38,6 +40,8 @@ async function proposedApp(name: string) {
   git(app, 'init', '-q')
   git(app, 'add', '-A')
   git(app, 'commit', '-q', '-m', 'init')
+  git(app, 'config', 'user.name', 'Proposer')
+  git(app, 'config', 'user.email', 'proposer@example.com')
   const plan = join(app, 'comments.plan.json')
   const report = await planApproveFile(plan, { app: planAppState(), appRoot: app, now: NOW, propose: true })
   return { app, plan, report }
@@ -100,6 +104,29 @@ describe('plan:approve --propose (RFC 0040 §5)', () => {
     const parsed = PlanSchema.parse(JSON.parse(await readFile(plan, 'utf8')))
     await expect(requirePlanApproval(plan, parsed, 'nothing runs')).rejects.toThrow(`guren plan:approve ${plan} --from-merge`)
     expect(await Bun.file(planMergeApprovalPath(app, plan)).exists()).toBe(false)
+  })
+
+  test('should keep a proposed plan out of the open plans, as an unapproved one', async () => {
+    const { app, plan } = await proposedApp('propose-open')
+
+    expect(await readOpenPlan(app, plan)).toEqual({ kind: 'skipped' })
+  })
+
+  test('should revise a proposed plan, whose result is proposed again by --propose', async () => {
+    const { app, plan } = await proposedApp('propose-revise')
+    const document = JSON.parse(await readFile(plan, 'utf8')) as { models: Array<{ id: string; columns: Array<{ id: string; type: string }> }> }
+    const copy = structuredClone(document)
+    copy.models.find((model) => model.id === 'model.comment')!.columns.find((column) => column.id === 'column.comment.body')!.type = 'string'
+    const copyPath = join(ROOT, 'propose-revise-copy.json')
+    await Bun.write(copyPath, JSON.stringify(copy))
+
+    await planReviseFile(plan, { app, edited: copyPath, message: 'comments are short' })
+    expect((await standingOf(plan))?.state).toBe('unapproved')
+    git(app, 'add', '-A')
+    git(app, 'commit', '-q', '-m', 'revise')
+
+    const again = await planApproveFile(plan, { app: planAppState(), appRoot: app, now: NOW, propose: true })
+    expect((await standingOf(plan))).toMatchObject({ state: 'proposed', hash: again.plan.hash })
   })
 
   test('should leave the plan unapproved once it is edited after the proposal', async () => {

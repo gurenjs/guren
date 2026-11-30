@@ -61,7 +61,7 @@ export async function readApprovedPlan(appRoot: string, path: string, consequenc
     return { kind: 'unreadable', reason: (error as Error).message }
   }
   const standing = await readPlanApprovalStanding(path, plan)
-  if (standing === undefined || standing.state === 'unapproved') return { kind: 'skipped' }
+  if (standing === undefined || standing.state === 'unapproved' || standing.state === 'proposed') return { kind: 'skipped' }
   if (standing.state === 'unreadable') return { kind: 'unreadable', reason: standing.reason }
   if (standing.state === 'baseline-removed') return { kind: 'baseline-removed', reason: describeUnapproved(file, standing, consequence) }
   // Only a plan with a baseline has the hash an `approved` standing names.
