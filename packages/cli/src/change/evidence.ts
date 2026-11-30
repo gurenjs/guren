@@ -13,6 +13,7 @@ import { ownCliVersion } from '../cli-entry'
 import type { GateReport } from '../gate'
 import { writeFileAtomic } from '../plan/beside'
 import { declarationNote, judgeChangeLane, rendersPages, type ChangeLaneReport, type Lane } from './lane'
+import { buildReadingList, renderReadingList, type ReadingList } from './reading-list'
 import { REVIEW_DOC_FILE, syncReviewDoc, type ReviewDocResult } from './review-doc'
 import { policyNote, REVIEW_POLICY_FILE } from './review-policy'
 import { openChange, resolveChange } from './resolve'
@@ -71,6 +72,8 @@ export interface ChangeEvidence {
   eligible: boolean
   /** The head's per-route security records, which a later change's base record is read from; why there are none otherwise. */
   securityRecords: SecurityRecords | { unavailable: string; code: SecurityRecordsUnavailable }
+  /** What a person reads of the change (RFC 0040 §12): absent when the change could not be read, `unavailable` when the list could not be built. */
+  readingList?: ReadingList | { unavailable: string }
 }
 
 /**
@@ -187,6 +190,8 @@ export interface ChangeEvidenceOptions {
   baseRecord?: string
   /** Defaults to `change:lane`'s own judgement; `records` takes the head's security records, or why there are none. */
   lane?: (cwd: string, base: string, head: string, audit: boolean, deps: boolean, records?: HeadRecordsSink, baseRecord?: string) => Promise<ChangeLaneReport>
+  /** Builds the reading list from the judged change; defaults to `buildReadingList()`. */
+  readingList?: (cwd: string, lane: ChangeLaneReport) => Promise<ReadingList>
   /** Defaults to `runBrowserEvidence()`: asked only for a change a page renders from, in an app with the Playwright config. */
   browserRun?: (cwd: string, paths: readonly string[], routesOrCatalogs: boolean, options?: BrowserRunOptions) => Promise<BrowserEvidenceRun | BrowserEvidenceUnavailable>
   /** Defaults to {@link gatherPlanEvidence}: asked only while a plan at the head is not closed. */
@@ -588,6 +593,8 @@ export async function collectChangeEvidence(options: ChangeEvidenceOptions): Pro
 
   const codes = new Set(lane?.facts.map((fact) => fact.code) ?? [])
   const migrationImpact = codes.has('migration-destructive') ? 'destructive' : codes.has('migration') ? 'additive' : 'none'
+  const readingList = lane === undefined ? undefined
+    : await (options.readingList ?? ((root, judged) => buildReadingList({ cwd: root, lane: judged })))(cwd, lane).catch((error: unknown): { unavailable: string } => ({ unavailable: firstLine(error) }))
 
   return {
     schemaVersion: 1,
@@ -599,6 +606,7 @@ export async function collectChangeEvidence(options: ChangeEvidenceOptions): Pro
     holds,
     eligible: lane !== undefined && lane.floor === 'low' && holds.length === 0 && gate.ok,
     securityRecords,
+    ...(readingList ? { readingList } : {}),
   }
 }
 
@@ -685,6 +693,9 @@ export function renderEvidenceMarkdown(evidence: ChangeEvidence): string {
   }
   if (evidence.holds.length > 0) {
     lines.push('', '### Holds', '', ...evidence.holds.map((hold) => `- \`${hold.code}\`: ${hold.message}`))
+  }
+  if (evidence.readingList) {
+    lines.push('', ...('unavailable' in evidence.readingList ? ['### Reading list', '', `The reading list could not be built: ${evidence.readingList.unavailable}`] : renderReadingList(evidence.readingList)))
   }
   lines.push('', '### Gate', '', '| Stage | Status |', '| --- | --- |', ...evidence.gate.stages.map((stage) => `| ${stage.name} | ${stage.status} |`))
   if (lane) {
