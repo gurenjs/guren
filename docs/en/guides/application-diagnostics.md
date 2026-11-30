@@ -266,6 +266,15 @@ what was not read says so, and the next load tries again. A lesson that would no
 load, and a pull request past the 100 files `gh` lists, are named there too. Titles and links from GitHub are shown as text, and a
 link is kept only when it points at the repository's own host.
 
+### Change page
+
+`/_guren/changes/<id>` shows one change, opening with the reading list `change:evidence` builds (see [Change Review](./change-review.md#changeevidence)): each item with its question and its locations, then the floor and holds, the facts, the gate stages, the plans with their steps and red runs, the browser cases, and a link to the full diff.
+
+- `/_guren/changes/local` reads this checkout's last `change:evidence` from `.guren/evidence/evidence.json`. When that change is not eligible for low, the inbox lists it.
+- `/_guren/changes/<number>` reads a pull request through `gh`: what the newest Change run on its head uploaded for its base, `guren-evidence-<head>` where the workflow uploads it, else `guren-record-<head>`, which carries codes and lanes only and no reading list. Locations link to the head on GitHub, a deleted file's to the merge base. The inbox opens each pull request here.
+
+Every value read is checked field by field and written as text. A run still going, or none, is said in place of the change.
+
 ### Plans
 
 The top of the page lists the plans not closed at their current hash, with the

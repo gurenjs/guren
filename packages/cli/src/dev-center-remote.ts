@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os'
 import { join, posix, relative, sep } from 'node:path'
 
 import { createSharedRead, INBOX_VERSION, inboxResponse, type InboxItem } from './dev-center-inbox'
+import { changePagePath } from './dev-center-links'
 import { parseDocFrontmatter } from './docs-frontmatter'
 import { repositoryRoot } from './factory-status'
 import { defaultGh, ghRepository, type GhRepository, type GhRunner } from './github-cli'
@@ -126,20 +127,20 @@ export function recordVerdict(value: unknown): RecordVerdict | undefined {
   return { head: record.head, base: record.base, floor: record.floor as RecordVerdict['floor'], holds: holds as string[], gateOk: record.gate?.ok === true }
 }
 
-const downloadRecordDefault: NonNullable<RemoteOptions['downloadRecord']> = async (gh, repo, runId, sha, cwd) => {
-  const dir = await mkdtemp(join(tmpdir(), 'guren-record-'))
+/** One JSON file of a run's artifact, read through one handle so the file measured is the file read; `undefined` when absent or past `limit` bytes. */
+export async function readArtifactJson(gh: GhRunner, repo: string, runId: number, artifact: string, file: string, cwd: string, limit: number): Promise<unknown | undefined> {
+  const dir = await mkdtemp(join(tmpdir(), 'guren-artifact-'))
   try {
-    const result = await gh(['run', 'download', String(runId), '--repo', repo, '--name', `guren-record-${sha}`, '--dir', dir], cwd)
+    const result = await gh(['run', 'download', String(runId), '--repo', repo, '--name', artifact, '--dir', dir], cwd)
     if (!result.ok) return undefined
-    // One handle for the size and the read, so the file measured is the file read.
-    const handle = await open(join(dir, 'record.json'), 'r').catch(() => undefined)
+    const handle = await open(join(dir, file), 'r').catch(() => undefined)
     if (!handle) return undefined
     try {
       const info = await handle.stat()
-      if (!info.isFile() || info.size > RECORD_BYTES_LIMIT) return undefined
-      const buffer = Buffer.alloc(RECORD_BYTES_LIMIT + 1)
+      if (!info.isFile() || info.size > limit) return undefined
+      const buffer = Buffer.alloc(limit + 1)
       const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0)
-      return bytesRead > RECORD_BYTES_LIMIT ? undefined : parseJson(buffer.subarray(0, bytesRead).toString('utf8'))
+      return bytesRead > limit ? undefined : parseJson(buffer.subarray(0, bytesRead).toString('utf8'))
     } finally {
       await handle.close()
     }
@@ -147,6 +148,8 @@ const downloadRecordDefault: NonNullable<RemoteOptions['downloadRecord']> = asyn
     await rm(dir, { recursive: true, force: true })
   }
 }
+
+const downloadRecordDefault: NonNullable<RemoteOptions['downloadRecord']> = (gh, repo, runId, sha, cwd) => readArtifactJson(gh, repo, runId, `guren-record-${sha}`, 'record.json', cwd, RECORD_BYTES_LIMIT)
 
 type Sorted = { bucket: 'items' | 'withAgent' | 'flowing' | 'pending'; item: InboxItem }
 
@@ -159,8 +162,8 @@ interface Context {
 }
 
 /** Whether `base` is on the pull request's base branch: a record made against another base answers another change. */
-async function onBaseBranch(context: Context, base: string, branch: string): Promise<boolean> {
-  const compare = await context.gh(['api', '--hostname', context.repository.host, `${context.repository.apiPath}/compare/${base}...${encodeURIComponent(branch)}`, '--jq', '.status'], context.cwd)
+export async function baseOnBranch(gh: GhRunner, repository: GhRepository, base: string, branch: string, cwd: string): Promise<boolean> {
+  const compare = await gh(['api', '--hostname', repository.host, `${repository.apiPath}/compare/${base}...${encodeURIComponent(branch)}`, '--jq', '.status'], cwd)
   return compare.ok && ['ahead', 'identical'].includes(compare.stdout.trim())
 }
 
@@ -169,8 +172,8 @@ async function onBaseBranch(context: Context, base: string, branch: string): Pro
  * not change the base) and one whose record answers another base are passed over, so neither hides an earlier verdict.
  */
 async function sortPull(pull: PullRequest, context: Context): Promise<Sorted> {
-  const link = safeLink(pull.url, context.repository)
-  const base = { title: `#${pull.number} ${pull.title}`, ...(link ? { link } : {}) }
+  // Each pull request opens on its change page, which links to GitHub from there.
+  const base = { title: `#${pull.number} ${pull.title}`, link: changePagePath(pull.number) }
   const pending = (detail: string): Sorted => ({ bucket: 'pending', item: { kind: 'change-pending', ...base, detail } })
   if (pull.isDraft) return { bucket: 'withAgent', item: { kind: 'change-draft', ...base, detail: 'A draft pull request: the agent has not handed it over.' } }
   const listed = await context.gh(['run', 'list', '--repo', context.repo, '--workflow', CHANGE_WORKFLOW, '--event', 'pull_request', '--commit', pull.headRefOid, '--limit', String(RUNS_PER_HEAD), '--json', 'databaseId,status,conclusion'], context.cwd)
@@ -185,7 +188,7 @@ async function sortPull(pull: PullRequest, context: Context): Promise<Sorted> {
       if (run.conclusion !== 'success') return { bucket: 'withAgent', item: { kind: 'change-failed', ...base, detail: `Its ${CHANGE_WORKFLOW} run ended ${run.conclusion} before it recorded the change: the agent's to fix.` } }
       continue
     }
-    if (!(await onBaseBranch(context, verdict.base, pull.baseRefName))) continue
+    if (!(await baseOnBranch(context.gh, context.repository, verdict.base, pull.baseRefName, context.cwd))) continue
     if (!verdict.gateOk) return { bucket: 'withAgent', item: { kind: 'change-failed', ...base, detail: 'Its gate failed: the agent\'s to fix.' } }
     if (verdict.floor !== 'low' || verdict.holds.length > 0) {
       const why = [`floor ${verdict.floor}`, ...(verdict.holds.length ? [`held by ${verdict.holds.join(', ')}`] : [])].join(', ')

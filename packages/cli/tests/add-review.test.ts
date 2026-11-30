@@ -122,8 +122,11 @@ describe('guren add review', () => {
     expect(workflow).toContain('ref: ${{ env.HEAD }}')
     expect(workflow).toContain('fetch-depth: 0')
     expect(workflow).toContain('bunx guren change:evidence --base "$BASE" --head "$HEAD" "${args[@]}"\n')
-    expect(workflow.match(/if: \$\{\{ !cancelled\(\) && hashFiles\('\.guren\/evidence\/[a-z.]+'\) != '' \}\}\n {8}continue-on-error: true/g)).toHaveLength(2)
-    expect(workflow).not.toMatch(/^\s*retention-days:/m)
+    expect(workflow.match(/if: \$\{\{ !cancelled\(\) && hashFiles\('\.guren\/evidence\/[a-z.]+'\) != '' \}\}\n {8}continue-on-error: true/g)).toHaveLength(3)
+    // The record is the base later changes are compared with, so only the evidence the change page reads expires.
+    const record = workflow.slice(workflow.indexOf('- name: Record'), workflow.indexOf('- name: Evidence'))
+    expect(record).not.toMatch(/^\s*retention-days:/m)
+    expect(workflow.slice(workflow.indexOf('- name: Evidence'))).toContain('name: guren-evidence-${{ env.HEAD }}')
     expect(workflow).toContain('types: [opened, synchronize, reopened, edited]')
     expect(workflow).toContain("if: ${{ github.event.action != 'edited' || github.event.changes.base != null }}")
     expect(workflow).toContain('git fetch --no-tags origin "$BASE"')

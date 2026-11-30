@@ -4,7 +4,8 @@
  * disagree. The line's stages and the pull requests and issues (`dev-center-remote.ts`) are requests of their own,
  * since `factory:status` introspects the app and the remote read goes through `gh`.
  */
-import { INBOX_LINE_PATH, planPagePath } from './dev-center-links'
+import type { ChangeRead } from './dev-center-change'
+import { changePagePath, INBOX_LINE_PATH, planPagePath } from './dev-center-links'
 import { planAttention, type PlanAttention } from './dev-center-page/plans'
 import { scanDocs, type DocRef } from './docs-index'
 import { readPlanOverview, type PlanOverview } from './docs-viewer-plans'
@@ -101,6 +102,13 @@ const READ_STAGES: ReadonlySet<FactoryStage> = new Set(['intake', 'plan', 'imple
 // A fix that is a whole command; one with a placeholder or written as prose goes in the detail, never on a copy button.
 const RUNNABLE_FIX = /^bunx guren [^<>|;&$`]*$/u
 
+/** This checkout's last `change:evidence`, when it is not eligible for low: the change it judged waits on a person. */
+export function inboxFromLocalChange(change: ChangeRead): InboxItem[] {
+  if ('status' in change || change.eligible !== false) return []
+  const why = [`floor ${change.floor ?? 'unknown'}`, ...(change.holds.length ? [`held by ${change.holds.map((hold) => hold.code).join(', ')}`] : []), ...(change.gate && !change.gate.ok ? ['the gate failed'] : [])].join(', ')
+  return [{ kind: 'held-change', title: 'This checkout\'s last change:evidence', detail: `Read it before it goes out: ${why}.`, link: changePagePath('local') }]
+}
+
 export function inboxFromLine(report: FactoryStatusReport): Pick<InboxLineReport, 'items' | 'unread'> {
   const items = report.stages
     .filter((stage) => stage.status === 'missing')
@@ -114,6 +122,8 @@ export function inboxFromLine(report: FactoryStatusReport): Pick<InboxLineReport
 
 export interface InboxSources {
   plans?: (cwd: string) => Promise<PlanOverview>
+  /** This checkout's last `change:evidence`, read as the change page reads it. */
+  localChange?: (cwd: string) => Promise<ChangeRead>
   docs?: (cwd: string) => Promise<DocRef[]>
   line?: (cwd: string) => Promise<FactoryStatusReport>
 }
@@ -125,9 +135,10 @@ export async function readInbox(cwd: string, sources: InboxSources = {}): Promis
     (sources.docs ?? scanDocs)(cwd).catch((error: Error) => { unread.push(`docs/ could not be read: ${error.message}`); return undefined }),
   ])
   const fromPlans = plans ? inboxFromPlans(plans, cwd) : { items: [], withAgent: [], unread: [] }
+  const local = sources.localChange ? await sources.localChange(cwd).catch(() => undefined) : undefined
   return {
     schemaVersion: INBOX_VERSION,
-    items: [...fromPlans.items, ...(docs ? inboxFromLessons(docs) : [])],
+    items: [...fromPlans.items, ...(docs ? inboxFromLessons(docs) : []), ...(local ? inboxFromLocalChange(local) : [])],
     withAgent: fromPlans.withAgent,
     unread: [...unread, ...fromPlans.unread],
   }

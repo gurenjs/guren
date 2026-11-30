@@ -38,6 +38,22 @@ export const BOARDS_JSON_PATH = '/_guren/boards.json'
 export const INBOX_JSON_PATH = '/_guren/inbox.json'
 export const INBOX_LINE_PATH = '/_guren/inbox/line.json'
 export const INBOX_REMOTE_PATH = '/_guren/inbox/remote.json'
+
+/** A change (RFC 0040 §12): `local` for this checkout's last `change:evidence`, else a pull request's number. */
+const CHANGE_RESOURCE = /^\/_guren\/changes\/(local|[1-9]\d{0,9})(?:\/(change\.json))?$/
+
+export function changePagePath(id: string | number): string {
+  return `/_guren/changes/${id}`
+}
+
+export function changeJsonPath(id: string | number): string {
+  return `${changePagePath(id)}/change.json`
+}
+
+export function changeRoute(pathname: string): { id: string; resource: 'page' | 'json' } | undefined {
+  const match = CHANGE_RESOURCE.exec(pathname)
+  return match ? { id: match[1]!, resource: match[2] ? 'json' : 'page' } : undefined
+}
 const BOARD_PAGE = /^\/_guren\/boards\/([^/]+)$/
 // `endpoint.ts` in @guren/server spells the ops path for its CSRF rule.
 const BOARD_RESOURCE = /^\/_guren\/boards\/([^/]+)\/(board\.json|ops|status)$/
