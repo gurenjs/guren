@@ -176,10 +176,10 @@ bunx guren plan:approve docs/plans/comments/plan.json --from-merge
 `--from-merge` asks GitHub through your `gh` and approves the plan only when every one of these holds:
 
 - The proposal is on the default branch, and the commit that last changed it there came from a merged pull request. A direct push approves nothing.
-- At that pull request's merge commit, the plan and the proposal both carry the hash this checkout proposes.
-- A person other than the pull request's author approved its last head, and no later review of theirs requested changes or was dismissed. A bot's approval does not count.
+- The plan and the proposal are the ones this checkout holds at three places: the pull request's last head, its merge commit and the tip of the default branch.
+- Before the merge, a person other than the pull request's author approved its last head, and no later review of theirs before the merge requested changes or was dismissed. A bot's approval and a review submitted after the merge do not count.
 
-The answer is cached in `.guren/plans/comments.merge-approval.json`, which is git-ignored, so approving writes no second commit. A fresh clone reads the plan as `proposed` until someone runs `--from-merge` there. Where there is no second person, the person runs `plan:approve` without a flag, as above. An agent never runs it that way, since that is the person's approval.
+The answer is cached in `.guren/plans/comments.merge-approval.json`, which is git-ignored, so approving writes no second commit. It names the plan's path and the proposal it approved, so editing the proposal afterwards turns the plan back to `proposed`. Running `--propose` again on a plan whose proposal is already at its hash leaves the proposal as it is. A change that commits the cache is read as a plan record, like an approval. A fresh clone reads the plan as `proposed` until someone runs `--from-merge` there. Where there is no second person, the person runs `plan:approve` without a flag, as above. An agent never runs it that way, since that is the person's approval.
 
 ## Revising: `plan:revise`
 

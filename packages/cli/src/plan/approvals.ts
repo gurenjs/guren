@@ -11,7 +11,7 @@ import { z } from 'zod'
 import { CliError } from '../cli-error'
 import { planSiblingPath, readBesideRecord, writeFileAtomic, type BesideRecordRead } from './beside'
 import { canonicalJson, planHash } from './identity'
-import { planAppRoot, readPlanMergeApproval, readPlanProposal, type PlanProposal } from './proposal'
+import { planPathInApp, planProposalDigest, readPlanMergeApproval, readPlanProposal, type PlanProposal } from './proposal'
 import { hasBaseline } from './render'
 import { listPlanAlterIds, type Plan, type PlanDraft } from './schema'
 import type { PlanPropertyReading } from './status'
@@ -200,7 +200,7 @@ export type PlanApprovalStanding =
   | { state: 'approved'; hash: string; approval: PlanApproval }
   | { state: 'unapproved'; hash: string }
   | { state: 'proposed'; hash: string; proposal: PlanProposal }
-  | { state: 'baseline-removed'; hash: null; approvals: number }
+  | { state: 'baseline-removed'; hash: null; approvals: number; proposed?: true }
   | { state: 'unreadable'; hash: string | null; reason: string }
 
 export type PlanApprovedStanding = Extract<PlanApprovalStanding, { state: 'approved' }>
@@ -211,14 +211,19 @@ export async function readPlanApprovalStanding(planPath: string, plan: PlanDraft
   const read = await readPlanApprovals(planPath)
   if (read.unreadable) return { state: 'unreadable', hash, reason: read.unreadable }
   const approvals = read.value?.approvals ?? []
-  if (hash === null) return approvals.length > 0 ? { state: 'baseline-removed', hash, approvals: approvals.length } : undefined
+  if (hash === null) {
+    if (approvals.length > 0) return { state: 'baseline-removed', hash, approvals: approvals.length }
+    // A proposal is stamped with the baseline, so a draft beside one lost it; the merge cache alone is git-ignored and may outlive it.
+    const proposal = await readPlanProposal(planPath)
+    return proposal.value || proposal.unreadable ? { state: 'baseline-removed', hash, approvals: 0, proposed: true } : undefined
+  }
   const approval = read.value && approvalAt(read.value, hash)
   if (approval) return { state: 'approved', hash, approval }
   // A proposal at this hash is approved once a merged, reviewed pull request said so; else it waits on that merge.
   const proposal = (await readPlanProposal(planPath)).value
   if (proposal?.hash !== hash) return { state: 'unapproved', hash }
-  const merged = await readPlanMergeApproval(planAppRoot(planPath), planPath)
-  if (merged?.hash !== hash) return { state: 'proposed', hash, proposal }
+  const merged = await readPlanMergeApproval(planPath)
+  if (merged?.hash !== hash || merged.plan !== planPathInApp(planPath) || merged.proposal !== planProposalDigest(proposal)) return { state: 'proposed', hash, proposal }
   return {
     state: 'approved',
     hash,
@@ -239,7 +244,7 @@ export function describeUnapproved(planPath: string, standing: Exclude<PlanAppro
     case 'unreadable':
       return `${standing.reason}\nNo approval of ${planPath} can be read, so ${consequence}. Fix the approvals file, then run this again.`
     case 'baseline-removed':
-      return `${planPath} has lost its baseline, but ${standing.approvals} approval(s) are recorded beside it, so ${consequence}: a plan is approved with its baseline, and without one it is no longer the plan anyone approved. Restore the baseline, keep the new draft in a file of its own, or run guren plan:approve ${planPath} to approve it again.`
+      return `${planPath} has lost its baseline, but ${standing.proposed ? 'a proposal is' : `${standing.approvals} approval(s) are`} recorded beside it, so ${consequence}: a plan is approved with its baseline, and without one it is no longer the plan anyone approved. Restore the baseline, keep the new draft in a file of its own, or run guren plan:approve ${planPath} to approve it again.`
     case 'proposed':
       return `${planPath} is proposed at its hash ${standing.hash} and not approved yet, so ${consequence}: merging its pull request with an approving review by someone other than its author approves it. After the merge, run guren plan:approve ${planPath} --from-merge; where there is no second person, the person approves it with guren plan:approve ${planPath}.`
     case 'unapproved':

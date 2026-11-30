@@ -5,12 +5,14 @@
  * unapproved. `plan:approve --from-merge` asks GitHub whether a person other than the author approved the pull
  * request that merged it, and keeps the answer under `.guren/plans/`, recomputed on a fresh clone.
  */
+import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join, relative, resolve, sep } from 'node:path'
 
 import { z } from 'zod'
 
 import { planSiblingPath, planSlug, readBesideRecord, writeFileAtomic, type BesideRecordRead } from './beside'
+import { canonicalJson } from './identity'
 import { ensurePlanStateIgnored, PLAN_STATE_DIR } from './state'
 
 const PROPOSAL_VERSION = 1
@@ -39,6 +41,10 @@ export type PlanProposal = z.infer<typeof PlanProposalSchema>
 export const PlanMergeApprovalSchema = z.object({
   mergeApprovalVersion: z.literal(MERGE_APPROVAL_VERSION),
   hash: z.string(),
+  /** The plan's path from its application root, so the answer does not carry over to another plan of the same slug. */
+  plan: z.string(),
+  /** {@link planProposalDigest} of the proposal the merge carried, so a proposal edited after it approves nothing. */
+  proposal: z.string(),
   /** `owner/repo` on its host. */
   repository: z.string(),
   pull: z.number().int().positive(),
@@ -49,6 +55,16 @@ export const PlanMergeApprovalSchema = z.object({
 })
 
 export type PlanMergeApproval = z.infer<typeof PlanMergeApprovalSchema>
+
+/** A digest of everything a proposal binds, read the same whatever its key order or whitespace. */
+export function planProposalDigest(proposal: PlanProposal): string {
+  return createHash('sha256').update(canonicalJson(proposal), 'utf8').digest('hex')
+}
+
+/** The plan's path from {@link planAppRoot}, as the merge approval names it. */
+export function planPathInApp(planPath: string): string {
+  return relative(planAppRoot(planPath), resolve(planPath)).split(sep).join('/')
+}
 
 export function planProposalPath(planPath: string): string {
   return planSiblingPath(planPath, 'proposal')
@@ -71,17 +87,20 @@ export function planAppRoot(planPath: string): string {
   }
 }
 
-/** Under the git-ignored state directory: GitHub's answer, recomputed by `--from-merge` on a fresh clone. */
-export function planMergeApprovalPath(appRoot: string, planPath: string): string {
-  return join(appRoot, PLAN_STATE_DIR, `${planSlug(planPath)}.merge-approval.json`)
+/**
+ * Under the git-ignored state directory of the plan's {@link planAppRoot}: GitHub's answer, recomputed by
+ * `--from-merge` on a fresh clone. The writer and every standing reader find it from the plan alone.
+ */
+export function planMergeApprovalPath(planPath: string): string {
+  return join(planAppRoot(planPath), PLAN_STATE_DIR, `${planSlug(planPath)}.merge-approval.json`)
 }
 
 /** The cached answer; one that will not read is `undefined`, since `--from-merge` can always ask again. */
-export async function readPlanMergeApproval(appRoot: string, planPath: string): Promise<PlanMergeApproval | undefined> {
-  return (await readBesideRecord(planMergeApprovalPath(appRoot, planPath), PlanMergeApprovalSchema, 'plan merge approval')).value
+export async function readPlanMergeApproval(planPath: string): Promise<PlanMergeApproval | undefined> {
+  return (await readBesideRecord(planMergeApprovalPath(planPath), PlanMergeApprovalSchema, 'plan merge approval')).value
 }
 
-export async function writePlanMergeApproval(appRoot: string, planPath: string, approval: Omit<PlanMergeApproval, 'mergeApprovalVersion'>): Promise<void> {
-  await ensurePlanStateIgnored(appRoot)
-  await writeFileAtomic(planMergeApprovalPath(appRoot, planPath), `${JSON.stringify({ mergeApprovalVersion: MERGE_APPROVAL_VERSION, ...approval }, null, 2)}\n`)
+export async function writePlanMergeApproval(planPath: string, approval: Omit<PlanMergeApproval, 'mergeApprovalVersion'>): Promise<void> {
+  await ensurePlanStateIgnored(planAppRoot(planPath))
+  await writeFileAtomic(planMergeApprovalPath(planPath), `${JSON.stringify({ mergeApprovalVersion: MERGE_APPROVAL_VERSION, ...approval }, null, 2)}\n`)
 }

@@ -16,7 +16,7 @@ import { toPosixRelative } from './discovery'
 import { readPlanFile } from './plan-render'
 import type { PlanAppState } from './plan/app-state'
 import { approvalAt, approvalReadings, heldAlters, planApprovalsPath, readPlanApprovals, recordPlanApproval, requireReadableApprovals, type HeldAlter, type PlanApproval } from './plan/approvals'
-import { planProposalPath, writePlanProposal } from './plan/proposal'
+import { planProposalPath, readPlanProposal, writePlanProposal } from './plan/proposal'
 import { gitAuthor, planBesideExclusions, writeFileAtomic } from './plan/beside'
 import { stampContextHash, type PlanContextStamp } from './plan/freshness'
 import { planHash } from './plan/identity'
@@ -156,7 +156,9 @@ export async function planApproveFile(planPath: string, options: PlanApproveFile
   }
   if (options.propose) {
     const existing = approvalAt(approvals, hash)
-    if (!existing && !options.dryRun) {
+    // A proposal already at this hash stays as it is: rewriting it would change its digest and drop a merge's approval.
+    const proposed = (await readPlanProposal(path)).value?.hash === hash
+    if (!existing && !proposed && !options.dryRun) {
       await writePlanProposal(path, { hash, proposedAt: approval.approvedAt, ...(by ? { proposedBy: by } : {}), ...(approval.readings ? { readings: approval.readings } : {}), ...(approval.acceptedWithoutBehaviour ? { acceptedWithoutBehaviour: approval.acceptedWithoutBehaviour } : {}) })
     }
     return {

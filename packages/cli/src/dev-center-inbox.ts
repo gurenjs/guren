@@ -77,7 +77,8 @@ export function inboxFromPlans(overview: PlanOverview, appRoot: string): Pick<In
       continue
     }
     const kind = PLAN_KIND[attention.reason]
-    const decision = PLAN_DECISION[kind]
+    // A proposed plan is approved by reviewing and merging its pull request, never by a command run beside it.
+    const decision = plan.standing === 'proposed' ? undefined : PLAN_DECISION[kind]
     items.push({ kind, ...item, ...(kind === 'plan-close' ? { detail: `${attention.detail}${CLOSE_CAVEAT}` } : {}), ...(decision ? { command: planCommand(decision, plan.file, appRoot) } : {}) })
   }
   const unread = overview.unreadable.map((dir) => `${dir.dir} would not list, so its plans are missing: ${dir.reason}`)
