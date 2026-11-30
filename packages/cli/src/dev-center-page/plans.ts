@@ -37,6 +37,9 @@ export function planAttention(plan: DevCenterPlan): PlanAttention {
   if (plan.standing === 'draft') {
     return { who: 'person', reason: 'review', title: 'Review and approve', detail: 'A draft. Review it here, answer its open questions, and approve it with plan:approve.' }
   }
+  if (plan.standing === 'proposed') {
+    return { who: 'person', reason: 'review', title: 'Approve its pull request', detail: 'Proposed for approval by merging: review and approve the pull request that carries it (someone other than its author), merge it, then the agent runs plan:approve --from-merge.' }
+  }
   if (plan.standing === 'unapproved') {
     return { who: 'person', reason: 'review', title: 'Approve the edited plan', detail: 'Edited after it was approved, so plan:next refuses it until it is approved again.' }
   }
