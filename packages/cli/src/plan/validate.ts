@@ -53,6 +53,7 @@ import {
   type PlanModel,
   type PlanFlowNode,
   type PlanRoute,
+  type PlanSideEffect,
 } from './schema'
 
 /** A finding as one language says it. */
@@ -177,6 +178,7 @@ export function validatePlan(plan: PlanDraft, app: PlanAppState): PlanCheckResul
   checkCommands(plan, results)
   checkCommandTargets(plan, app, results)
   checkInternalReferences(plan, index, results)
+  checkTriggers(plan, index, results)
   checkChangeConsistency(plan, results)
   checkEntryNames(plan, results)
   checkEnvDeclarations(plan, results)
@@ -252,6 +254,8 @@ const TITLES: Record<string, string> = {
   'plan:may-pass-now': 'Plan acceptance coverage',
   'plan:already-holds': 'Plan acceptance coverage',
   'plan:flow-self-loop': 'Plan flows',
+  'plan:trigger-kind': 'Plan triggers',
+  'plan:expected-side-effect': 'Plan acceptance coverage',
 }
 
 /** {@link TITLES} in Japanese, plus the keys that have no English title and print as the key itself. */
@@ -280,6 +284,8 @@ const TITLES_JA: Record<string, string> = {
   'plan:may-pass-now': '受け入れ条件の網羅',
   'plan:already-holds': '受け入れ条件の網羅',
   'plan:flow-self-loop': 'プランのフロー',
+  'plan:trigger-kind': '副作用のきっかけ',
+  'plan:expected-side-effect': '受け入れ条件の網羅',
 }
 
 /** `result` with its Japanese replaced; `undefined` drops it, so the page falls back to the English. */
@@ -458,6 +464,7 @@ const FLOW_KIND_SECTIONS: Record<PlanFlowNode['kind'], PlanElementSection | null
   route: 'routes',
   action: 'actions',
   page: 'views',
+  event: 'sideEffects',
   actor: null,
   job: null,
   store: null,
@@ -484,21 +491,83 @@ function checkInternalReferences(plan: PlanDraft, index: PlanIndex, results: Pla
       }
       continue
     }
-    if (found === reference.expected) continue
+    if (found !== undefined && reference.expected.includes(found)) continue
     const what = found === undefined ? 'no plan element' : `a ${found} element`
     const whatJa = found === undefined ? 'プランのどの要素でもありません' : `${SECTION_JA[found]}の要素です`
     results.push(
       finding(
         'plan:reference',
         'fail',
-        `${reference.label} names "${reference.to}", which is ${what}; ${reference.expected} was expected.`,
-        { ...where, ja: { message: `${named}は${whatJa}。${SECTION_JA[reference.expected]}の要素を指定してください。` } },
+        `${reference.label} names "${reference.to}", which is ${what}; ${reference.expected.join(' or ')} was expected.`,
+        { ...where, ja: { message: `${named}は${whatJa}。${reference.expected.map((section) => SECTION_JA[section]).join('か')}の要素を指定してください。` } },
       ),
     )
   }
 
   checkFlows(plan, index, results)
   checkFormFields(plan, index, results)
+}
+
+/** What each kind of side effect may name in `triggeredBy` (RFC 0044 §4): the sections and, for a side effect, its kinds. */
+const TRIGGER_KINDS: Record<PlanSideEffect['kind'], { actions: boolean; sideEffects: ReadonlyArray<PlanSideEffect['kind']>; one?: true; reads: string; readsJa: string }> = {
+  event: { actions: true, sideEffects: ['job', 'listener'], reads: 'an action, a job or a listener that emits it', readsJa: 'それを発行するアクション、ジョブ、リスナー' },
+  listener: { actions: false, sideEffects: ['event'], one: true, reads: 'exactly one event, the one it handles', readsJa: '処理するイベントちょうど 1 つ' },
+  job: { actions: true, sideEffects: ['job', 'listener'], reads: 'an action, a job or a listener that dispatches it', readsJa: 'それを積むアクション、ジョブ、リスナー' },
+  mail: { actions: true, sideEffects: ['job', 'listener'], reads: 'an action, a job or a listener that sends it', readsJa: 'それを送るアクション、ジョブ、リスナー' },
+  notification: { actions: true, sideEffects: ['job', 'listener'], reads: 'an action, a job or a listener that sends it', readsJa: 'それを送るアクション、ジョブ、リスナー' },
+}
+
+/**
+ * `plan:trigger-kind`: each id a side effect's `triggeredBy` names is of a kind that can cause it,
+ * and a listener names one event. `plan:expected-side-effect`: a behaviour expects an event, job,
+ * mail or notification, never a listener, which does not run under a faked event manager. An id
+ * of the wrong section or none is `plan:reference`'s, so it is passed over here.
+ */
+function checkTriggers(plan: PlanDraft, index: PlanIndex, results: PlanCheckResult[]): void {
+  const effects = new Map(plan.sideEffects.map((effect) => [effect.id, effect]))
+  for (const effect of plan.sideEffects) {
+    if (effect.triggeredBy === undefined) continue
+    const rule = TRIGGER_KINDS[effect.kind]
+    const where = { elementId: effect.id, section: 'sideEffects' as const }
+    if (rule.one && effect.triggeredBy.length !== 1) {
+      results.push(finding('plan:trigger-kind', 'fail', `Listener "${effect.name}" names ${effect.triggeredBy.length} triggers; it takes ${rule.reads}.`, {
+        ...where,
+        ja: { message: `リスナー「${effect.name}」のきっかけが ${effect.triggeredBy.length} 個あります。指定できるのは${rule.readsJa}です。` },
+      }))
+    }
+    for (const id of effect.triggeredBy) {
+      const section = index.byId.get(id)
+      const trigger = effects.get(id)
+      const allowed = section === 'actions' ? rule.actions : section === 'sideEffects' && trigger !== undefined ? rule.sideEffects.includes(trigger.kind) : true
+      if (allowed) continue
+      const what = trigger === undefined ? 'an action' : `${/^[aeiou]/u.test(trigger.kind) ? 'an' : 'a'} ${trigger.kind}`
+      results.push(finding('plan:trigger-kind', 'fail', `${effect.kind[0]!.toUpperCase()}${effect.kind.slice(1)} "${effect.name}" names "${id}", ${what}, as a trigger; it takes ${rule.reads}.`, {
+        ...where,
+        ja: { message: `「${effect.name}」（${effect.kind}）のきっかけに指定された「${id}」は${trigger === undefined ? 'アクション' : ` ${trigger.kind} `}です。指定できるのは${rule.readsJa}です。` },
+      }))
+    }
+  }
+  for (const task of plan.tasks) {
+    for (const behaviour of task.acceptance) {
+      const named = new Set<string>()
+      for (const { element } of behaviour.expect.sideEffects ?? []) {
+        if (named.has(element)) {
+          results.push(finding('plan:expected-side-effect', 'fail', `Behaviour "${behaviour.id}" expects "${element}" twice; state it once, with the count it must happen.`, {
+            elementId: behaviour.id,
+            section: 'acceptance',
+            ja: { message: `振る舞い「${behaviour.id}」が「${element}」を二度期待しています。起きる回数を添えて 1 回だけ書いてください。` },
+          }))
+        }
+        named.add(element)
+        if (effects.get(element)?.kind !== 'listener') continue
+        results.push(finding('plan:expected-side-effect', 'fail', `Behaviour "${behaviour.id}" expects listener "${element}"; a listener does not run under a faked event manager, so expect the event it handles, or what it sends.`, {
+          elementId: behaviour.id,
+          section: 'acceptance',
+          ja: { message: `振る舞い「${behaviour.id}」がリスナー「${element}」を期待しています。イベントを偽物にするとリスナーは動かないので、処理するイベントか、リスナーが送るものを期待してください。` },
+        }))
+      }
+    }
+  }
 }
 
 function checkFlows(plan: PlanDraft, index: PlanIndex, results: PlanCheckResult[]): void {
@@ -526,7 +595,17 @@ function checkFlows(plan: PlanDraft, index: PlanIndex, results: PlanCheckResult[
       // Where a step's kind names a section, the element has to be in it: a step drawn
       // as a route and pointing at a page reads as a route in the picture.
       const expected = FLOW_KIND_SECTIONS[node.kind]
-      if (expected === null || section === expected) continue
+      if (expected === null) continue
+      // An event step is drawn as an event, so the side effect it names has to be one.
+      const effect = section === 'sideEffects' ? plan.sideEffects.find((candidate) => candidate.id === node.element) : undefined
+      if (node.kind === 'event' && effect !== undefined && effect.kind !== 'event') {
+        fail(
+          `Flow step "${node.label}" is an event step but names "${node.element}", which is a ${effect.kind}.`,
+          `フローのステップ「${node.label}」はイベントのステップですが、指している「${node.element}」は ${effect.kind} です。`,
+        )
+        continue
+      }
+      if (section === expected) continue
       fail(
         `Flow step "${node.label}" is a ${node.kind} step but names "${node.element}", which is a ${section} element.`,
         `フローのステップ「${node.label}」は ${node.kind} のステップですが、${SECTION_JA[section]}の要素「${node.element}」を指しています。`,

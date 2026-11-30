@@ -141,7 +141,7 @@ describe('plan:revise', () => {
       document.title = 'Comments, revised'
     }))
 
-    await expect(revise(plan, { edited: copy, message: 'retitle' })).rejects.toThrow('A revision moves planVersion only when it adds the first providers, config, env or navigation entry; leave it as 1.')
+    await expect(revise(plan, { edited: copy, message: 'retitle' })).rejects.toThrow("A revision moves planVersion only when it adds what a newer version reads (a providers, config, env or navigation entry; a side effect's triggeredBy, a flow's event node or a behaviour's expect.sideEffects); leave it as 1.")
   })
 
   test('should write an edited copy as its author wrote it, at the recorded result, with the baseline carried over', async () => {

@@ -479,6 +479,19 @@ const VERSIONED_CONTENT = [
   object is a `strictObject`, so an older CLI refuses a version 3 plan; the
   version says why.
 
+**Amended in implementation (M4a):** the schema, the version table and the
+checks land first, and the readers follow (`plan:status` in M4b; the work
+order, the scaffold and `plan:verify` in M4c). Until `plan:verify` checks that a
+carrying test case calls the matching fake's assertion, `acceptance.sideEffects`
+carries no behaviour (`false` in `REFERENCE_CARRIES_BEHAVIOUR`), so a verified
+step lifts no side effect a behaviour merely names; the `'named'` value arrives
+with that check. `sideEffect.triggeredBy` orders no work until M4c gives it its
+direction. A behaviour that expects a listener is refused by a check of its
+own, `plan:expected-side-effect`. The version rule is `VERSIONED_CONTENT` and
+`versionFor()` in `plan/version.ts`, which the schema, `revision.ts` and
+`plan-revise.ts` read, and `planVersion` is built from
+`SUPPORTED_PLAN_VERSIONS`.
+
 ### Package boundaries
 
 Most of it is in `@guren/cli`: `event-flow.ts`, the graph readers, the spec

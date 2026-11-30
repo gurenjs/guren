@@ -6,7 +6,7 @@
 
 | フィールド | 中身 |
 |---|---|
-| `planVersion` | `2`。`providers`、`config`、`env`、`navigation` のどれも持たない計画は `1` のままでかまいません |
+| `planVersion` | `3`。`triggeredBy`、フローの `event` ノード、`expect.sideEffects` のどれも持たない計画は `2` のまま、さらに `providers`、`config`、`env`、`navigation` も持たない計画は `1` のままでかまいません |
 | `title`、`summary`、`locale` | 計画の題と要約、本文の言語 (`en`、`ja`。ビューのラベルは除く) |
 | `scope` | `goals` と `nonGoals` |
 | `assumptions`、`questions` | 指示なしに決めたことと、決めきれなかったこと |
@@ -102,7 +102,7 @@
 
 `kind` には `success`、`validation`、`unauthenticated`、`forbidden`、`not-found`、`state` のどれかを書きます。検査は、計画が追加または変更するルートについて、この種類ごとに振る舞いを数えます。validator があるのに `validation` の振る舞いがないルートや、認証が必要なのに `unauthenticated` の振る舞いがないルートを報告します。
 
-`expect` には `status`、`redirect`、`inertia`、`errors`、`database` を書けます。リクエストの `input` とデータベースの値は、`{ "name": "body", "json": "\"Nice post\"" }` のように値を JSON テキストとして書きます。
+`expect` には `status`、`redirect`、`inertia`、`errors`、`database`、`sideEffects`（[副作用とそのきっかけ](#副作用とそのきっかけ)）を書けます。リクエストの `input` とデータベースの値は、`{ "name": "body", "json": "\"Nice post\"" }` のように値を JSON テキストとして書きます。
 
 振る舞いは 1 つずつテストになり、テスト名には角括弧で囲んだ id を入れます。受け入れ振る舞いの id は `AC-` で始めてください。計画にない `AC-` の id が角括弧で書かれていると `plan:verify` が報告するので、打ち間違いに気づけます。
 
@@ -133,6 +133,36 @@ Guren は、GET 以外のリクエストに対するリダイレクトを 303 �
 `tests` ステップは、実装ができる前にどの振る舞いのテストも失敗することを求めます。すでに成り立っていることのテストは、この時点で失敗できません。印を付けた振る舞いについてはテストがあることだけを確かめ、テストを実行するステップでは引き続き通ることを求めます。認証を計画そのものが追加する場合は印を付けないでください。そのテストは作業が終わるまで失敗するからです。`existing` のルートには、`unauthenticated` の振る舞いはそもそも要りません。
 
 `plan:render` は、実装ができる前にテストが通ってしまうかもしれない振る舞いを、ページ上で警告します。Dev Center のレビューにも同じ警告が出ます。準備するものがなく、ルートがすでにあるか、前のタスクがマウントするものです。ルートがすでにあるなら、すでに成り立っていることを守る振る舞いには印を付け、そうでなければ計画した作業でしか満たせない前提や期待を書いてください。前のタスクが追加するルートなら、その振る舞いをそのタスクへ移します。そのタスクの tests ステップで失敗を確かめられるからです。まだ成り立ちようのない振る舞いに印が付いている場合も警告します。ルートがまだ応答しない場合、前のタスクがルートを追加する場合、計画がルートに認証を付けるのに、アプリケーションのいまのルートには認証がない場合です。
+
+## 副作用とそのきっかけ
+
+副作用は、ジョブ、イベント、リスナー、メール、通知のことです。散文の `trigger` に加えて、何がそれを起こすかを `triggeredBy` に id で書けます。
+
+```json
+{
+  "id": "event.commentPosted",
+  "change": { "kind": "add" },
+  "kind": "event",
+  "name": "CommentPosted",
+  "trigger": "A comment is stored, not when a draft is saved.",
+  "triggeredBy": ["action.comments.store"],
+  "description": "Announces the new comment."
+}
+```
+
+| 種類 | `triggeredBy` に書くもの |
+|---|---|
+| `event` | それを発行するアクション、ジョブ、リスナー |
+| `listener` | 処理するイベントちょうど 1 つ |
+| `job`、`mail`、`notification` | それを積む、または送るアクション、ジョブ、リスナー |
+
+id では書けない条件があるので、`trigger` は引き続き必須です。計画の中に副作用を起こすものがなければ `triggeredBy` は省きます。空の一覧は受け付けません。チェック（`plan:trigger-kind`）は、どの id もこの表に合っているかを確かめます。
+
+振る舞いの `expect.sideEffects` には、起きるはずの副作用を id で書けます。`{ "element": "event.commentPosted" }` は 1 回以上起きることを表し、`"times"` を付けると回数を指定できます。`0` は起きてはいけないことを表すので、断られたリクエストが積んではいけないジョブなどに使います。テストでイベントを偽物にするとリスナーは動かないので、リスナーは書けません。今のところ、`tests` ステップは期待する副作用を 1 つずつ `unwritten()` の呼び出しとして書くので、アサーションに置き換えてください。テストがそれを確かめているかどうかを、`plan:verify` はまだ確認しません。
+
+フローでは、イベントを `event` ノードとして描けます。ノードが指す副作用はイベントでなければなりません。
+
+この 3 つを使う計画は `planVersion` を `3` にします。version 1 と 2 しか読めないリリースは、その計画を受け付けません。`plan:revise` でどれかを足すと、計画は `3` に上がります。今のところ `plan:status` は、副作用のクラスがどこかで使われていれば `wired` と判定し、`triggeredBy` をコードと照らし合わせるのは後のリリースからです。
 
 ## 質問
 

@@ -9,7 +9,7 @@
 import { z } from 'zod'
 
 import type { GurenPluginEnvType } from '../plugin-env'
-import { ENTRY_SECTIONS_VERSION, PLAN_VERSION, SUPPORTED_PLAN_VERSIONS } from './version'
+import { PLAN_VERSION, SUPPORTED_PLAN_VERSIONS, VERSIONED_CONTENT, type VersionedPlanContent } from './version'
 
 export { PLAN_VERSION, SUPPORTED_PLAN_VERSIONS }
 
@@ -242,6 +242,13 @@ export const PlanSideEffectSchema = z.strictObject({
   name: NonEmptySchema,
   module: NonEmptySchema.optional(),
   trigger: NonEmptySchema,
+  /**
+   * The elements that cause it, by id (RFC 0044 §4): for an event the actions, jobs and listeners
+   * emitting it, for a listener its one event, for the rest what dispatches or sends it. Beside the
+   * prose `trigger`, which keeps the conditions an id cannot. Absent, never empty, so a plan without
+   * it keeps its hash.
+   */
+  triggeredBy: z.array(IdSchema).min(1).optional(),
   description: NonEmptySchema,
 })
 
@@ -308,7 +315,7 @@ export const PlanNavigationSchema = z.strictObject({
   can: z.strictObject({ ability: NonEmptySchema, policy: IdSchema }).optional(),
 })
 
-export const PLAN_FLOW_NODE_KINDS = ['actor', 'page', 'route', 'action', 'job', 'store', 'external', 'decision'] as const
+export const PLAN_FLOW_NODE_KINDS = ['actor', 'page', 'route', 'action', 'job', 'event', 'store', 'external', 'decision'] as const
 
 /**
  * A step in a flow. `element` points at the plan element the step is, which is what
@@ -387,6 +394,12 @@ export const AcceptanceSchema = z.strictObject({
         }),
       )
       .optional(),
+    /**
+     * The side effects the request causes (RFC 0044 §4): an event, job, mail or notification, at
+     * least once, or exactly `times` (`0` asserts it did not happen). A listener is never one: under
+     * a faked event manager it does not run.
+     */
+    sideEffects: z.array(z.strictObject({ element: IdSchema, times: z.number().int().min(0).optional() })).min(1).optional(),
   }),
 })
 
@@ -412,7 +425,7 @@ function absentWhenEmpty<T>(items: T[] | undefined): T[] | undefined {
 
 // Sections default to [], so parsing normalizes an omitted section and an empty one to the same plan.
 const draftShape = {
-  planVersion: z.union([z.literal(1), z.literal(PLAN_VERSION)]),
+  planVersion: z.literal(SUPPORTED_PLAN_VERSIONS as [number, ...number[]]),
   title: NonEmptySchema,
   summary: NonEmptySchema,
   scope: z.strictObject({ goals: z.array(z.string()), nonGoals: z.array(z.string()) }),
@@ -438,11 +451,11 @@ const draftShape = {
   hints: z.array(z.string()).default([]),
 }
 
-/** The sections a version 1 plan cannot hold, since a CLI that reads only version 1 refuses them. */
-function holdsSectionsOfItsVersion(plan: { planVersion: number; providers?: unknown; config?: unknown; env?: unknown; navigation?: unknown }, context: z.core.$RefinementCtx): void {
-  if (plan.planVersion >= ENTRY_SECTIONS_VERSION) return
-  for (const key of ['providers', 'config', 'env', 'navigation'] as const) {
-    if (plan[key] !== undefined) context.addIssue({ code: 'custom', path: [key], message: `needs planVersion ${ENTRY_SECTIONS_VERSION}` })
+/** The content a plan's version cannot hold, since a CLI that reads only that version refuses it (`VERSIONED_CONTENT`). */
+function holdsSectionsOfItsVersion(plan: VersionedPlanContent & { planVersion: number }, context: z.core.$RefinementCtx): void {
+  for (const rule of VERSIONED_CONTENT) {
+    if (plan.planVersion >= rule.version) continue
+    for (const key of rule.holds(plan)) context.addIssue({ code: 'custom', path: [key], message: `needs planVersion ${rule.version}` })
   }
 }
 

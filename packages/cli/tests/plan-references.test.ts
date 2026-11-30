@@ -128,13 +128,34 @@ describe('listPlanReferences', () => {
     expect(fields.get('action.query')).toMatchObject({ from: action, label: 'The query validator' })
     expect(fields.get('action.view')).toMatchObject({
       from: { id: 'action.comments.destroy', section: 'actions' },
-      expected: 'views',
+      expected: ['views'],
     })
-    expect(fields.get('action.resource')).toMatchObject({ from: action, expected: 'resources' })
+    expect(fields.get('action.resource')).toMatchObject({ from: action, expected: ['resources'] })
     expect(fields.get('acceptance.inertia')?.from).toEqual({ id: 'AC-comments-1', section: 'acceptance' })
     expect(fields.get('flow.node')).toMatchObject({
       from: { id: 'flow.comment', section: 'flows' },
       label: 'Flow step "The form"',
+    })
+  })
+
+  test('should read a side effect\'s triggers and a behaviour\'s expected side effects', () => {
+    const draft = plan()
+    draft.planVersion = 3
+    draft.sideEffects = [{ id: 'event.comment.created', change: { kind: 'add' }, kind: 'event', name: 'CommentCreated', trigger: 'A comment is stored', triggeredBy: ['action.comments.store'], description: 'Announces a new comment' }]
+    draft.tasks[0].acceptance[0].expect.sideEffects = [{ element: 'event.comment.created' }]
+
+    const fields = new Map(listPlanReferences(draft).map((reference) => [reference.field, reference]))
+
+    expect(fields.get('sideEffect.triggeredBy')).toMatchObject({
+      from: { id: 'event.comment.created', section: 'sideEffects' },
+      to: 'action.comments.store',
+      expected: ['actions', 'sideEffects'],
+      label: 'The trigger of "CommentCreated"',
+    })
+    expect(fields.get('acceptance.sideEffects')).toMatchObject({
+      from: { id: 'AC-comments-1', section: 'acceptance' },
+      to: 'event.comment.created',
+      expected: ['sideEffects'],
     })
   })
 
