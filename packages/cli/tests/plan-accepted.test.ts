@@ -228,12 +228,12 @@ describe('describeCloseBlockers for an element no behaviour can reach', () => {
     expect(describeCloseBlockers(plan, derivation, [wired], 'p.json', new Set(['job.digest']))[0]!.moves).toBe(`Run ${verify}; or waive it: ${waive}`)
   })
 
-  test('should name the re-approval for one an approval did not accept, and only the waiver with no approval', () => {
+  test('should name the expected side effect first, then the re-approval for one an approval did not accept, and only the waiver with no approval', () => {
     expect(describeCloseBlockers(plan, derivation, [wired], 'p.json', new Set())[0]!.moves).toBe(
-      `No planned property of it matched beyond its existence and no behaviour can reach it, and the approval of this hash did not accept it as complete without one: approve the plan again with \`bunx guren plan:approve p.json\`, which records that, then run ${verify} if plan:status does not report it accepted; or waive it: ${waive}`,
+      `Name it in a behaviour's \`expect.sideEffects\` and assert it on its fake in that behaviour's test, then approve the plan again and run plan:verify for the step carrying the behaviour; or approve the plan again with \`bunx guren plan:approve p.json\`, which accepts it as complete without one, then run ${verify}; or waive it: ${waive}`,
     )
     expect(describeCloseBlockers(plan, derivation, [wired], 'p.json')[0]!.moves).toBe(
-      `No planned property of it matched beyond its existence and no behaviour can reach it, so no plan:verify run lifts it: waive it with ${waive}`,
+      `Name it in a behaviour's \`expect.sideEffects\` and assert it on its fake in that behaviour's test, then approve the plan again and run plan:verify for the step carrying the behaviour; or waive it: ${waive}`,
     )
   })
 })

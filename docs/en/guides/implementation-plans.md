@@ -285,7 +285,7 @@ The `work:` line counts the files and lines the step changed since `plan:next` m
 
 The `tests` step passes only when every behaviour has a test and each one fails: a test that passes before the code exists proves nothing, and a skipped test is not a failing one. `plan:verify` selects the test files whose source carries the step's ids, and runs them with `bun test`. Later steps run the same files and need them to pass. After the verify output it prints the plan's status, described below.
 
-Before it runs the tests, `plan:verify` checks that each behaviour's test requests the route the behaviour names ([How `plan:verify` reads test requests](./implementation-plan-verification.md#how-planverify-reads-test-requests)).
+Before it runs the tests, `plan:verify` checks that each behaviour's test requests the route the behaviour names, and asserts on a fake each side effect the behaviour expects ([How `plan:verify` reads test requests](./implementation-plan-verification.md#how-planverify-reads-test-requests)).
 
 ### Scaffold and tests steps
 

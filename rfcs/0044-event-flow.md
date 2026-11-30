@@ -529,6 +529,22 @@ would stall. A listener imports an event only from a file at
 `app/Events/<Name>` that exports it by name, and never under a name its own
 file binds (its class, or `Listener`).
 
+The second PR gives `acceptance.sideEffects` the value `'named'`. A mail
+cannot be expected after all: `fakeMail()` records the `MailMessage` a
+transport receives, and `Mail.send()` builds it before the class could be
+recorded, so no assertion names the mail's class. `plan:expected-side-effect`
+refuses a mail as it refuses a listener, and the close remedy keeps the
+listener's remedies for it. The tests step binds each fake with `using` before
+the request (`using events = (await ready()).fakeEvents()`) and writes the
+assertion after it, importing the class from the root file that exports it by
+name; anything else stays an `unwritten()` call. `plan:verify` reads the
+assertions in `judgeBehaviourRequests()`, so the drift re-check and the red
+runs of `change:evidence` hold to them too: an assertion of the opposite
+polarity, or another count than `times`, meets nothing, and one whose class or
+count is not spelled is reported apart. The assertion tables are
+`FAKE_ASSERTIONS` in `test-requests.ts`, pinned to the classes of
+`@guren/testing`.
+
 ### Package boundaries
 
 Most of it is in `@guren/cli`: `event-flow.ts`, the graph readers, the spec

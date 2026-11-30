@@ -588,7 +588,9 @@ describe('describeCloseBlockers', () => {
       expect(lifted.hold?.kind).toBe('unreached')
       expect(lifted.hold?.note).not.toContain('add a behaviour')
       const { holds, moves } = blockerFor(lifted, document, tasks)
-      expect(moves).toBe(`No planned property of it matched beyond its existence and no behaviour can reach it, so no plan:verify run lifts it: waive it with ${waive(entry.id)}`)
+      // An event is named in a behaviour's expect.sideEffects to be reached (RFC 0044 §4); the others only waived.
+      if (entry.id === 'event.commentPosted') expect(moves).toBe(`Name it in a behaviour's \`expect.sideEffects\` and assert it on its fake in that behaviour's test, then approve the plan again and run plan:verify for the step carrying the behaviour; or waive it: ${waive(entry.id)}`)
+      else expect(moves).toBe(`No planned property of it matched beyond its existence and no behaviour can reach it, so no plan:verify run lifts it: waive it with ${waive(entry.id)}`)
       expect(holds).not.toContain('add a behaviour')
     }
     const reachable = element('resource.comment', 'present')

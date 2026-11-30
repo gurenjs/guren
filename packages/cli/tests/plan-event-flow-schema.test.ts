@@ -127,7 +127,7 @@ describe('the readers of a version 3 plan before they act on it', () => {
     ])
   })
 
-  test('should write each expected side effect into the test skeleton as an unwritten() call', () => {
+  test('should write an expected side effect whose class the test cannot import yet as an unwritten() call', () => {
     const input = approvedAgainst(document(3, [effect('job.IndexComment', 'job', ['action.comments.store'])], (draft) => {
       draft.tasks[0].acceptance[0].expect.sideEffects = [{ element: 'job.IndexComment', times: 0 }]
     }))
@@ -135,8 +135,8 @@ describe('the readers of a version 3 plan before they act on it', () => {
     const derivation = derivePlanTasks(plan)
     const found = findPlanStep(derivation, 'task/entity/model.comment/tests')!
     const output = emitPlanTests(plan, derivation, found.task, found.step, { slug: 'comments', planFile: 'comments.plan.json' }, { entry: 'src/app.ts', modelFiles: { Comment: 'app/Models/Comment.ts', Post: 'app/Models/Post.ts' } })
-    expect(output.unwritten).toContainEqual({ element: 'AC-comments-1', detail: 'sideEffects job.IndexComment times 0', reason: 'no assertion is written for a side effect yet' })
-    expect(output.file.contents).toMatch(/unwritten\(.sideEffects job\.IndexComment times 0: no assertion is written for a side effect yet.\)/)
+    expect(output.unwritten).toContainEqual({ element: 'AC-comments-1', detail: 'sideEffects job.IndexComment times 0', reason: 'no file at app/Jobs/IndexComment.ts exports IndexComment yet, so the test cannot import it' })
+    expect(output.file.contents).toMatch(/unwritten\(.sideEffects job\.IndexComment times 0: no file at app\/Jobs\/IndexComment\.ts exports IndexComment yet/)
   })
 
   test('should count a side effect that must happen as failing on a missing route, and one that must not as passing there', () => {
