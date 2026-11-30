@@ -8,8 +8,9 @@
 import { join } from 'node:path'
 
 import { ParseCache } from '../parse-cache'
+import { SIDE_EFFECT_DIRS } from '../discovery'
 import { mayReach, scanTestCaseRequests, testCoverage, type FakeAssertion, type FakeKind, type TestCaseRequests, type TestCaseScan, type TestRequestRoute, type UnresolvedReason } from '../test-requests'
-import { EXPECTABLE_SIDE_EFFECTS } from './expected-side-effects'
+import { EXPECTABLE_SIDE_EFFECTS, sideEffectClassPath } from './expected-side-effects'
 import type { Plan, PlanAcceptance, PlanDraft, PlanSideEffect } from './schema'
 
 export interface BehaviourRequestFindings {
@@ -48,7 +49,7 @@ const HAPPENS: Partial<Record<PlanSideEffect['kind'], string>> = { event: 'dispa
 /** Whether `assertion` says what the behaviour expects of `effect`: that it happens, never happens, or happens `times` times. */
 function meets(assertion: FakeAssertion, effect: PlanSideEffect, times: number | undefined): boolean {
   if (!FAKES_OF[effect.kind]?.includes(assertion.fake)) return false
-  if (assertion.className !== null && assertion.className !== effect.name) return false
+  if (assertion.className !== null && (assertion.className !== effect.name || assertion.from !== sideEffectClassPath(effect, SIDE_EFFECT_DIRS[effect.kind]))) return false
   // An event emitted and not broadcast passes every broadcast assertion that it never happened.
   if (times === 0) return assertion.fake !== 'broadcasts' && (assertion.says === 'never' || (assertion.says === 'times' && assertion.times === 0))
   if (times === undefined) return assertion.says === 'happens' || (assertion.says === 'times' && (assertion.times ?? 0) > 0)
@@ -61,11 +62,25 @@ function describeExpected(effect: PlanSideEffect, times: number | undefined): st
   return `${effect.name} is ${verb}${times === undefined ? '' : ` ${times} time${times === 1 ? '' : 's'}`}`
 }
 
+/** A carrying case that requests the behaviour's route, with the lines of those requests. */
+interface RequestingCase {
+  entry: TestCaseRequests
+  requestLines: readonly number[]
+}
+
+/**
+ * Whether an absence is measured on the request: a fake bound before a request the case's own body makes, and asserted
+ * after it. Only an absence needs it, since a positive assertion on a fake bound late fails when it runs.
+ */
+function measured({ entry, requestLines }: RequestingCase, assertion: FakeAssertion): boolean {
+  return requestLines.some((line) => line > entry.line && assertion.boundLine < line && line < assertion.line)
+}
+
 /** Each side effect `behaviour` expects that no carrying case requesting its route asserts on its fake, as a miss or as unread. */
 function judgeExpected(
   plan: BehaviourPlan,
   behaviour: PlanAcceptance,
-  cases: readonly TestCaseRequests[],
+  cases: readonly RequestingCase[],
   unread: ReadonlySet<string>,
   findings: BehaviourRequestFindings,
 ): void {
@@ -77,10 +92,17 @@ function judgeExpected(
       findings.unasserted.push(`[${behaviour.id}] expects ${expected.element}, which no fake asserts by class: expect an event, job or notification`)
       continue
     }
-    if (cases.some((entry) => entry.assertions.some((assertion) => meets(assertion, effect, expected.times)))) continue
+    const met = (found: RequestingCase, assertion: FakeAssertion): boolean => meets(assertion, effect, expected.times) && (expected.times !== 0 || measured(found, assertion))
+    if (cases.some((found) => found.entry.assertions.some((assertion) => met(found, assertion)))) continue
     const sites = new Set(unread)
-    for (const entry of cases) {
-      for (const site of entry.unreadAssertions) if (fakes.includes(site.fake)) sites.add(`${site.file}:${site.line} ${site.text} (${site.reason})`)
+    const path = sideEffectClassPath(effect, SIDE_EFFECT_DIRS[effect.kind])
+    for (const found of cases) {
+      for (const site of found.entry.unreadAssertions) if (fakes.includes(site.fake)) sites.add(`${site.file}:${site.line} ${site.text} (${site.reason})`)
+      for (const assertion of found.entry.assertions) {
+        const where = `${assertion.file}:${assertion.line} ${assertion.text}`
+        if (assertion.className === effect.name && assertion.from !== path) sites.add(`${where} (its class is imported from ${assertion.from}, not ${path})`)
+        else if (meets(assertion, effect, expected.times)) sites.add(`${where} (its fake is not bound before a request in the test's own body and asserted after it)`)
+      }
     }
     const what = `${describeExpected(effect, expected.times)} on ${fakes.map((fake) => FAKE_MEMBER[fake]).join(' or ')}`
     if (sites.size > 0) findings.unreadAssertions.push(`[${behaviour.id}] cannot tell whether its test asserts that ${what}: ${[...sites].join('; ')}`)
@@ -126,7 +148,10 @@ export function judgeBehaviourRequests(
       for (const site of scan.opaqueTitles) if (site.file === file) opaque.add(`${file}:${site.line} a test titled ${site.text}`)
     }
     const coverages = cases.map((entry) => testCoverage(entry, [route], { runtimeFillsConstraints: true }))
-    const requesting = cases.filter((_, index) => (coverages[index]!.byRoute.get(0)?.length ?? 0) > 0)
+    const requesting = cases.flatMap((entry, index): RequestingCase[] => {
+      const requests = coverages[index]!.byRoute.get(0) ?? []
+      return requests.length > 0 ? [{ entry, requestLines: requests.map((request) => request.line) }] : []
+    })
     if (requesting.length > 0) {
       if (options.sideEffects !== false) judgeExpected(plan, behaviour, requesting, opaque, findings)
       continue

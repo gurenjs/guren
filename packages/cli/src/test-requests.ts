@@ -7,6 +7,8 @@
  * compared here, since `@guren/cli` does not depend on hono at runtime.
  */
 
+import { posix } from 'node:path'
+
 import type { File } from '@babel/types'
 
 import { literalString, memberKeyName, unwrapTypeAssertion, walk, type BabelNode } from './ast-walk'
@@ -75,6 +77,10 @@ export interface FakeAssertion extends TestRequestSite {
   says: AssertionShape['says']
   /** The class, imported from a module of its name; `null` for an assertion on every class of the fake. */
   className: string | null
+  /** The module the class is imported from, app-relative without an extension, or the package specifier. */
+  from?: string
+  /** The line the fake's binding is made on; the assertion's own line for a `fake*()` chained into it. */
+  boundLine: number
   /** The count a `times` assertion spells. */
   times?: number
 }
@@ -145,6 +151,8 @@ interface Receivers {
   agents: Set<string>
   /** Bindings holding a fake a `TestApp` bound; `mixed` for a name bound to two kinds in the file. */
   fakes: Map<string, FakeKind | 'mixed'>
+  /** The first line each fake binding is made on. */
+  fakeLines: Map<string, number>
 }
 
 type ForeignReason = Extract<UnresolvedReason, 'unknownReceiver' | 'localReceiver'>
@@ -278,6 +286,7 @@ function collectReceivers(ast: File, local: ReadonlySet<string>): Receivers {
     foreign: new Map(),
     agents: new Set(),
     fakes: new Map(),
+    fakeLines: new Map(),
   }
   const addTo = (set: Set<string>, name: string): boolean => (set.has(name) ? false : (set.add(name), true))
   const bindFake = (name: string, value: unknown): boolean => {
@@ -285,6 +294,8 @@ function collectReceivers(ast: File, local: ReadonlySet<string>): Receivers {
     const current = receivers.fakes.get(name)
     if (fake === undefined || current === fake || current === 'mixed') return false
     receivers.fakes.set(name, current === undefined ? fake : 'mixed')
+    const line = (value as BabelNode).loc?.start.line ?? 0
+    receivers.fakeLines.set(name, Math.min(receivers.fakeLines.get(name) ?? line, line))
     return true
   }
   const bind = (name: string, value: unknown): boolean => {
@@ -388,27 +399,38 @@ interface ScannedEntry {
 }
 
 /** Local name → class, for each value import of a module named after what it imports (`import { X } from '../Events/X'`). */
-function classImports(ast: File): Map<string, string> {
-  const classes = new Map<string, string>()
+function classImports(ast: File, file: string): Map<string, { name: string; from: string }> {
+  const classes = new Map<string, { name: string; from: string }>()
   for (const statement of ast.program.body) {
     if (statement.type !== 'ImportDeclaration' || statement.importKind === 'type') continue
-    const module = statement.source.value.split('/').pop()?.replace(/\.[cm]?[jt]sx?$/u, '')
+    const specifier = statement.source.value
+    const resolved = specifier.startsWith('.') ? posix.join(posix.dirname(file), specifier) : specifier.startsWith('@/') ? specifier.slice(2) : specifier
+    const from = resolved.replace(/\.[cm]?[jt]sx?$/u, '')
+    const module = from.split('/').pop()
     if (module === undefined) continue
-    for (const specifier of statement.specifiers) {
-      if (specifier.type === 'ImportDefaultSpecifier') classes.set(specifier.local.name, module)
-      if (specifier.type !== 'ImportSpecifier' || specifier.importKind === 'type') continue
-      const imported = specifier.imported.type === 'Identifier' ? specifier.imported.name : specifier.imported.value
-      if (imported === module) classes.set(specifier.local.name, imported)
+    for (const entry of statement.specifiers) {
+      if (entry.type === 'ImportDefaultSpecifier') classes.set(entry.local.name, { name: module, from })
+      if (entry.type !== 'ImportSpecifier' || entry.importKind === 'type') continue
+      const imported = entry.imported.type === 'Identifier' ? entry.imported.name : entry.imported.value
+      if (imported === module) classes.set(entry.local.name, { name: imported, from })
     }
   }
   return classes
 }
 
 /** An `assert*` call on a fake, with each class it names through an import of a module of that name. */
-function scanAssertion(member: { object: BabelNode; name: string; line: number }, args: BabelNode[], file: string, receivers: Receivers, classes: ReadonlyMap<string, string>): ScannedCall | undefined {
+function scanAssertion(
+  member: { object: BabelNode; name: string; line: number },
+  args: BabelNode[],
+  file: string,
+  receivers: Receivers,
+  classes: ReadonlyMap<string, { name: string; from: string }>,
+): ScannedCall | undefined {
   const fake = fakeKind(member.object, receivers)
   if (fake === undefined) return undefined
   const site = { file, line: member.line }
+  const receiver = unwrapTypeAssertion(member.object)
+  const boundLine = receiver.type === 'Identifier' ? (receivers.fakeLines.get(receiver.name as string) ?? member.line) : member.line
   if (fake === 'mixed') {
     const kinds = (Object.keys(FAKE_ASSERTIONS) as FakeKind[]).filter((kind) => Object.hasOwn(FAKE_ASSERTIONS[kind], member.name))
     const reason = 'its receiver is a name the file binds to more than one kind of fake'
@@ -417,7 +439,7 @@ function scanAssertion(member: { object: BabelNode; name: string; line: number }
   if (!Object.hasOwn(FAKE_ASSERTIONS[fake], member.name)) return undefined
   const { says, classAt } = FAKE_ASSERTIONS[fake][member.name]!
   const unread = (reason: string): ScannedCall => ({ kind: 'unreadAssertions', assertions: [{ ...site, text: `${member.name}(…)`, fake, reason }] })
-  if (classAt === null) return { kind: 'assertions', assertions: [{ ...site, text: `${member.name}()`, fake, says, className: null }] }
+  if (classAt === null) return { kind: 'assertions', assertions: [{ ...site, text: `${member.name}()`, fake, says, className: null, boundLine }] }
   const listed = classAt === 'list' ? unwrapTypeAssertion(args[0] as BabelNode) : undefined
   if (classAt === 'list' && listed?.type !== 'ArrayExpression') return unread('its classes are not an array the file spells')
   const named = classAt === 'list' ? (listed!.elements as BabelNode[]) : [args[classAt]!]
@@ -425,15 +447,16 @@ function scanAssertion(member: { object: BabelNode; name: string; line: number }
   for (const argument of named) {
     const node = unwrapTypeAssertion(argument)
     if (node?.type !== 'Identifier') return unread('its class argument is not a name')
-    const className = classes.get(node.name as string)
-    if (className === undefined) return unread(`its class ${node.name as string} is not imported from a module of that name`)
+    const imported = classes.get(node.name as string)
+    if (imported === undefined) return unread(`its class ${node.name as string} is not imported from a module of that name`)
+    const className = imported.name
     let times: number | undefined
     if (says === 'times') {
       const count = unwrapTypeAssertion(args[(classAt as number) + 1] as BabelNode)
       if (count?.type !== 'NumericLiteral') return unread('its count is not a number the file spells')
       times = count.value as number
     }
-    assertions.push({ ...site, text: `${member.name}(${className})`, fake, says, className, ...(times === undefined ? {} : { times }) })
+    assertions.push({ ...site, text: `${member.name}(${className})`, fake, says, className, from: imported.from, boundLine, ...(times === undefined ? {} : { times }) })
   }
   return { kind: 'assertions', assertions }
 }
@@ -441,7 +464,7 @@ function scanAssertion(member: { object: BabelNode; name: string; line: number }
 function scanFile(ast: File, file: string, functions: ReadonlyMap<string, Range[]>): ScannedEntry[] {
   const receivers = collectReceivers(ast, new Set(functions.keys()))
   const constants = stringConstants(ast)
-  const classes = classImports(ast)
+  const classes = classImports(ast, file)
   const entries: ScannedEntry[] = []
 
   walk(ast.program, (node) => {

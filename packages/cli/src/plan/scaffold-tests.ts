@@ -12,7 +12,7 @@ import { collectionSlug } from '../inflect'
 import { quoteString } from '../schema-columns'
 import { escapeTemplateLiteral, importSpecifier, isBindingName, PATH_PARAM_PATTERN, quoteObjectKey } from '../utils'
 import { alreadyHoldingIds, bracketedTokens, isAcceptanceId, SKELETON_BOOT_FAILED } from './acceptance-status'
-import { EXPECTABLE_SIDE_EFFECTS, fakedUpstream } from './expected-side-effects'
+import { EXPECTABLE_SIDE_EFFECTS, fakedKinds, fakedUpstream } from './expected-side-effects'
 import type { PlanScaffoldFile } from './scaffold'
 import type { PlanScaffoldUnwritten } from './scaffold-http'
 import type { PlanAcceptance, PlanColumn, PlanDraft, PlanModel, PlanRoute, PlanSideEffect } from './schema'
@@ -72,7 +72,7 @@ export function routeAnswersBefore(plan: PlanDraft, derivation: PlanTaskDerivati
 export const PLAN_TESTS_CSRF_ABSENT = 'withCsrf(): GET / did not set an XSRF-TOKEN cookie.'
 
 /** Names the file declares itself, which a parameter or a model import must not take. */
-const FILE_NAMES: ReadonlySet<string> = new Set(['beforeAll', 'describe', 'expect', 'test', 'TestApp', 'booted', 'ready', 'client', 'given', 'unwritten', 'actor', 'response', 'body', 'events', 'queue', 'notifications'])
+const FILE_NAMES: ReadonlySet<string> = new Set(['beforeAll', 'describe', 'expect', 'test', 'TestApp', 'booted', 'ready', 'client', 'given', 'unwritten', 'actor', 'response', 'body', 'http', 'events', 'queue', 'notifications'])
 
 /** The `TestApp` fake an expected side effect is asserted on (RFC 0044 §4), and its assertions by what the plan expects. */
 const FAKES: Partial<Record<PlanSideEffect['kind'], { binding: string; member: string; happens: string; times: string; never: string }>> = {
@@ -332,14 +332,15 @@ class TestsEmitter {
     const fakes = new Map<string, string>()
     const asserted: string[] = []
     let effectsFailUnrouted = false
-    const expectedIds = new Set((behaviour.expect.sideEffects ?? []).map((entry) => entry.element))
+    const faked = fakedKinds(this.plan, (behaviour.expect.sideEffects ?? []).map((entry) => entry.element))
     for (const expected of behaviour.expect.sideEffects ?? []) {
       const detail = `sideEffects ${expected.element}${expected.times === undefined ? '' : ` times ${expected.times}`}`
       const planned = this.plan.sideEffects.find((candidate) => candidate.id === expected.element)
-      const upstream = planned && fakedUpstream(this.plan, planned, expectedIds)
+      const upstream = planned && fakedUpstream(this.plan, planned, faked)
       if (planned && upstream) {
         // A faked event runs no listener and a faked job never runs, so this test cannot see what they would send.
-        this.leave(behaviour, detail, `${planned.name} is sent behind ${upstream.name}, which this test fakes: assert it in a second test carrying this id that does not fake ${upstream.name}`, asserted)
+        const service = upstream.kind === 'event' ? 'events' : 'the queue'
+        this.leave(behaviour, detail, `${planned.name} is sent behind ${upstream.name}, and this test fakes ${service}: assert it in a second test carrying this id that does not`, asserted)
         if (expected.times !== 0) effectsFailUnrouted = true
         continue
       }
@@ -356,12 +357,16 @@ class TestsEmitter {
       // One that must happen fails against a route that does not exist; one that must not happen passes there.
       if (expected.times !== 0) effectsFailUnrouted = true
     }
-    for (const [binding, member] of fakes) lines.push(`    using ${binding} = (await ready()).${member}()`)
+    if (fakes.size > 0) {
+      // Primed first, so withCsrf()'s GET / is not counted by the fakes the planned request is measured on.
+      lines.push(`    const http = await client(${user ? 'actor' : ''})`)
+      for (const [binding, member] of fakes) lines.push(`    using ${binding} = (await ready()).${member}()`)
+    }
 
     const body = !safe && behaviour.input?.length ? `, ${literal(Object.fromEntries(behaviour.input.map(({ name, json }) => [name, parseJson(json)])))}` : ''
     const view = behaviour.expect.inertia === undefined ? undefined : this.plan.views.find((candidate) => candidate.id === behaviour.expect.inertia)
     // Accept: application/json takes the page as JSON through the same renderer, without the X-Inertia version check's 409.
-    const receiver = `(await client(${user ? 'actor' : ''}))${view ? '.json()' : ''}`
+    const receiver = `${fakes.size > 0 ? 'http' : `(await client(${user ? 'actor' : ''}))`}${view ? '.json()' : ''}`
     const chain: string[] = []
     const after: string[] = []
     let failsUnrouted = false

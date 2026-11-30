@@ -29,6 +29,7 @@ import {
   type AcceptanceReport,
 } from './acceptance-status'
 import { behaviourRequestFailure, readBehaviourRequests } from './behaviour-requests'
+import { assertedSideEffectIds } from './expected-side-effects'
 import { discoverSectionFiles } from './discovery'
 import type { Plan, PlanDraft } from './schema'
 import type { PlanCommandRecord, PlanFingerprint, PlanRedRun, PlanStepRecord } from './state'
@@ -411,8 +412,18 @@ export class PlanVerifier {
       const shape = observed ? behaviourShape(this.plan, id) : undefined
       return { id, status: behaviour?.status ?? 'pending', ...(shape === undefined ? {} : { red: { shape, ranAt } }) }
     })
+    // Only a run whose tests command read the assertions may lift what its behaviours expect (RFC 0044 §4).
+    const asserted = outcome === 'verified' && step.verify.includes('tests') ? assertedSideEffectIds(this.plan, step.acceptanceIds) : []
     // A status judged behind a failed command would blame the code for what that command left unwritten.
-    return { outcome, commands, acceptance, incomplete: outcome === 'failed' || outcome === 'blocked' ? [] : incomplete, waived, fingerprint }
+    return {
+      outcome,
+      commands,
+      acceptance,
+      incomplete: outcome === 'failed' || outcome === 'blocked' ? [] : incomplete,
+      waived,
+      fingerprint,
+      ...(asserted.length > 0 ? { assertedSideEffects: asserted } : {}),
+    }
   }
 
   /**

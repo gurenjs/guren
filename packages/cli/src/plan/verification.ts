@@ -102,6 +102,10 @@ export function applyVerification(
   const reachable = behaviourCanReach(plan)
   const withoutBehaviour = new Set(planElementsWithoutBehaviour(plan).map((entry) => entry.id))
   const expectable = new Set(plan.sideEffects.filter((effect) => EXPECTABLE_SIDE_EFFECTS.has(effect.kind)).map((effect) => effect.id))
+  const effectIds = new Set(plan.sideEffects.map((effect) => effect.id))
+  // A side effect is reached by a behaviour naming it, which a run carries only where its tests read the assertion.
+  const carries = (stepId: string, id: string): boolean =>
+    standing.has(stepId) && (!effectIds.has(id) || records[stepId]?.assertedSideEffects?.includes(id) === true)
   const unreached = (element: PlanElementStatus<PlanElementState>): string => {
     const reaching = carriers.get(element.id) ?? []
     if (reaching.length === 0 && !reachable.has(element.id)) {
@@ -152,7 +156,7 @@ export function applyVerification(
           element.state = state
           delete element.reason
         }
-        const reachHeld = unmatched && !(carriers.get(id) ?? []).some((stepId) => standing.has(stepId))
+        const reachHeld = unmatched && !(carriers.get(id) ?? []).some((stepId) => carries(stepId, id))
         const byAcceptance = reachHeld && withoutBehaviour.has(id) && accepted?.has(id) === true
         // A hold added to this chain goes before the `byAcceptance` settle, or an accepted element skips it.
         if (!awaitsVerification(element)) {

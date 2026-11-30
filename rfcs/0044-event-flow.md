@@ -547,7 +547,13 @@ entry with `times: 0` carries no reach, since its assertion passes before the
 side effect exists, and an expectation sent behind an event or job the same
 behaviour expects (`fakedUpstream()` in `plan/expected-side-effects.ts`) is a
 warning and an `unwritten()` call, since a test faking the first runs nothing
-that sends it. The assertion tables are `FAKE_ASSERTIONS` in
+that sends it, read against the kinds the test fakes, since a fake is
+service-wide. An absence counts only on a fake bound before a request in the
+case's own body and asserted after it, and a class only through an import of
+the file it lives in. A record carries the side effects its `tests` run held
+to assertions (`assertedSideEffects`), and only those lift, so a record a CLI
+without the check wrote lifts none. The generated test primes CSRF before it
+binds the fakes. The assertion tables are `FAKE_ASSERTIONS` in
 `test-requests.ts`, pinned to the classes of `@guren/testing`.
 
 ### Package boundaries

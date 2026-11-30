@@ -32,7 +32,7 @@ import type { PlanLocale } from './locales'
 import { PLAN_COMMAND_FORM, refusedPlanCommands } from './command-allowlist'
 import { planCommandTargets, type PlanCommandTargetHit } from './command-targets'
 import { elementsAtPlannedEnd, judgeFreshness } from './freshness'
-import { EXPECTABLE_SIDE_EFFECTS, fakedUpstream } from './expected-side-effects'
+import { EXPECTABLE_SIDE_EFFECTS, fakedKinds, fakedUpstream } from './expected-side-effects'
 import { listPlanReferences } from './references'
 import { planEnvEntry } from '../env-declarations'
 import { isRawEnvKey } from '@guren/server'
@@ -551,7 +551,7 @@ function checkTriggers(plan: PlanDraft, index: PlanIndex, results: PlanCheckResu
   for (const task of plan.tasks) {
     for (const behaviour of task.acceptance) {
       const named = new Set<string>()
-      const expected = new Set((behaviour.expect.sideEffects ?? []).map((entry) => entry.element))
+      const faked = fakedKinds(plan, (behaviour.expect.sideEffects ?? []).map((entry) => entry.element))
       for (const { element } of behaviour.expect.sideEffects ?? []) {
         if (named.has(element)) {
           results.push(finding('plan:expected-side-effect', 'fail', `Behaviour "${behaviour.id}" expects "${element}" twice; state it once, with the count it must happen.`, {
@@ -563,12 +563,13 @@ function checkTriggers(plan: PlanDraft, index: PlanIndex, results: PlanCheckResu
         named.add(element)
         const effect = effects.get(element)
         const kind = effect?.kind
-        const upstream = effect && EXPECTABLE_SIDE_EFFECTS.has(effect.kind) ? fakedUpstream(plan, effect, expected) : undefined
+        const upstream = effect && EXPECTABLE_SIDE_EFFECTS.has(effect.kind) ? fakedUpstream(plan, effect, faked) : undefined
         if (upstream) {
-          results.push(finding('plan:expected-side-effect', 'warn', `Behaviour "${behaviour.id}" expects "${element}", which is sent behind "${upstream.id}" that it also expects; a test faking ${upstream.name} runs nothing that sends ${effect!.name}, so the two are asserted in two tests carrying the id.`, {
+          const service = upstream.kind === 'event' ? 'the event manager' : 'the queue'
+          results.push(finding('plan:expected-side-effect', 'warn', `Behaviour "${behaviour.id}" expects "${element}", which is sent behind "${upstream.id}"; it also expects a side effect asserted on a fake of ${service}, which then runs nothing that sends ${effect!.name}, so the two are asserted in two tests carrying the id.`, {
             elementId: behaviour.id,
             section: 'acceptance',
-            ja: { message: `振る舞い「${behaviour.id}」は「${element}」を期待していますが、これは同じく期待している「${upstream.id}」の先で送られます。${upstream.name} を偽物にしたテストでは ${effect!.name} を送る処理が動かないので、id を持つテストを 2 つに分けて確かめます。` },
+            ja: { message: `振る舞い「${behaviour.id}」は「${element}」を期待していますが、これは「${upstream.id}」の先で送られます。同じ振る舞いが${upstream.kind === 'event' ? 'イベント' : 'キュー'}の偽物で確かめる副作用も期待しているため、そのテストでは ${effect!.name} を送る処理が動きません。id を持つテストを 2 つに分けて確かめます。` },
           }))
         }
         if (kind === 'listener') {
