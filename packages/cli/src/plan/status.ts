@@ -30,6 +30,8 @@ import { sameReading } from './approvals'
 import { resourceFieldProperties, validatorFieldProperties } from './field-status'
 import { differ, existenceMatch, match, unknown, type PlanPropertyStatus, type PlanPropertyVerdict } from './property-status'
 import { behaviourCanReach } from './reach'
+import { readTriggers, type TriggerReading } from './trigger-status'
+import { registeredFor, type FlowClass } from '../event-flow-match'
 import {
   listPlanAlterIds,
   type PlanAction,
@@ -169,6 +171,8 @@ interface Judgement {
   files?: () => string[]
   /** No reader exists for this kind of element at all. */
   unjudged?: string
+  /** An `alter` whose properties are what wires it: one no property could settle is held on its mount, never `unjudged`. */
+  confirmsByMount?: true
   notes?: string[]
 }
 
@@ -260,7 +264,7 @@ function unreadableAlterReason(properties: PlanPropertyStatus[], reachable: bool
   if (setAside.length > 0) {
     return `Every planned property that matches already held when the plan was approved, so none shows the change: state the change in a property the application did not hold, or ${lift}.`
   }
-  // An altered side effect plans no property, so the acceptance path is all there is to name.
+  // No property read the change (none planned, or each `unknown` with its own reason), so the acceptance path is all there is to name.
   return reachable ? 'No planned property of this change has a reader.' : `No planned property of this change has a reader: ${lift}.`
 }
 
@@ -324,6 +328,14 @@ function conclude(judgement: Judgement, credit: AlterCredit, reachable: Readonly
       return result('present')
     }
   }
+  // A trigger the reader could not settle cannot complete an alter wired by its triggers.
+  if (change.kind === 'alter' && readable.length === 0 && judgement.confirmsByMount && judgement.mount && properties.some((property) => property.verdict === 'unknown' && !SET_ASIDE.has(property))) {
+    const mount = judgement.mount.verdict()
+    if (mount !== 'mounted') {
+      notes.push(`Not confirmed as wired: ${mount.unconfirmed}.`)
+      return result('present')
+    }
+  }
   // An alter's target existed before the plan, so its existence says nothing about the change.
   if (change.kind === 'alter' && readable.length === 0) return result('unjudged', { reason: unreadableAlterReason(properties, reachable.has(id)) })
   // A mount is a reading of the element itself; with none, existence would complete what the plan stated and nothing read.
@@ -335,7 +347,7 @@ function conclude(judgement: Judgement, credit: AlterCredit, reachable: Readonly
   if (differing.length > withheld.length) return result('drifted')
 
   if (withheld.length > 0) {
-    notes.push(`Not wired: ${withheld.map(unusedValidator).join('; ')}.`)
+    notes.push(`Not wired: ${withheld.map((property) => WITHHELD_NOTE.get(property) ?? unusedValidator(property)).join('; ')}.`)
     return result('present')
   }
   if (!judgement.mount) return result('present')
@@ -435,9 +447,12 @@ function previousOf(change: PlanChange, lookup: (name: string) => Existence): Ex
 
 /** A `differ` that holds its element at `present` instead of drifting it: a use the code does not make yet. */
 const WITHHOLDS_MOUNT = new WeakSet<PlanPropertyStatus>()
+/** What the "Not wired" note says of a withheld property; a validator's is {@link unusedValidator}'s. */
+const WITHHELD_NOTE = new WeakMap<PlanPropertyStatus, string>()
 
-function withholding(property: PlanPropertyStatus): PlanPropertyStatus {
+function withholding(property: PlanPropertyStatus, note?: string): PlanPropertyStatus {
   WITHHOLDS_MOUNT.add(property)
+  if (note !== undefined) WITHHELD_NOTE.set(property, note)
   return property
 }
 
@@ -644,9 +659,9 @@ class StatusContext {
     names: PlanAppNames,
     noun: PlanNoun,
     classes: T[] | PlanAppUnreadable | undefined,
-    judge: { properties?: (found: T | undefined) => PlanPropertyStatus[]; mount?: { verdict: (found: T) => PlanAppMount; files: (found: T) => string[] } },
+    judge: { properties?: (found: T | undefined) => PlanPropertyStatus[]; mount?: { verdict: (found: T) => PlanAppMount; files: (found: T) => string[] }; confirmsByMount?: true },
   ): PlanElementStatus {
-    const { properties, mount } = judge
+    const { properties, mount, confirmsByMount } = judge
     // A scan that could not read the directory is no answer, whatever the section's names say.
     const judged = classes !== undefined && isUnreadable(classes) ? classes : names
     const readable = classes === undefined || isUnreadable(classes) ? undefined : classes
@@ -663,6 +678,7 @@ class StatusContext {
       properties: properties && (() => properties(found())),
       mount: mount && { verdict: () => mount.verdict(found()!), files: () => mount.files(found()!) },
       files: () => classFiles(readable, element.name, element.module),
+      ...(confirmsByMount ? { confirmsByMount } : {}),
     })
   }
 
@@ -1312,12 +1328,27 @@ class StatusContext {
     })
   }
 
+  /**
+   * With `triggeredBy`, each trigger is a property read against the event flow, a missing call
+   * withholds the mount rather than drifting the element, and it is wired once every trigger
+   * matches (RFC 0044 §4); without, it is wired by any use of the class.
+   */
   sideEffect(effect: PlanSideEffect): PlanElementStatus {
     const classes = this.detail?.sideEffects[effect.kind]
     const names: PlanAppNames = !classes ? NO_DETAIL : isUnreadable(classes) ? classes : classes.map((entry) => ({ name: entry.className, module: entry.module }))
+    const triggers = readTriggers(this.plan, effect, this.detail ? (this.detail.eventFlow ?? { unreadable: 'the application was read without its event flow' }) : undefined)
+    const notes = new Map(triggers?.missing.map(({ property, note }) => [property, note]))
     return this.named('sideEffects', effect, names, { plural: `${effect.kind} classes`, singular: effect.kind }, classes, {
-      // Removing the last use is what unwires it, and a use sits in the file that makes it.
-      mount: { verdict: (found) => this.sideEffectMount(effect, found), files: (found) => found.usedIn },
+      ...(triggers ? { properties: () => triggers.properties.map((property) => (property.verdict === 'differ' ? withholding(property, notes.get(property)) : property)), confirmsByMount: true as const } : {}),
+      // Removing the last use, or a planned trigger's call, is what unwires it, and a use sits in the file that makes it.
+      mount: {
+        verdict: (found) => {
+          if (!triggers) return this.sideEffectMount(effect, found)
+          const byTriggers = triggerMount(triggers)
+          return byTriggers === 'mounted' && effect.kind === 'listener' ? this.listenerRegistration(effect, found) : byTriggers
+        },
+        files: (found) => [...new Set([...found.usedIn, ...(triggers?.files ?? [])])].sort(),
+      },
     })
   }
 
@@ -1434,6 +1465,25 @@ class StatusContext {
   }
 
   /**
+   * A listener's `static event` pairs it whatever registers it, so a listener whose triggers match is
+   * wired only once something registers it for each planned event (`registeredFor()`): an `on()`
+   * handler for another event, or a use that may register it, does not settle it.
+   */
+  private listenerRegistration(effect: PlanSideEffect, found: PlanAppSideEffectDetail): PlanAppMount {
+    const flow = this.detail?.eventFlow
+    if (flow === undefined || 'unreadable' in flow) return { unconfirmed: 'the event flow was not read' }
+    const self: FlowClass = { kind: 'listener', className: effect.name, module: effect.module ?? null }
+    const events = (effect.triggeredBy ?? []).flatMap((id) => this.plan.sideEffects.filter((candidate) => candidate.id === id && candidate.kind === 'event'))
+    const unregistered = events.find((event) => !registeredFor(flow, self, { kind: 'event', className: event.name, module: event.module ?? null }))
+    if (unregistered === undefined) return 'mounted'
+    const unread = this.detail?.sideEffectUsesUnread?.listener
+    if (unread) return { unconfirmed: `nothing the scan read registers it for ${unregistered.name}, and ${unread}` }
+    const unproven = found.unprovenIn[0]
+    if (unproven) return { unconfirmed: `${unproven} refers to it in an on() or once() handler whose event is not an event class, which may or may not register it` }
+    return { unconfirmed: `nothing registers it for ${unregistered.name}: an events.listen() of it, or an on(${unregistered.name}, …) handler running it` }
+  }
+
+  /**
    * Wired when the application's source uses the class: a dispatch, a listener registration, a
    * send. A mention (an import, a type, `registerJob()`, a construction nothing sends) is not one.
    * The site's own reach is not followed: a dispatch in an action no route mounts still counts.
@@ -1448,6 +1498,11 @@ class StatusContext {
     const mention = found.mentionedIn[0]
     return { unconfirmed: `nothing in the application's source ${verb} it${mention ? ` (${mention} names it without ${gerund} it)` : ''}` }
   }
+}
+
+/** Wired once every planned trigger matched; a trigger the reader could not settle leaves it unconfirmed. */
+function triggerMount(triggers: TriggerReading): PlanAppMount {
+  return triggers.missing.length === 0 ? 'mounted' : { unconfirmed: triggers.missing.map(({ note }) => note).join('; ') }
 }
 
 /** How a note says what a side effect's use is, per kind. */
