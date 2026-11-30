@@ -107,7 +107,7 @@ function refuseInputs(options: PlanReviseFileOptions): void {
  */
 async function requireRevisableParent(path: string, plan: PlanDraft | Plan): Promise<void> {
   const standing = await readPlanApprovalStanding(path, plan)
-  if (standing === undefined || standing.state === 'approved') return
+  if (standing === undefined || standing.state === 'approved' || standing.state === 'proposed') return
   if (standing.state !== 'unapproved') throw new CliError(describeUnapproved(path, standing, 'it is not revised'))
 
   const read = await readPlanRevisionRecords(path)

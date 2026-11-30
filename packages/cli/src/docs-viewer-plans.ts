@@ -20,7 +20,7 @@ import { planDigest, planSlug, readPlanState } from './plan/state'
 import { describePlanTask, derivePlanTasks, listPlanSteps } from './plan/tasks'
 import { hashFiles, judgeStepRecord, readPlanWaivers } from './plan/verification'
 
-export type DocsViewerPlanStanding = 'draft' | 'approved' | 'unapproved' | 'baseline-removed' | 'unreadable'
+export type DocsViewerPlanStanding = 'draft' | 'approved' | 'unapproved' | 'proposed' | 'baseline-removed' | 'unreadable'
 
 /**
  * `outdated`: a record taken against another version of the plan, which counts for nothing now.
@@ -157,6 +157,10 @@ async function readViewerPlan(context: PlanReadContext, path: string, file: stri
   let reason: string | undefined
   if (standingRead === undefined) next = [command('plan:render'), command('plan:approve')]
   else if (standingRead.state === 'unapproved') next = [command('plan:approve')]
+  else if (standingRead.state === 'proposed') {
+    reason = 'Proposed for approval by merging its pull request: an approving review by someone other than its author, then the merge, approves it.'
+    next = [`${command('plan:approve')} --from-merge`]
+  }
   else if (standingRead.state === 'approved') next = [command(steps.every((step) => step.state === 'verified') ? 'plan:close' : 'plan:next')]
   else if (standingRead.state === 'baseline-removed') {
     reason = `The plan has no baseline, but ${standingRead.approvals} approval(s) are recorded beside it: restore the baseline, keep the new draft in a file of its own, or approve it again.`

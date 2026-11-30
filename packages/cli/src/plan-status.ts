@@ -155,7 +155,9 @@ function approvalLine(standing: PlanApprovalStanding): string {
   const refusing = `${PLAN_APPROVAL_GATED_COMMANDS.join(', ')} refuse the plan`
   switch (standing.state) {
     case 'approved':
-      return `Approved at this hash ${standing.approval.approvedAt}${standing.approval.approvedBy ? ` by ${standing.approval.approvedBy}` : ''}`
+      return `Approved at this hash ${standing.approval.approvedAt}${standing.approval.approvedBy ? ` by ${standing.approval.approvedBy}` : ''}${standing.approval.merged ? ` in pull request #${standing.approval.merged.pull} of ${standing.approval.merged.repository}, merged as ${standing.approval.merged.mergeCommit.slice(0, 12)}` : ''}`
+    case 'proposed':
+      return `Proposed at this hash ${standing.proposal.proposedAt}, not approved: ${refusing} until its pull request is merged with an approving review by someone other than its author and guren plan:approve --from-merge reads it.`
     case 'unapproved':
       return `Not approved at this hash: ${refusing} until guren plan:approve records an approval of it.`
     case 'baseline-removed':

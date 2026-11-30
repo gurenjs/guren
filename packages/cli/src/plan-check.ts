@@ -23,7 +23,7 @@ import type { Plan } from './plan/schema'
 /** Where plans are found: `docs/plans/**` (the §9 layout and `<slug>.plan.json`) and the app root's own `*.plan.json`. */
 export const PLAN_DIR = 'docs/plans'
 
-const PLAN_RECORDS: ReadonlyArray<Parameters<typeof planSiblingPath>[1]> = ['approvals', 'decisions']
+const PLAN_RECORDS: ReadonlyArray<Parameters<typeof planSiblingPath>[1]> = ['approvals', 'decisions', 'proposal']
 
 /** A plan file by name; the records beside one (`approvals.json`, `<slug>.decisions.json`) never match. */
 export function isPlanFileName(name: string): boolean {

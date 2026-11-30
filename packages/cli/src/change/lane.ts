@@ -65,7 +65,7 @@ export interface ChangePlan {
   file: string
   /** Empty where the plan does not read. */
   hash: string
-  standing: 'open' | 'closed' | 'unapproved' | 'draft' | 'baseline-removed' | 'unreadable'
+  standing: 'open' | 'closed' | 'unapproved' | 'proposed' | 'draft' | 'baseline-removed' | 'unreadable'
 }
 
 export interface ChangeLaneReport {
@@ -140,7 +140,9 @@ export const rendersPages = (path: string): boolean => (PAGE_FILE.test(path) || 
 const isTestFile = (path: string): boolean => TEST_FILE.test(path) || BROWSER_SPEC.test(path)
 // The files `discoverPolicyFiles()` reads: every source under the directory but a `.test.` sibling.
 const isPolicyFile = (path: string): boolean => POLICY_FILE.test(path) && !TEST_FILE_PATTERN.test(path)
-const isPlanRecord = (path: string): boolean => isPlanInput(path) || path.split('/').slice(0, -1).some(isPlanRevisionsDirName)
+// A merge approval is git-ignored state; committed, it would approve a plan on every clone, so it is a plan record.
+const MERGE_APPROVAL_CACHE = /^\.guren\/plans\/[^/]+\.merge-approval\.json$/u
+const isPlanRecord = (path: string): boolean => isPlanInput(path) || path.split('/').slice(0, -1).some(isPlanRevisionsDirName) || MERGE_APPROVAL_CACHE.test(path)
 const isAmbient = (path: string): boolean => AMBIENT.some((ambient) => ambient.test(path))
 const moduleOf = (path: string): string | null => /^modules\/([^/]+)\//.exec(path)?.[1] ?? null
 const list = (names: readonly string[]): string => names.join(', ')

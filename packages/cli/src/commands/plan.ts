@@ -7,6 +7,7 @@ import { loadPlanAppState } from '../plan/app-state'
 import { planChangesExisting } from '../plan/impact'
 import { planHasAlter } from '../plan/status'
 import { formatPlanApprove, planApproveFile } from '../plan-approve'
+import { formatPlanFromMerge, planApproveFromMerge } from '../plan-approve-merge'
 import { formatPlanStatus, planStatusFile } from '../plan-status'
 import { DEFAULT_VERIFY_TIMEOUT_MS, formatPlanVerify, planVerifyFile } from '../plan-verify'
 import { formatPlanNext, planNextFile } from '../plan-next'
@@ -313,7 +314,7 @@ export const planApproveCommand = defineCommand({
   meta: {
     name: 'plan:approve',
     description:
-      "Approve an implementation plan (RFC 0030 §4): stamp a draft's baseline into the plan file once, and record the approval of its hash beside the plan. Refuses while a check fails, a question is open, or the tree is dirty.",
+      "Approve an implementation plan (RFC 0030 §4): stamp a draft's baseline into the plan file once, and record the approval of its hash beside the plan. Refuses while a check fails, a question is open, or the tree is dirty. --propose writes a proposal for approval by merging its pull request, --from-merge reads that merge (RFC 0040 §5).",
   },
   args: {
     plan: {
@@ -336,6 +337,16 @@ export const planApproveCommand = defineCommand({
       description: 'Run every refusal and print what would be recorded, writing nothing: no baseline, no approval.',
       default: false,
     },
+    propose: {
+      type: 'boolean',
+      description: 'Write proposal.json and no approval (RFC 0040 §5): merging the plan\'s pull request with an approving review by someone other than its author approves it.',
+      default: false,
+    },
+    'from-merge': {
+      type: 'boolean',
+      description: 'Approve a proposed plan from GitHub (RFC 0040 §5): its pull request merged into the default branch with the proposed hash and an approving review of its last head by someone other than its author.',
+      default: false,
+    },
     json: {
       type: 'boolean',
       description: 'Print the report as JSON.',
@@ -344,11 +355,18 @@ export const planApproveCommand = defineCommand({
   },
   async run({ args }) {
     const appRoot = resolve(args.app ?? process.cwd())
+    if (args.propose && args['from-merge']) throw new CliError('--propose writes a proposal and --from-merge reads its merge: pass one of them.')
+    if (args['from-merge']) {
+      const merged = await planApproveFromMerge(args.plan, { appRoot, dryRun: args['dry-run'] })
+      console.log(args.json ? JSON.stringify(merged, null, 2) : formatPlanFromMerge(merged))
+      return
+    }
     const report = await planApproveFile(args.plan, {
       app: (plan) => loadPlanAppState(appRoot, { detail: planHasAlter(plan) }),
       appRoot,
       allowUnstamped: args['allow-unstamped'],
       dryRun: args['dry-run'],
+      propose: args.propose,
     })
     console.log(args.json ? JSON.stringify(report, null, 2) : formatPlanApprove(report))
   },

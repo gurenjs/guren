@@ -3180,6 +3180,17 @@ one placeholder `renderPlanHtml()` fills. What it changes:
   Approval stays a CLI act (`plan:approve`), so a compromised page cannot
   approve a plan.
 
+**Amended by RFC 0040 §5 (2026-11-30), approval by merge.** A plan that
+arrives as a pull request is approved by merging it. `plan:approve --propose`
+stamps the baseline and writes `proposal.json` beside the plan, never
+`approvals.json`, and the plan's standing is `proposed`, which every gated
+command refuses as it refuses `unapproved`. After the merge, `plan:approve
+--from-merge` asks GitHub, not git, whether the pull request that put the
+proposal on the default branch was merged with the proposed hash and an
+approving review of its last head by a person other than its author, and
+caches the answer under `.guren/plans/`. Both are the agent's and neither
+approves anything by itself; at a terminal, `plan:approve` is unchanged.
+
 **Amended in implementation (2026-10-31), the served mode in the Dev Center.**
 The served mode ships without the live `plan:status` results that held it
 back, and differs from the text above in four places:
