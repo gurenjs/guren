@@ -8,8 +8,10 @@ const TONE = { ready: 'ok', partial: 'warn', missing: 'danger', unknown: 'muted'
 
 /** The line, asking again while the server answers `reading`; a 404 with no JSON is a server that predates the page. */
 async function readLine(fresh: boolean): Promise<LineRead | 'unmounted'> {
-  for (let attempt = 0; attempt < POLLS; attempt++) {
-    const response = await fetch(`${LINE_JSON_PATH}${fresh && attempt === 0 ? '?fresh=1' : ''}`, { cache: 'no-store', redirect: 'error' })
+  // A deadline over the whole wait, since each poll may itself wait on the server before it answers `reading`.
+  const deadline = Date.now() + POLL_MS * POLLS
+  for (let attempt = 0; Date.now() < deadline; attempt++) {
+    const response = await fetch(`${LINE_JSON_PATH}${fresh && attempt === 0 ? '?fresh=1' : ''}`, { cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(15_000) })
     const body = await response.json().catch(() => undefined) as (LineRead & { error?: { message?: string } }) | undefined
     if (response.status === 404 && body === undefined) return 'unmounted'
     if (!response.ok) throw new Error(body?.error?.message ?? `HTTP ${response.status}`)
@@ -32,7 +34,7 @@ export async function loadLine(parts: { status: HTMLElement; body: HTMLElement; 
     if (result.status === 'reading') { status.textContent = 'Still reading.'; return }
     const stages = result.status.stages
     const counts = (['ready', 'partial', 'missing', 'unknown'] as const).map((state) => `${stages.filter((stage) => stage.status === state).length} ${state}`).join(' · ')
-    status.textContent = counts
+    status.textContent = `${counts} · commands run in ${result.root}`
     for (const stage of stages) {
       const card = el('article', 'g-card reading-item')
       const head = el('div', '')

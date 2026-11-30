@@ -8,8 +8,10 @@ const POLLS = 90
 
 /** The change, asking again while the server answers `reading`; a 404 with no JSON is a server that predates the page. */
 async function readChange(id: string, fresh: boolean): Promise<ChangeRead | 'unmounted'> {
-  for (let attempt = 0; attempt < POLLS; attempt++) {
-    const response = await fetch(`${changeJsonPath(id)}${fresh && attempt === 0 ? '?fresh=1' : ''}`, { cache: 'no-store', redirect: 'error' })
+  // A deadline over the whole wait, since each poll may itself wait on the server before it answers `reading`.
+  const deadline = Date.now() + POLL_MS * POLLS
+  for (let attempt = 0; Date.now() < deadline; attempt++) {
+    const response = await fetch(`${changeJsonPath(id)}${fresh && attempt === 0 ? '?fresh=1' : ''}`, { cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(15_000) })
     const body = await response.json().catch(() => undefined) as (ChangeRead & { error?: { message?: string } }) | undefined
     if (response.status === 404 && body === undefined) return 'unmounted'
     if (!response.ok) throw new Error(body?.error?.message ?? `HTTP ${response.status}`)

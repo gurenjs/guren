@@ -23,7 +23,7 @@ const KIND_LABEL: Record<InboxItem['kind'], string> = {
 
 /** A read that tells a server predating the route (404 with no JSON) from a failure. */
 async function readInboxJson<T>(path: string): Promise<T | 'unmounted'> {
-  const response = await fetch(path, { cache: 'no-store', redirect: 'error' })
+  const response = await fetch(path, { cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(15_000) })
   const body = await response.json().catch(() => undefined) as (T & { schemaVersion?: unknown; error?: { message?: string } }) | undefined
   if (response.status === 404 && body === undefined) return 'unmounted'
   if (!response.ok) throw new Error(body?.error?.message ?? `HTTP ${response.status}`)
@@ -56,7 +56,9 @@ const REMOTE_POLLS = 90
 
 /** The remote report, asking again while the server answers `reading`; only the first request may ask for a fresh read. */
 async function readRemoteReport(query: string): Promise<InboxRemoteReport | 'unmounted'> {
-  for (let attempt = 0; attempt < REMOTE_POLLS; attempt++) {
+  // A deadline over the whole wait, since each poll may itself wait on the server before it answers `reading`.
+  const deadline = Date.now() + REMOTE_POLL_MS * REMOTE_POLLS
+  for (let attempt = 0; Date.now() < deadline; attempt++) {
     const answer = await readInboxJson<InboxRemoteReport | InboxRemoteReading>(attempt === 0 ? `${INBOX_REMOTE_PATH}${query}` : INBOX_REMOTE_PATH)
     if (answer === 'unmounted' || answer.status !== 'reading') return answer
     await new Promise((settle) => setTimeout(settle, REMOTE_POLL_MS))

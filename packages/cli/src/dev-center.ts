@@ -6,7 +6,7 @@ import { handleBoardListRequest, handleBoardRequest } from './dev-center-board'
 import { createInboxHandler, type InboxSources } from './dev-center-inbox'
 import { createRemoteHandler, type RemoteOptions } from './dev-center-remote'
 import { createChangeHandler, readChange, type ChangeReadOptions } from './dev-center-change'
-import { createLineHandler } from './dev-center-line'
+import { createFactoryRead, createLineHandler } from './dev-center-line'
 import type { FactoryStatusReport } from './factory-status'
 import { handleEvidenceRequest, serveBrowserScreenshot } from './dev-center-evidence'
 import { boardRoute, BOARDS_JSON_PATH, INBOX_JSON_PATH, INBOX_LINE_PATH, INBOX_REMOTE_PATH, changeRoute, LINE_JSON_PATH, LINE_PAGE_PATH, BOARDS_PAGE_PATH, boardSlugFromPath, browserScreenshotRoute, MCP_APPS_PAGE_PATH, MCP_APPS_SANDBOX_PATH, mcpAppsSandboxOrigin, planEvidenceSlug, planReadinessRoute, planSlugFromPath, reviewRoute, UI_CATALOG_JSON_PATH, UI_CATALOG_PAGE_PATH } from './dev-center-links'
@@ -42,10 +42,11 @@ export function createDevCenterHandler(options: {
   // Plan files and .guren/plans/ only, as `guren_get_plans` reads them, so no child process is needed.
   const loadPlans = options.plans ?? readPlanOverview
   const loadUiCatalog = options.uiCatalog ?? readUiCatalog
-  const inbox = createInboxHandler(options.cwd, { plans: loadPlans, localChange: (root) => readChange(root, 'local'), ...options.inbox })
+  const factory = createFactoryRead(options.cwd, options.line)
+  const inbox = createInboxHandler(options.cwd, { plans: loadPlans, localChange: (root) => readChange(root, 'local'), line: () => factory(false), ...options.inbox })
   const remote = createRemoteHandler(options.cwd, options.remote)
   const change = createChangeHandler(options.cwd, options.change)
-  const line = createLineHandler(options.cwd, options.line)
+  const line = createLineHandler(options.cwd, factory)
   const viteUrl = options.viteUrl ?? (() => process.env.VITE_DEV_SERVER_URL)
   let running: Promise<GraphResult> | undefined
   let queued: Promise<GraphResult> | undefined

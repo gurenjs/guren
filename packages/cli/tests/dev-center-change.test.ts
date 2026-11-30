@@ -111,7 +111,7 @@ describe('the change page (RFC 0040 §12)', () => {
     const view = await readChange(written, 'local') as ChangeView
     expect(view).toMatchObject({ id: 'local', source: 'local', floor: 'medium', stale: true })
     expect(view.notes[0]).toContain('may describe a change no longer here')
-    expect(inboxFromLocalChange(view)).toEqual([])
+    expect(inboxFromLocalChange(view)).toEqual({ items: [], withAgent: [] })
 
     const linked = await checkout()
     await symlink(join(written, '.guren/evidence/evidence.json'), join(linked, '.guren/evidence/evidence.json'))
@@ -163,11 +163,13 @@ describe('the change page (RFC 0040 §12)', () => {
     expect(await read()).toMatchObject({ source: 'change' })
   })
 
-  test('should list this checkout\'s change in the inbox only when it is current and not eligible for low', () => {
+  test('should list this checkout\'s change in the inbox only when it is current and not eligible for low, and a failed gate with the agent', () => {
     const held = viewOfEvidence('local', 'local', change())!
-    expect(inboxFromLocalChange(held)).toEqual([{ kind: 'held-change', title: 'This checkout\'s last change:evidence', detail: 'Read it before it goes out: floor medium, held by browser-uncovered.', link: '/_guren/changes/local' }])
-    expect(inboxFromLocalChange({ ...held, eligible: true })).toEqual([])
-    expect(inboxFromLocalChange({ schemaVersion: 1, status: 'unavailable', reason: 'none' })).toEqual([])
+    const none = { items: [], withAgent: [] }
+    expect(inboxFromLocalChange(held)).toEqual({ items: [{ kind: 'held-change', title: 'This checkout\'s last change:evidence', detail: 'Read it before it goes out: floor medium, held by browser-uncovered.', link: '/_guren/changes/local' }], withAgent: [] })
+    expect(inboxFromLocalChange({ ...held, gate: { ok: false, stages: [] } })).toEqual({ items: [], withAgent: [{ kind: 'change-failed', title: 'This checkout\'s last change:evidence', detail: 'Its gate failed: the agent\'s to fix.', link: '/_guren/changes/local' }] })
+    expect(inboxFromLocalChange({ ...held, eligible: true })).toEqual(none)
+    expect(inboxFromLocalChange({ schemaVersion: 1, status: 'unavailable', reason: 'none' })).toEqual(none)
   })
 
   test('should serve the page and its JSON through the Dev Center, and no other id', async () => {
