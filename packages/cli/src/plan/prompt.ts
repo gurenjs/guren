@@ -67,9 +67,9 @@ Write the plan from it:
 
 - Every \`event\` and \`reaction\` note becomes a \`sideEffects\` entry: an event as \`kind: "event"\`, a reaction as the \`listener\`, \`job\`, \`mail\` or \`notification\` it is. Every \`command\` note becomes a route and the action it calls, every \`aggregate\` note a model, and every \`view\` note a view. A note of these kinds the change does not need goes in \`scope.nonGoals\` as its text.
 - \`actor\` and \`external\` notes become nodes of a flow, and the middleware or the side effect they imply, not elements of their own.
-- Write a side effect's \`trigger\` from the arrows into its note, naming the elements the notes they leave become.
+- Write a side effect's \`trigger\` from the arrows into its note, naming the elements the notes they leave become, and list in \`triggeredBy\` the ids of those that became an action, a job or a listener (for a listener, the one event it handles). An arrow from an \`event\` note straight to a job, mail or notification runs through a listener: add a \`listener\` side effect whose \`triggeredBy\` names the event, and name that listener in the job's, mail's or notification's \`triggeredBy\`.
 - Every \`question\` note becomes a \`questions\` entry. A note holds one line, so write its \`options\` and their \`consequence\` yourself. \`affects\` holds the ids of the elements made from the notes it is about.
-- Every section becomes one \`flows\` entry, its notes mapped onto the node kinds a flow has. A flow has no event node: an event appears as the job or the external system that follows it, on an \`async\` edge where the board's arrow is async.
+- Every section becomes one \`flows\` entry, its notes mapped onto the node kinds a flow has, an \`event\` note as an \`event\` node naming its side effect, with an \`async\` edge where the board's arrow is async.
 - A note marked \`= kind Name\` keeps that name in the plan.
 
 ## Record which note became which element
@@ -127,7 +127,8 @@ const IDS = `## Ids and changes
 - \`change.kind\` is \`existing\` (referenced, not touched), \`add\`, \`alter\` (changed in place), \`rename\` (\`from\` is the old name: a model's class, a column's property, a route's name) or \`drop\` (\`reason\` says why).
 - Reference existing code as \`existing\` elements rather than restating it. A model lists only the columns the plan touches or references.
 - \`dataMigration\` says what happens to existing rows: \`none\` with a \`reason\`, or \`backfill\` or \`manual\` with a \`description\`. A column of an existing model states one when its change is \`alter\`, \`rename\` or \`drop\`, and so does a model that is dropped or whose table is renamed (\`tableRenamedFrom\`). A model \`alter\` or a class \`rename\` needs none of its own.
-- A form field names a validator field rather than restating its rules. Elements in an application module carry \`module\`.`
+- A form field names a validator field rather than restating its rules. Elements in an application module carry \`module\`.
+- A side effect's \`triggeredBy\` lists the ids of what causes it, beside the prose \`trigger\`, which keeps the conditions an id cannot carry: for an event, the actions, jobs and listeners that emit it; for a listener, exactly the one event it handles; for a job, mail or notification, the actions, jobs and listeners that dispatch or send it. Leave it out when nothing in the plan causes it.`
 
 const ALTERS = `## State every alter in properties Guren reads
 
@@ -149,6 +150,7 @@ const TASKS = `## Tasks and acceptance behaviours
 - Each behaviour's \`id\` starts with \`AC-\` and names the task (\`AC-comments-1\`). The implementation's tests carry it in brackets in their titles.
 - \`kind\` is \`success\`, \`validation\`, \`unauthenticated\`, \`forbidden\`, \`not-found\` or \`state\`. Cover the unwanted cases: a route whose action names a validator needs a \`validation\` behaviour, a route the plan adds or alters behind authentication an \`unauthenticated\` one, and an action that enforces a policy a \`forbidden\` one. Put each in the task that covers its route. An \`existing\` route needs no \`unauthenticated\` behaviour.
 - Mark a behaviour that holds before the plan's work with \`"alreadyHolds": true\`, such as an \`unauthenticated\` one on an altered route that is behind authentication today. The tests step runs every behaviour's test before the implementation exists and needs it to fail, and a test of what already holds passes then; a marked one is only asked to pass once the work is done. Leave the mark off when the plan adds the guard: that test fails today.
+- \`expect.sideEffects\` lists the events, jobs, mail and notifications the request causes, by id, each \`times\` when it must happen an exact number of times (\`0\` for one that must not happen, such as a job a rejected request must not dispatch). Never a listener: it does not run while the test fakes events.
 - \`route\` is a route id. \`input\`, and the \`has\` and \`missing\` of \`expect.database\`, are lists of \`{ "name": "body", "json": "\\"Nice post\\"" }\`, the value written as JSON text.
 - Guren redirects a non-GET request with 303, so a behaviour that expects the redirect after a form post says \`"status": 303\`.`
 

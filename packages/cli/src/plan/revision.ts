@@ -15,7 +15,7 @@ import { formatSchemaIssues } from '../cli-error'
 import type { PlanFeedback } from './feedback'
 import { canonicalJson, planDigest } from './identity'
 import { listPlanReferences } from './references'
-import { ENTRY_SECTIONS_VERSION } from './version'
+import { versionFor } from './version'
 import {
   AcceptanceSchema,
   findDuplicatePlanIds,
@@ -457,8 +457,8 @@ function applyOps<P extends PlanDraft>(
   if (rejections.length > 0) return { ok: false, rejections }
 
   for (const section of SECTIONS_ABSENT_WHEN_EMPTY) if ((plan[section] as unknown[]).length === 0) delete plan[section]
-  // A section a version 1 plan cannot hold moves the plan to the version that reads it, and no further.
-  if (plan.planVersion < ENTRY_SECTIONS_VERSION && SECTIONS_ABSENT_WHEN_EMPTY.some((section) => plan[section] !== undefined)) plan.planVersion = ENTRY_SECTIONS_VERSION
+  // Content an older version cannot hold moves the plan to the lowest version that reads it, and no further.
+  plan.planVersion = versionFor(plan, plan.planVersion)
   const parsed = planSchemaFor(parent).safeParse(plan)
   if (!parsed.success) return refuse('invalid-result', formatSchemaIssues(parsed.error))
 

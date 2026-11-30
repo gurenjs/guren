@@ -331,6 +331,9 @@ function acceptanceLines(entry: BrowserMapAcceptance): string[] {
     const parts = [row.has && row.has.length > 0 ? `has ${jsonValues(row.has)}` : '', row.missing && row.missing.length > 0 ? `missing ${jsonValues(row.missing)}` : ''].filter(Boolean)
     lines.push(`- Rows: ${code(row.table)} ${parts.join('; ')}`)
   }
+  for (const effect of expect.sideEffects ?? []) {
+    lines.push(`- Side effect: ${code(effect.element)} ${effect.times === undefined ? 'happens' : effect.times === 0 ? 'does not happen' : `happens ${effect.times} time(s)`}`)
+  }
   return lines
 }
 

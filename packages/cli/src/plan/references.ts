@@ -26,6 +26,7 @@ export const PLAN_REFERENCE_OWNER_PATHS = {
   views: 'views[]',
   resources: 'resources[]',
   policies: 'policies[]',
+  sideEffects: 'sideEffects[]',
   navigation: 'navigation[]',
   flows: 'flows[]',
   tasks: 'tasks[]',
@@ -53,18 +54,20 @@ export type PlanReferenceField =
   | 'view.formSubmitsTo'
   | 'resource.model'
   | 'policy.model'
+  | 'sideEffect.triggeredBy'
   | 'navigation.policy'
   | 'task.covers'
   | 'acceptance.route'
   | 'acceptance.inertia'
+  | 'acceptance.sideEffects'
 
 interface PlanReferenceDefinition {
   field: PlanReferenceField
   owner: PlanReferenceOwner
   /** From the owner to the id, as {@link reach} walks it. */
   path: string
-  /** The section the target has to be in; `null` where the reference may name any element. */
-  expected: PlanElementSection | null
+  /** The sections the target may be in; `null` where the reference may name any element. */
+  expected: readonly PlanElementSection[] | null
   /**
    * How the reference reads in a message. `site` is the object holding the id, which
    * for `bind[].model` is the binding rather than the route.
@@ -78,7 +81,7 @@ export interface PlanReference {
   from: PlanElementRef
   /** The id named, which need not be declared. */
   to: string
-  expected: PlanElementSection | null
+  expected: readonly PlanElementSection[] | null
   label: string
   labelJa: string
   field: PlanReferenceField
@@ -88,14 +91,14 @@ const definition = (
   field: PlanReferenceField,
   owner: PlanReferenceOwner,
   path: string,
-  expected: PlanElementSection | null,
+  expected: PlanElementSection | readonly PlanElementSection[] | null,
   label: PlanReferenceDefinition['label'] | string,
   labelJa: PlanReferenceDefinition['labelJa'] | string,
 ): PlanReferenceDefinition => ({
   field,
   owner,
   path,
-  expected,
+  expected: expected === null || Array.isArray(expected) ? expected : [expected as PlanElementSection],
   label: typeof label === 'string' ? () => label : label,
   labelJa: typeof labelJa === 'string' ? () => labelJa : labelJa,
 })
@@ -124,10 +127,12 @@ export const PLAN_REFERENCES: ReadonlyArray<PlanReferenceDefinition> = [
   definition('view.formSubmitsTo', 'views', 'form.submitsTo', 'routes', 'The form target', 'フォームの送信先'),
   definition('resource.model', 'resources', 'model', 'models', 'The resource model', 'Resource のモデル'),
   definition('policy.model', 'policies', 'model', 'models', 'The policy model', 'ポリシーのモデル'),
+  definition('sideEffect.triggeredBy', 'sideEffects', 'triggeredBy[]', ['actions', 'sideEffects'], (_site, owner) => `The trigger of "${owner.name}"`, (_site, owner) => `「${owner.name}」のきっかけ`),
   definition('navigation.policy', 'navigation', 'can.policy', 'policies', (_site, owner) => `The policy of the entry for "${owner.route}"`, (_site, owner) => `「${owner.route}」のエントリのポリシー`),
   definition('task.covers', 'tasks', 'covers[]', null, 'The task covers', 'タスクの対象'),
   definition('acceptance.route', 'acceptance', 'route', 'routes', 'The behaviour route', '振る舞いのルート'),
   definition('acceptance.inertia', 'acceptance', 'expect.inertia', 'views', 'The expected page', '期待するページ'),
+  definition('acceptance.sideEffects', 'acceptance', 'expect.sideEffects[].element', 'sideEffects', 'The expected side effect', '期待する副作用'),
 ]
 
 const BY_OWNER = new Map<PlanElementSection, PlanReferenceDefinition[]>()

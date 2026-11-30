@@ -202,12 +202,16 @@ export function planLinks(plan: PlanDraft): PlanLink[] {
 
   for (const resource of plan.resources) link(resource.id, resource.model, 'model')
   for (const policy of plan.policies) link(policy.id, policy.model, 'model')
+  for (const effect of plan.sideEffects) {
+    for (const trigger of effect.triggeredBy ?? []) link(effect.id, trigger, 'triggered by')
+  }
 
   for (const task of plan.tasks) {
     for (const covered of task.covers) link(task.id, covered, 'covers')
     for (const acceptance of task.acceptance) {
       link(acceptance.id, acceptance.route, 'route')
       link(acceptance.id, acceptance.expect.inertia, 'expects page')
+      for (const effect of acceptance.expect.sideEffects ?? []) link(acceptance.id, effect.element, 'expects side effect')
     }
   }
 

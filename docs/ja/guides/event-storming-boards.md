@@ -131,7 +131,7 @@ bunx guren plan --from-board post-notifications --print-prompt
 
 | 付箋 | 計画での扱い |
 |---|---|
-| `event`、`reaction` | 副作用。きっかけは、その付箋に入ってくる矢印から書かれます |
+| `event`、`reaction` | 副作用。`trigger` と `triggeredBy` は、その付箋に入ってくる矢印から書かれます |
 | `command` | ルートと、それが呼ぶアクション |
 | `aggregate` | モデル |
 | `view` | ビュー |

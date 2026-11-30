@@ -311,6 +311,7 @@ function renderSideEffects(host: HTMLElement, { plan }: PlanPagePayload): void {
       ['sideEffects.kind', effect.kind],
       ['label.module', effect.module],
       ['sideEffects.trigger', effect.trigger],
+      ['sideEffects.triggeredBy', effect.triggeredBy ? span(effect.triggeredBy.flatMap((id, index) => (index ? [', ', link(id)] : [link(id)]))) : undefined],
       ['sideEffects.description', effect.description],
     ])
     host.appendChild(card({ id: effect.id, title: effect.name, change: effect.change, body: body }))
@@ -428,6 +429,12 @@ function renderAcceptance(acceptance: PlanAcceptance): HTMLDivElement {
   for (const row of acceptance.expect.database ?? []) {
     if (row.has) expecting('acceptance.has', { table: row.table, values: jsonValues(row.has) })
     if (row.missing) expecting('acceptance.hasNo', { table: row.table, values: jsonValues(row.missing) })
+  }
+  for (const effect of acceptance.expect.sideEffects ?? []) {
+    if (effect.times === undefined) expecting('acceptance.sideEffect', { element: link(effect.element) })
+    else if (effect.times === 0) expecting('acceptance.sideEffectNever', { element: link(effect.element) })
+    else if (effect.times === 1) expecting('acceptance.sideEffectOnce', { element: link(effect.element) })
+    else expecting('acceptance.sideEffectTimes', { element: link(effect.element), times: effect.times })
   }
   if (expectations.length) then.appendChild(list(expectations))
   if (acceptance.expect.inertia) {

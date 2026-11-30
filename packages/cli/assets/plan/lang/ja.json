@@ -161,6 +161,7 @@
 
   "sideEffects.kind": "種類",
   "sideEffects.trigger": "トリガー",
+  "sideEffects.triggeredBy": "きっかけ",
   "sideEffects.description": "説明",
   "providers.purpose": "目的",
   "config.file": "ファイル",
@@ -190,6 +191,10 @@
   "acceptance.has": "{table} に {values} がある",
   "acceptance.hasNo": "{table} に {values} がない",
   "acceptance.renders": "{page} を描画",
+  "acceptance.sideEffect": "{element} が起きる",
+  "acceptance.sideEffectOnce": "{element} がちょうど 1 回起きる",
+  "acceptance.sideEffectTimes": "{element} が {times} 回起きる",
+  "acceptance.sideEffectNever": "{element} は起きない",
   "acceptance.alreadyHolds": "すでに成り立つ",
   "acceptance.alreadyHoldsNote": "この計画の作業より前から成り立っている振る舞いです。テストには先に失敗することを求めず、作業が終わった時点で通ることを求めます。",
 
