@@ -11,7 +11,7 @@
 import { collectionName, collectionSlug } from '../inflect'
 import { listPlanReferences, type PlanReference, type PlanReferenceField } from './references'
 import { planRelationshipKeys } from './relationship-keys'
-import { listPlanElements, type PlanChange, type PlanDraft, type PlanElementSection, type PlanModel } from './schema'
+import { listPlanElements, type PlanChange, type PlanDraft, type PlanElementSection, type PlanModel, type PlanSideEffect } from './schema'
 
 export type PlanStepKind = 'commands' | 'scaffold' | 'tests' | 'data' | 'http' | 'pages'
 
@@ -354,7 +354,8 @@ const REFERENCE_ORDERS_WORK: Record<PlanReferenceField, boolean> = {
   'acceptance.route': false,
   'acceptance.inertia': false,
   'acceptance.sideEffects': false,
-  'sideEffect.triggeredBy': false,
+  // Its direction depends on the side effect's kind; the ordering loop below gives it.
+  'sideEffect.triggeredBy': true,
 }
 
 const ORDERING_FIELDS = Object.entries(REFERENCE_ORDERS_WORK)
@@ -565,7 +566,36 @@ export function derivePlanTasks(plan: PlanDraft, options: DerivePlanTasksOptions
   for (const validator of plan.validators) {
     place(decide(validator, { users: validatorUsers.get(validator.id), className: validator.name, wiredThroughUsers: true }), 'validators', validator)
   }
-  for (const effect of plan.sideEffects) place(decide(effect, { className: effect.name }), 'sideEffects', effect)
+  // RFC 0044 §4: a triggered side effect is placed after what it names, in document order where that is free.
+  const triggered = plan.sideEffects.filter((effect) => effect.triggeredBy !== undefined)
+  for (const effect of plan.sideEffects) {
+    if (!triggered.includes(effect)) place(decide(effect, { className: effect.name }), 'sideEffects', effect)
+  }
+  const placeTriggered = (effect: PlanSideEffect): void => {
+    const before = unassigned.length
+    const decided = decide(effect, { className: effect.name })
+    const triggers = effect.triggeredBy ?? []
+    // A module's side effect stays where its name puts it: a root slice's scaffold writes the project root only.
+    let moved: TaskDraft | undefined
+    if (effect.module === undefined && effect.kind === 'listener') {
+      // Foundation waits for nothing, so a listener there would be scaffolded before the event it imports.
+      if (decided === foundation) moved = triggers.map((id) => owner.get(id)).find((task) => task !== undefined && task !== foundation)
+    } else if (effect.module === undefined && coveredOnce(effect.id) === undefined) {
+      // Its `wired` rests on the trigger's call, which a task waiting for this one would write only after it stalled.
+      moved = triggers.filter((id) => hasWork.has(id)).map((id) => owner.get(id)).find((task) => task !== undefined)
+    }
+    if (moved) unassigned.length = before
+    place(moved ?? decided, 'sideEffects', effect)
+  }
+  let pending = triggered
+  while (pending.length > 0) {
+    const ready = pending.filter((effect) => (effect.triggeredBy ?? []).every((id) => owner.has(id) || !pending.some((other) => other.id === id)))
+    if (ready.length === 0) break
+    for (const effect of ready) placeTriggered(effect)
+    pending = pending.filter((effect) => !ready.includes(effect))
+  }
+  // Triggers that name each other in a cycle: each is placed as if its triggers had not been placed yet.
+  for (const effect of pending) placeTriggered(effect)
   // An app-wide registration belongs to Foundation unless an intent covers it: that is no placement to ask about.
   for (const provider of plan.providers ?? []) place(coveredOnce(provider.id) ?? foundation, 'providers', provider)
   for (const entry of plan.config ?? []) place(coveredOnce(entry.id) ?? foundation, 'config', entry)
@@ -589,8 +619,19 @@ export function derivePlanTasks(plan: PlanDraft, options: DerivePlanTasksOptions
   for (const reference of listPlanReferences(plan)) push(byField, reference.field, reference)
   const columnById = new Map(plan.models.flatMap((model) => model.columns.map((column) => [column.id, column] as const)))
 
+  const effectKind = new Map(plan.sideEffects.map((effect) => [effect.id, effect.kind]))
+  // A trigger's two ends are actions and side effects, so only theirs are asked.
+  const droppedEnds = new Set([...plan.sideEffects, ...plan.controllers.flatMap((controller) => controller.actions)].filter((element) => element.change.kind === 'drop').map((element) => element.id))
   for (const field of ORDERING_FIELDS) {
     for (const reference of byField.get(field) ?? []) {
+      // A listener imports its event, so it waits for it; what emits, dispatches or sends a class imports it, so it waits for the class.
+      if (field === 'sideEffect.triggeredBy') {
+        const [importer, imported] = effectKind.get(reference.from.id) === 'listener' ? [reference.from.id, reference.to] : [reference.to, reference.from.id]
+        // A class is removed after what imports it, the reverse of how it is added, as a dropped table's foreign key is.
+        if (droppedEnds.has(importer) || droppedEnds.has(imported)) reads(imported, importer)
+        else reads(importer, imported)
+        continue
+      }
       if (field !== 'column.references') {
         reads(reference.from.id, reference.to)
         continue

@@ -113,7 +113,7 @@ export function registerCommentRoutes(router: Router): void {
 
 計画が承認済みでまだ閉じておらず、その `http` ステップが未検証のあいだは、`guren check` はマウントされていないこのファイルを参考扱いの警告 (advisory) として報告します。そのため、途中のステップで `guren gate` が止まることはありません。そのステップが検証されるか計画が閉じたあとは、マウントされていないファイルはふたたび通常の警告になります。
 
-ステップで追加するジョブ、イベント、リスナー、メール、通知は、対応する `make:*` コマンドと同じ形で、計画のクラス名を使って書かれます。`plan:status` はこれらを `present` と判定します。`wired` になるのは何かがディスパッチ、登録、送信したあとで、それは `http` ステップの作業です。
+ステップで追加するジョブ、イベント、リスナー、メール、通知は、対応する `make:*` コマンドと同じ形で、計画のクラス名を使って書かれます。`triggeredBy` がプロジェクトのルートにあるイベントを指していて、そのイベントがステップのあとに存在するなら、リスナーは `make:listener --event` と同じ形で書かれます。イベントを import し、`static event` に宣言する形です。`static event` だけでは登録にならないので、登録はレポートに一覧で示します。import できなかったイベントも同じく示します。`app/Events/<Name>` にそのクラスを名前付きで export するファイルがないもの、モジュールにあるもの、リスナーのファイルで同じ名前が使われているものが該当します。ステップに入ったモジュールの副作用は、ステップ全体を断るのではなく、理由を添えて書かずに残します。副作用の `triggeredBy` に名前が挙がっているアクションには、そのことをコメントで書きます。`plan:status` はアクション自身の本体にある呼び出ししか読まないためです。`plan:status` はこれらを `present` と判定します。`wired` になるのは何かがディスパッチ、登録、送信したあとで、それは `http` ステップの作業です。
 
 `docs/entities/Comment.md` がすでにあれば、コントローラーとルートのファイルに `@docs docs/entities/Comment.md` を書きます。まだないドキュメントを指すタグは `guren check` で失敗するので、その場合は書きません。
 
@@ -123,7 +123,7 @@ export function registerCommentRoutes(router: Router): void {
 
 - 下書き、またはどの承認にも記録されていない計画
 - `scaffold` と `tests` 以外のステップ (そのタスクの scaffold ステップを示します)、または `plan:next` が印を付けていないステップ
-- モジュールに属するモデル、validator、Resource、Policy、コントローラー、副作用 (書き込み先はプロジェクトのルートだけです) と、API 専用のアプリケーション
+- モジュールに属するモデル、validator、Resource、Policy、コントローラー (書き込み先はプロジェクトのルートだけです) と、API 専用のアプリケーション
 - MySQL で `text` か `json` のカラムに付けたキー (主キー、`unique`、インデックス、MySQL がインデックスを作る外部キー)。drizzle-kit が拒否し、MySQL もプレフィックス長のないキーを受け付けません (カラムを `string` にするか、キーを外してください)。値が `null` の `default` も拒否されます
 - 名前が `Resource` で終わらない Resource (`guren codegen` が見つけられないため)、`Policy` 自身のメンバー (`before`、`allow`、`deny`) と同じ名前の ability、`Controller` のメンバー (`redirect`、`json`) と同じ名前のアクション
 - 登録できない Policy プロバイダー。`src/app.ts` も `app.ts` もない場合、書き換えられる `createApp()` の呼び出しがない場合、すでに登録されている場合が該当します

@@ -510,6 +510,25 @@ parse, leaves the trigger `unknown` and the mount unconfirmed. The remedy in
 `describeCloseBlockers()` moves to M4c: until `acceptance.sideEffects` carries
 a behaviour, naming `expect.sideEffects` would lift nothing.
 
+**Amended in implementation (M4c):** M4c lands in two PRs: the work order and
+the scaffold first, then the tests step, `plan:verify`, the `'named'` reach and
+the close remedy. The direction is in the ordering loop of `derivePlanTasks()`
+(`REFERENCE_ORDERS_WORK` holds `true`, and the loop reads the owner's kind). A
+listener whose event the application does not declare and the step does not
+write, or whose event sits in a module, is written without the import and
+listed, and every scaffolded listener with `triggeredBy` lists its
+registration, since a `static event` never registers it and `plan:status` holds
+a listener at `present` until something does. A module's listener is never
+moved into a root slice, and a module's side effect a root slice holds through
+its triggers is left by that slice's scaffold rather than refusing it. When
+either end of a trigger is dropped the edge reverses, so a class is removed
+after what imports it. An added event, job, mail or notification that no intent
+covers is placed in the task of its first trigger with work: its `wired` rests
+on that trigger's call, and in a task the trigger's task waits for, its step
+would stall. A listener imports an event only from a file at
+`app/Events/<Name>` that exports it by name, and never under a name its own
+file binds (its class, or `Listener`).
+
 ### Package boundaries
 
 Most of it is in `@guren/cli`: `event-flow.ts`, the graph readers, the spec

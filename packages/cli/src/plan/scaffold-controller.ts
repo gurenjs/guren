@@ -21,6 +21,7 @@ import { camelCase, importSpecifier, isBindingName, isIdentifier, pascalCase, qu
 import { entityDocPath } from './close-docs'
 import type { PlanScaffoldUnwritten } from './scaffold-http'
 import type { PlanAction, PlanColumn, PlanController, PlanDraft, PlanModel, PlanRoute, PlanSideEffect } from './schema'
+import { TRIGGER_VERB } from './trigger-status'
 
 const CONTRACT_FIELDS = ['params', 'query', 'body'] as const
 
@@ -64,10 +65,10 @@ export function controllerFilePath(controller: PlanController): string {
   return `${CONTROLLERS_DIR}/${controller.className}.ts`
 }
 
-const SIDE_EFFECT_SOURCES: Record<PlanSideEffect['kind'], (className: string) => string> = {
+const SIDE_EFFECT_SOURCES: Record<PlanSideEffect['kind'], (className: string, eventName?: string) => string> = {
   job: buildJobSource,
   event: buildEventSource,
-  // The plan's `trigger` is prose, so the listener names no event: make:listener's shape without --event.
+  // make:listener's shape: with --event where the plan's `triggeredBy` names its event in this root, else without.
   listener: buildListenerSource,
   mail: buildMailSource,
   notification: buildNotificationSource,
@@ -83,9 +84,12 @@ export function sideEffectFilePath(effect: PlanSideEffect): string {
   return `${SIDE_EFFECT_DIRS[effect.kind]}/${effect.name}.ts`
 }
 
-export function buildPlanSideEffectSource(effect: PlanSideEffect): string {
-  return SIDE_EFFECT_SOURCES[effect.kind](effect.name)
+/** `eventName` is a listener's event, which its source imports from `../Events/<eventName>`. */
+export function buildPlanSideEffectSource(effect: PlanSideEffect, eventName?: string): string {
+  return SIDE_EFFECT_SOURCES[effect.kind](effect.name, eventName)
 }
+
+
 
 export function sideEffectRefusals(effect: PlanSideEffect, declared: readonly string[]): string[] {
   const refusals = classNameRefusal(effect.id, effect.name, effect.kind)
@@ -278,6 +282,12 @@ export class PlanHttpEmitter {
     } else if (serverSet.length > 0) {
       const keys = serverSet.join(', ')
       notes.push(`${keys} ${serverSet.length === 1 ? 'is' : 'are'} not fillable: write ${serverSet.length === 1 ? 'it' : 'them'} with ${model.name}.create(data, { set: { ${keys} } }) (RFC 0031)`)
+    }
+    // `plan:status` reads a trigger in the action's own body, never in a helper method or a service it calls (RFC 0044 §4).
+    const triggered = this.plan.sideEffects.filter((effect) => effect.kind !== 'listener' && effect.triggeredBy?.includes(action.id))
+    if (triggered.length > 0) {
+      const calls = triggered.map((effect) => `${TRIGGER_VERB[effect.kind]} ${effect.name}`).join(', ')
+      notes.push(`Planned trigger: it ${calls}; write each call in this action itself, where plan:status reads it`)
     }
     const response = describeResponse(this.plan, action.response)
     this.leave(action.id, 'response', `the stub answers 501 until the http step writes ${response}`)

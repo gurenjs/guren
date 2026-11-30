@@ -1256,13 +1256,14 @@ Widget.belongsToMany('tags', () => import('./Tag.js').then((module) => module.Ta
       expect(message).toContain('routes/widgets.ts already exists.')
     })
 
-    test('should refuse a controller or side effect in a module', async () => {
+    test('should refuse a controller in a module, and leave a side effect in a module out rather than refuse for it', async () => {
       const document = widgetsPlan()
       document.controllers![0]!.module = 'billing'
       document.sideEffects![0]!.module = 'billing'
       const message = await refusedWithNothingWritten('http-module', { document: approve(document) })
       expect(message).toContain('controller.widget sits in module "billing": plan:scaffold writes to the project root only.')
-      expect(message).toContain('job.widgetDigest sits in module "billing": plan:scaffold writes to the project root only.')
+      // A root slice may hold a module's side effect through its triggers (RFC 0044 §4), which the scaffold leaves with a reason.
+      expect(message).not.toContain('job.widgetDigest')
     })
 
     test('should refuse a re-run of a scaffolded step on the targets it wrote, leaving them as written', async () => {

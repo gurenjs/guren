@@ -7,7 +7,7 @@
  * there, and the output is not bent around it. No pages, no action bodies, nothing the plan does not state.
  */
 
-import { MODELS_DIR, PROVIDERS_DIR } from '../discovery'
+import { MODELS_DIR, PROVIDERS_DIR, SIDE_EFFECT_DIRS } from '../discovery'
 import { schemaIdentifierFor } from '../inflect'
 import { buildModelSource, type ModelRelationshipSource } from '../make-model'
 import { autoIncrementPrimaryKey, COLUMN_BUILDERS, isAutoIncrementPrimaryKey, MYSQL_UNINDEXABLE_TYPES, quoteString, TABLE_FACTORY, type ColumnCode } from '../schema-columns'
@@ -74,6 +74,8 @@ export interface PlanScaffoldApp {
   /** The controller classes the root declares, and its side-effect classes per kind, by file name. */
   controllers: readonly string[]
   sideEffects: Partial<Record<PlanSideEffect['kind'], readonly string[]>>
+  /** App-relative files of the root's events that export their class by name, which a scaffolded listener imports from `app/Events/<Name>`. */
+  eventFiles?: readonly string[]
   /** App-relative files declaring a root model class or exporting a root validator, by name: what a controller or routes file imports. */
   modelFiles: Readonly<Record<string, string>>
   validatorFiles: Readonly<Record<string, string>>
@@ -529,7 +531,31 @@ class Emitter {
   sideEffect(effect: PlanSideEffect): PlanScaffoldFile {
     this.refuseModule(effect)
     this.refusals.push(...sideEffectRefusals(effect, this.app.sideEffects[effect.kind] ?? []))
-    return { elements: [effect.id], path: sideEffectFilePath(effect), contents: buildPlanSideEffectSource(effect) }
+    return { elements: [effect.id], path: sideEffectFilePath(effect), contents: buildPlanSideEffectSource(effect, this.listenerEvent(effect)) }
+  }
+
+  /**
+   * The event a listener's `triggeredBy` names, which its source imports: only one in the root
+   * that exists after this step (the application declares it, or this step writes it). Any other is
+   * listed, and so is the registration, which a `static event` never makes.
+   */
+  private listenerEvent(effect: PlanSideEffect): string | undefined {
+    if (effect.kind !== 'listener' || effect.triggeredBy === undefined) return undefined
+    const event = this.plan.sideEffects.find((candidate) => candidate.kind === 'event' && effect.triggeredBy!.includes(candidate.id))
+    this.unwritten.push({ element: effect.id, detail: 'registration', reason: `register ${effect.name} where the app registers its listeners (events.listen(${effect.name})); its static event names the event and never registers it` })
+    if (event === undefined) return undefined
+    // The import names `../Events/<Name>`, so an event declared in a subdirectory of it is no event it reaches.
+    const atImport = `${SIDE_EFFECT_DIRS.event}/${event.name}`
+    const present = (this.app.eventFiles ?? []).some((file) => file.replace(/\.[^./]+$/u, '') === atImport) || (this.generates.has(event.id) && event.change.kind === 'add')
+    // The listener's source declares its own class and imports `Listener`, which an event of either name would shadow.
+    const clash = event.name === effect.name || event.name === 'Listener'
+    if (event.module === undefined && present && !clash) return event.name
+    let reason: string
+    if (event.module !== undefined) reason = `${event.name} sits in the ${event.module} module, which a root listener's ../Events import does not reach`
+    else if (!present) reason = `${atImport}.ts neither exists nor exports ${event.name} by name, and this step does not write it, so the listener cannot import ${event.name} from it`
+    else reason = `importing ${event.name} would clash with ${event.name === 'Listener' ? 'the Listener base class' : 'the listener class of the same name'} in the listener's file; import it under another name`
+    this.unwritten.push({ element: effect.id, detail: 'static event', reason })
+    return undefined
   }
 
   /** Two elements writing one file (two side effects of a kind by one name) would have the second write refused half way. */
@@ -625,7 +651,12 @@ function select(plan: PlanDraft, generates: ReadonlySet<string>): Selection {
     policies: kept(added.policies),
     controllers,
     routes,
-    sideEffects: addedIn(plan.sideEffects),
+    // A module's side effect a root slice holds (its trigger or event put it there) is left, rather than refusing the slice.
+    sideEffects: addedIn(plan.sideEffects).filter((effect) => {
+      if (effect.module === undefined) return true
+      reasons.set(effect.id, `it sits in module "${effect.module}", and plan:scaffold writes to the project root only`)
+      return false
+    }),
     reasons,
   }
 }

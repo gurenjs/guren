@@ -260,6 +260,7 @@ export async function planScaffoldFile(planPath: string, options: PlanScaffoldFi
     sideEffects: Object.fromEntries(
       await Promise.all((Object.keys(SIDE_EFFECT_DIRS) as SideEffectKind[]).map(async (kind) => [kind, await rootClassNames(root, (appRoot) => discoverSideEffectFiles(appRoot, kind))] as const)),
     ),
+    eventFiles: await eventClassFiles(root),
     modelFiles,
     validatorFiles: validators.files,
     docs: await existingEntityDocs(root, plan),
@@ -393,6 +394,19 @@ async function rootValidatorExports(root: string, cache: ParseCache): Promise<{ 
 async function rootClassNames(root: string, discover: (appRoot: string) => Promise<string[]>): Promise<string[]> {
   const files = excludeBarrelFiles(await discover(root))
   return files.filter((file) => moduleNameFor(root, file) === null).map(classNameFromPath)
+}
+
+/** The root's event files that export, by name, the class their file name gives: what a listener's import can name. */
+async function eventClassFiles(root: string): Promise<string[]> {
+  const files = excludeBarrelFiles(await discoverSideEffectFiles(root, 'event')).filter((file) => moduleNameFor(root, file) === null)
+  const exporting = await Promise.all(files.map(async (file) => {
+    const relative = toPosixRelative(root, file)
+    const source = await readIfExists(root, relative)
+    const ast = source === null ? null : parseSourceFile(source, relative)
+    // An `export *` gives no list of names, so it confirms nothing.
+    return ast !== null && (exportedNames(ast, 'anywhere') ?? []).includes(classNameFromPath(file)) ? relative : undefined
+  }))
+  return exporting.filter((file): file is string => file !== undefined)
 }
 
 /**
