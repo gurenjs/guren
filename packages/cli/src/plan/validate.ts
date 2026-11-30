@@ -549,7 +549,16 @@ function checkTriggers(plan: PlanDraft, index: PlanIndex, results: PlanCheckResu
   }
   for (const task of plan.tasks) {
     for (const behaviour of task.acceptance) {
+      const named = new Set<string>()
       for (const { element } of behaviour.expect.sideEffects ?? []) {
+        if (named.has(element)) {
+          results.push(finding('plan:expected-side-effect', 'fail', `Behaviour "${behaviour.id}" expects "${element}" twice; state it once, with the count it must happen.`, {
+            elementId: behaviour.id,
+            section: 'acceptance',
+            ja: { message: `振る舞い「${behaviour.id}」が「${element}」を二度期待しています。起きる回数を添えて 1 回だけ書いてください。` },
+          }))
+        }
+        named.add(element)
         if (effects.get(element)?.kind !== 'listener') continue
         results.push(finding('plan:expected-side-effect', 'fail', `Behaviour "${behaviour.id}" expects listener "${element}"; a listener does not run under a faked event manager, so expect the event it handles, or what it sends.`, {
           elementId: behaviour.id,

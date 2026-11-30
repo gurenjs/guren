@@ -156,7 +156,7 @@ A side effect is a job, event, listener, mail or notification. Beside the prose 
 
 `trigger` stays required, since it carries the conditions an id cannot. Leave `triggeredBy` out when nothing in the plan causes the side effect; an empty list is refused. The checks hold every id to the table (`plan:trigger-kind`).
 
-A behaviour can expect a side effect in `expect.sideEffects`, by id: `{ "element": "event.commentPosted" }` means it happens at least once, and `"times"` asks for an exact count, `0` for one that must not happen, such as a job a rejected request must not dispatch. A listener is never one, since it does not run while a test fakes events.
+A behaviour can expect a side effect in `expect.sideEffects`, by id: `{ "element": "event.commentPosted" }` means it happens at least once, and `"times"` asks for an exact count, `0` for one that must not happen, such as a job a rejected request must not dispatch. A listener is never one, since it does not run while a test fakes events. For now the `tests` step writes each expected side effect as an `unwritten()` call for you to replace with an assertion, and `plan:verify` does not check that a test asserts it.
 
 A flow can draw an event as an `event` node naming its side effect, which has to be an event.
 

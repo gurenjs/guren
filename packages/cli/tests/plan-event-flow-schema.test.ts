@@ -1,9 +1,13 @@
 import { describe, expect, test } from 'bun:test'
 
+import { parsePlanDocument } from '../src/plan-render'
+import { planLinks } from '../src/plan/render'
+import { emitPlanTests } from '../src/plan/scaffold-tests'
 import { PlanDraftSchema, type PlanDraft, type PlanSideEffect } from '../src/plan/schema'
+import { derivePlanTasks, findPlanStep } from '../src/plan/tasks'
 import { validatePlan, type PlanCheckResult } from '../src/plan/validate'
 import { versionFor } from '../src/plan/version'
-import { loadCommentsPlan, planAppState } from './plan-fixture'
+import { approvedAgainst, loadCommentsPlan, planAppState } from './plan-fixture'
 
 /** A plan's event flow (RFC 0044 §4): `triggeredBy`, a flow's `event` node, `expect.sideEffects`, and version 3. */
 const effect = (id: string, kind: PlanSideEffect['kind'], triggeredBy?: string[]): Record<string, unknown> => ({
@@ -110,5 +114,38 @@ describe('plan:trigger-kind and plan:expected-side-effect', () => {
     expect(findings(wrong, 'plan:reference').map((result) => result.message)).toContain('Flow step "Step" is an event step but names "job.IndexComment", which is a job.')
     const right = parse(document(3, [effect('event.CommentCreated', 'event')], (draft) => { draft.flows = flow('event.CommentCreated') }))
     expect(findings(right, 'plan:reference').filter((result) => result.elementId === 'flow.comment')).toEqual([])
+  })
+})
+
+describe('the readers of a version 3 plan before they act on it', () => {
+  test('should fail a behaviour that expects one side effect twice', () => {
+    const plan = parse(document(3, [effect('job.IndexComment', 'job')], (draft) => {
+      draft.tasks[0].acceptance[0].expect.sideEffects = [{ element: 'job.IndexComment' }, { element: 'job.IndexComment', times: 0 }]
+    }))
+    expect(findings(plan, 'plan:expected-side-effect').map((result) => result.message)).toEqual([
+      'Behaviour "AC-comments-1" expects "job.IndexComment" twice; state it once, with the count it must happen.',
+    ])
+  })
+
+  test('should write each expected side effect into the test skeleton as an unwritten() call', () => {
+    const input = approvedAgainst(document(3, [effect('job.IndexComment', 'job', ['action.comments.store'])], (draft) => {
+      draft.tasks[0].acceptance[0].expect.sideEffects = [{ element: 'job.IndexComment', times: 0 }]
+    }))
+    const plan = parsePlanDocument(input)
+    const derivation = derivePlanTasks(plan)
+    const found = findPlanStep(derivation, 'task/entity/model.comment/tests')!
+    const output = emitPlanTests(plan, derivation, found.task, found.step, { slug: 'comments', planFile: 'comments.plan.json' }, { entry: 'src/app.ts', modelFiles: { Comment: 'app/Models/Comment.ts', Post: 'app/Models/Post.ts' } })
+    expect(output.unwritten).toContainEqual({ element: 'AC-comments-1', detail: 'sideEffects job.IndexComment times 0', reason: 'no assertion is written for a side effect yet' })
+    expect(output.file.contents).toMatch(/unwritten\(.sideEffects job\.IndexComment times 0: no assertion is written for a side effect yet.\)/)
+  })
+
+  test('should link a side effect to its triggers and a behaviour to the side effects it expects on the page', () => {
+    const plan = parse(document(3, [effect('job.IndexComment', 'job', ['action.comments.store'])], (draft) => {
+      draft.tasks[0].acceptance[0].expect.sideEffects = [{ element: 'job.IndexComment' }]
+    }))
+    expect(planLinks(plan)).toEqual(expect.arrayContaining([
+      { from: 'job.IndexComment', to: 'action.comments.store', label: 'triggered by' },
+      { from: 'AC-comments-1', to: 'job.IndexComment', label: 'expects side effect' },
+    ]))
   })
 })

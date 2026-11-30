@@ -343,6 +343,11 @@ class TestsEmitter {
     for (const row of behaviour.expect.database ?? []) {
       if (this.databaseRow(behaviour, row, lines)) failsUnrouted = true
     }
+    // A side effect is asserted on a fake the request is made under, which this skeleton does not install yet.
+    for (const effect of behaviour.expect.sideEffects ?? []) {
+      const count = effect.times === undefined ? '' : ` times ${effect.times}`
+      this.leave(behaviour, `sideEffects ${effect.element}${count}`, 'no assertion is written for a side effect yet', lines)
+    }
     if (status === 404) {
       this.leave(behaviour, 'status 404', 'a route that does not exist yet answers 404 as well, so assert what tells the two apart', lines)
     } else if (!failsUnrouted) {

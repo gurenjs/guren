@@ -37,13 +37,14 @@ const REFERENCE_CARRIES_BEHAVIOUR: Record<PlanReferenceField, boolean> = {
   'flow.node': false,
   'task.covers': false,
   'sideEffect.triggeredBy': false,
+  // Carries nothing until `plan:verify` reads the fake's assertion in the test (RFC 0044 §4).
   'acceptance.sideEffects': false,
 }
 
 /**
  * The elements the behaviours `acceptanceIds` exercise: what the carrying references reach
- * from them, and the controller of every action reached. Nothing in a plan links a behaviour
- * to a job, event, listener, mail or notification, so none is ever reached.
+ * from them, and the controller of every action reached. A behaviour's `expect.sideEffects`
+ * carries nothing yet, so no job, event, listener, mail or notification is ever reached.
  */
 export function behaviourReach(plan: PlanDraft | Plan, acceptanceIds: Iterable<string>): Set<string> {
   const edges = new Map<string, string[]>()

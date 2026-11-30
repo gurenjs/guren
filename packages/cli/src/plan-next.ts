@@ -542,6 +542,9 @@ function describeExpectation(behaviour: PlanAcceptance): string {
     if (row.has?.length) parts.push(`${row.table} has ${row.has.length} row(s)`)
     if (row.missing?.length) parts.push(`${row.table} lacks ${row.missing.length} row(s)`)
   }
+  for (const effect of behaviour.expect.sideEffects ?? []) {
+    parts.push(effect.times === undefined ? `${effect.element} happens` : effect.times === 0 ? `${effect.element} does not happen` : `${effect.element} happens ${effect.times} time(s)`)
+  }
   return parts.join('; ')
 }
 

@@ -14,7 +14,7 @@ export const ENTRY_SECTIONS_VERSION = 2
 /** The version that reads the event flow: a side effect's `triggeredBy`, a flow's `event` node and a behaviour's `expect.sideEffects`. */
 export const EVENT_FLOW_VERSION = 3
 
-/** The shape `versionedContent()` reads, kept free of the schema so the page and the revision can use it. */
+/** The shape {@link VERSIONED_CONTENT} reads, kept free of the schema so the page and the revision can use it. */
 export interface VersionedPlanContent {
   providers?: unknown
   config?: unknown
