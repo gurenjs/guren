@@ -109,6 +109,7 @@ describe('buildPlanPrompt', () => {
       'Every `question` note becomes a `questions` entry',
       'an `event` note as an `event` node naming its side effect',
       'list in `triggeredBy` the ids of those that became an action, a job or a listener',
+      'runs through a listener: add a `listener` side effect whose `triggeredBy` names the event',
       '`bunx guren board:apply notify --ops <file>`',
       '`bunx guren board:status notify --plan docs/plans/<slug>/plan.json`',
       'The plan itself never mentions the board',

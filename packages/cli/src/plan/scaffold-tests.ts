@@ -347,6 +347,8 @@ class TestsEmitter {
     for (const effect of behaviour.expect.sideEffects ?? []) {
       const count = effect.times === undefined ? '' : ` times ${effect.times}`
       this.leave(behaviour, `sideEffects ${effect.element}${count}`, 'no assertion is written for a side effect yet', lines)
+      // Once written, one that must happen fails against a route that does not exist; one that must not happen passes there.
+      if (effect.times !== 0) failsUnrouted = true
     }
     if (status === 404) {
       this.leave(behaviour, 'status 404', 'a route that does not exist yet answers 404 as well, so assert what tells the two apart', lines)

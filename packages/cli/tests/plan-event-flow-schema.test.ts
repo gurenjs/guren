@@ -139,6 +139,21 @@ describe('the readers of a version 3 plan before they act on it', () => {
     expect(output.file.contents).toMatch(/unwritten\(.sideEffects job\.IndexComment times 0: no assertion is written for a side effect yet.\)/)
   })
 
+  test('should count a side effect that must happen as failing on a missing route, and one that must not as passing there', () => {
+    const skeleton = (times?: number) => {
+      const input = approvedAgainst(document(3, [effect('job.IndexComment', 'job', ['action.comments.store'])], (draft) => {
+        draft.tasks[0].acceptance[0].expect = { sideEffects: [{ element: 'job.IndexComment', ...(times === undefined ? {} : { times }) }] }
+      }))
+      const plan = parsePlanDocument(input)
+      const derivation = derivePlanTasks(plan)
+      const found = findPlanStep(derivation, 'task/entity/model.comment/tests')!
+      const output = emitPlanTests(plan, derivation, found.task, found.step, { slug: 'comments', planFile: 'comments.plan.json' }, { entry: 'src/app.ts', modelFiles: { Comment: 'app/Models/Comment.ts', Post: 'app/Models/Post.ts' } })
+      return output.unwritten.filter((entry) => entry.element === 'AC-comments-1').map((entry) => entry.detail)
+    }
+    expect(skeleton()).toEqual(['sideEffects job.IndexComment'])
+    expect(skeleton(0)).toEqual(['sideEffects job.IndexComment times 0', 'expect'])
+  })
+
   test('should link a side effect to its triggers and a behaviour to the side effects it expects on the page', () => {
     const plan = parse(document(3, [effect('job.IndexComment', 'job', ['action.comments.store'])], (draft) => {
       draft.tasks[0].acceptance[0].expect.sideEffects = [{ element: 'job.IndexComment' }]
