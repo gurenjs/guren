@@ -354,7 +354,8 @@ const REFERENCE_ORDERS_WORK: Record<PlanReferenceField, boolean> = {
   'acceptance.route': false,
   'acceptance.inertia': false,
   'acceptance.sideEffects': false,
-  'sideEffect.triggeredBy': false,
+  // Its direction depends on the side effect's kind; the ordering loop below gives it.
+  'sideEffect.triggeredBy': true,
 }
 
 const ORDERING_FIELDS = Object.entries(REFERENCE_ORDERS_WORK)
@@ -565,7 +566,19 @@ export function derivePlanTasks(plan: PlanDraft, options: DerivePlanTasksOptions
   for (const validator of plan.validators) {
     place(decide(validator, { users: validatorUsers.get(validator.id), className: validator.name, wiredThroughUsers: true }), 'validators', validator)
   }
-  for (const effect of plan.sideEffects) place(decide(effect, { className: effect.name }), 'sideEffects', effect)
+  // A listener that would land in Foundation, which waits for nothing, is placed with its event so it
+  // is never scaffolded before the class it imports; its event is placed first for that (RFC 0044 §4).
+  const triggeredListeners = plan.sideEffects.filter((effect) => effect.kind === 'listener' && effect.triggeredBy !== undefined)
+  for (const effect of plan.sideEffects) {
+    if (!triggeredListeners.includes(effect)) place(decide(effect, { className: effect.name }), 'sideEffects', effect)
+  }
+  for (const effect of triggeredListeners) {
+    const before = unassigned.length
+    const decided = decide(effect, { className: effect.name })
+    const withEvent = decided === foundation ? (effect.triggeredBy ?? []).map((id) => owner.get(id)).find((task) => task !== undefined && task !== foundation) : undefined
+    if (withEvent) unassigned.length = before
+    place(withEvent ?? decided, 'sideEffects', effect)
+  }
   // An app-wide registration belongs to Foundation unless an intent covers it: that is no placement to ask about.
   for (const provider of plan.providers ?? []) place(coveredOnce(provider.id) ?? foundation, 'providers', provider)
   for (const entry of plan.config ?? []) place(coveredOnce(entry.id) ?? foundation, 'config', entry)
@@ -589,8 +602,15 @@ export function derivePlanTasks(plan: PlanDraft, options: DerivePlanTasksOptions
   for (const reference of listPlanReferences(plan)) push(byField, reference.field, reference)
   const columnById = new Map(plan.models.flatMap((model) => model.columns.map((column) => [column.id, column] as const)))
 
+  const effectKind = new Map(plan.sideEffects.map((effect) => [effect.id, effect.kind]))
   for (const field of ORDERING_FIELDS) {
     for (const reference of byField.get(field) ?? []) {
+      // A listener imports its event, so it waits for it; what emits, dispatches or sends a class imports it, so it waits for the class.
+      if (field === 'sideEffect.triggeredBy') {
+        if (effectKind.get(reference.from.id) === 'listener') reads(reference.from.id, reference.to)
+        else reads(reference.to, reference.from.id)
+        continue
+      }
       if (field !== 'column.references') {
         reads(reference.from.id, reference.to)
         continue

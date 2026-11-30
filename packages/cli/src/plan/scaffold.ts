@@ -529,7 +529,23 @@ class Emitter {
   sideEffect(effect: PlanSideEffect): PlanScaffoldFile {
     this.refuseModule(effect)
     this.refusals.push(...sideEffectRefusals(effect, this.app.sideEffects[effect.kind] ?? []))
-    return { elements: [effect.id], path: sideEffectFilePath(effect), contents: buildPlanSideEffectSource(effect) }
+    return { elements: [effect.id], path: sideEffectFilePath(effect), contents: buildPlanSideEffectSource(effect, this.listenerEvent(effect)) }
+  }
+
+  /**
+   * The event a listener's `triggeredBy` names, which its source imports: only one in the root
+   * that exists after this step (the application declares it, or this step writes it). Any other is
+   * listed, and so is the registration, which a `static event` never makes.
+   */
+  private listenerEvent(effect: PlanSideEffect): string | undefined {
+    if (effect.kind !== 'listener' || effect.triggeredBy === undefined) return undefined
+    const event = this.plan.sideEffects.find((candidate) => candidate.kind === 'event' && effect.triggeredBy!.includes(candidate.id))
+    this.unwritten.push({ element: effect.id, detail: 'registration', reason: `register ${effect.name} where the app registers its listeners (events.listen(${effect.name})); its static event names the event and never registers it` })
+    if (event === undefined) return undefined
+    const present = (this.app.sideEffects.event ?? []).includes(event.name) || (this.generates.has(event.id) && event.change.kind === 'add')
+    if (event.module === undefined && present) return event.name
+    this.unwritten.push({ element: effect.id, detail: 'static event', reason: event.module === undefined ? `the application declares no ${event.name} and this step does not write it, so the listener cannot import it` : `${event.name} sits in the ${event.module} module, which a root listener's ../Events import does not reach` })
+    return undefined
   }
 
   /** Two elements writing one file (two side effects of a kind by one name) would have the second write refused half way. */

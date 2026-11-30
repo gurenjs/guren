@@ -510,6 +510,16 @@ parse, leaves the trigger `unknown` and the mount unconfirmed. The remedy in
 `describeCloseBlockers()` moves to M4c: until `acceptance.sideEffects` carries
 a behaviour, naming `expect.sideEffects` would lift nothing.
 
+**Amended in implementation (M4c):** M4c lands in two PRs: the work order and
+the scaffold first, then the tests step, `plan:verify`, the `'named'` reach and
+the close remedy. The direction is in the ordering loop of `derivePlanTasks()`
+(`REFERENCE_ORDERS_WORK` holds `true`, and the loop reads the owner's kind). A
+listener whose event the application does not declare and the step does not
+write, or whose event sits in a module, is written without the import and
+listed, and every scaffolded listener lists its registration, since a `static
+event` never registers it and `plan:status` holds a listener at `present` until
+something does.
+
 ### Package boundaries
 
 Most of it is in `@guren/cli`: `event-flow.ts`, the graph readers, the spec
