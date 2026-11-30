@@ -189,6 +189,11 @@ step's element: each check is a dry run that writes nothing, and the page then
 copies the command for their own terminal. Point them at the check, and leave
 the command to them, as with every decision above.
 
+End the hand-off with the line `bunx guren inbox` prints (`Inbox: 2 waiting on a
+person: http://127.0.0.1:…/_guren`): the count tells them how much waits beyond
+this plan, and the address opens the Dev Center's inbox even when `bun run dev`
+is not running.
+
 ## The Stop hook
 
 While a step is marked, the `Stop` hook verifies it whenever you end a turn and

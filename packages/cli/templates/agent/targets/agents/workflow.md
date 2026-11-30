@@ -26,7 +26,10 @@ so make them part of your loop:
    plan step `bunx guren plan:next` marked (`plan-implement` skill); without
    it, run `bunx guren plan:verify <plan> --step <id>` yourself before
    committing the step.
-4. Framework-managed files (`.agents/rules/`, `.agents/skills/`) can be
+4. **When you hand the work back to the person**, end with the line
+   `bunx guren inbox` prints: how many decisions wait on them and the address
+   of the Dev Center that lists them (it starts one when none runs).
+5. Framework-managed files (`.agents/rules/`, `.agents/skills/`) can be
    refreshed anytime with `bunx guren agent:sync`.
 
 Reusable skills (SKILL.md, the Agent Skills format) live in

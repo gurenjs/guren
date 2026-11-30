@@ -275,6 +275,19 @@ link is kept only when it points at the repository's own host.
 
 What a run uploaded is rebuilt field by field before the page sees it: an artifact is listed with its size and refused past 8 MB before it is downloaded, only its one file is read from the archive, and every value is written as text.
 
+### Line page
+
+`/_guren/line` shows each stage of the line as `guren factory:status --remote` reads it: its state, what it read, and the command that moves it on (to run in the application root the page names), so the merge stage is judged where `gh` can read the repository's rules. The inbox's line items come from the same read, which answers every tab for 30 seconds. The numbers of RFC 0040 §11 come from `change:stats`, which this version does not have, and the page says so.
+
+### When to look
+
+`guren inbox` prints one line: how many decisions wait on a person (what the Dev Center's inbox counts, the line's missing stages included) and the Dev Center's address, starting the Dev Center when none runs. It starts none in CI, under `NODE_ENV=production`, or in a directory with no `package.json`, where no one could open it, and still counts. `--remote` also counts pull requests and issues through `gh`, and anything it could not read is named on the line. The harness tells the agent to end each hand-off with that line, so the person learns the count with the work. A new harness carries the instruction in `CLAUDE.md` or `AGENTS.md`; those files are the app's once written, so an existing one gets it through the `plan-implement` skill `agent:sync` refreshes, or by adding the sentence by hand.
+
+```bash
+bunx guren inbox
+# Inbox: 2 waiting on a person: http://127.0.0.1:52011/_guren (pull requests and issues are counted with --remote)
+```
+
 ### Plans
 
 The top of the page lists the plans not closed at their current hash, with the

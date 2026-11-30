@@ -104,12 +104,17 @@ const READ_STAGES: ReadonlySet<FactoryStage> = new Set(['intake', 'plan', 'imple
 // A fix that is a whole command; one with a placeholder or written as prose goes in the detail, never on a copy button.
 const RUNNABLE_FIX = /^bunx guren [^<>|;&$`]*$/u
 
-/** This checkout's last `change:evidence`, when it is not eligible for low: the change it judged waits on a person. */
-export function inboxFromLocalChange(change: ChangeRead): InboxItem[] {
+/**
+ * This checkout's last `change:evidence`, when it is current and not eligible for low. A failed gate is the agent's to
+ * fix, as a pull request's failed run is, so it goes with the agent; anything else waits on a person.
+ */
+export function inboxFromLocalChange(change: ChangeRead): Pick<InboxReport, 'items' | 'withAgent'> {
   // Evidence written for another commit than the checkout's describes a change the checkout has moved off.
-  if ('status' in change || change.eligible !== false || change.stale) return []
-  const why = [`floor ${change.floor ?? 'unknown'}`, ...(change.holds.length ? [`held by ${change.holds.map((hold) => hold.code).join(', ')}`] : []), ...(change.gate && !change.gate.ok ? ['the gate failed'] : [])].join(', ')
-  return [{ kind: 'held-change', title: 'This checkout\'s last change:evidence', detail: `Read it before it goes out: ${why}.`, link: changePagePath('local') }]
+  if ('status' in change || change.eligible !== false || change.stale) return { items: [], withAgent: [] }
+  const link = changePagePath('local')
+  if (change.gate && !change.gate.ok) return { items: [], withAgent: [{ kind: 'change-failed', title: 'This checkout\'s last change:evidence', detail: 'Its gate failed: the agent\'s to fix.', link }] }
+  const why = [`floor ${change.floor ?? 'unknown'}`, ...(change.holds.length ? [`held by ${change.holds.map((hold) => hold.code).join(', ')}`] : [])].join(', ')
+  return { items: [{ kind: 'held-change', title: 'This checkout\'s last change:evidence', detail: `Read it before it goes out: ${why}.`, link }], withAgent: [] }
 }
 
 export function inboxFromLine(report: FactoryStatusReport): Pick<InboxLineReport, 'items' | 'unread'> {
@@ -141,8 +146,8 @@ export async function readInbox(cwd: string, sources: InboxSources = {}): Promis
   const local = sources.localChange ? await sources.localChange(cwd).catch(() => undefined) : undefined
   return {
     schemaVersion: INBOX_VERSION,
-    items: [...fromPlans.items, ...(docs ? inboxFromLessons(docs) : []), ...(local ? inboxFromLocalChange(local) : [])],
-    withAgent: fromPlans.withAgent,
+    items: [...fromPlans.items, ...(docs ? inboxFromLessons(docs) : []), ...(local ? inboxFromLocalChange(local).items : [])],
+    withAgent: [...fromPlans.withAgent, ...(local ? inboxFromLocalChange(local).withAgent : [])],
     unread: [...unread, ...fromPlans.unread],
   }
 }

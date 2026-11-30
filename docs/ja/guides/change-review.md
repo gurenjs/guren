@@ -230,7 +230,7 @@ bunx guren factory:status
 
 merge の段階では、ruleset を迂回できる人と、エージェントがオーナーのログインで PR を開いているかは読みません。オーナーのログインで開いた PR は、GitHub のネイティブな下限では止まりません。リポジトリのルートより下にあるアプリでは、GitHub が `.github/` をルートでしか読まないので、ルートに足すファイルを案内します。
 
-`--json` で報告を JSON で出し、`--app` で、今のディレクトリ以外のアプリを指定します。
+`--json` で報告を JSON で出し、`--app` で、今のディレクトリ以外のアプリを指定します。Dev Center の line ページ(`/_guren/line`)には、`--remote` で読んだ同じ報告が出ます。
 
 ## `change:records`
 

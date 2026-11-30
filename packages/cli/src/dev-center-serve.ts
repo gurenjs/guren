@@ -255,7 +255,11 @@ const startDetached = (cwd: string): StartedServer => {
   const log = openSync(join(cwd, DEV_CENTER_LOG_FILE), constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | constants.O_NOFOLLOW, 0o600)
   try {
     const child = spawn(process.execPath, [cliEntry(), 'dev-center', '--app', cwd], { cwd, detached: true, stdio: ['ignore', log, log] })
-    const exited = new Promise<number | null>((done) => child.once('exit', (code) => done(code)))
+    // A spawn that fails (a directory gone, execution denied) reports through `error`, never `exit`: read it as an exit.
+    const exited = new Promise<number | null>((done) => {
+      child.once('exit', (code) => done(code))
+      child.once('error', () => done(null))
+    })
     child.unref()
     return { exited }
   } finally {
@@ -272,6 +276,8 @@ async function logReason(cwd: string): Promise<string> {
 
 /** The checkout's running Dev Center, or one started for it. Two sessions opening at once start one between them. */
 export async function ensureDevCenter(options: EnsureOptions): Promise<EnsureResult> {
+  // Refused before any file is written: the server refuses it too, and a production host has no use for one.
+  if (process.env.NODE_ENV === 'production') throw new Error('guren dev-center refuses NODE_ENV=production: it serves project introspection.')
   const cwd = await canonicalDir(options.cwd)
   const timeoutMs = options.timeoutMs ?? 20_000
   return withFileLock(await stateDir(cwd), 'ensure.lock', timeoutMs, async () => {
