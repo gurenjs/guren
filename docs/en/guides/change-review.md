@@ -229,7 +229,7 @@ bunx guren factory:status
 
 At merge, it does not read who may bypass a ruleset, or whether agents open pull requests under the owner's login, which the native floor does not hold. For an application below the repository root, the hints name the files to add at the root, since GitHub reads `.github/` there alone.
 
-`--json` prints the report, and `--app` names the application when it is not the current directory.
+`--json` prints the report, and `--app` names the application when it is not the current directory. The Dev Center's line page, `/_guren/line`, shows the same report read with `--remote`.
 
 ## `change:records`
 

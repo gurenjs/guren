@@ -26,5 +26,9 @@ in your context before you write any code. Framework-managed files
 (`.claude/rules`, `skills`, `agents`, `hooks`) can be refreshed anytime with
 `bunx guren agent:sync`.
 
+When you hand the work back to the person, end with the line `bunx guren inbox`
+prints: how many decisions wait on them and the address of the Dev Center that
+lists them.
+
 Detailed, verified API rules live in `.claude/rules/*.md` and load automatically
 based on the files you are editing (glob-scoped).

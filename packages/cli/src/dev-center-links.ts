@@ -38,6 +38,9 @@ export const BOARDS_JSON_PATH = '/_guren/boards.json'
 export const INBOX_JSON_PATH = '/_guren/inbox.json'
 export const INBOX_LINE_PATH = '/_guren/inbox/line.json'
 export const INBOX_REMOTE_PATH = '/_guren/inbox/remote.json'
+/** The line page (RFC 0040 §12): `factory:status` per stage, read with `--remote`. */
+export const LINE_PAGE_PATH = '/_guren/line'
+export const LINE_JSON_PATH = '/_guren/line.json'
 
 /** A change (RFC 0040 §12): `local` for this checkout's last `change:evidence`, else a pull request's number. */
 const CHANGE_RESOURCE = /^\/_guren\/changes\/(local|[1-9]\d{0,9})(?:\/(change\.json))?$/

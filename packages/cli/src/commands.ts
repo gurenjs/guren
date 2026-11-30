@@ -38,7 +38,7 @@ import { introspectCommand } from './commands/introspect'
 import { graphCommand } from './commands/graph'
 import { depsExposureCommand, depsWhyCommand } from './commands/deps'
 import { changeEvidenceCommand, changeLaneCommand, changePolicyCommand, changeRecordsCommand } from './commands/change'
-import { devCenterCommand } from './commands/dev-center'
+import { devCenterCommand, inboxCommand } from './commands/dev-center'
 import { factoryStatusCommand } from './commands/factory'
 import { browserDoctorCommand, browserMapCommand, browserRecordCommand, browserServeCommand } from './commands/browser'
 import { runtimeErrorsCommand } from './commands/runtime-errors'
@@ -1897,6 +1897,7 @@ export const builtinSubCommands = {
   console: consoleCommand,
   dev: devCommand,
   'dev-center': devCenterCommand,
+  inbox: inboxCommand,
   'model:list': modelListCommand,
   'runtime:errors': runtimeErrorsCommand,
   graph: graphCommand,
