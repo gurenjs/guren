@@ -7,7 +7,7 @@
  * change wrote cannot put markup, a link elsewhere or an oversized value on the page.
  */
 import { constants } from 'node:fs'
-import { lstat, open } from 'node:fs/promises'
+import { open } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { runGitRaw } from './changed-files'
@@ -168,6 +168,7 @@ function readingItem(value: unknown): ReadingItem | undefined {
   const itemLane = lane(value.lane) as ReadingItem['lane'] | undefined
   const category = typeof value.category === 'string' && CATEGORIES.has(value.category as ReadingCategory) ? value.category as ReadingCategory : undefined
   if (file === undefined || !question || !itemLane || !category || !Array.isArray(value.codes) || !Array.isArray(value.notes)) return undefined
+  if (value.hunks !== undefined && !Array.isArray(value.hunks)) return undefined
   const hunks = Array.isArray(value.hunks) ? value.hunks.slice(0, 50).map(hunk) : undefined
   if (hunks?.some((entry) => entry === undefined)) return undefined
   const abilities = isRecord(value.abilities) ? { added: texts(value.abilities.added, 100, 100), removed: texts(value.abilities.removed, 100, 100), rewritten: texts(value.abilities.rewritten, 100, 100) } : undefined
@@ -264,12 +265,12 @@ export function viewOfRecord(id: string, record: unknown): ChangeView | undefine
   }
 }
 
-/** This checkout's evidence: a regular file at the path, never a link or a pipe, read up to the limit. */
+/**
+ * This checkout's evidence: a regular file at the path, never a link (`O_NOFOLLOW`) or a pipe (`O_NONBLOCK`, then the
+ * opened file's own type), read up to the limit through the one handle that was checked.
+ */
 async function readLocalEvidence(cwd: string): Promise<unknown | undefined> {
-  const path = join(cwd, LOCAL_EVIDENCE_FILE)
-  const info = await lstat(path).catch(() => undefined)
-  if (!info?.isFile() || info.size > CHANGE_EVIDENCE_LIMIT) return undefined
-  const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch(() => undefined)
+  const handle = await open(join(cwd, LOCAL_EVIDENCE_FILE), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch(() => undefined)
   if (!handle) return undefined
   try {
     const opened = await handle.stat()

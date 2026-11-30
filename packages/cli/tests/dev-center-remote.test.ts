@@ -138,15 +138,19 @@ describe('the inbox remote half (RFC 0040 §12)', () => {
     expect(report.withAgent[0]!.link).toBe('/_guren/changes/2')
   })
 
-  test('should say why nothing was read when gh cannot name the repository, and try again on the next request', async () => {
+  test('should say why nothing was read when gh cannot name the repository, and try again once a poll has passed', async () => {
     const world: Fake = { repoFails: true }
-    const handler = createRemoteHandler('/repo', fake(world))
+    let clock = 0
+    const handler = createRemoteHandler('/repo', fake(world), () => clock)
     const read = async () => (await handler(new Request('http://127.0.0.1/_guren/inbox/remote.json'))).json() as Promise<{ status: string; reason?: string }>
 
     const first = await read()
     expect(first.status).toBe('unavailable')
     expect(first.reason).toContain('no gh, no login, or no GitHub remote')
     world.repoFails = false
+    // An unread answer covers a poll or two, then the next request reads again.
+    expect((await read()).status).toBe('unavailable')
+    clock = 6_000
     expect((await read()).status).toBe('read')
   })
 
