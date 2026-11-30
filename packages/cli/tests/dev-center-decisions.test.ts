@@ -7,7 +7,7 @@ import { DECISION_TOKEN_HEADER, decisionsOff, handleDecisionRequest, type Decisi
 import { decisionConfirmUrl, isDecisionsOrigin } from '../src/dev-center-links'
 import type { ChildRun } from '../src/dev-center-readiness'
 import { locatePlan } from '../src/dev-center-review'
-import { DECISIONS_LOG_FILE, serveDevCenter } from '../src/dev-center-serve'
+import { decisionsMismatch, DECISIONS_LOG_FILE, serveDevCenter } from '../src/dev-center-serve'
 import { planHash } from '../src/plan/identity'
 import { writePlanProposal } from '../src/plan/proposal'
 import { PlanSchema } from '../src/plan/schema'
@@ -203,5 +203,20 @@ describe('the Dev Center and its decisions listener', () => {
       await serving.stop()
     }
     expect(DECISIONS_LOG_FILE).toBe('.guren/dev-center/decisions.log')
+  })
+
+  test('should say how to restart a Dev Center started without the flag, which every later start reuses', async () => {
+    const cwd = await app('served-without')
+    const result = await serveDevCenter({ cwd, env: {} })
+    if (!('serving' in result)) throw new Error('expected a new server')
+    const { serving } = result
+    try {
+      expect(await decisionsMismatch(serving.state, {})).toBeUndefined()
+      expect(await decisionsMismatch(serving.state, { GUREN_DECISIONS: '1' })).toContain('guren dev-center --stop')
+      const again = await serveDevCenter({ cwd, env: { GUREN_DECISIONS: '1' } })
+      expect('running' in again).toBe(true)
+    } finally {
+      await serving.stop()
+    }
   })
 })

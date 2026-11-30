@@ -13,7 +13,7 @@ import { join, resolve } from 'node:path'
 import { cliEntry, ownCliVersion } from './cli-entry'
 import { createDevCenterHandler } from './dev-center'
 import { decisionsOff, startDecisionsListener, type DecisionLogEntry, type DecisionsListener } from './dev-center-decisions'
-import { boardRoute, reviewRoute } from './dev-center-links'
+import { boardRoute, DECISIONS_JSON_PATH, reviewRoute } from './dev-center-links'
 import { withFileLock } from './file-lock'
 import { isLoopbackAddress, isLoopbackHostname } from './loopback-address'
 
@@ -164,6 +164,22 @@ export async function devCenterAnswers(state: DevCenterState, timeoutMs = 2000):
     return body.pid === state.pid && body.cwd === state.cwd && body.token === digest(state.token)
   } catch {
     return false
+  }
+}
+
+/**
+ * Why a running Dev Center does not take the decisions this environment asks for, or `undefined`: a server the
+ * session-start hook started without `GUREN_DECISIONS=1` is reused by every later start, which would open no listener.
+ */
+export async function decisionsMismatch(state: DevCenterState, env: NodeJS.ProcessEnv = process.env, timeoutMs = 2000): Promise<string | undefined> {
+  if (decisionsOff(env) !== undefined) return undefined
+  const restart = 'stop it with guren dev-center --stop, then start it again with GUREN_DECISIONS=1'
+  try {
+    const response = await fetch(new URL(DECISIONS_JSON_PATH, state.url), { redirect: 'manual', signal: AbortSignal.timeout(timeoutMs) })
+    const body = (await response.json().catch(() => undefined)) as { origin?: unknown } | undefined
+    return response.ok && typeof body?.origin === 'string' ? undefined : `the running Dev Center was started without decisions: ${restart}`
+  } catch {
+    return `whether the running Dev Center takes decisions could not be read: ${restart}`
   }
 }
 

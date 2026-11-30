@@ -317,11 +317,20 @@ the refusal it would print. Then it gives you the command to copy and run in you
 own terminal. A waiver's reason is quoted into that command in the page and never
 sent to the server. The page itself never runs the command.
 
-To decide without a terminal, start the standalone Dev Center with the flag:
+To decide without a terminal, start the standalone Dev Center with the flag. The
+harness's session-start hook may already have started one without it, and every
+later start reuses that one, so stop it first:
+
+```bash
+bunx guren dev-center --stop
+```
 
 ```bash
 GUREN_DECISIONS=1 bunx guren dev-center
 ```
+
+A start or `--ensure` under the flag that finds a Dev Center running without it
+says so and names these two commands.
 
 It then opens a second listener, on another loopback port the system picks, and
 a check that would go through also offers **Confirm plan:approve here** (or
@@ -329,8 +338,8 @@ close, or waive). The link opens a confirmation on that listener: the action,
 the plan, the element, the plan's digest, and for a waiver a field for your
 reason. Clicking **Confirm** reads the plan again, refuses when it changed since
 the confirmation was shown, runs the dry run once more, and only then runs the
-command in this checkout. Every attempt is appended to
-`.guren/dev-center/decisions.log` (git-ignored), whatever its outcome.
+command in this checkout. Every decision that reaches the plan check is appended
+to `.guren/dev-center/decisions.log` (git-ignored), whatever its outcome.
 
 The confirmation is the only page that can decide. It holds a token no page on
 the application's origin ever sees, it answers only its own address, and it
