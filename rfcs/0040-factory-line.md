@@ -1764,6 +1764,14 @@ place. Decisions are confirmed on a listener of their own:
   there: the repository's auto-merge, or for a stack the merge of the highest
   task that is ready (§5).
 
+**Shipped first in `guren dev-center` (2026-12-01).** The listener opens in the
+Dev Center `guren dev-center` serves, before it records its address; the
+mounted Dev Center and `browser:serve`'s removal of the flag follow. Its log is
+`.guren/dev-center/decisions.log`, since `.guren/` is not ignored in an
+application and that directory ignores itself. The confirmation runs no dry run
+(a navigation can request it); the confirmed request runs it, and the command
+checks the confirmed digest itself on the plan it opens.
+
 A prototype of the listener was attacked from an application page in a
 browser, from `localhost` and from `127.0.0.1` on the application's port:
 reading the confirmation, framing it, loading it as a script, and posting to

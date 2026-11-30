@@ -1,7 +1,7 @@
 import type { GraphNode, GurenApplicationGraph, GraphResult } from '../application-graph'
 import type { PlanEvidence, StepBrowserEvidence, StepEvidence } from '../dev-center-evidence'
 import type { PlanReadiness } from '../dev-center-readiness'
-import { BOARDS_PAGE_PATH, boardSlugFromPath, changeRoute, LINE_PAGE_PATH, browserScreenshotPath, MCP_APPS_PAGE_PATH, planEvidencePath, planPagePath, planReadinessPath, planReviewPath, planSlugFromPath, savedReviewPrompt, UI_CATALOG_PAGE_PATH, type PlanDecision } from '../dev-center-links'
+import { BOARDS_PAGE_PATH, boardSlugFromPath, changeRoute, DECISIONS_JSON_PATH, decisionConfirmUrl, isDecisionsOrigin, LINE_PAGE_PATH, browserScreenshotPath, MCP_APPS_PAGE_PATH, planEvidencePath, planPagePath, planReadinessPath, planReviewPath, planSlugFromPath, savedReviewPrompt, UI_CATALOG_PAGE_PATH, type PlanDecision } from '../dev-center-links'
 import type { PlanOverview } from '../docs-viewer-plans'
 import { commandRow } from '../docs-viewer-page/dom'
 import type { RuntimeErrorResult } from '../runtime-errors'
@@ -317,6 +317,26 @@ async function readReadiness(slug: string, decision: PlanDecision, elementId?: s
   }
   return body
 }
+/** Where a confirmation can be opened, or why not; a server that predates the listener answers 404. */
+async function readDecisions(): Promise<{ origin: string } | { off: string }> {
+  try {
+    const response = await fetch(DECISIONS_JSON_PATH, { cache: 'no-store', redirect: 'error' })
+    const body = await response.json().catch(() => undefined) as { origin?: unknown; off?: unknown } | undefined
+    if (response.ok && isDecisionsOrigin(body?.origin)) return { origin: body.origin }
+    return { off: typeof body?.off === 'string' ? body.off : 'This Dev Center takes no decisions: the one GUREN_DECISIONS=1 guren dev-center serves does. Run the command in your terminal.' }
+  } catch {
+    return { off: 'Whether this Dev Center takes decisions could not be read; run the command in your terminal.' }
+  }
+}
+/** The link to a confirmation on the decisions listener, a page of its own origin: this page never holds its token. */
+function confirmLink(decide: { origin: string } | { off: string }, slug: string, decision: PlanDecision, elementId?: string): HTMLElement[] {
+  if ('off' in decide) return [text('p', decide.off, 'meta')]
+  const anchor = text('a', `Confirm plan:${decision} here`, 'g-btn g-btn-primary') as HTMLAnchorElement
+  anchor.href = decisionConfirmUrl(decide.origin, decision, slug, elementId)
+  anchor.target = '_blank'
+  anchor.rel = 'noopener noreferrer'
+  return [text('p', 'Or confirm it in the decisions listener, which runs the command once you click there:', 'meta'), anchor]
+}
 /** `plan:approve --dry-run --json`'s `acceptedWithoutBehaviour`, read defensively: the report is another process's output. */
 function acceptedWithoutBehaviour(readiness: PlanReadiness): string[] {
   const report = readiness.report as { acceptedWithoutBehaviour?: unknown } | undefined
@@ -324,12 +344,12 @@ function acceptedWithoutBehaviour(readiness: PlanReadiness): string[] {
   return entries.flatMap((entry: unknown) => (entry && typeof (entry as { id?: unknown }).id === 'string' ? [(entry as { id: string }).id] : []))
 }
 /** The CLI's answer and the command to paste; with no `command` (a waiver with no reason yet), the answer alone. */
-function readinessBlock(readiness: PlanReadiness, command: string | undefined): HTMLElement[] {
+function readinessBlock(readiness: PlanReadiness, command: string | undefined, confirm: HTMLElement[] = []): HTMLElement[] {
   const when = `checked ${readiness.checkedAt}`
   const copy = (label: string) => (command === undefined ? [] : [commandRow(command, label)])
   const accepted = readiness.decision === 'approve' && readiness.status === 'ready' ? acceptedWithoutBehaviour(readiness) : []
   const accepts = accepted.length > 0 ? [text('p', `Approving accepts these as complete on their step's verified run, since no behaviour can reach them: ${accepted.join(', ')}.`, 'meta')] : []
-  if (readiness.status === 'ready') return [text('p', `Would go through (${when}).${command === undefined ? '' : ' Run it in your terminal:'}`, 'meta'), ...accepts, ...copy('copy')]
+  if (readiness.status === 'ready') return [text('p', `Would go through (${when}).${command === undefined ? '' : ' Run it in your terminal:'}`, 'meta'), ...accepts, ...copy('copy'), ...confirm]
   if (readiness.status === 'refused') return [text('p', `Would be refused (${when}):`, 'meta warning'), text('pre', readiness.message ?? '', 'refusal'), ...copy('copy anyway')]
   return [text('p', `Could not check (${when}): ${readiness.message ?? 'no answer'}`, 'meta warning'), ...copy('copy anyway')]
 }
@@ -350,11 +370,11 @@ function decisionCard(plan: DevCenterPlan, decision: Exclude<PlanDecision, 'waiv
   const button = checkButton(`Check plan:${decision}`, async () => {
     result.replaceChildren(text('p', 'Checking…', 'meta'))
     try {
-      const readiness = await readReadiness(plan.slug, decision)
-      result.replaceChildren(...readinessBlock(readiness, gurenCommandLine(readiness.args)))
+      const [readiness, decide] = await Promise.all([readReadiness(plan.slug, decision), readDecisions()])
+      result.replaceChildren(...readinessBlock(readiness, gurenCommandLine(readiness.args), confirmLink(decide, plan.slug, decision)))
     } catch (error) { result.replaceChildren(checkFailed(error)) }
   })
-  const intro = text('p', `Checks whether plan:${decision} would go through now without running it, then gives you the command for your terminal. The Dev Center never runs it.`, 'meta')
+  const intro = text('p', `Checks whether plan:${decision} would go through now without running it, then gives you the command for your terminal. This page never runs it; the decisions listener does, once you confirm there.`, 'meta')
   return card(decision === 'approve' ? 'Approve' : 'Close', intro, button, result)
 }
 function waiveRow(slug: string, elementId: string): HTMLElement {
@@ -366,18 +386,22 @@ function waiveRow(slug: string, elementId: string): HTMLElement {
   reason.setAttribute('aria-label', `Reason for waiving ${elementId}`)
   const result = text('div', '')
   let checked: PlanReadiness | undefined
+  let decide: { origin: string } | { off: string } | undefined
   const render = () => {
     if (!checked) return
     const why = reason.value.trim()
     // The reason stays in the page: it is quoted into the command here and never sent to the server.
     const command = why ? gurenCommandLine([...checked.args, '--reason', why]) : undefined
-    result.replaceChildren(...readinessBlock(checked, command), ...(why ? [] : [text('p', 'Type a reason to get the command.', 'meta')]))
+    const confirm = decide ? confirmLink(decide, slug, 'waive', elementId) : []
+    result.replaceChildren(...readinessBlock(checked, command, confirm), ...(why ? [] : [text('p', 'Type a reason to get the command.', 'meta')]))
   }
   reason.oninput = render
   const button = checkButton('Check', async () => {
     result.replaceChildren(text('p', 'Checking…', 'meta'))
     try {
-      checked = await readReadiness(slug, 'waive', elementId)
+      const [readiness, listener] = await Promise.all([readReadiness(slug, 'waive', elementId), readDecisions()])
+      checked = readiness
+      decide = listener
       render()
     } catch (error) { result.replaceChildren(checkFailed(error)) }
   })

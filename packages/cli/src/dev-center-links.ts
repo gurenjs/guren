@@ -155,6 +155,24 @@ export function planReadinessRoute(pathname: string): { slug: string; decision: 
   try { return { slug: decodeURIComponent(match[1]!), decision: match[2] as PlanDecision } } catch { return undefined }
 }
 
+/** Whether this Dev Center can take a decision, and where its listener answers (RFC 0040 §12). */
+export const DECISIONS_JSON_PATH = '/_guren/decisions.json'
+
+export type DecisionsAvailability = { origin: string } | { off: string }
+
+// The only address a listener opens on, so a page never links a confirmation anywhere else.
+const DECISIONS_ORIGIN = /^http:\/\/127\.0\.0\.1:\d{1,5}$/u
+
+export function isDecisionsOrigin(value: unknown): value is string {
+  return typeof value === 'string' && DECISIONS_ORIGIN.test(value)
+}
+
+/** The confirmation a person opens to take `decision`; a waiver's reason is written there, never carried in the link. */
+export function decisionConfirmUrl(origin: string, decision: PlanDecision, slug: string, element?: string): string {
+  const query = new URLSearchParams({ action: decision, plan: slug, ...(element === undefined ? {} : { element }) })
+  return `${origin}/confirm?${query.toString()}`
+}
+
 /** A `browser:record` screenshot, named by its run and the digest `run.json` records for it. */
 export function browserScreenshotPath(run: string, sha256: string): string {
   return `/_guren/browser/${encodeURIComponent(run)}/screenshots/${sha256}`

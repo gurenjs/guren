@@ -12,7 +12,7 @@ import { CliError } from './cli-error'
 import { toPosixRelative } from './discovery'
 import { readPlanFile } from './plan-render'
 import { requirePlanApproval } from './plan/approvals'
-import { gitAuthor } from './plan/beside'
+import { gitAuthor, requireConfirmedPlan } from './plan/beside'
 import { planDecisionsPath, planWaiverHash, removePlanWaiver, writePlanWaiver, type PlanWaiver } from './plan/decisions'
 import { hasBaseline } from './plan/render'
 import { listPlanElements, type PlanChange, type PlanDraft, type PlanElementSection } from './plan/schema'
@@ -100,6 +100,7 @@ const UNJUDGED_ADVICE: Partial<Record<PlanElementSection, string>> = {
 export async function planWaiveFile(planPath: string, options: PlanWaiveFileOptions): Promise<PlanWaiveReport> {
   if (options.elementIds.length === 0) throw new CliError('Name at least one element id to waive.')
   const { path, plan } = await readPlanFile(planPath, options.cwd)
+  requireConfirmedPlan(path, plan)
   const root = resolve(options.app ?? options.cwd ?? process.cwd())
   const dryRun = options.dryRun === true
   const head = (hash: string | null) =>

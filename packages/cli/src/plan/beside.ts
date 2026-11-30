@@ -14,6 +14,8 @@ import type { z } from 'zod'
 import { CliError, formatSchemaIssues } from '../cli-error'
 import { toPosixRelative } from '../discovery'
 import type { CapturedExec } from '../subprocess'
+import { planDigest } from './identity'
+import type { Plan, PlanDraft } from './schema'
 
 export function planSiblingPath(planPath: string, record: 'decisions' | 'approvals' | 'proposal'): string {
   return besidePlan(planPath, `${record}.json`)
@@ -137,6 +139,19 @@ export async function readBesideRecord<T>(path: string, schema: z.ZodType<T>, wh
 
 /** Set on the Dev Center's readiness children (RFC 0030 §8), so a dropped `--dry-run` still writes nothing. */
 export const PLAN_DRY_RUN_ENV = 'GUREN_PLAN_DRY_RUN'
+
+/** Set by the Dev Center's decisions listener (RFC 0040 §12) to the digest the person confirmed. */
+export const PLAN_EXPECT_DIGEST_ENV = 'GUREN_PLAN_EXPECT_DIGEST'
+
+/**
+ * Under {@link PLAN_EXPECT_DIGEST_ENV}, refuses a plan read as anything but the confirmed one, checked by the
+ * command on the plan it acts on: the listener's own check ends before the child opens the file.
+ */
+export function requireConfirmedPlan(path: string, plan: PlanDraft | Plan): void {
+  const expected = process.env[PLAN_EXPECT_DIGEST_ENV]
+  if (expected === undefined || expected === '') return
+  if (planDigest(plan) !== expected) throw new CliError(`${path} is not the plan that was confirmed: it changed after the confirmation was shown, so nothing was written.`)
+}
 
 /** Every plan writer calls this first: under {@link PLAN_DRY_RUN_ENV} a run may only check. */
 export function refuseWriteInDryRun(path: string): void {
