@@ -7,17 +7,21 @@
 import { spawn } from 'node:child_process'
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { closeSync, constants, openSync } from 'node:fs'
-import { lstat, mkdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, open, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 
 import { cliEntry, ownCliVersion } from './cli-entry'
 import { createDevCenterHandler } from './dev-center'
-import { boardRoute, reviewRoute } from './dev-center-links'
+import { decisionsOff, startDecisionsListener, type DecisionLogEntry, type DecisionsListener } from './dev-center-decisions'
+import { boardRoute, DECISIONS_JSON_PATH, reviewRoute } from './dev-center-links'
 import { withFileLock } from './file-lock'
+import { isLoopbackAddress, isLoopbackHostname } from './loopback-address'
 
 export const DEV_CENTER_DIR = '.guren/dev-center'
 export const DEV_CENTER_STATE_FILE = `${DEV_CENTER_DIR}/server.json`
 export const DEV_CENTER_LOG_FILE = `${DEV_CENTER_DIR}/server.log`
+/** Every decision the listener took or refused, one JSON line each (RFC 0040 §12 names `.guren/decisions.log`; this directory ignores itself). */
+export const DECISIONS_LOG_FILE = `${DEV_CENTER_DIR}/decisions.log`
 export const DEV_CENTER_HEALTH_PATH = '/_guren/dev-center.json'
 export const DEV_CENTER_STOP_PATH = '/_guren/dev-center/stop'
 const TOKEN_HEADER = 'x-guren-dev-center-token'
@@ -52,18 +56,7 @@ export interface DevCenterIdentity {
   onStop?: () => void
 }
 
-// The loopback rule of `@guren/server`'s `loopback-guard.ts`, which the server does not export; a test holds the two alike.
-const LOOPBACK_IPV4 = /^127\.\d+\.\d+\.\d+$/u
-const LOOPBACK_HOSTNAMES = new Set(['localhost', '[::1]'])
-
-export function isLoopbackHostname(hostname: string): boolean {
-  return LOOPBACK_HOSTNAMES.has(hostname) || LOOPBACK_IPV4.test(hostname)
-}
-
-export function isLoopbackAddress(address: string): boolean {
-  const normalized = address.startsWith('::ffff:') ? address.slice('::ffff:'.length) : address
-  return normalized === '::1' || LOOPBACK_IPV4.test(normalized)
-}
+export { isLoopbackAddress, isLoopbackHostname }
 
 function hostnameOf(value: string, base: boolean): string | undefined {
   try {
@@ -174,11 +167,40 @@ export async function devCenterAnswers(state: DevCenterState, timeoutMs = 2000):
   }
 }
 
+/**
+ * Why a running Dev Center does not take the decisions this environment asks for, or `undefined`: a server the
+ * session-start hook started without `GUREN_DECISIONS=1` is reused by every later start, which would open no listener.
+ */
+export async function decisionsMismatch(state: DevCenterState, env: NodeJS.ProcessEnv = process.env, timeoutMs = 2000): Promise<string | undefined> {
+  if (decisionsOff(env) !== undefined) return undefined
+  const restart = 'stop it with guren dev-center --stop, then start it again with GUREN_DECISIONS=1'
+  try {
+    const response = await fetch(new URL(DECISIONS_JSON_PATH, state.url), { redirect: 'manual', signal: AbortSignal.timeout(timeoutMs) })
+    const body = (await response.json().catch(() => undefined)) as { origin?: unknown } | undefined
+    return response.ok && typeof body?.origin === 'string' ? undefined : `the running Dev Center was started without decisions: ${restart}`
+  } catch {
+    return `whether the running Dev Center takes decisions could not be read: ${restart}`
+  }
+}
+
 export interface ServeOptions {
   cwd: string
   /** 0 asks the system for a free port. */
   port?: number
   handler?: Handler
+  /** The environment the decisions flag is read from; defaults to the process's. */
+  env?: NodeJS.ProcessEnv
+}
+
+/** Appended with O_NOFOLLOW inside the checked state directory, so a tracked link at that path is refused. */
+async function appendDecision(cwd: string, entry: DecisionLogEntry): Promise<void> {
+  await stateDir(cwd)
+  const handle = await open(join(cwd, DECISIONS_LOG_FILE), constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | constants.O_NOFOLLOW, 0o600)
+  try {
+    await handle.write(`${JSON.stringify(entry)}\n`)
+  } finally {
+    await handle.close()
+  }
 }
 
 export interface ServingDevCenter {
@@ -197,7 +219,9 @@ export type ServeResult = { serving: ServingDevCenter } | { running: DevCenterSt
 export async function serveDevCenter(options: ServeOptions): Promise<ServeResult> {
   if (process.env.NODE_ENV === 'production') throw new Error('guren dev-center refuses NODE_ENV=production: it serves project introspection.')
   const cwd = await canonicalDir(options.cwd)
-  const handler = options.handler ?? createDevCenterHandler({ cwd })
+  const off = decisionsOff(options.env ?? process.env)
+  let decisions: DecisionsListener | undefined
+  const handler = options.handler ?? createDevCenterHandler({ cwd, decisions: () => (decisions ? { origin: decisions.origin } : { off: off ?? 'The decisions listener is not open.' }) })
   const token = randomBytes(32).toString('hex')
   let stop: () => Promise<void> = async () => {}
   const identity: DevCenterIdentity = { pid: process.pid, cwd, token, onStop: () => void stop() }
@@ -206,16 +230,20 @@ export async function serveDevCenter(options: ServeOptions): Promise<ServeResult
   const state: DevCenterState = { schemaVersion: STATE_VERSION, url: `http://127.0.0.1:${server.port}/_guren`, pid: process.pid, cwd, token, version: ownCliVersion(), startedAt: new Date().toISOString() }
   let running: DevCenterState | undefined
   try {
+    // Bound before the record is written, so a server that publishes its address can already take decisions.
+    if (off === undefined) decisions = startDecisionsListener({ cwd, log: (entry) => appendDecision(cwd, entry) })
     await withStateLock(cwd, async () => {
       const recorded = await readDevCenterState(cwd)
       if (recorded && (await devCenterAnswers(recorded))) running = recorded
       else await writeRecord(cwd, state)
     })
   } catch (error) {
+    await decisions?.stop().catch(() => undefined)
     await server.stop(true)
     throw error
   }
   if (running) {
+    await decisions?.stop()
     await server.stop(true)
     return { running }
   }
@@ -224,6 +252,8 @@ export async function serveDevCenter(options: ServeOptions): Promise<ServeResult
   let stopping: Promise<void> | undefined
   stop = () => {
     stopping ??= (async () => {
+      // Decisions first, so none is taken once a stop began; a running one finishes and logs before this returns.
+      await decisions?.stop().catch(() => undefined)
       // In-flight reads finish first; a request still open after the grace period is cut.
       await Promise.race([server.stop(), Bun.sleep(2000)])
       await server.stop(true)

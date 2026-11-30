@@ -9,13 +9,15 @@ import { createChangeHandler, readChange, type ChangeReadOptions } from './dev-c
 import { createFactoryRead, createLineHandler } from './dev-center-line'
 import type { FactoryStatusReport } from './factory-status'
 import { handleEvidenceRequest, serveBrowserScreenshot } from './dev-center-evidence'
-import { boardRoute, BOARDS_JSON_PATH, INBOX_JSON_PATH, INBOX_LINE_PATH, INBOX_REMOTE_PATH, changeRoute, LINE_JSON_PATH, LINE_PAGE_PATH, BOARDS_PAGE_PATH, boardSlugFromPath, browserScreenshotRoute, MCP_APPS_PAGE_PATH, MCP_APPS_SANDBOX_PATH, mcpAppsSandboxOrigin, planEvidenceSlug, planReadinessRoute, planSlugFromPath, reviewRoute, UI_CATALOG_JSON_PATH, UI_CATALOG_PAGE_PATH } from './dev-center-links'
+import { boardRoute, BOARDS_JSON_PATH, DECISIONS_JSON_PATH, type DecisionsAvailability, INBOX_JSON_PATH, INBOX_LINE_PATH, INBOX_REMOTE_PATH, changeRoute, LINE_JSON_PATH, LINE_PAGE_PATH, BOARDS_PAGE_PATH, boardSlugFromPath, browserScreenshotRoute, MCP_APPS_PAGE_PATH, MCP_APPS_SANDBOX_PATH, mcpAppsSandboxOrigin, planEvidenceSlug, planReadinessRoute, planSlugFromPath, reviewRoute, UI_CATALOG_JSON_PATH, UI_CATALOG_PAGE_PATH } from './dev-center-links'
 import { handleReadinessRequest, type ReadinessRunner } from './dev-center-readiness'
 import { handleReviewRequest } from './dev-center-review'
 import { devCenterShell } from './dev-center-shell'
 import { readPlanOverview, type PlanOverview } from './docs-viewer-plans'
 import { serveMcpAppsSandbox } from './mcp-apps-sandbox'
 import { readUiCatalog, uiCatalogPreviewOrigin, type UiCatalog } from './ui-catalog'
+
+const MOUNTED_DECISIONS_OFF = 'Decisions are taken in the Dev Center guren dev-center serves, started with GUREN_DECISIONS=1; here, run the command in your terminal.'
 
 /** The mounting server owns activation and peer/origin checks, as for dev MCP. */
 export function createDevCenterHandler(options: {
@@ -37,6 +39,8 @@ export function createDevCenterHandler(options: {
   line?: (cwd: string) => Promise<FactoryStatusReport>
   /** The app's Vite dev server, which renders the catalog's preview. */
   viteUrl?: () => string | undefined
+  /** Where the decisions listener answers; `guren dev-center` opens one under `GUREN_DECISIONS=1`, the mounted Dev Center none yet. */
+  decisions?: () => DecisionsAvailability
 }): { fetch(request: Request): Promise<Response> } {
   const load = options.graph ?? freshApplicationGraph
   // Plan files and .guren/plans/ only, as `guren_get_plans` reads them, so no child process is needed.
@@ -93,6 +97,7 @@ export function createDevCenterHandler(options: {
         catch { return Response.json({ schemaVersion: 1, error: { code: 'read-failed', message: 'Plans could not be read.' } }, { headers, status: 503 }) }
       }
       if (path === BOARDS_JSON_PATH) return handleBoardListRequest(options.cwd, options.boards)
+      if (path === DECISIONS_JSON_PATH) return Response.json({ schemaVersion: 1, ...(options.decisions?.() ?? { off: MOUNTED_DECISIONS_OFF }) }, { headers })
       if (path === INBOX_JSON_PATH || path === INBOX_LINE_PATH) return inbox(request)
       if (path === INBOX_REMOTE_PATH) return remote(request)
       if (path === LINE_JSON_PATH) return line(request)

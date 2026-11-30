@@ -315,9 +315,43 @@ lists the step's elements with a field for your reason. A check runs the command
 with `--dry-run` in a separate process and shows whether it would go through, or
 the refusal it would print. Then it gives you the command to copy and run in your
 own terminal. A waiver's reason is quoted into that command in the page and never
-sent to the server. The page never runs the command itself: the Dev Center cannot
-tell you from an agent's browser pointed at the same server, so approving,
-waiving and closing stay commands you run.
+sent to the server. The page itself never runs the command.
+
+To decide without a terminal, start the standalone Dev Center with the flag. The
+harness's session-start hook may already have started one without it, and every
+later start reuses that one, so stop it first:
+
+```bash
+bunx guren dev-center --stop
+```
+
+```bash
+GUREN_DECISIONS=1 bunx guren dev-center
+```
+
+A start or `--ensure` under the flag that finds a Dev Center running without it
+says so and names these two commands.
+
+It then opens a second listener, on another loopback port the system picks, and
+a check that would go through also offers **Confirm plan:approve here** (or
+close, or waive). The link opens a confirmation on that listener: the action,
+the plan, the element, the plan's digest, and for a waiver a field for your
+reason. Clicking **Confirm** reads the plan again, refuses when it changed since
+the confirmation was shown, runs the dry run once more, and only then runs the
+command in this checkout, which checks the plan's digest again itself before it
+writes anything. Every decision that reaches the plan check is appended to
+`.guren/dev-center/decisions.log` (git-ignored), whatever its outcome, and a
+command runs only once its start is in that log.
+
+The confirmation is the only page that can decide. It holds a token no page on
+the application's origin ever sees, it answers only its own address, and it
+cannot be framed or fetched from another origin, so a script in an application
+page cannot take a decision. It still cannot tell you from an agent driving a
+browser, so the flag is yours to set and no template or hook sets it. A plan
+proposed in a pull request is never approved here: approve the pull request.
+The mounted Dev Center (`bun run dev`) has no listener yet and keeps giving you
+the command. Without the flag, nothing changes: approving, waiving and closing
+stay commands you run.
 
 ![A plan page waiting on a person after a review was saved. The Approve section offers Check plan:approve, and the Review section counts the saved review and gives the message to send the agent](../../images/agent-course-dev-center-review.png)
 

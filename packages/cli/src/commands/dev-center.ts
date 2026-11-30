@@ -1,7 +1,7 @@
 import { resolve } from 'node:path'
 
 import { defineCommand } from '../define-command'
-import { ensureDevCenter, serveDevCenter, stopDevCenter } from '../dev-center-serve'
+import { decisionsMismatch, ensureDevCenter, serveDevCenter, stopDevCenter } from '../dev-center-serve'
 import { formatInboxLine, inboxSummary } from '../inbox-line'
 
 export const devCenterCommand = defineCommand({
@@ -26,7 +26,9 @@ export const devCenterCommand = defineCommand({
     if (args.ensure) {
       try {
         const { state, started } = await ensureDevCenter({ cwd })
-        console.log(args.json ? JSON.stringify({ url: state.url, pid: state.pid, cwd: state.cwd, started }, null, 2) : `Dev Center: ${state.url}`)
+        // Asked even of a server this run started: a flagless start may have won the race.
+        const decisions = await decisionsMismatch(state)
+        console.log(args.json ? JSON.stringify({ url: state.url, pid: state.pid, cwd: state.cwd, started, ...(decisions ? { decisions } : {}) }, null, 2) : `Dev Center: ${state.url}${decisions ? ` (${decisions})` : ''}`)
       } catch (error) {
         // On stdout with the same prefix, so the session-start hook, which keeps only that line, says why.
         console.log(args.json ? JSON.stringify({ error: (error as Error).message }) : `Dev Center: not started (${(error as Error).message})`)
@@ -38,7 +40,9 @@ export const devCenterCommand = defineCommand({
     if (!Number.isInteger(port) || port < 0 || port > 65_535) throw new Error(`--port must be a port number, not ${args.port}`)
     const result = await serveDevCenter({ cwd, port })
     if ('running' in result) {
-      console.log(`Dev Center is already running for this checkout: ${result.running.url}`)
+      const decisions = await decisionsMismatch(result.running)
+      console.log(`Dev Center is already running for this checkout: ${result.running.url}${decisions ? `\nDecisions are off: ${decisions}.` : ''}`)
+      if (decisions) process.exitCode = 1
       return
     }
     const { serving } = result
