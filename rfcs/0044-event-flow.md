@@ -492,6 +492,17 @@ own, `plan:expected-side-effect`. The version rule is `VERSIONED_CONTENT` and
 `plan-revise.ts` read, and `planVersion` is built from
 `SUPPORTED_PLAN_VERSIONS`.
 
+**Amended in implementation (M4b):** `plan:status` reads each trigger
+through `readTriggers()` (`plan/trigger-status.ts`): a site of the form the
+side effect takes from the action's `Class.action` or the class, in the
+trigger's module, or for a listener a pairing with its event. A trigger with no
+such call is a `differ` that withholds the mount, as an unused validator does,
+so the side effect reads `present` with a note rather than `drifted` while the
+work is under way; a call the reader could not follow, or a file it could not
+parse, leaves the trigger `unknown` and the mount unconfirmed. The remedy in
+`describeCloseBlockers()` moves to M4c: until `acceptance.sideEffects` carries
+a behaviour, naming `expect.sideEffects` would lift nothing.
+
 ### Package boundaries
 
 Most of it is in `@guren/cli`: `event-flow.ts`, the graph readers, the spec

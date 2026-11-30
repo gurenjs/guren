@@ -30,6 +30,7 @@ import { sameReading } from './approvals'
 import { resourceFieldProperties, validatorFieldProperties } from './field-status'
 import { differ, existenceMatch, match, unknown, type PlanPropertyStatus, type PlanPropertyVerdict } from './property-status'
 import { behaviourCanReach } from './reach'
+import { readTriggers, type TriggerReading } from './trigger-status'
 import {
   listPlanAlterIds,
   type PlanAction,
@@ -335,7 +336,7 @@ function conclude(judgement: Judgement, credit: AlterCredit, reachable: Readonly
   if (differing.length > withheld.length) return result('drifted')
 
   if (withheld.length > 0) {
-    notes.push(`Not wired: ${withheld.map(unusedValidator).join('; ')}.`)
+    notes.push(`Not wired: ${withheld.map((property) => WITHHELD_NOTE.get(property) ?? unusedValidator(property)).join('; ')}.`)
     return result('present')
   }
   if (!judgement.mount) return result('present')
@@ -435,9 +436,12 @@ function previousOf(change: PlanChange, lookup: (name: string) => Existence): Ex
 
 /** A `differ` that holds its element at `present` instead of drifting it: a use the code does not make yet. */
 const WITHHOLDS_MOUNT = new WeakSet<PlanPropertyStatus>()
+/** What the "Not wired" note says of a withheld property; a validator's is {@link unusedValidator}'s. */
+const WITHHELD_NOTE = new WeakMap<PlanPropertyStatus, string>()
 
-function withholding(property: PlanPropertyStatus): PlanPropertyStatus {
+function withholding(property: PlanPropertyStatus, note?: string): PlanPropertyStatus {
   WITHHOLDS_MOUNT.add(property)
+  if (note !== undefined) WITHHELD_NOTE.set(property, note)
   return property
 }
 
@@ -1312,12 +1316,23 @@ class StatusContext {
     })
   }
 
+  /**
+   * With `triggeredBy`, each trigger is a property read against the event flow, a missing call
+   * withholds the mount rather than drifting the element, and it is wired once every trigger
+   * matches (RFC 0044 §4); without, it is wired by any use of the class.
+   */
   sideEffect(effect: PlanSideEffect): PlanElementStatus {
     const classes = this.detail?.sideEffects[effect.kind]
     const names: PlanAppNames = !classes ? NO_DETAIL : isUnreadable(classes) ? classes : classes.map((entry) => ({ name: entry.className, module: entry.module }))
+    const triggers = readTriggers(this.plan, effect, this.detail ? (this.detail.eventFlow ?? { unreadable: 'the application was read without its event flow' }) : undefined)
+    const notes = new Map(triggers?.missing.map(({ property, note }) => [property, note]))
     return this.named('sideEffects', effect, names, { plural: `${effect.kind} classes`, singular: effect.kind }, classes, {
-      // Removing the last use is what unwires it, and a use sits in the file that makes it.
-      mount: { verdict: (found) => this.sideEffectMount(effect, found), files: (found) => found.usedIn },
+      ...(triggers ? { properties: () => triggers.properties.map((property) => (property.verdict === 'differ' ? withholding(property, notes.get(property)) : property)) } : {}),
+      // Removing the last use, or a planned trigger's call, is what unwires it, and a use sits in the file that makes it.
+      mount: {
+        verdict: (found) => (triggers ? triggerMount(triggers) : this.sideEffectMount(effect, found)),
+        files: (found) => [...new Set([...found.usedIn, ...(triggers?.files ?? [])])].sort(),
+      },
     })
   }
 
@@ -1448,6 +1463,11 @@ class StatusContext {
     const mention = found.mentionedIn[0]
     return { unconfirmed: `nothing in the application's source ${verb} it${mention ? ` (${mention} names it without ${gerund} it)` : ''}` }
   }
+}
+
+/** Wired once every planned trigger matched; a trigger the reader could not settle leaves it unconfirmed. */
+function triggerMount(triggers: TriggerReading): PlanAppMount {
+  return triggers.missing.length === 0 ? 'mounted' : { unconfirmed: triggers.missing.map(({ note }) => note).join('; ') }
 }
 
 /** How a note says what a side effect's use is, per kind. */

@@ -160,7 +160,7 @@ A behaviour can expect a side effect in `expect.sideEffects`, by id: `{ "element
 
 A flow can draw an event as an `event` node naming its side effect, which has to be an event.
 
-These three need `planVersion` `3`, and a release that reads only versions 1 and 2 refuses them. `plan:revise` moves a plan to `3` when it adds one. `plan:status` still judges a side effect `wired` by any use of its class, and reads `triggeredBy` against the code in a later release.
+These three need `planVersion` `3`, and a release that reads only versions 1 and 2 refuses them. `plan:revise` moves a plan to `3` when it adds one. `plan:status` reads each trigger against the code: it matches where the action or class it names emits, dispatches or sends the side effect, or, for a listener, where the listener is registered for its event. A side effect with `triggeredBy` is `wired` once every trigger matches, and stays `present` while one has no such call, with a note naming it; one without `triggeredBy` is `wired` by any use of its class. A call found in the source shows the side effect is wired, never that it runs, so a match lifts nothing on its own.
 
 ## Questions
 

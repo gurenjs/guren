@@ -368,7 +368,7 @@ Elements the plan changes: 16
 |---|---|
 | `planned` | Not in the code yet; for an `alter`, every readable property still differs; for a `drop`, still present |
 | `present` | In the code, and every planned property the scanners can read matches (for a `drop`, absent) |
-| `wired` | Reachable: a route mounted by `createApp()` that no earlier route answers first, an action such a route dispatches to, a page such an action returns, a validator such a route or action validates with, a side effect the application dispatches, emits, registers or sends |
+| `wired` | Reachable: a route mounted by `createApp()` that no earlier route answers first, an action such a route dispatches to, a page such an action returns, a validator such a route or action validates with, a side effect the application dispatches, emits, registers or sends (one with `triggeredBy`, once each trigger it names does) |
 | `verified` | Its step verified, and the files it fingerprinted are unchanged |
 | `accepted` | The same, for an element no behaviour can reach, which the approval accepted as complete on its step's run |
 | `drifted` | Partly there with a property that differs, or changed since it was verified |
