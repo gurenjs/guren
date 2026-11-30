@@ -11,7 +11,7 @@
 import { collectionName, collectionSlug } from '../inflect'
 import { listPlanReferences, type PlanReference, type PlanReferenceField } from './references'
 import { planRelationshipKeys } from './relationship-keys'
-import { listPlanElements, type PlanChange, type PlanDraft, type PlanElementSection, type PlanModel } from './schema'
+import { listPlanElements, type PlanChange, type PlanDraft, type PlanElementSection, type PlanModel, type PlanSideEffect } from './schema'
 
 export type PlanStepKind = 'commands' | 'scaffold' | 'tests' | 'data' | 'http' | 'pages'
 
@@ -566,20 +566,36 @@ export function derivePlanTasks(plan: PlanDraft, options: DerivePlanTasksOptions
   for (const validator of plan.validators) {
     place(decide(validator, { users: validatorUsers.get(validator.id), className: validator.name, wiredThroughUsers: true }), 'validators', validator)
   }
-  // A listener that would land in Foundation, which waits for nothing, is placed with its event so it
-  // is never scaffolded before the class it imports; its event is placed first for that (RFC 0044 §4).
-  const triggeredListeners = plan.sideEffects.filter((effect) => effect.kind === 'listener' && effect.triggeredBy !== undefined)
+  // RFC 0044 §4: a triggered side effect is placed after what it names, in document order where that is free.
+  const triggered = plan.sideEffects.filter((effect) => effect.triggeredBy !== undefined)
   for (const effect of plan.sideEffects) {
-    if (!triggeredListeners.includes(effect)) place(decide(effect, { className: effect.name }), 'sideEffects', effect)
+    if (!triggered.includes(effect)) place(decide(effect, { className: effect.name }), 'sideEffects', effect)
   }
-  for (const effect of triggeredListeners) {
+  const placeTriggered = (effect: PlanSideEffect): void => {
     const before = unassigned.length
     const decided = decide(effect, { className: effect.name })
-    // A module's listener stays where its name puts it: a root slice's scaffold writes the project root only.
-    const withEvent = decided === foundation && effect.module === undefined ? (effect.triggeredBy ?? []).map((id) => owner.get(id)).find((task) => task !== undefined && task !== foundation) : undefined
-    if (withEvent) unassigned.length = before
-    place(withEvent ?? decided, 'sideEffects', effect)
+    const triggers = effect.triggeredBy ?? []
+    // A module's side effect stays where its name puts it: a root slice's scaffold writes the project root only.
+    let moved: TaskDraft | undefined
+    if (effect.module === undefined && effect.kind === 'listener') {
+      // Foundation waits for nothing, so a listener there would be scaffolded before the event it imports.
+      if (decided === foundation) moved = triggers.map((id) => owner.get(id)).find((task) => task !== undefined && task !== foundation)
+    } else if (effect.module === undefined && coveredOnce(effect.id) === undefined) {
+      // Its `wired` rests on the trigger's call, which a task waiting for this one would write only after it stalled.
+      moved = triggers.filter((id) => hasWork.has(id)).map((id) => owner.get(id)).find((task) => task !== undefined)
+    }
+    if (moved) unassigned.length = before
+    place(moved ?? decided, 'sideEffects', effect)
   }
+  let pending = triggered
+  while (pending.length > 0) {
+    const ready = pending.filter((effect) => (effect.triggeredBy ?? []).every((id) => owner.has(id) || !pending.some((other) => other.id === id)))
+    if (ready.length === 0) break
+    for (const effect of ready) placeTriggered(effect)
+    pending = pending.filter((effect) => !ready.includes(effect))
+  }
+  // Triggers that name each other in a cycle: each is placed as if its triggers had not been placed yet.
+  for (const effect of pending) placeTriggered(effect)
   // An app-wide registration belongs to Foundation unless an intent covers it: that is no placement to ask about.
   for (const provider of plan.providers ?? []) place(coveredOnce(provider.id) ?? foundation, 'providers', provider)
   for (const entry of plan.config ?? []) place(coveredOnce(entry.id) ?? foundation, 'config', entry)

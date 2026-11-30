@@ -74,7 +74,7 @@ export interface PlanScaffoldApp {
   /** The controller classes the root declares, and its side-effect classes per kind, by file name. */
   controllers: readonly string[]
   sideEffects: Partial<Record<PlanSideEffect['kind'], readonly string[]>>
-  /** App-relative files of the root's event classes, where a scaffolded listener imports one from (`app/Events/<Name>`). */
+  /** App-relative files of the root's events that export their class by name, which a scaffolded listener imports from `app/Events/<Name>`. */
   eventFiles?: readonly string[]
   /** App-relative files declaring a root model class or exporting a root validator, by name: what a controller or routes file imports. */
   modelFiles: Readonly<Record<string, string>>
@@ -547,14 +547,14 @@ class Emitter {
     // The import names `../Events/<Name>`, so an event declared in a subdirectory of it is no event it reaches.
     const atImport = `${SIDE_EFFECT_DIRS.event}/${event.name}`
     const present = (this.app.eventFiles ?? []).some((file) => file.replace(/\.[^./]+$/u, '') === atImport) || (this.generates.has(event.id) && event.change.kind === 'add')
-    if (event.module === undefined && present) return event.name
-    this.unwritten.push({
-      element: effect.id,
-      detail: 'static event',
-      reason: event.module === undefined
-        ? `${atImport}.ts neither exists nor is written by this step, so the listener cannot import ${event.name} from it`
-        : `${event.name} sits in the ${event.module} module, which a root listener's ../Events import does not reach`,
-    })
+    // The listener's source declares its own class and imports `Listener`, which an event of either name would shadow.
+    const clash = event.name === effect.name || event.name === 'Listener'
+    if (event.module === undefined && present && !clash) return event.name
+    let reason: string
+    if (event.module !== undefined) reason = `${event.name} sits in the ${event.module} module, which a root listener's ../Events import does not reach`
+    else if (!present) reason = `${atImport}.ts neither exists nor exports ${event.name} by name, and this step does not write it, so the listener cannot import ${event.name} from it`
+    else reason = `importing ${event.name} would clash with ${event.name === 'Listener' ? 'the Listener base class' : 'the listener class of the same name'} in the listener's file; import it under another name`
+    this.unwritten.push({ element: effect.id, detail: 'static event', reason })
     return undefined
   }
 

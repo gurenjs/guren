@@ -522,7 +522,12 @@ a listener at `present` until something does. A module's listener is never
 moved into a root slice, and a module's side effect a root slice holds through
 its triggers is left by that slice's scaffold rather than refusing it. When
 either end of a trigger is dropped the edge reverses, so a class is removed
-after what imports it.
+after what imports it. An added event, job, mail or notification that no intent
+covers is placed in the task of its first trigger with work: its `wired` rests
+on that trigger's call, and in a task the trigger's task waits for, its step
+would stall. A listener imports an event only from a file at
+`app/Events/<Name>` that exports it by name, and never under a name its own
+file binds (its class, or `Listener`).
 
 ### Package boundaries
 

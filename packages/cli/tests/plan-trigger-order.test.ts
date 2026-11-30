@@ -12,8 +12,9 @@ const effect = (id: string, kind: string, name: string, triggeredBy?: string[], 
   id, change: { kind: 'add' }, kind, name, trigger: 'when a comment is stored', ...(triggeredBy ? { triggeredBy } : {}), description: 'd', ...(module ? { module } : {}),
 })
 
-function plan(sideEffects: Array<Record<string, unknown>>): PlanDraft {
-  return PlanDraftSchema.parse({ ...loadCommentsPlan(), planVersion: 3, sideEffects })
+function plan(sideEffects: Array<Record<string, unknown>>, intents: Array<Record<string, unknown>> = []): PlanDraft {
+  const fixture = loadCommentsPlan()
+  return PlanDraftSchema.parse({ ...fixture, planVersion: 3, sideEffects, tasks: [...(fixture.tasks as unknown[]), ...intents] })
 }
 
 /** The task each side effect lands in, and which tasks wait for which. */
@@ -30,14 +31,24 @@ const TRIGGERED = [
 ]
 
 describe('work ordered by triggeredBy', () => {
-  test('should place a listener that would land in Foundation with its event, and keep what it dispatches ahead of it', () => {
-    const { tasks, dependsOn } = where(derivePlanTasks(plan(TRIGGERED)))
+  test('should place a listener that would land in Foundation with its event, and what it dispatches with it', () => {
+    const { tasks } = where(derivePlanTasks(plan(TRIGGERED)))
     expect(tasks).toEqual({
-      'job.IndexReplies': 'task/foundation',
+      'job.IndexReplies': 'task/entity/model.comment',
       'listener.NotifyAuthor': 'task/entity/model.comment',
       'event.CommentPosted': 'task/entity/model.comment',
     })
-    expect(dependsOn['task/entity/model.comment']).toContain('task/foundation')
+  })
+
+  test('should place an emitted side effect with its trigger, whose call is the use it is wired by, over the task its name gives', () => {
+    const flagged = (triggeredBy?: string[]) => where(derivePlanTasks(plan([effect('event.PostFlagged', 'event', 'PostFlagged', triggeredBy)]))).tasks['event.PostFlagged']
+    expect(flagged(['action.comments.store'])).toBe('task/entity/model.comment')
+    expect(flagged()).toBe('task/entity/model.post')
+  })
+
+  test('should place a side effect after the side effect that triggers it, whatever the document order', () => {
+    const { tasks } = where(derivePlanTasks(plan([...TRIGGERED].reverse())))
+    expect(tasks['job.IndexReplies']).toBe('task/entity/model.comment')
   })
 
   test('should place a listener of an existing event, which orders nothing, with that event and note nothing unassigned', () => {
@@ -72,8 +83,9 @@ describe('work ordered by triggeredBy', () => {
     expect(tasks['listener.NotifyAuthor']).toBe('task/foundation')
   })
 
-  test('should make an emitter in another task wait for the side effect it emits, and only once triggeredBy says so', () => {
-    const flagged = (triggeredBy?: string[]) => where(derivePlanTasks(plan([effect('event.PostFlagged', 'event', 'PostFlagged', triggeredBy)])))
+  test('should make an emitter in another task wait for the side effect an intent places there, and only once triggeredBy says so', () => {
+    const covering = [{ id: 'task.flags', entity: 'Post', summary: 'Flag a post.', covers: ['event.PostFlagged'], acceptance: [] }]
+    const flagged = (triggeredBy?: string[]) => where(derivePlanTasks(plan([effect('event.PostFlagged', 'event', 'PostFlagged', triggeredBy)], covering)))
     expect(flagged(['action.comments.store']).tasks['event.PostFlagged']).toBe('task/entity/model.post')
     expect(flagged(['action.comments.store']).dependsOn['task/entity/model.comment']).toEqual(['task/entity/model.post'])
     expect(flagged().dependsOn['task/entity/model.comment']).toEqual([])
@@ -109,7 +121,7 @@ describe('the scaffold of triggered side effects', () => {
     const step = listPlanSteps(derivePlanTasks(parsed)).find(({ step: candidate }) => candidate.kind === 'scaffold' && candidate.generates.includes('listener.NotifyAuthor'))!.step
     const scaffolded = planScaffoldOutput(parsed, step)
     expect(scaffolded.files.find((file) => file.path === 'app/Listeners/NotifyAuthor.ts')!.contents).not.toContain('static override event')
-    expect(scaffolded.unwritten).toContainEqual({ element: 'listener.NotifyAuthor', detail: 'static event', reason: 'app/Events/CommentPosted.ts neither exists nor is written by this step, so the listener cannot import CommentPosted from it' })
+    expect(scaffolded.unwritten).toContainEqual({ element: 'listener.NotifyAuthor', detail: 'static event', reason: 'app/Events/CommentPosted.ts neither exists nor exports CommentPosted by name, and this step does not write it, so the listener cannot import CommentPosted from it' })
   })
 
   test('should import an existing event only from where the import names it, never from a subdirectory', () => {
@@ -118,5 +130,18 @@ describe('the scaffold of triggered side effects', () => {
     const contents = (eventFiles: string[]) => emitPlanScaffold(parsed, step, { ...APP, eventFiles }).files.find((file) => file.path === 'app/Listeners/NotifyAuthor.ts')!.contents
     expect(contents(['app/Events/CommentPosted.ts'])).toContain("import { CommentPosted } from '../Events/CommentPosted'")
     expect(contents(['app/Events/Comments/CommentPosted.ts'])).not.toContain('static override event')
+  })
+
+  test('should not import an event whose name the listener file already binds, and say why', () => {
+    const scaffolded = (listener: string, event: string) => {
+      const parsed = plan([effect(`listener.${listener}`, 'listener', listener, [`event.${event}`]), effect(`event.${event}`, 'event', event, ['action.comments.store'])])
+      const step = listPlanSteps(derivePlanTasks(parsed)).find(({ step: candidate }) => candidate.kind === 'scaffold' && candidate.generates.includes(`listener.${listener}`))!.step
+      return emitPlanScaffold(parsed, step, APP)
+    }
+    for (const [listener, event] of [['CommentPosted', 'CommentPosted'], ['NotifyAuthor', 'Listener']]) {
+      const output = scaffolded(listener, event)
+      expect(output.files.find((file) => file.path === `app/Listeners/${listener}.ts`)!.contents).not.toContain('static override event')
+      expect(output.unwritten.some((entry) => entry.element === `listener.${listener}` && entry.detail === 'static event' && entry.reason.startsWith(`importing ${event} would clash`))).toBe(true)
+    }
   })
 })
