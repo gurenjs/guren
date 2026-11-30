@@ -17,7 +17,7 @@ import { readPlanFile } from './plan-render'
 import type { PlanAppState } from './plan/app-state'
 import { approvalAt, approvalReadings, heldAlters, planApprovalsPath, readPlanApprovals, recordPlanApproval, requireReadableApprovals, type HeldAlter, type PlanApproval } from './plan/approvals'
 import { planProposalPath, readPlanProposal, writePlanProposal } from './plan/proposal'
-import { gitAuthor, planBesideExclusions, writeFileAtomic } from './plan/beside'
+import { gitAuthor, planBesideExclusions, requireConfirmedPlan, writeFileAtomic } from './plan/beside'
 import { stampContextHash, type PlanContextStamp } from './plan/freshness'
 import { planHash } from './plan/identity'
 import { behaviourCanReach, groupElementsWithoutBehaviour, planElementsWithoutBehaviour, type PlanElementWithoutBehaviour } from './plan/reach'
@@ -91,6 +91,7 @@ export interface PlanApproveFileOptions {
 
 export async function planApproveFile(planPath: string, options: PlanApproveFileOptions): Promise<PlanApproveReport> {
   const { path, plan, document } = await readPlanFile(planPath, options.cwd)
+  requireConfirmedPlan(path, plan)
   const appRoot = resolve(options.appRoot)
   const exec = options.exec ?? runCaptured
   const app = typeof options.app === 'function' ? await options.app(plan) : options.app

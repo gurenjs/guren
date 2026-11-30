@@ -230,30 +230,33 @@ export async function serveDevCenter(options: ServeOptions): Promise<ServeResult
   const state: DevCenterState = { schemaVersion: STATE_VERSION, url: `http://127.0.0.1:${server.port}/_guren`, pid: process.pid, cwd, token, version: ownCliVersion(), startedAt: new Date().toISOString() }
   let running: DevCenterState | undefined
   try {
+    // Bound before the record is written, so a server that publishes its address can already take decisions.
+    if (off === undefined) decisions = startDecisionsListener({ cwd, log: (entry) => appendDecision(cwd, entry) })
     await withStateLock(cwd, async () => {
       const recorded = await readDevCenterState(cwd)
       if (recorded && (await devCenterAnswers(recorded))) running = recorded
       else await writeRecord(cwd, state)
     })
   } catch (error) {
+    await decisions?.stop().catch(() => undefined)
     await server.stop(true)
     throw error
   }
   if (running) {
+    await decisions?.stop()
     await server.stop(true)
     return { running }
   }
-  // Opened once this server is the checkout's, after its own port is bound, and closed with it.
-  if (off === undefined) decisions = startDecisionsListener({ cwd, log: (entry) => appendDecision(cwd, entry) })
   let settle: () => void = () => {}
   const closed = new Promise<void>((done) => { settle = done })
   let stopping: Promise<void> | undefined
   stop = () => {
     stopping ??= (async () => {
+      // Decisions first, so none is taken once a stop began; a running one finishes and logs before this returns.
+      await decisions?.stop().catch(() => undefined)
       // In-flight reads finish first; a request still open after the grace period is cut.
       await Promise.race([server.stop(), Bun.sleep(2000)])
       await server.stop(true)
-      await decisions?.stop().catch(() => undefined)
       await removeRecord(cwd, token).catch(() => undefined)
       settle()
     })()

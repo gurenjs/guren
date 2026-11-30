@@ -15,7 +15,7 @@ import { locatePlan } from './dev-center-review'
 import { escapeHtml } from './docs-render'
 import { isLoopbackAddress } from './loopback-address'
 import { readPlanApprovalStanding } from './plan/approvals'
-import { PLAN_DRY_RUN_ENV } from './plan/beside'
+import { PLAN_DRY_RUN_ENV, PLAN_EXPECT_DIGEST_ENV } from './plan/beside'
 import { listPlanElements } from './plan/schema'
 
 export const DECISIONS_ENV = 'GUREN_DECISIONS'
@@ -39,7 +39,8 @@ export interface DecisionLogEntry {
   element?: string
   reason?: string
   digest: string
-  outcome: 'done' | 'failed' | 'refused' | 'moved'
+  /** `started` is written before the command runs; a decision whose start cannot be logged does not run. */
+  outcome: 'started' | 'done' | 'failed' | 'refused' | 'moved'
   message?: string
 }
 
@@ -51,6 +52,10 @@ export interface DecisionContext {
   run: ReadinessRunner
   log: (entry: DecisionLogEntry) => Promise<void>
   now: () => Date
+  /** The decision running or waiting, so a stop waits for it; one at a time per listener. */
+  queue?: Promise<unknown>
+  /** Set by a stop: a decision that has not started is refused. */
+  closing?: boolean
 }
 
 type PeerServer = { requestIP(request: Request): { address: string } | null }
@@ -71,6 +76,8 @@ const ACTIONS = ['approve', 'close', 'waive'] as const
 const DecisionRequestSchema = z.object({
   action: z.enum(ACTIONS),
   plan: z.string().min(1).max(200),
+  /** The plan's path from the application root, as the confirmation showed it: a same-named plan moved elsewhere is another plan. */
+  file: z.string().min(1).max(1000),
   element: z.string().min(1).max(200).optional(),
   digest: z.string().regex(/^[0-9a-f]{64}$/u),
   reason: z.string().max(REASON_LIMIT).optional(),
@@ -90,7 +97,7 @@ if (button) button.addEventListener('click', async () => {
   button.disabled = true
   status.textContent = 'Running…'
   try {
-    const response = await fetch('${DECISION_PATH}', { method: 'POST', headers: { 'Content-Type': 'application/json', '${DECISION_TOKEN_HEADER}': data.token }, body: JSON.stringify({ action: data.action, plan: data.plan, element: data.element, digest: data.digest, reason: why || undefined }), cache: 'no-store', redirect: 'error' })
+    const response = await fetch('${DECISION_PATH}', { method: 'POST', headers: { 'Content-Type': 'application/json', '${DECISION_TOKEN_HEADER}': data.token }, body: JSON.stringify({ action: data.action, plan: data.plan, file: data.file, element: data.element, digest: data.digest, reason: why || undefined }), cache: 'no-store', redirect: 'error' })
     const body = await response.json().catch(() => ({}))
     status.textContent = body.message || ('HTTP ' + response.status)
     status.className = response.ok ? 'good' : 'warning'
@@ -151,28 +158,24 @@ async function confirmation(ctx: DecisionContext, url: URL): Promise<Response> {
   if (decision === 'waive' && (element === undefined || !listPlanElements(located.plan).some((declared) => declared.id === element))) return refusedPage('Name one element the plan declares.')
   const proposed = await proposedRefusal(located.path, located.plan, decision)
   if (proposed) return refusedPage(proposed)
-  const readiness = await planReadiness(ctx.cwd, slug, decision, element, ctx.run, ctx.now).catch(() => undefined)
-  if (readiness?.status !== 'ready') return refusedPage(readiness?.message ? `The dry run would not go through: ${readiness.message}` : 'The dry run gave no answer.')
+  // No dry run here: a GET any page can cause by navigating starts no child; the dry run runs on the confirmed POST.
   const rows = [
     ['Action', `plan:${decision}`],
     ['Plan', located.file],
     ['Title', located.plan.title],
     ...(element ? [['Element', element]] : []),
     ['Digest', located.digest],
-    ['Checked', readiness.checkedAt],
   ]
   const body = [
     `<h1>${escapeHtml(VERB[decision])} ${escapeHtml(located.plan.title)}</h1>`,
-    '<p>This runs the command below in this checkout once you confirm. It is refused if the plan changes before then.</p>',
+    '<p>Confirming checks the command with a dry run and then runs it in this checkout. It is refused if the plan changes before then or the dry run would not go through.</p>',
     `<dl>${rows.map(([key, value]) => `<dt>${escapeHtml(key!)}</dt><dd><code>${escapeHtml(value!)}</code></dd>`).join('')}</dl>`,
     decision === 'waive' ? '<p><label for="reason">Why the element is accepted incomplete</label></p><textarea id="reason" maxlength="2000"></textarea>' : '',
     `<button id="confirm" type="button">Confirm plan:${escapeHtml(decision)}</button>`,
     '<p id="status" role="status"></p>',
   ].join('')
-  return page(`Confirm plan:${decision}`, body, { token: ctx.token, action: decision, plan: slug, element, digest: located.digest })
+  return page(`Confirm plan:${decision}`, body, { token: ctx.token, action: decision, plan: slug, file: located.file, element, digest: located.digest })
 }
-
-let queue: Promise<unknown> = Promise.resolve()
 
 async function decide(ctx: DecisionContext, request: Request): Promise<Response> {
   if (request.headers.get('origin') !== ctx.origin) return answer(403, { error: { code: 'origin', message: 'A decision is accepted from its confirmation only.' } })
@@ -187,8 +190,8 @@ async function decide(ctx: DecisionContext, request: Request): Promise<Response>
     return answer(400, { error: { code: 'shape', message: 'The decision does not name an action, a plan and its digest.' } })
   }
   // One decision at a time: two clicks on the same plan would otherwise race past each other's re-read.
-  const run = queue.then(() => decideNow(ctx, parsed))
-  queue = run.catch(() => undefined)
+  const run = (ctx.queue ?? Promise.resolve()).then(() => (ctx.closing ? answer(503, { error: { code: 'closing', message: 'The decisions listener is stopping; nothing was run.' } }) : decideNow(ctx, parsed)))
+  ctx.queue = run.catch(() => undefined)
   return run
 }
 
@@ -199,8 +202,9 @@ async function decideNow(ctx: DecisionContext, decision: DecisionRequest): Promi
     at: ctx.now().toISOString(), action, plan: file, ...(element ? { element } : {}), ...(reason ? { reason } : {}), digest: decision.digest, outcome, ...(message ? { message } : {}),
   })
   const finish = async (status: number, logged: DecisionLogEntry) => {
-    await ctx.log(logged).catch(() => undefined)
-    return answer(status, { outcome: logged.outcome, message: logged.message ?? (logged.outcome === 'done' ? `plan:${action} ran.` : `plan:${action} did not run.`) })
+    const unlogged = await ctx.log(logged).then(() => undefined, (error: Error) => error.message)
+    const message = logged.message ?? (logged.outcome === 'done' ? `plan:${action} ran.` : `plan:${action} did not run.`)
+    return answer(status, { outcome: logged.outcome, message: unlogged ? `${message} The decisions log could not be written: ${unlogged}` : message })
   }
   if (action === 'waive' && !reason) return answer(400, { error: { code: 'reason', message: 'A waiver needs a reason.' } })
   if (action !== 'waive' && element !== undefined) return answer(400, { error: { code: 'shape', message: `plan:${action} names no element.` } })
@@ -209,7 +213,7 @@ async function decideNow(ctx: DecisionContext, decision: DecisionRequest): Promi
   }
   const located = await read()
   if (typeof located === 'string') return finish(409, entry('refused', decision.plan, located))
-  if (located.digest !== decision.digest) return finish(409, entry('moved', located.file, 'The plan changed since the confirmation was shown. Open it again from the Dev Center.'))
+  if (located.digest !== decision.digest || located.file !== decision.file) return finish(409, entry('moved', located.file, 'The plan changed since the confirmation was shown. Open it again from the Dev Center.'))
   if (action === 'waive' && !listPlanElements(located.plan).some((declared) => declared.id === element)) return finish(400, entry('refused', located.file, 'Name one element the plan declares.'))
   const proposed = await proposedRefusal(located.path, located.plan, action)
   if (proposed) return finish(409, entry('refused', located.file, proposed))
@@ -217,13 +221,19 @@ async function decideNow(ctx: DecisionContext, decision: DecisionRequest): Promi
   if (readiness?.status !== 'ready') return finish(409, entry('refused', located.file, readiness?.message ? `The dry run would not go through: ${readiness.message}` : 'The dry run gave no answer.'))
   // Read once more after the dry run, which takes seconds: what runs is what was confirmed.
   const again = await read()
-  if (typeof again === 'string' || again.digest !== decision.digest) return finish(409, entry('moved', located.file, 'The plan changed since the confirmation was shown. Open it again from the Dev Center.'))
+  if (typeof again === 'string' || again.digest !== decision.digest || again.file !== decision.file) return finish(409, entry('moved', located.file, 'The plan changed since the confirmation was shown. Open it again from the Dev Center.'))
+  const proposedNow = await proposedRefusal(again.path, again.plan, action)
+  if (proposedNow) return finish(409, entry('refused', located.file, proposedNow))
+  // Logged before it runs: a decision with no record of its start is not taken.
+  const started = await ctx.log(entry('started', located.file)).then(() => undefined, (error: Error) => error.message)
+  if (started) return answer(500, { outcome: 'refused', message: `The decisions log could not be written, so plan:${action} did not run: ${started}` })
 
   // A root plan file may start with `-`; the reason goes as `--reason=` so one starting with `-` stays a value.
   const file = located.file.startsWith('-') ? `./${located.file}` : located.file
   const argv = [`plan:${action}`, file, ...(action === 'waive' ? [element!, `--reason=${reason}`] : []), '--json', '--app', ctx.cwd]
   const { [PLAN_DRY_RUN_ENV]: _dryRun, ...inherited } = process.env
-  const child = await ctx.run(argv, ctx.cwd, { ...inherited, NO_COLOR: '1', FORCE_COLOR: '0' })
+  // The command checks the digest itself on the plan it opens, which the listener's reads cannot vouch for.
+  const child = await ctx.run(argv, ctx.cwd, { ...inherited, [PLAN_EXPECT_DIGEST_ENV]: decision.digest, NO_COLOR: '1', FORCE_COLOR: '0' })
   if (child.failed) return finish(500, entry('failed', located.file, child.failed))
   if (child.exitCode === 0) {
     let report: unknown
@@ -265,5 +275,13 @@ export function startDecisionsListener(options: { cwd: string; log: DecisionCont
   // The dry run and the command each run a child and can outlast Bun's 10 s default.
   const server = Bun.serve({ hostname: '127.0.0.1', port: options.port ?? 0, idleTimeout: 255, fetch: (request, served) => handleDecisionRequest(request, served, ctx) })
   ctx.origin = `http://127.0.0.1:${server.port}`
-  return { origin: ctx.origin, stop: async () => { await server.stop(true) } }
+  return {
+    origin: ctx.origin,
+    stop: async () => {
+      // No new request is taken; a decision already running finishes and logs before the stop returns.
+      ctx.closing = true
+      await server.stop(true)
+      await ctx.queue
+    },
+  }
 }

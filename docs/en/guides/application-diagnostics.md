@@ -338,8 +338,10 @@ close, or waive). The link opens a confirmation on that listener: the action,
 the plan, the element, the plan's digest, and for a waiver a field for your
 reason. Clicking **Confirm** reads the plan again, refuses when it changed since
 the confirmation was shown, runs the dry run once more, and only then runs the
-command in this checkout. Every decision that reaches the plan check is appended
-to `.guren/dev-center/decisions.log` (git-ignored), whatever its outcome.
+command in this checkout, which checks the plan's digest again itself before it
+writes anything. Every decision that reaches the plan check is appended to
+`.guren/dev-center/decisions.log` (git-ignored), whatever its outcome, and a
+command runs only once its start is in that log.
 
 The confirmation is the only page that can decide. It holds a token no page on
 the application's origin ever sees, it answers only its own address, and it

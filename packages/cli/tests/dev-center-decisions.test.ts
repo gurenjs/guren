@@ -8,7 +8,8 @@ import { decisionConfirmUrl, isDecisionsOrigin } from '../src/dev-center-links'
 import type { ChildRun } from '../src/dev-center-readiness'
 import { locatePlan } from '../src/dev-center-review'
 import { decisionsMismatch, DECISIONS_LOG_FILE, serveDevCenter } from '../src/dev-center-serve'
-import { planHash } from '../src/plan/identity'
+import { requireConfirmedPlan } from '../src/plan/beside'
+import { planDigest, planHash } from '../src/plan/identity'
 import { writePlanProposal } from '../src/plan/proposal'
 import { PlanSchema } from '../src/plan/schema'
 import { createTempRoot, writeWorkspaceFiles } from './helpers'
@@ -90,16 +91,11 @@ describe('the decisions listener', () => {
     expect(response.headers.get('cross-origin-resource-policy')).toBe('same-origin')
     expect(html).toContain(TOKEN)
     expect(html).toContain(await digestOf(cwd))
-    expect(calls.map((call) => call.argv.includes('--dry-run'))).toEqual([true])
+    // A navigation can cause this GET, so it starts no child: the dry run waits for the confirmed POST.
+    expect(calls).toEqual([])
   })
 
-  test('should not offer a confirmation the dry run refuses, nor approval of a plan proposed in a pull request', async () => {
-    const refusing = { exitCode: 1, stdout: '', stderr: ' ERROR  question q1 is unanswered' }
-    const refused = await handleDecisionRequest(new Request(`${ORIGIN}/confirm?action=approve&plan=comments`, { headers: { Host: '127.0.0.1:4501' } }), loopback, context(await app('confirm-refused'), [], [], refusing))
-    const refusedHtml = await refused.text()
-    expect(refusedHtml).toContain('question q1 is unanswered')
-    expect(refusedHtml).not.toContain(TOKEN)
-
+  test('should not offer approval of a plan proposed in a pull request', async () => {
     const cwd = await app('confirm-proposed', loadApprovedCommentsPlan())
     const plan = PlanSchema.parse(loadApprovedCommentsPlan())
     await writePlanProposal(join(cwd, 'comments.plan.json'), { hash: planHash(plan), proposedAt: NOW().toISOString() })
@@ -111,7 +107,7 @@ describe('the decisions listener', () => {
     const cwd = await app('refusals')
     const calls: Call[] = []
     const ctx = context(cwd, calls, [])
-    const body = { action: 'approve', plan: 'comments', digest: await digestOf(cwd) }
+    const body = { action: 'approve', plan: 'comments', file: 'comments.plan.json', digest: await digestOf(cwd) }
 
     expect((await decide(ctx, body, { Origin: 'http://localhost:4000' })).status).toBe(403)
     expect((await decide(ctx, body, { Origin: 'http://127.0.0.1:4502' })).status).toBe(403)
@@ -128,7 +124,7 @@ describe('the decisions listener', () => {
     const previous = process.env.GUREN_PLAN_DRY_RUN
     process.env.GUREN_PLAN_DRY_RUN = '1'
     try {
-      const response = await decide(context(cwd, calls, logged), { action: 'approve', plan: 'comments', digest: await digestOf(cwd) })
+      const response = await decide(context(cwd, calls, logged), { action: 'approve', plan: 'comments', file: 'comments.plan.json', digest: await digestOf(cwd) })
       expect(response.status).toBe(200)
       expect(await response.json()).toMatchObject({ outcome: 'done', message: 'plan:approve ran: approved abc.' })
     } finally {
@@ -142,22 +138,37 @@ describe('the decisions listener', () => {
     ])
     expect(calls[0]!.env.GUREN_PLAN_DRY_RUN).toBe('1')
     expect(calls[1]!.env.GUREN_PLAN_DRY_RUN).toBeUndefined()
-    expect(logged).toEqual([{ at: NOW().toISOString(), action: 'approve', plan: 'comments.plan.json', digest: await digestOf(cwd), outcome: 'done', message: 'plan:approve ran: approved abc.' }])
+    expect(calls[1]!.env.GUREN_PLAN_EXPECT_DIGEST).toBe(await digestOf(cwd))
+    const head = { at: NOW().toISOString(), action: 'approve' as const, plan: 'comments.plan.json', digest: await digestOf(cwd) }
+    expect(logged).toEqual([{ ...head, outcome: 'started' }, { ...head, outcome: 'done', message: 'plan:approve ran: approved abc.' }])
   })
 
   test('should refuse a plan that changed since its confirmation, and one the dry run refuses, running nothing', async () => {
     const cwd = await app('moved')
     const calls: Call[] = []
     const logged: DecisionLogEntry[] = []
-    const moved = await decide(context(cwd, calls, logged), { action: 'approve', plan: 'comments', digest: '0'.repeat(64) })
+    const moved = await decide(context(cwd, calls, logged), { action: 'approve', plan: 'comments', file: 'comments.plan.json', digest: '0'.repeat(64) })
     expect(moved.status).toBe(409)
+    const elsewhere = await decide(context(cwd, calls, logged), { action: 'approve', plan: 'comments', file: 'docs/plans/comments/plan.json', digest: await digestOf(cwd) })
+    expect(elsewhere.status).toBe(409)
     expect(calls).toEqual([])
-    expect(logged.map((entry) => entry.outcome)).toEqual(['moved'])
+    expect(logged.map((entry) => entry.outcome)).toEqual(['moved', 'moved'])
 
     const refusing = { exitCode: 1, stdout: '', stderr: ' ERROR  question q1 is unanswered' }
-    const refused = await decide(context(cwd, calls, logged, refusing), { action: 'approve', plan: 'comments', digest: await digestOf(cwd) })
+    const refused = await decide(context(cwd, calls, logged, refusing), { action: 'approve', plan: 'comments', file: 'comments.plan.json', digest: await digestOf(cwd) })
     expect(refused.status).toBe(409)
     expect((await refused.json()) as { message: string }).toMatchObject({ outcome: 'refused', message: 'The dry run would not go through: question q1 is unanswered' })
+    expect(calls.filter((call) => !call.argv.includes('--dry-run'))).toEqual([])
+  })
+
+  test('should not run a decision whose start cannot be logged', async () => {
+    const cwd = await app('unlogged')
+    const calls: Call[] = []
+    const ctx = { ...context(cwd, calls, []), log: async () => { throw new Error('disk full') } }
+    const response = await decide(ctx, { action: 'approve', plan: 'comments', file: 'comments.plan.json', digest: await digestOf(cwd) })
+
+    expect(response.status).toBe(500)
+    expect(((await response.json()) as { message: string }).message).toContain('did not run: disk full')
     expect(calls.filter((call) => !call.argv.includes('--dry-run'))).toEqual([])
   })
 
@@ -167,11 +178,29 @@ describe('the decisions listener', () => {
     const ctx = context(cwd, calls, [])
     const digest = await digestOf(cwd)
 
-    expect((await decide(ctx, { action: 'waive', plan: 'comments', element: 'model.comment', digest })).status).toBe(400)
-    expect((await decide(ctx, { action: 'waive', plan: 'comments', element: 'model.nothing', digest, reason: 'later' })).status).toBe(400)
-    const response = await decide(ctx, { action: 'waive', plan: 'comments', element: 'model.comment', digest, reason: '--remove; rm -rf /' })
+    expect((await decide(ctx, { action: 'waive', plan: 'comments', file: 'comments.plan.json', element: 'model.comment', digest })).status).toBe(400)
+    expect((await decide(ctx, { action: 'waive', plan: 'comments', file: 'comments.plan.json', element: 'model.nothing', digest, reason: 'later' })).status).toBe(400)
+    const response = await decide(ctx, { action: 'waive', plan: 'comments', file: 'comments.plan.json', element: 'model.comment', digest, reason: '--remove; rm -rf /' })
     expect(response.status).toBe(200)
     expect(calls.at(-1)!.argv).toEqual(['plan:waive', 'comments.plan.json', 'model.comment', '--reason=--remove; rm -rf /', '--json', '--app', cwd])
+  })
+})
+
+describe('requireConfirmedPlan', () => {
+  test('should refuse, inside the command, a plan read as anything but the confirmed one', async () => {
+    const plan = PlanSchema.parse(loadApprovedCommentsPlan())
+    const previous = process.env.GUREN_PLAN_EXPECT_DIGEST
+    try {
+      delete process.env.GUREN_PLAN_EXPECT_DIGEST
+      expect(() => requireConfirmedPlan('comments.plan.json', plan)).not.toThrow()
+      process.env.GUREN_PLAN_EXPECT_DIGEST = planDigest(plan)
+      expect(() => requireConfirmedPlan('comments.plan.json', plan)).not.toThrow()
+      process.env.GUREN_PLAN_EXPECT_DIGEST = '0'.repeat(64)
+      expect(() => requireConfirmedPlan('comments.plan.json', plan)).toThrow('is not the plan that was confirmed')
+    } finally {
+      if (previous === undefined) delete process.env.GUREN_PLAN_EXPECT_DIGEST
+      else process.env.GUREN_PLAN_EXPECT_DIGEST = previous
+    }
   })
 })
 

@@ -18,7 +18,7 @@ import { planStatusFile } from './plan-status'
 import { readPlanFile } from './plan-render'
 import type { PlanAppState } from './plan/app-state'
 import { approvedAcceptance, requirePlanApproval, type PlanApproval } from './plan/approvals'
-import { refuseWriteInDryRun, writeFileAtomic } from './plan/beside'
+import { refuseWriteInDryRun, requireConfirmedPlan, writeFileAtomic } from './plan/beside'
 import { shellQuote } from './shell-quote'
 import { entityDocPath, planDocPath, renderEntityDoc, renderPlanDoc, touchedModels, type PlanCloseContext } from './plan/close-docs'
 import { describeCloseBlockers, formatCloseBlocker } from './plan/close-remedy'
@@ -73,6 +73,7 @@ const CLASS_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/u
 export async function planCloseFile(planPath: string, options: PlanCloseFileOptions): Promise<PlanCloseReport> {
   const read = await readPlanFile(planPath, options.cwd)
   const { path, plan } = read
+  requireConfirmedPlan(path, plan)
   const appRoot = resolve(options.appRoot)
   if (!hasBaseline(plan)) {
     throw new CliError(`${path} is a draft: it was never approved, so there is nothing to close. Run guren plan:approve on it first.`)

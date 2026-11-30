@@ -26,7 +26,8 @@ export const devCenterCommand = defineCommand({
     if (args.ensure) {
       try {
         const { state, started } = await ensureDevCenter({ cwd })
-        const decisions = started ? undefined : await decisionsMismatch(state)
+        // Asked even of a server this run started: a flagless start may have won the race.
+        const decisions = await decisionsMismatch(state)
         console.log(args.json ? JSON.stringify({ url: state.url, pid: state.pid, cwd: state.cwd, started, ...(decisions ? { decisions } : {}) }, null, 2) : `Dev Center: ${state.url}${decisions ? ` (${decisions})` : ''}`)
       } catch (error) {
         // On stdout with the same prefix, so the session-start hook, which keeps only that line, says why.

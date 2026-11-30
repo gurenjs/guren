@@ -323,7 +323,7 @@ async function readDecisions(): Promise<{ origin: string } | { off: string }> {
     const response = await fetch(DECISIONS_JSON_PATH, { cache: 'no-store', redirect: 'error' })
     const body = await response.json().catch(() => undefined) as { origin?: unknown; off?: unknown } | undefined
     if (response.ok && isDecisionsOrigin(body?.origin)) return { origin: body.origin }
-    return { off: typeof body?.off === 'string' ? body.off : 'This dev server predates decisions in the Dev Center; run the command in your terminal.' }
+    return { off: typeof body?.off === 'string' ? body.off : 'This Dev Center takes no decisions: the one GUREN_DECISIONS=1 guren dev-center serves does. Run the command in your terminal.' }
   } catch {
     return { off: 'Whether this Dev Center takes decisions could not be read; run the command in your terminal.' }
   }
