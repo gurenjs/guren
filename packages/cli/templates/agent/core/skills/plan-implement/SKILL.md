@@ -33,7 +33,10 @@ step's own: finish or discard them first.
 approval names: one edited after it was approved, or one nobody approved. The
 Stop hook stalls the marked step on it. Approving is the person's call, like
 closing: report the refusal and wait. Do not run `plan:approve` yourself, and do
-not edit the plan to get past it. In a session nobody approves from (a
+not edit the plan to get past it. A plan that is `proposed` waits on the merge
+of its pull request: once it is merged, run `plan:approve <plan> --from-merge`,
+which approves only when GitHub shows an approving review by someone other than
+the pull request's author. In a session nobody approves from (a
 non-interactive run) the same holds: report the unapproved plan and stop, and
 do not build what it describes by hand.
 

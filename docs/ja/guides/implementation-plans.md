@@ -50,10 +50,12 @@ flowchart LR
 |---|---|---|
 | `docs/plans/comments/plan.json` | 計画そのもの | する |
 | `docs/plans/comments/approvals.json` | `plan:approve` が記録したハッシュと、`alter` ごとの読み取り、振る舞いなしで了承した要素 | する |
+| `docs/plans/comments/proposal.json` | `plan:approve --propose` がマージによる承認を待つハッシュ | する |
 | `docs/plans/comments/decisions.json` | `plan:waive` が書く免除 (waiver) の記録 | する |
 | `docs/plans/comments/revisions/0001.json` | `plan:revise` が書くリビジョン | する |
 | `docs/plans/comments/plan.html` | `plan:render` が書くページ | しない |
 | `.guren/plans/comments.state.json` | 検証結果と、いま取り組んでいるステップの印 | しない (自身を ignore します) |
+| `.guren/plans/comments.merge-approval.json` | `plan:approve --from-merge` が見つけた、提案を承認したプルリクエスト | しない (自身を ignore します) |
 
 ファイル名が `plan.json` の場合は、ディレクトリ名が slug になります。ファイル名は別の名前でも構いません。たとえば `comments.plan.json` なら slug は `comments` で、記録はその隣に `comments.approvals.json`、`comments.decisions.json`、`comments.revisions/` として置かれます。
 
@@ -174,6 +176,30 @@ Accepted as complete on their step's verified run, since no behaviour can reach 
 `plan:status` と `plan:render` は、承認する前に変更を読むためのコマンドなので、こうした計画でも拒否しません。基準点のない下書きにはハッシュがないので、`plan:next` と `plan:verify` は下書きをこれまでどおり受け付けます。`plan:scaffold` は承認された内容からコードを書くコマンドなので、下書きを拒否します。隣に承認の記録がある下書きは、未承認の計画と同じように拒否されます。承認済みの計画から `baseline` を消しても、この確認を避けることはできません。
 
 計画は実装を始める前に承認してください。承認のときには、`alter` ごとに計画した性質がどう読めるかを記録するので、承認時点ですでに一致していた性質は変更の証拠になりません（[`alter` の読み取り](./implementation-plan-verification.md#alter-の読み取り)）。validator のハッシュの取り方と、実装の途中で編集した計画をもう一度承認するときの扱いは、[承認の詳細](./implementation-plan-verification.md#承認の詳細)にあります。
+
+### マージで承認する
+
+どの変更にも別の人のレビューが入るチームでは、計画を載せたプルリクエストのマージを承認とみなせるので、承認のための手順が増えません。計画を書いたエージェントは、承認せずに提案します。
+
+```bash
+bunx guren plan:approve docs/plans/comments/plan.json --propose
+```
+
+`--propose` は `plan:approve` と同じ検査と拒否を行い、基準点も同じように書き込みます。そのうえで `approvals.json` の代わりに `proposal.json` を計画の隣に書きます。中身は、承認なら記録していたハッシュ、`alter` ごとの読み取り、振る舞いなしで了承する要素です。計画と提案をコミットしてプルリクエストを開きます。マージされるまで計画は `proposed`（提案中）で、確認のあるコマンドは次に実行するコマンドを示して計画を拒否します。
+
+マージのあと、最新にしたチェックアウトで次を実行します。
+
+```bash
+bunx guren plan:approve docs/plans/comments/plan.json --from-merge
+```
+
+`--from-merge` は手元の `gh` で GitHub に問い合わせ、次の条件がすべてそろったときだけ計画を承認します。
+
+- 提案が既定のブランチにあり、そこで最後に提案を変えたコミットが、マージされたプルリクエストから来ている。直接の push では承認になりません。
+- そのプルリクエストのマージコミットで、計画と提案のどちらもが、このチェックアウトの提案と同じハッシュを持っている。
+- プルリクエストの作成者以外の人が最後の head を承認していて、その人のあとのレビューで変更を求めたり承認を取り消したりしていない。bot の承認は数えません。
+
+結果は git が無視する `.guren/plans/comments.merge-approval.json` に保存されるので、承認のための 2 つ目のコミットは要りません。新しく clone したチェックアウトでは、そこで `--from-merge` を実行するまで計画は `proposed` のままです。別の人がいないときは、上のとおりフラグなしの `plan:approve` を人が実行します。これは人の承認なので、エージェントはこの形では実行しません。
 
 ## 改訂: `plan:revise`
 

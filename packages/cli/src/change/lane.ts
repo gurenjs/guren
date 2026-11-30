@@ -65,7 +65,7 @@ export interface ChangePlan {
   file: string
   /** Empty where the plan does not read. */
   hash: string
-  standing: 'open' | 'closed' | 'unapproved' | 'draft' | 'baseline-removed' | 'unreadable'
+  standing: 'open' | 'closed' | 'unapproved' | 'proposed' | 'draft' | 'baseline-removed' | 'unreadable'
 }
 
 export interface ChangeLaneReport {

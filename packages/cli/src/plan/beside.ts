@@ -15,7 +15,7 @@ import { CliError, formatSchemaIssues } from '../cli-error'
 import { toPosixRelative } from '../discovery'
 import type { CapturedExec } from '../subprocess'
 
-export function planSiblingPath(planPath: string, record: 'decisions' | 'approvals'): string {
+export function planSiblingPath(planPath: string, record: 'decisions' | 'approvals' | 'proposal'): string {
   return besidePlan(planPath, `${record}.json`)
 }
 
@@ -66,13 +66,13 @@ export function planOutputPath(planPath: string): string {
 
 /**
  * `git status` pathspecs excluding what the plan commands write beside a plan: its page and,
- * with `records`, the plan, its approvals, decision log and revisions directory, plus a leftover
+ * with `records`, the plan, its approvals, proposal, decision log and revisions directory, plus a leftover
  * {@link writeFileAtomic} temporary of each file. `plan:next` never passes `records`: they are
  * committed, and a waiver in the log steers it. Relative to `root`; both paths must be real,
  * or a symlinked temp directory makes every one miss.
  */
 export function planBesideExclusions(root: string, planPath: string, options: { records: boolean }): string[] {
-  const own = [planOutputPath(planPath), ...(options.records ? [planPath, planSiblingPath(planPath, 'approvals'), planSiblingPath(planPath, 'decisions')] : [])]
+  const own = [planOutputPath(planPath), ...(options.records ? [planPath, planSiblingPath(planPath, 'approvals'), planSiblingPath(planPath, 'decisions'), planSiblingPath(planPath, 'proposal')] : [])]
   const inside = (file: string): string | undefined => {
     const relative = toPosixRelative(root, file)
     return relative.startsWith('../') ? undefined : relative

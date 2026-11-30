@@ -15,7 +15,8 @@ import { CliError, formatSchemaIssues } from './cli-error'
 import { toPosixRelative } from './discovery'
 import { readPlanFile } from './plan-render'
 import type { PlanAppState } from './plan/app-state'
-import { approvalReadings, heldAlters, planApprovalsPath, readPlanApprovals, recordPlanApproval, requireReadableApprovals, type HeldAlter, type PlanApproval } from './plan/approvals'
+import { approvalAt, approvalReadings, heldAlters, planApprovalsPath, readPlanApprovals, recordPlanApproval, requireReadableApprovals, type HeldAlter, type PlanApproval } from './plan/approvals'
+import { planProposalPath, writePlanProposal } from './plan/proposal'
 import { gitAuthor, planBesideExclusions, writeFileAtomic } from './plan/beside'
 import { stampContextHash, type PlanContextStamp } from './plan/freshness'
 import { planHash } from './plan/identity'
@@ -62,6 +63,8 @@ export interface PlanApproveReport {
   acceptanceRecorded?: string[]
   /** What a person will still read of the implementation (RFC 0040 §5): a lower bound, never a refusal. */
   forecast: PlanLaneForecastEntry[]
+  /** Set by `--propose` (RFC 0040 §5): the proposal written instead of an approval, relative to the application root. */
+  proposalFile?: string
 }
 
 export interface PlanApproveFileOptions {
@@ -79,6 +82,11 @@ export interface PlanApproveFileOptions {
   allowUnstamped?: boolean
   /** Run every refusal and write nothing; the report says what a real run would record. */
   dryRun?: boolean
+  /**
+   * Write `proposal.json` in place of an approval (RFC 0040 §5): the plan is approved by merging its pull request with
+   * a review by someone other than its author, which `--from-merge` reads. `approvals.json` is never written.
+   */
+  propose?: boolean
 }
 
 export async function planApproveFile(planPath: string, options: PlanApproveFileOptions): Promise<PlanApproveReport> {
@@ -145,6 +153,24 @@ export async function planApproveFile(planPath: string, options: PlanApproveFile
     ...(by ? { approvedBy: by } : {}),
     ...(readings.properties.length > 0 ? { readings } : {}),
     ...(withoutBehaviour.length > 0 ? { acceptedWithoutBehaviour: withoutBehaviour.map((entry) => entry.id) } : {}),
+  }
+  if (options.propose) {
+    const existing = approvalAt(approvals, hash)
+    if (!existing && !options.dryRun) {
+      await writePlanProposal(path, { hash, proposedAt: approval.approvedAt, ...(by ? { proposedBy: by } : {}), ...(approval.readings ? { readings: approval.readings } : {}), ...(approval.acceptedWithoutBehaviour ? { acceptedWithoutBehaviour: approval.acceptedWithoutBehaviour } : {}) })
+    }
+    return {
+      reportVersion: PLAN_APPROVE_REPORT_VERSION,
+      plan: { file: basename(path), title: approved.title, hash },
+      approvalsFile: toPosixRelative(appRoot, planApprovalsPath(path)),
+      proposalFile: toPosixRelative(appRoot, planProposalPath(path)),
+      ...(stamped ? { stamped } : {}),
+      approval: existing ?? approval,
+      alreadyApproved: existing !== undefined,
+      dryRun: options.dryRun === true,
+      ...(settled.built.length > 0 ? { builtByPlan: settled.built } : {}),
+      forecast: planLaneForecast(approved),
+    }
   }
   const recorded = await recordPlanApproval(path, approvals, approval, { dryRun: options.dryRun })
   const readingsRecorded = [...new Set(recorded.readingsAdded.map((reading) => reading.element))]
@@ -244,7 +270,9 @@ export function formatPlanApprove(report: PlanApproveReport): string {
   if (report.builtByPlan) {
     lines.push(`Built as the plan leaves them, so their collision or absence is the plan's own work: ${report.builtByPlan.join(', ')}`)
   }
-  if (!report.alreadyApproved) {
+  if (report.proposalFile && !report.alreadyApproved) {
+    lines.push(`Proposed ${report.plan.hash}, written to ${report.proposalFile}; nothing is approved. Merging its pull request with an approving review by someone other than its author approves it: run guren plan:approve ${report.plan.file} --from-merge after the merge.`)
+  } else if (!report.alreadyApproved) {
     lines.push(`Approved ${report.plan.hash}, recorded in ${report.approvalsFile}.`)
   } else if (report.readingsRecorded) {
     lines.push(`Already approved at ${report.approval.approvedAt}; recorded the readings it lacked in ${report.approvalsFile}: ${report.readingsRecorded.join(', ')}.`)
@@ -272,7 +300,8 @@ function acceptanceLines(elements: readonly PlanElementWithoutBehaviour[], verb:
 function formatDryRun(report: PlanApproveReport, lines: string[]): string {
   if (report.stamped) lines.push(`Would stamp the baseline at ${report.stamped.rev}: ${report.stamped.elements} element(s) hashed.`)
   if (report.builtByPlan) lines.push(`Built as the plan leaves them: ${report.builtByPlan.join(', ')}`)
-  if (!report.alreadyApproved) lines.push(`Would approve ${report.plan.hash}, recorded in ${report.approvalsFile}.`)
+  if (report.proposalFile && !report.alreadyApproved) lines.push(`Would propose ${report.plan.hash}, written to ${report.proposalFile}.`)
+  else if (!report.alreadyApproved) lines.push(`Would approve ${report.plan.hash}, recorded in ${report.approvalsFile}.`)
   else if (report.readingsRecorded) lines.push(`Already approved; would record the readings it lacks: ${report.readingsRecorded.join(', ')}.`)
   else if (!report.acceptanceRecorded) lines.push(`Already approved at ${report.approval.approvedAt}; a real run writes nothing.`)
   if (report.acceptanceRecorded) lines.push(`Already approved; would record the acceptance it lacks: ${report.acceptanceRecorded.join(', ')}.`)

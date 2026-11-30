@@ -27,7 +27,7 @@ export const PLAN_STATE_VERSION = 1
 export const PLAN_STATE_DIR = '.guren/plans'
 const STATE_SUFFIX = '.state.json'
 // `.*.tmp` is `writeFileAtomic()`'s temporary file, which a write killed before its rename leaves behind.
-export const PLAN_STATE_GITIGNORE = '*.state.json\n*.feedback.json\n.*.tmp\n.gitignore\n'
+export const PLAN_STATE_GITIGNORE = '*.state.json\n*.feedback.json\n*.merge-approval.json\n.*.tmp\n.gitignore\n'
 
 const PlanCommandRecordSchema = z.object({
   command: z.enum(PLAN_VERIFY_COMMANDS),

@@ -50,10 +50,12 @@ A plan is a directory under `docs/plans/`, named by its slug:
 |---|---|---|
 | `docs/plans/comments/plan.json` | The plan | yes |
 | `docs/plans/comments/approvals.json` | The hashes `plan:approve` recorded, with the readings of each `alter` and the elements each approval accepted without a behaviour | yes |
+| `docs/plans/comments/proposal.json` | The hash `plan:approve --propose` put up for approval by merge | yes |
 | `docs/plans/comments/decisions.json` | Waivers, written by `plan:waive` | yes |
 | `docs/plans/comments/revisions/0001.json` | Revisions, written by `plan:revise` | yes |
 | `docs/plans/comments/plan.html` | The page `plan:render` writes | no |
 | `.guren/plans/comments.state.json` | Verification results and the marked step | no, it ignores itself |
+| `.guren/plans/comments.merge-approval.json` | The pull request `plan:approve --from-merge` found approving the proposal | no, it ignores itself |
 
 The slug is the directory name for a file called `plan.json`. Any other name works too: `comments.plan.json` has the slug `comments`, and keeps its records beside it as `comments.approvals.json`, `comments.decisions.json` and `comments.revisions/`.
 
@@ -154,6 +156,30 @@ The plan's hash identifies it: a SHA-256 of the plan with its baseline. Approval
 `plan:status` and `plan:render` keep working, since they are how you read the change before approving it. A draft, which has no baseline and so no hash, is still accepted by `plan:next` and `plan:verify`; `plan:scaffold` refuses one, since it writes code from what someone approved. A draft with approvals recorded beside it is refused like an unapproved plan: deleting `baseline` from an approved plan does not take it out of the gate.
 
 Approve the plan before implementing it: for every `alter`, approval records what each planned property reads, and a property that already matched then proves nothing ([Readings of an `alter`](./implementation-plan-verification.md#readings-of-an-alter)). How validators are hashed, and approving an edited plan again mid-implementation, are in [Approval in detail](./implementation-plan-verification.md#approval-in-detail).
+
+### Approving by merge
+
+Where a second person reviews every change, the plan can be approved by merging the pull request that carries it, so approving takes no extra step. The agent that wrote the plan proposes it instead of approving it:
+
+```bash
+bunx guren plan:approve docs/plans/comments/plan.json --propose
+```
+
+`--propose` runs every check and refusal `plan:approve` runs and stamps the baseline the same way, then writes `proposal.json` beside the plan in place of `approvals.json`: the hash, the readings of each `alter` and the elements accepted without a behaviour, which approval would have recorded. Commit the plan and the proposal and open the pull request. Until it merges, the plan is `proposed`, and the gated commands refuse it with a message naming the next command.
+
+After the merge, run this in an up-to-date checkout:
+
+```bash
+bunx guren plan:approve docs/plans/comments/plan.json --from-merge
+```
+
+`--from-merge` asks GitHub through your `gh` and approves the plan only when every one of these holds:
+
+- The proposal is on the default branch, and the commit that last changed it there came from a merged pull request. A direct push approves nothing.
+- At that pull request's merge commit, the plan and the proposal both carry the hash this checkout proposes.
+- A person other than the pull request's author approved its last head, and no later review of theirs requested changes or was dismissed. A bot's approval does not count.
+
+The answer is cached in `.guren/plans/comments.merge-approval.json`, which is git-ignored, so approving writes no second commit. A fresh clone reads the plan as `proposed` until someone runs `--from-merge` there. Where there is no second person, the person runs `plan:approve` without a flag, as above. An agent never runs it that way, since that is the person's approval.
 
 ## Revising: `plan:revise`
 

@@ -6,8 +6,9 @@ description: "Write and revise an implementation plan (`docs/plans/<slug>/plan.j
 # Plan Writing Skill
 
 You write the plan in this session, the person reviews and approves it, and
-`plan-implement` builds it. Never run `plan:approve`: approving is the
-person's decision, made after reading the page.
+`plan-implement` builds it. Never run `plan:approve` without a flag: approving
+is the person's decision, made after reading the page. `--propose` and
+`--from-merge` are yours, and neither approves anything by itself (section 4).
 
 A change that adds or alters a model, a route, a policy or a page is the
 kind a plan is for. Repairing the code behind them without changing what
@@ -116,3 +117,15 @@ bunx guren plan:approve docs/plans/<slug>/plan.json
 It stamps the plan against a clean working tree. Once they have approved it
 and committed the plan with its `approvals.json` and `revisions/`, the
 `plan-implement` skill builds it step by step.
+
+When the plan goes up as a pull request, the merge is the approval instead:
+
+1. Run `bunx guren plan:approve docs/plans/<slug>/plan.json --propose` and
+   commit the plan with its `proposal.json`. It writes no approval, and every
+   `plan:*` command that builds refuses the plan while it is proposed.
+2. The person approves the pull request (someone other than its author) and
+   merges it.
+3. After the merge, run `bunx guren plan:approve docs/plans/<slug>/plan.json
+   --from-merge`. It reads the merge and the review from GitHub; when it
+   refuses (a direct push, an unreviewed merge, an edited plan), report the
+   refusal and leave the approval to the person.

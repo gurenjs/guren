@@ -11,6 +11,7 @@ import { z } from 'zod'
 import { CliError } from '../cli-error'
 import { planSiblingPath, readBesideRecord, writeFileAtomic, type BesideRecordRead } from './beside'
 import { canonicalJson, planHash } from './identity'
+import { planAppRoot, readPlanMergeApproval, readPlanProposal, type PlanProposal } from './proposal'
 import { hasBaseline } from './render'
 import { listPlanAlterIds, type Plan, type PlanDraft } from './schema'
 import type { PlanPropertyReading } from './status'
@@ -43,6 +44,8 @@ const PlanApprovalSchema = z.object({
    * never carried to another one; absent on an approval recorded before plan:approve wrote it.
    */
   acceptedWithoutBehaviour: z.array(z.string()).optional(),
+  /** Set on an approval read from a merged pull request (RFC 0040 §5): where it happened. Never written to the approvals file. */
+  merged: z.object({ repository: z.string(), pull: z.number(), mergeCommit: z.string() }).optional(),
 })
 
 const PlanApprovalsSchema = z.object({
@@ -196,6 +199,7 @@ export const PLAN_APPROVAL_GATED_COMMANDS = ['plan:next', 'plan:scaffold', 'plan
 export type PlanApprovalStanding =
   | { state: 'approved'; hash: string; approval: PlanApproval }
   | { state: 'unapproved'; hash: string }
+  | { state: 'proposed'; hash: string; proposal: PlanProposal }
   | { state: 'baseline-removed'; hash: null; approvals: number }
   | { state: 'unreadable'; hash: string | null; reason: string }
 
@@ -209,7 +213,24 @@ export async function readPlanApprovalStanding(planPath: string, plan: PlanDraft
   const approvals = read.value?.approvals ?? []
   if (hash === null) return approvals.length > 0 ? { state: 'baseline-removed', hash, approvals: approvals.length } : undefined
   const approval = read.value && approvalAt(read.value, hash)
-  return approval ? { state: 'approved', hash, approval } : { state: 'unapproved', hash }
+  if (approval) return { state: 'approved', hash, approval }
+  // A proposal at this hash is approved once a merged, reviewed pull request said so; else it waits on that merge.
+  const proposal = (await readPlanProposal(planPath)).value
+  if (proposal?.hash !== hash) return { state: 'unapproved', hash }
+  const merged = await readPlanMergeApproval(planAppRoot(planPath), planPath)
+  if (merged?.hash !== hash) return { state: 'proposed', hash, proposal }
+  return {
+    state: 'approved',
+    hash,
+    approval: {
+      hash,
+      approvedAt: merged.approvedAt,
+      approvedBy: merged.approver,
+      ...(proposal.readings ? { readings: proposal.readings } : {}),
+      ...(proposal.acceptedWithoutBehaviour ? { acceptedWithoutBehaviour: proposal.acceptedWithoutBehaviour } : {}),
+      merged: { repository: merged.repository, pull: merged.pull, mergeCommit: merged.mergeCommit },
+    },
+  }
 }
 
 /** Why `standing` stops a command, with what to run; `consequence` says what the command would otherwise have done. */
@@ -219,6 +240,8 @@ export function describeUnapproved(planPath: string, standing: Exclude<PlanAppro
       return `${standing.reason}\nNo approval of ${planPath} can be read, so ${consequence}. Fix the approvals file, then run this again.`
     case 'baseline-removed':
       return `${planPath} has lost its baseline, but ${standing.approvals} approval(s) are recorded beside it, so ${consequence}: a plan is approved with its baseline, and without one it is no longer the plan anyone approved. Restore the baseline, keep the new draft in a file of its own, or run guren plan:approve ${planPath} to approve it again.`
+    case 'proposed':
+      return `${planPath} is proposed at its hash ${standing.hash} and not approved yet, so ${consequence}: merging its pull request with an approving review by someone other than its author approves it. After the merge, run guren plan:approve ${planPath} --from-merge; where there is no second person, the person approves it with guren plan:approve ${planPath}.`
     case 'unapproved':
       return `${planPath} is not approved at its current hash ${standing.hash}, so ${consequence}: it was edited after approval, or never approved, and what it says now may not be what anyone agreed to. Run guren plan:approve ${planPath} once the plan says what you mean to build.`
   }
