@@ -21,6 +21,7 @@ import { camelCase, importSpecifier, isBindingName, isIdentifier, pascalCase, qu
 import { entityDocPath } from './close-docs'
 import type { PlanScaffoldUnwritten } from './scaffold-http'
 import type { PlanAction, PlanColumn, PlanController, PlanDraft, PlanModel, PlanRoute, PlanSideEffect } from './schema'
+import { TRIGGER_VERB } from './trigger-status'
 
 const CONTRACT_FIELDS = ['params', 'query', 'body'] as const
 
@@ -88,8 +89,7 @@ export function buildPlanSideEffectSource(effect: PlanSideEffect, eventName?: st
   return SIDE_EFFECT_SOURCES[effect.kind](effect.name, eventName)
 }
 
-/** How the action stub's comment says what a planned trigger does, per kind. */
-const TRIGGER_VERBS: Record<Exclude<PlanSideEffect['kind'], 'listener'>, string> = { event: 'emits', job: 'dispatches', mail: 'sends', notification: 'sends' }
+
 
 export function sideEffectRefusals(effect: PlanSideEffect, declared: readonly string[]): string[] {
   const refusals = classNameRefusal(effect.id, effect.name, effect.kind)
@@ -286,7 +286,7 @@ export class PlanHttpEmitter {
     // `plan:status` reads a trigger in the action's own body, never in a helper method or a service it calls (RFC 0044 §4).
     const triggered = this.plan.sideEffects.filter((effect) => effect.kind !== 'listener' && effect.triggeredBy?.includes(action.id))
     if (triggered.length > 0) {
-      const calls = triggered.map((effect) => `${TRIGGER_VERBS[effect.kind as keyof typeof TRIGGER_VERBS]} ${effect.name}`).join(', ')
+      const calls = triggered.map((effect) => `${TRIGGER_VERB[effect.kind]} ${effect.name}`).join(', ')
       notes.push(`Planned trigger: it ${calls}; write each call in this action itself, where plan:status reads it`)
     }
     const response = describeResponse(this.plan, action.response)

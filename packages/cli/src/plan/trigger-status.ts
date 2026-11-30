@@ -12,8 +12,8 @@ import type { PlanAppUnreadable } from './app-state'
 import { differ, existenceMatch, unknown, type PlanPropertyStatus } from './property-status'
 import type { PlanDraft, PlanSideEffect } from './schema'
 
-/** What each kind's call is called in a note. */
-const VERB: Record<PlanSideEffect['kind'], string> = { event: 'emits', job: 'dispatches', listener: 'handles', mail: 'sends', notification: 'sends' }
+/** What each kind's call is called in a note, and in a scaffolded action's comment. */
+export const TRIGGER_VERB: Record<PlanSideEffect['kind'], string> = { event: 'emits', job: 'dispatches', listener: 'handles', mail: 'sends', notification: 'sends' }
 
 export interface TriggerReading {
   properties: PlanPropertyStatus[]
@@ -80,7 +80,7 @@ export function readTriggers(plan: PlanDraft, effect: PlanSideEffect, flow: Even
     else {
       // A call in a helper method or a service is read as that member's, never the action's.
       const where = trigger.kind === 'action' ? `${planned} itself` : planned
-      settle(differ(property, planned, 'no call'), `nothing in ${where} ${VERB[effect.kind]} ${effect.name}`)
+      settle(differ(property, planned, 'no call'), `nothing in ${where} ${TRIGGER_VERB[effect.kind]} ${effect.name}`)
     }
   }
   reading.files = [...new Set(reading.files)].sort()

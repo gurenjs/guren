@@ -1,9 +1,11 @@
 import { describe, expect, test } from 'bun:test'
 
-import { planScaffoldOutput } from '../src/plan/scaffold'
+import { emitPlanScaffold, planScaffoldOutput, type PlanScaffoldApp } from '../src/plan/scaffold'
 import { PlanDraftSchema, type PlanDraft } from '../src/plan/schema'
 import { derivePlanTasks, listPlanSteps, type PlanTaskDerivation } from '../src/plan/tasks'
 import { loadCommentsPlan } from './plan-fixture'
+
+const APP: PlanScaffoldApp = { dialect: 'pg', tables: [], models: [], validators: [], resources: [], policies: [], controllers: [], sideEffects: { event: ['CommentPosted'] }, modelFiles: {}, validatorFiles: {}, docs: [] }
 
 /** Work ordered by `triggeredBy`, and the scaffold it reaches (RFC 0044 §4), on a fixture of its own. */
 const effect = (id: string, kind: string, name: string, triggeredBy?: string[], module?: string): Record<string, unknown> => ({
@@ -36,6 +38,33 @@ describe('work ordered by triggeredBy', () => {
       'event.CommentPosted': 'task/entity/model.comment',
     })
     expect(dependsOn['task/entity/model.comment']).toContain('task/foundation')
+  })
+
+  test('should place a listener of an existing event, which orders nothing, with that event and note nothing unassigned', () => {
+    const existing = { ...effect('event.CommentPosted', 'event', 'CommentPosted'), change: { kind: 'existing' } }
+    const derivation = derivePlanTasks(plan([effect('listener.NotifyAuthor', 'listener', 'NotifyAuthor', ['event.CommentPosted']), existing]))
+    expect(where(derivation).tasks['listener.NotifyAuthor']).toBe('task/entity/model.comment')
+    expect(derivation.notes.filter((note) => note.kind === 'element-unassigned' && note.ids.includes('listener.NotifyAuthor'))).toEqual([])
+    const without = derivePlanTasks(plan([effect('listener.NotifyAuthor', 'listener', 'NotifyAuthor'), existing]))
+    expect(without.notes.some((note) => note.kind === 'element-unassigned' && note.ids.includes('listener.NotifyAuthor'))).toBe(true)
+  })
+
+  test('should keep a module listener out of a root slice, and leave a module side effect a root slice holds rather than refuse it', () => {
+    const parsed = plan([effect('event.CommentPosted', 'event', 'CommentPosted', ['action.comments.store']), effect('listener.ChargeOnComment', 'listener', 'ChargeOnComment', ['event.CommentPosted'], 'billing')])
+    const derivation = derivePlanTasks(parsed)
+    const step = listPlanSteps(derivation).find(({ task, step: candidate }) => task.id === 'task/entity/model.comment' && candidate.kind === 'scaffold')!.step
+    const scaffolded = planScaffoldOutput(parsed, step)
+    expect(scaffolded.refusals.filter((refusal) => refusal.includes('ChargeOnComment'))).toEqual([])
+    expect(scaffolded.files.some((file) => file.path.includes('ChargeOnComment'))).toBe(false)
+  })
+
+  test('should remove a class after what imports it when the trigger is dropped', () => {
+    const drop = (entry: Record<string, unknown>) => ({ ...entry, change: { kind: 'drop', reason: 'unused' } })
+    const derivation = derivePlanTasks(plan([drop(effect('event.PostFlagged', 'event', 'PostFlagged')), drop(effect('listener.CommentFlagNotifier', 'listener', 'CommentFlagNotifier', ['event.PostFlagged']))]))
+    const { tasks, dependsOn } = where(derivation)
+    expect(tasks).toEqual({ 'event.PostFlagged': 'task/entity/model.post', 'listener.CommentFlagNotifier': 'task/entity/model.comment' })
+    expect(dependsOn['task/entity/model.post']).toContain('task/entity/model.comment')
+    expect(dependsOn['task/entity/model.comment']).not.toContain('task/entity/model.post')
   })
 
   test('should leave a listener with no triggeredBy where its name places it', () => {
@@ -80,6 +109,14 @@ describe('the scaffold of triggered side effects', () => {
     const step = listPlanSteps(derivePlanTasks(parsed)).find(({ step: candidate }) => candidate.kind === 'scaffold' && candidate.generates.includes('listener.NotifyAuthor'))!.step
     const scaffolded = planScaffoldOutput(parsed, step)
     expect(scaffolded.files.find((file) => file.path === 'app/Listeners/NotifyAuthor.ts')!.contents).not.toContain('static override event')
-    expect(scaffolded.unwritten).toContainEqual({ element: 'listener.NotifyAuthor', detail: 'static event', reason: 'the application declares no CommentPosted and this step does not write it, so the listener cannot import it' })
+    expect(scaffolded.unwritten).toContainEqual({ element: 'listener.NotifyAuthor', detail: 'static event', reason: 'app/Events/CommentPosted.ts neither exists nor is written by this step, so the listener cannot import CommentPosted from it' })
+  })
+
+  test('should import an existing event only from where the import names it, never from a subdirectory', () => {
+    const parsed = plan([effect('listener.NotifyAuthor', 'listener', 'NotifyAuthor', ['event.CommentPosted']), { ...effect('event.CommentPosted', 'event', 'CommentPosted'), change: { kind: 'existing' } }])
+    const step = listPlanSteps(derivePlanTasks(parsed)).find(({ step: candidate }) => candidate.kind === 'scaffold' && candidate.generates.includes('listener.NotifyAuthor'))!.step
+    const contents = (eventFiles: string[]) => emitPlanScaffold(parsed, step, { ...APP, eventFiles }).files.find((file) => file.path === 'app/Listeners/NotifyAuthor.ts')!.contents
+    expect(contents(['app/Events/CommentPosted.ts'])).toContain("import { CommentPosted } from '../Events/CommentPosted'")
+    expect(contents(['app/Events/Comments/CommentPosted.ts'])).not.toContain('static override event')
   })
 })

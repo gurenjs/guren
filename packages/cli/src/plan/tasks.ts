@@ -575,7 +575,8 @@ export function derivePlanTasks(plan: PlanDraft, options: DerivePlanTasksOptions
   for (const effect of triggeredListeners) {
     const before = unassigned.length
     const decided = decide(effect, { className: effect.name })
-    const withEvent = decided === foundation ? (effect.triggeredBy ?? []).map((id) => owner.get(id)).find((task) => task !== undefined && task !== foundation) : undefined
+    // A module's listener stays where its name puts it: a root slice's scaffold writes the project root only.
+    const withEvent = decided === foundation && effect.module === undefined ? (effect.triggeredBy ?? []).map((id) => owner.get(id)).find((task) => task !== undefined && task !== foundation) : undefined
     if (withEvent) unassigned.length = before
     place(withEvent ?? decided, 'sideEffects', effect)
   }
@@ -603,12 +604,16 @@ export function derivePlanTasks(plan: PlanDraft, options: DerivePlanTasksOptions
   const columnById = new Map(plan.models.flatMap((model) => model.columns.map((column) => [column.id, column] as const)))
 
   const effectKind = new Map(plan.sideEffects.map((effect) => [effect.id, effect.kind]))
+  // A trigger's two ends are actions and side effects, so only theirs are asked.
+  const droppedEnds = new Set([...plan.sideEffects, ...plan.controllers.flatMap((controller) => controller.actions)].filter((element) => element.change.kind === 'drop').map((element) => element.id))
   for (const field of ORDERING_FIELDS) {
     for (const reference of byField.get(field) ?? []) {
       // A listener imports its event, so it waits for it; what emits, dispatches or sends a class imports it, so it waits for the class.
       if (field === 'sideEffect.triggeredBy') {
-        if (effectKind.get(reference.from.id) === 'listener') reads(reference.from.id, reference.to)
-        else reads(reference.to, reference.from.id)
+        const [importer, imported] = effectKind.get(reference.from.id) === 'listener' ? [reference.from.id, reference.to] : [reference.to, reference.from.id]
+        // A class is removed after what imports it, the reverse of how it is added, as a dropped table's foreign key is.
+        if (droppedEnds.has(importer) || droppedEnds.has(imported)) reads(imported, importer)
+        else reads(importer, imported)
         continue
       }
       if (field !== 'column.references') {

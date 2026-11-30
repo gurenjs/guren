@@ -7,7 +7,7 @@
  * there, and the output is not bent around it. No pages, no action bodies, nothing the plan does not state.
  */
 
-import { MODELS_DIR, PROVIDERS_DIR } from '../discovery'
+import { MODELS_DIR, PROVIDERS_DIR, SIDE_EFFECT_DIRS } from '../discovery'
 import { schemaIdentifierFor } from '../inflect'
 import { buildModelSource, type ModelRelationshipSource } from '../make-model'
 import { autoIncrementPrimaryKey, COLUMN_BUILDERS, isAutoIncrementPrimaryKey, MYSQL_UNINDEXABLE_TYPES, quoteString, TABLE_FACTORY, type ColumnCode } from '../schema-columns'
@@ -74,6 +74,8 @@ export interface PlanScaffoldApp {
   /** The controller classes the root declares, and its side-effect classes per kind, by file name. */
   controllers: readonly string[]
   sideEffects: Partial<Record<PlanSideEffect['kind'], readonly string[]>>
+  /** App-relative files of the root's event classes, where a scaffolded listener imports one from (`app/Events/<Name>`). */
+  eventFiles?: readonly string[]
   /** App-relative files declaring a root model class or exporting a root validator, by name: what a controller or routes file imports. */
   modelFiles: Readonly<Record<string, string>>
   validatorFiles: Readonly<Record<string, string>>
@@ -542,9 +544,17 @@ class Emitter {
     const event = this.plan.sideEffects.find((candidate) => candidate.kind === 'event' && effect.triggeredBy!.includes(candidate.id))
     this.unwritten.push({ element: effect.id, detail: 'registration', reason: `register ${effect.name} where the app registers its listeners (events.listen(${effect.name})); its static event names the event and never registers it` })
     if (event === undefined) return undefined
-    const present = (this.app.sideEffects.event ?? []).includes(event.name) || (this.generates.has(event.id) && event.change.kind === 'add')
+    // The import names `../Events/<Name>`, so an event declared in a subdirectory of it is no event it reaches.
+    const atImport = `${SIDE_EFFECT_DIRS.event}/${event.name}`
+    const present = (this.app.eventFiles ?? []).some((file) => file.replace(/\.[^./]+$/u, '') === atImport) || (this.generates.has(event.id) && event.change.kind === 'add')
     if (event.module === undefined && present) return event.name
-    this.unwritten.push({ element: effect.id, detail: 'static event', reason: event.module === undefined ? `the application declares no ${event.name} and this step does not write it, so the listener cannot import it` : `${event.name} sits in the ${event.module} module, which a root listener's ../Events import does not reach` })
+    this.unwritten.push({
+      element: effect.id,
+      detail: 'static event',
+      reason: event.module === undefined
+        ? `${atImport}.ts neither exists nor is written by this step, so the listener cannot import ${event.name} from it`
+        : `${event.name} sits in the ${event.module} module, which a root listener's ../Events import does not reach`,
+    })
     return undefined
   }
 
@@ -641,7 +651,12 @@ function select(plan: PlanDraft, generates: ReadonlySet<string>): Selection {
     policies: kept(added.policies),
     controllers,
     routes,
-    sideEffects: addedIn(plan.sideEffects),
+    // A module's side effect a root slice holds (its trigger or event put it there) is left, rather than refusing the slice.
+    sideEffects: addedIn(plan.sideEffects).filter((effect) => {
+      if (effect.module === undefined) return true
+      reasons.set(effect.id, `it sits in module "${effect.module}", and plan:scaffold writes to the project root only`)
+      return false
+    }),
     reasons,
   }
 }

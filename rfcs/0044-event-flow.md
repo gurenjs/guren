@@ -516,9 +516,13 @@ the close remedy. The direction is in the ordering loop of `derivePlanTasks()`
 (`REFERENCE_ORDERS_WORK` holds `true`, and the loop reads the owner's kind). A
 listener whose event the application does not declare and the step does not
 write, or whose event sits in a module, is written without the import and
-listed, and every scaffolded listener lists its registration, since a `static
-event` never registers it and `plan:status` holds a listener at `present` until
-something does.
+listed, and every scaffolded listener with `triggeredBy` lists its
+registration, since a `static event` never registers it and `plan:status` holds
+a listener at `present` until something does. A module's listener is never
+moved into a root slice, and a module's side effect a root slice holds through
+its triggers is left by that slice's scaffold rather than refusing it. When
+either end of a trigger is dropped the edge reverses, so a class is removed
+after what imports it.
 
 ### Package boundaries
 

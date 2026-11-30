@@ -260,6 +260,7 @@ export async function planScaffoldFile(planPath: string, options: PlanScaffoldFi
     sideEffects: Object.fromEntries(
       await Promise.all((Object.keys(SIDE_EFFECT_DIRS) as SideEffectKind[]).map(async (kind) => [kind, await rootClassNames(root, (appRoot) => discoverSideEffectFiles(appRoot, kind))] as const)),
     ),
+    eventFiles: excludeBarrelFiles(await discoverSideEffectFiles(root, 'event')).filter((file) => moduleNameFor(root, file) === null).map((file) => toPosixRelative(root, file)),
     modelFiles,
     validatorFiles: validators.files,
     docs: await existingEntityDocs(root, plan),
