@@ -1,7 +1,7 @@
 import type { GraphNode, GurenApplicationGraph, GraphResult } from '../application-graph'
 import type { PlanEvidence, StepBrowserEvidence, StepEvidence } from '../dev-center-evidence'
 import type { PlanReadiness } from '../dev-center-readiness'
-import { BOARDS_PAGE_PATH, boardSlugFromPath, changeRoute, DECISIONS_JSON_PATH, decisionConfirmUrl, isDecisionsOrigin, LINE_PAGE_PATH, browserScreenshotPath, MCP_APPS_PAGE_PATH, planEvidencePath, planPagePath, planReadinessPath, planReviewPath, planSlugFromPath, savedReviewPrompt, UI_CATALOG_PAGE_PATH, type PlanDecision } from '../dev-center-links'
+import { BOARDS_PAGE_PATH, boardSlugFromPath, changeRoute, LINE_PAGE_PATH, browserScreenshotPath, MCP_APPS_PAGE_PATH, planEvidencePath, planPagePath, planReadinessPath, planReviewPath, planSlugFromPath, savedReviewPrompt, UI_CATALOG_PAGE_PATH, type PlanDecision } from '../dev-center-links'
 import type { PlanOverview } from '../docs-viewer-plans'
 import { commandRow } from '../docs-viewer-page/dom'
 import type { RuntimeErrorResult } from '../runtime-errors'
@@ -10,6 +10,7 @@ import { loadBoard, loadBoards } from './boards'
 import { card, readJson } from './dom'
 import { loadInbox } from './inbox'
 import { loadChange } from './change'
+import { planConfirmLink, readDecisions } from './decisions'
 import { loadLine } from './line'
 import { startMcpAppsPreview } from './mcp-apps'
 import { loadUiCatalog } from './ui'
@@ -317,26 +318,6 @@ async function readReadiness(slug: string, decision: PlanDecision, elementId?: s
   }
   return body
 }
-/** Where a confirmation can be opened, or why not; a server that predates the listener answers 404. */
-async function readDecisions(): Promise<{ origin: string } | { off: string }> {
-  try {
-    const response = await fetch(DECISIONS_JSON_PATH, { cache: 'no-store', redirect: 'error' })
-    const body = await response.json().catch(() => undefined) as { origin?: unknown; off?: unknown } | undefined
-    if (response.ok && isDecisionsOrigin(body?.origin)) return { origin: body.origin }
-    return { off: typeof body?.off === 'string' ? body.off : 'This Dev Center takes no decisions: the one GUREN_DECISIONS=1 guren dev-center serves does. Run the command in your terminal.' }
-  } catch {
-    return { off: 'Whether this Dev Center takes decisions could not be read; run the command in your terminal.' }
-  }
-}
-/** The link to a confirmation on the decisions listener, a page of its own origin: this page never holds its token. */
-function confirmLink(decide: { origin: string } | { off: string }, slug: string, decision: PlanDecision, elementId?: string): HTMLElement[] {
-  if ('off' in decide) return [text('p', decide.off, 'meta')]
-  const anchor = text('a', `Confirm plan:${decision} here`, 'g-btn g-btn-primary') as HTMLAnchorElement
-  anchor.href = decisionConfirmUrl(decide.origin, decision, slug, elementId)
-  anchor.target = '_blank'
-  anchor.rel = 'noopener noreferrer'
-  return [text('p', 'Or confirm it in the decisions listener, which runs the command once you click there:', 'meta'), anchor]
-}
 /** `plan:approve --dry-run --json`'s `acceptedWithoutBehaviour`, read defensively: the report is another process's output. */
 function acceptedWithoutBehaviour(readiness: PlanReadiness): string[] {
   const report = readiness.report as { acceptedWithoutBehaviour?: unknown } | undefined
@@ -371,7 +352,7 @@ function decisionCard(plan: DevCenterPlan, decision: Exclude<PlanDecision, 'waiv
     result.replaceChildren(text('p', 'Checking…', 'meta'))
     try {
       const [readiness, decide] = await Promise.all([readReadiness(plan.slug, decision), readDecisions()])
-      result.replaceChildren(...readinessBlock(readiness, gurenCommandLine(readiness.args), confirmLink(decide, plan.slug, decision)))
+      result.replaceChildren(...readinessBlock(readiness, gurenCommandLine(readiness.args), planConfirmLink(decide, plan.slug, decision)))
     } catch (error) { result.replaceChildren(checkFailed(error)) }
   })
   const intro = text('p', `Checks whether plan:${decision} would go through now without running it, then gives you the command for your terminal. This page never runs it; the decisions listener does, once you confirm there.`, 'meta')
@@ -392,7 +373,7 @@ function waiveRow(slug: string, elementId: string): HTMLElement {
     const why = reason.value.trim()
     // The reason stays in the page: it is quoted into the command here and never sent to the server.
     const command = why ? gurenCommandLine([...checked.args, '--reason', why]) : undefined
-    const confirm = decide ? confirmLink(decide, slug, 'waive', elementId) : []
+    const confirm = decide ? planConfirmLink(decide, slug, 'waive', elementId) : []
     result.replaceChildren(...readinessBlock(checked, command, confirm), ...(why ? [] : [text('p', 'Type a reason to get the command.', 'meta')]))
   }
   reason.oninput = render

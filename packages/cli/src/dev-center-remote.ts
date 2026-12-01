@@ -244,7 +244,7 @@ async function readIssues(context: Context, report: InboxRemoteReport): Promise<
   if (rows.length > ISSUE_LIMIT) report.unread.push(`Only the first ${ISSUE_LIMIT} open issues were read.`)
   for (const issue of rows.slice(0, ISSUE_LIMIT).filter((row) => !row.assignees?.length && !row.labels?.length)) {
     const link = safeLink(issue.url, context.repository)
-    report.items.push({ kind: 'intake', title: `Intake #${issue.number}: ${issue.title}`, detail: 'An open issue with no assignee and no label. Plan it, assign it, or close it.', ...(link ? { link } : {}) })
+    report.items.push({ kind: 'intake', title: `Intake #${issue.number}: ${issue.title}`, detail: 'An open issue with no assignee and no label. Plan it, assign it, or close it.', ...(link ? { link } : {}), ...(Number.isInteger(issue.number) && issue.number > 0 ? { issue: issue.number } : {}) })
   }
 }
 

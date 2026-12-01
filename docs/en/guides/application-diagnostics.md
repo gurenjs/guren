@@ -353,6 +353,19 @@ The mounted Dev Center (`bun run dev`) has no listener yet and keeps giving you
 the command. Without the flag, nothing changes: approving, waiving and closing
 stay commands you run.
 
+The same listener takes two decisions on GitHub, through your own `gh`. A pull
+request's change page offers **Review #12 here**: its confirmation shows the
+repository, the author and the head commit, and lets you approve or request
+changes with your text. The review is posted with that head as its commit, and
+it is refused when the pull request gained a commit or closed since the change
+page read its evidence or the confirmation was shown. GitHub takes a review of
+any commit of a pull request, so a push landing in the second between the last
+read and the post leaves your review on the commit you confirmed; a branch rule
+that dismisses stale approvals handles that case. An untriaged issue in the inbox offers **Triage #5
+here**, which adds labels (each must already exist in the repository), assigns
+the issue to you, or closes it as completed or not planned. Merging is not one
+of these: the platform merges once the approvals are there.
+
 ![A plan page waiting on a person after a review was saved. The Approve section offers Check plan:approve, and the Review section counts the saved review and gives the message to send the agent](../../images/agent-course-dev-center-review.png)
 
 Each step on the plan page has an **Evidence** section, so you can judge the

@@ -3,6 +3,7 @@ import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { createDevCenterHandler } from '../src/dev-center'
+import { grantConfirmation } from '../src/dev-center-decision-page'
 import { DECISION_TOKEN_HEADER, decisionsOff, handleDecisionRequest, type DecisionContext, type DecisionLogEntry } from '../src/dev-center-decisions'
 import { decisionConfirmUrl, isDecisionsOrigin } from '../src/dev-center-links'
 import type { ChildRun } from '../src/dev-center-readiness'
@@ -46,16 +47,26 @@ async function app(name: string, document: Record<string, unknown> = { ...loadCo
 }
 
 function context(cwd: string, calls: Call[], logged: DecisionLogEntry[], dryRun?: ChildRun): DecisionContext {
-  return { cwd, origin: ORIGIN, token: TOKEN, run: runner(calls, dryRun), log: async (entry) => { logged.push(entry) }, now: NOW }
+  return { cwd, origin: ORIGIN, token: TOKEN, run: runner(calls, dryRun), gh: async () => ({ ok: false, stderr: 'no gh in this test' }), log: async (entry) => { logged.push(entry) }, now: NOW }
 }
 
 const digestOf = async (cwd: string) => (await locatePlan(cwd, 'comments')).digest
+
+// What the person fills in on a confirmation; every other field is the target a grant binds.
+const FILLED_IN = new Set(['reason', 'event', 'body', 'labels', 'assign', 'close', 'grant'])
+
+/** `body` with a grant of its own target, as if its confirmation had been opened, unless it names one. */
+function withGrant(ctx: DecisionContext, body: Record<string, unknown>): Record<string, unknown> {
+  if ('grant' in body) return body
+  const target = Object.fromEntries(Object.entries(body).filter(([key]) => !FILLED_IN.has(key)))
+  return { ...body, grant: grantConfirmation(ctx, target).grant }
+}
 
 function decide(ctx: DecisionContext, body: Record<string, unknown>, headers: Record<string, string> = {}) {
   return handleDecisionRequest(new Request(`${ORIGIN}/decide`, {
     method: 'POST',
     headers: { Host: '127.0.0.1:4501', Origin: ORIGIN, 'Content-Type': 'application/json', [DECISION_TOKEN_HEADER]: TOKEN, ...headers },
-    body: JSON.stringify(body),
+    body: JSON.stringify(withGrant(ctx, body)),
   }), loopback, ctx)
 }
 
@@ -117,6 +128,22 @@ describe('the decisions listener', () => {
     expect(calls).toEqual([])
   })
 
+  test('should take a decision only with an unused grant its confirmation served for that exact target', async () => {
+    const cwd = await app('grants')
+    const calls: Call[] = []
+    const ctx = context(cwd, calls, [])
+    const digest = await digestOf(cwd)
+    const target = { action: 'approve', plan: 'comments', file: 'comments.plan.json', digest }
+
+    expect((await decide(ctx, { ...target, grant: '0'.repeat(32) })).status).toBe(403)
+    const forClose = grantConfirmation(ctx, { ...target, action: 'close' }).grant
+    expect((await decide(ctx, { ...target, grant: forClose })).status).toBe(403)
+    const grant = grantConfirmation(ctx, target).grant
+    expect((await decide(ctx, { ...target, grant })).status).toBe(200)
+    expect((await decide(ctx, { ...target, grant })).status).toBe(403)
+    expect(calls.filter((call) => !call.argv.includes('--dry-run'))).toHaveLength(1)
+  })
+
   test('should run the command it builds after the dry run, without the dry-run flag, and log it', async () => {
     const cwd = await app('approve')
     const calls: Call[] = []
@@ -139,7 +166,7 @@ describe('the decisions listener', () => {
     expect(calls[0]!.env.GUREN_PLAN_DRY_RUN).toBe('1')
     expect(calls[1]!.env.GUREN_PLAN_DRY_RUN).toBeUndefined()
     expect(calls[1]!.env.GUREN_PLAN_EXPECT_DIGEST).toBe(await digestOf(cwd))
-    const head = { at: NOW().toISOString(), action: 'approve' as const, plan: 'comments.plan.json', digest: await digestOf(cwd) }
+    const head = { at: NOW().toISOString(), action: 'approve' as const, target: 'comments.plan.json', digest: await digestOf(cwd) }
     expect(logged).toEqual([{ ...head, outcome: 'started' }, { ...head, outcome: 'done', message: 'plan:approve ran: approved abc.' }])
   })
 

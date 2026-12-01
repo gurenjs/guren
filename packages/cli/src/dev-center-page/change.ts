@@ -2,6 +2,7 @@ import type { ReadingHunk, ReadingItem, ReadingList } from '../change/reading-li
 import type { ChangeRead, ChangeView } from '../dev-center-change'
 import { changeJsonPath } from '../dev-center-links'
 import { el } from '../docs-viewer-page/dom'
+import { pullReviewLink, readDecisions } from './decisions'
 
 const POLL_MS = 2_000
 const POLLS = 90
@@ -99,6 +100,12 @@ function list(items: string[], empty: string): HTMLElement {
   return ul
 }
 
+/** A pull request's review, when this Dev Center's decisions listener is open; nothing for the local change. */
+async function reviewSection(id: string, head?: string): Promise<HTMLElement[]> {
+  if (!/^[1-9]\d{0,9}$/u.test(id)) return []
+  return [section('Review', ...pullReviewLink(await readDecisions(), Number(id), head && /^[0-9a-f]{40}$/u.test(head) ? head : undefined))]
+}
+
 /** Renders one change into `body`; every value from the change is written as text. */
 export async function loadChange(id: string, parts: { status: HTMLElement; title: HTMLElement; body: HTMLElement; button: HTMLButtonElement }, fresh = false): Promise<void> {
   const { status, title, body, button } = parts
@@ -110,14 +117,16 @@ export async function loadChange(id: string, parts: { status: HTMLElement; title
     if (result === 'unmounted') { status.textContent = 'This dev server predates the change page; update @guren/core.'; return }
     if ('status' in result) {
       status.textContent = result.status === 'unavailable' ? result.reason : 'Still reading.'
-      // A change the page cannot read still opens on GitHub.
+      // A change the page cannot read still opens on GitHub, and can still be reviewed.
       if (result.status === 'unavailable' && result.links?.pull?.startsWith('https://')) body.append(externalLink(result.links.pull, 'Open the pull request on GitHub'))
+      if (result.status === 'unavailable') body.append(...(await reviewSection(id)))
       return
     }
     title.textContent = id === 'local' ? 'This checkout\'s change' : `#${id}${result.title ? ` ${result.title}` : ''}`
     document.title = `${title.textContent} · Guren Dev Center`
     status.textContent = `${result.floor ? `Floor ${result.floor}` : 'Floor unknown'}${result.eligible ? ', eligible for low' : ''} · read from ${result.source === 'local' ? `${'.guren/evidence/evidence.json'}` : result.source === 'change' ? 'the change its run uploaded' : 'the record its run uploaded'}${result.head ? ` at ${result.head.slice(0, 12)}` : ''}`
     for (const note of result.notes) body.append(el('p', 'meta warning', note))
+    body.append(...(await reviewSection(id, result.head)))
     body.append(readingSection(result))
     body.append(section('Holds', list(result.holds.map((hold) => `${hold.code} (${hold.lane})${hold.message ? `: ${hold.message}` : ''}`), 'Nothing holds this change.')))
     body.append(section('Facts', list(result.facts.map((fact) => `${fact.lane} · ${fact.code}${fact.message ? `: ${fact.message}` : ''}${fact.declaredBy ? ` (declared by ${fact.declaredBy})` : ''}${fact.files.length ? ` · ${fact.files.slice(0, 5).join(', ')}${fact.files.length > 5 ? ` and ${fact.files.length - 5} more` : ''}` : ''}`), 'No fact.')))

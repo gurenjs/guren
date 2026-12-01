@@ -1,27 +1,29 @@
 /**
- * The decisions listener (RFC 0040 §12, "Deciding there"): a person approves or closes a plan, or waives an
- * element, by clicking on a confirmation served from a loopback port of its own, never from a page on the
- * application's origin. The token lives only in that document; the endpoint takes its exact `Origin` and the token
- * in a header, reads the plan again, runs the dry run, and only then runs the command, built here from the plan's
- * own ids. Opened by `guren dev-center` under `GUREN_DECISIONS=1`; it does not tell a person from an agent's browser.
+ * The decisions listener (RFC 0040 §12, "Deciding there"): a person approves or closes a plan, waives an element,
+ * reviews a pull request or triages an issue by clicking on a confirmation served from a loopback port of its own,
+ * never from a page on the application's origin. The token lives only in that document; the endpoint takes its exact
+ * `Origin` and the token in a header, reads the target again, and only then runs the command it builds. Opened by
+ * `guren dev-center` under `GUREN_DECISIONS=1`; it does not tell a person from an agent's browser.
  */
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
+import { randomBytes, timingSafeEqual } from 'node:crypto'
 
 import { z } from 'zod'
 
+import { answer, BASE_HEADERS, DECISION_PATH, DECISION_TOKEN_HEADER, decisionPage, decisionRows, finishDecision, GRANT, grantConfirmation, logDecisionStart, refusedPage, takeGrant, type DecisionContext, type DecisionLogEntry } from './dev-center-decision-page'
+import { confirmIssue, confirmPull, decideIssue, decidePull, IssueTriageSchema, PullReviewSchema } from './dev-center-decisions-github'
 import type { PlanDecision } from './dev-center-links'
 import { lastReport, planReadiness, refusalText, runReadinessChild, STACK_FRAME, type ReadinessRunner } from './dev-center-readiness'
 import { locatePlan } from './dev-center-review'
 import { escapeHtml } from './docs-render'
+import { defaultGh, type GhRunner } from './github-cli'
 import { isLoopbackAddress } from './loopback-address'
 import { readPlanApprovalStanding } from './plan/approvals'
 import { PLAN_DRY_RUN_ENV, PLAN_EXPECT_DIGEST_ENV } from './plan/beside'
 import { listPlanElements } from './plan/schema'
 
+export { DECISION_PATH, DECISION_TOKEN_HEADER, type DecisionContext, type DecisionLogEntry }
 export const DECISIONS_ENV = 'GUREN_DECISIONS'
-export const DECISION_TOKEN_HEADER = 'x-guren-decision-token'
 export const DECISION_CONFIRM_PATH = '/confirm'
-export const DECISION_PATH = '/decide'
 const BODY_LIMIT = 16 * 1024
 const REASON_LIMIT = 2000
 
@@ -32,37 +34,9 @@ export function decisionsOff(env: NodeJS.ProcessEnv = process.env): string | und
   return undefined
 }
 
-export interface DecisionLogEntry {
-  at: string
-  action: PlanDecision
-  plan: string
-  element?: string
-  reason?: string
-  digest: string
-  /** `started` is written before the command runs; a decision whose start cannot be logged does not run. */
-  outcome: 'started' | 'done' | 'failed' | 'refused' | 'moved'
-  message?: string
-}
-
-export interface DecisionContext {
-  cwd: string
-  /** `http://127.0.0.1:<port>`, the only `Origin` the endpoint takes and the only `Host` the listener answers. */
-  origin: string
-  token: string
-  run: ReadinessRunner
-  log: (entry: DecisionLogEntry) => Promise<void>
-  now: () => Date
-  /** The decision running or waiting, so a stop waits for it; one at a time per listener. */
-  queue?: Promise<unknown>
-  /** Set by a stop: a decision that has not started is refused. */
-  closing?: boolean
-}
-
 type PeerServer = { requestIP(request: Request): { address: string } | null }
 
-const BASE_HEADERS = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Cross-Origin-Resource-Policy': 'same-origin' }
 const notFound = () => new Response('Not found', { status: 404, headers: BASE_HEADERS })
-const answer = (status: number, body: Record<string, unknown>) => Response.json({ schemaVersion: 1, ...body }, { status, headers: BASE_HEADERS })
 
 function sameToken(sent: string | null, token: string): boolean {
   if (sent === null) return false
@@ -73,7 +47,7 @@ function sameToken(sent: string | null, token: string): boolean {
 
 const ACTIONS = ['approve', 'close', 'waive'] as const
 
-const DecisionRequestSchema = z.object({
+const PlanDecisionSchema = z.object({
   action: z.enum(ACTIONS),
   plan: z.string().min(1).max(200),
   /** The plan's path from the application root, as the confirmation showed it: a same-named plan moved elsewhere is another plan. */
@@ -81,53 +55,13 @@ const DecisionRequestSchema = z.object({
   element: z.string().min(1).max(200).optional(),
   digest: z.string().regex(/^[0-9a-f]{64}$/u),
   reason: z.string().max(REASON_LIMIT).optional(),
+  grant: z.string().regex(GRANT),
 }).strict()
 
+const DecisionRequestSchema = z.union([PlanDecisionSchema, PullReviewSchema, IssueTriageSchema])
+
+type PlanDecisionRequest = z.infer<typeof PlanDecisionSchema>
 type DecisionRequest = z.infer<typeof DecisionRequestSchema>
-
-// Static, so its hash is the only script the confirmation's CSP admits; what it acts on is read from the JSON block.
-const CONFIRM_SCRIPT = `
-const data = JSON.parse(document.getElementById('decision').textContent)
-const button = document.getElementById('confirm')
-const status = document.getElementById('status')
-const reason = document.getElementById('reason')
-if (button) button.addEventListener('click', async () => {
-  const why = reason ? reason.value.trim() : ''
-  if (reason && !why) { status.textContent = 'Write why the element is accepted incomplete.'; return }
-  button.disabled = true
-  status.textContent = 'Running…'
-  try {
-    const response = await fetch('${DECISION_PATH}', { method: 'POST', headers: { 'Content-Type': 'application/json', '${DECISION_TOKEN_HEADER}': data.token }, body: JSON.stringify({ action: data.action, plan: data.plan, file: data.file, element: data.element, digest: data.digest, reason: why || undefined }), cache: 'no-store', redirect: 'error' })
-    const body = await response.json().catch(() => ({}))
-    status.textContent = body.message || ('HTTP ' + response.status)
-    status.className = response.ok ? 'good' : 'warning'
-  } catch (error) {
-    status.textContent = 'The decision could not be sent: ' + (error && error.message ? error.message : 'failed')
-    status.className = 'warning'
-    button.disabled = false
-  }
-})
-`
-const CONFIRM_SCRIPT_HASH = `'sha256-${createHash('sha256').update(CONFIRM_SCRIPT).digest('base64')}'`
-
-const STYLE = 'body{font:15px/1.5 system-ui,sans-serif;max-width:40rem;margin:2rem auto;padding:0 1rem;color:#1c1917;background:#fafaf9}@media (prefers-color-scheme:dark){body{color:#e7e5e4;background:#1c1917}}dl{display:grid;grid-template-columns:auto 1fr;gap:.25rem 1rem}dt{font-weight:600}code,pre{font-family:ui-monospace,monospace;word-break:break-all}pre{white-space:pre-wrap}textarea{width:100%;min-height:5rem;font:inherit}button{font:inherit;padding:.4rem 1rem;margin-top:1rem}.warning{color:#b45309}.good{color:#15803d}'
-
-function page(title: string, body: string, data?: Record<string, unknown>): Response {
-  // `<` escaped so no value in the block can close the element it sits in.
-  const json = data === undefined ? '' : `<script type="application/json" id="decision">${JSON.stringify(data).replace(/</gu, '\\u003c')}</script><script>${CONFIRM_SCRIPT}</script>`
-  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escapeHtml(title)}</title><style>${STYLE}</style></head><body>${body}${json}</body></html>`
-  return new Response(html, {
-    headers: {
-      ...BASE_HEADERS,
-      'Content-Type': 'text/html; charset=utf-8',
-      'Content-Security-Policy': `default-src 'none'; script-src ${CONFIRM_SCRIPT_HASH}; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'`,
-      'X-Frame-Options': 'DENY',
-      'Cross-Origin-Opener-Policy': 'same-origin',
-    },
-  })
-}
-
-const refusedPage = (message: string) => page('Decision refused', `<h1>Not decided here</h1><p class="warning">${escapeHtml(message)}</p><p>Nothing was run.</p>`)
 
 const VERB: Record<PlanDecision, string> = { approve: 'Approve', close: 'Close', waive: 'Waive an element of' }
 
@@ -145,6 +79,8 @@ async function proposedRefusal(path: string, plan: Parameters<typeof readPlanApp
 
 async function confirmation(ctx: DecisionContext, url: URL): Promise<Response> {
   const action = url.searchParams.get('action')
+  if (action === 'pr-review') return confirmPull(ctx, url)
+  if (action === 'issue-triage') return confirmIssue(ctx, url)
   const slug = url.searchParams.get('plan')
   const element = url.searchParams.get('element') ?? undefined
   if (!ACTIONS.includes(action as PlanDecision) || !slug) return refusedPage('The link names no action and plan this listener takes.')
@@ -159,22 +95,22 @@ async function confirmation(ctx: DecisionContext, url: URL): Promise<Response> {
   const proposed = await proposedRefusal(located.path, located.plan, decision)
   if (proposed) return refusedPage(proposed)
   // No dry run here: a GET any page can cause by navigating starts no child; the dry run runs on the confirmed POST.
-  const rows = [
+  const rows: Array<readonly [string, string]> = [
     ['Action', `plan:${decision}`],
     ['Plan', located.file],
     ['Title', located.plan.title],
-    ...(element ? [['Element', element]] : []),
+    ...(element ? [['Element', element] as const] : []),
     ['Digest', located.digest],
   ]
   const body = [
     `<h1>${escapeHtml(VERB[decision])} ${escapeHtml(located.plan.title)}</h1>`,
     '<p>Confirming checks the command with a dry run and then runs it in this checkout. It is refused if the plan changes before then or the dry run would not go through.</p>',
-    `<dl>${rows.map(([key, value]) => `<dt>${escapeHtml(key!)}</dt><dd><code>${escapeHtml(value!)}</code></dd>`).join('')}</dl>`,
+    decisionRows(rows),
     decision === 'waive' ? '<p><label for="reason">Why the element is accepted incomplete</label></p><textarea id="reason" maxlength="2000"></textarea>' : '',
     `<button id="confirm" type="button">Confirm plan:${escapeHtml(decision)}</button>`,
     '<p id="status" role="status"></p>',
   ].join('')
-  return page(`Confirm plan:${decision}`, body, { token: ctx.token, action: decision, plan: slug, file: located.file, element, digest: located.digest })
+  return decisionPage(`Confirm plan:${decision}`, body, { token: ctx.token, payload: grantConfirmation(ctx, { action: decision, plan: slug, file: located.file, ...(element ? { element } : {}), digest: located.digest }) })
 }
 
 async function decide(ctx: DecisionContext, request: Request): Promise<Response> {
@@ -187,25 +123,30 @@ async function decide(ctx: DecisionContext, request: Request): Promise<Response>
   try {
     parsed = DecisionRequestSchema.parse(JSON.parse(text))
   } catch {
-    return answer(400, { error: { code: 'shape', message: 'The decision does not name an action, a plan and its digest.' } })
+    return answer(400, { error: { code: 'shape', message: 'The decision does not name an action and the target its confirmation showed.' } })
   }
+  if (!takeGrant(ctx, parsed.grant, confirmedTarget(parsed))) return answer(403, { error: { code: 'grant', message: 'This decision names no confirmation this listener served for its target, or one already used or expired. Open the confirmation again.' } })
   // One decision at a time: two clicks on the same plan would otherwise race past each other's re-read.
-  const run = (ctx.queue ?? Promise.resolve()).then(() => (ctx.closing ? answer(503, { error: { code: 'closing', message: 'The decisions listener is stopping; nothing was run.' } }) : decideNow(ctx, parsed)))
+  const decideNow = (): Promise<Response> => (parsed.action === 'pr-review' ? decidePull(ctx, parsed) : parsed.action === 'issue-triage' ? decideIssue(ctx, parsed) : decidePlan(ctx, parsed))
+  const run = (ctx.queue ?? Promise.resolve()).then(() => (ctx.closing ? answer(503, { error: { code: 'closing', message: 'The decisions listener is stopping; nothing was run.' } }) : decideNow()))
   ctx.queue = run.catch(() => undefined)
   return run
 }
 
-async function decideNow(ctx: DecisionContext, decision: DecisionRequest): Promise<Response> {
+/** The fields a confirmation fixed, as `grantConfirmation()` recorded them; the rest is what the person filled in. */
+function confirmedTarget(decision: DecisionRequest): Record<string, unknown> {
+  if (decision.action === 'pr-review') return { action: decision.action, repository: decision.repository, pull: decision.pull, head: decision.head }
+  if (decision.action === 'issue-triage') return { action: decision.action, repository: decision.repository, issue: decision.issue }
+  return { action: decision.action, plan: decision.plan, file: decision.file, ...(decision.element ? { element: decision.element } : {}), digest: decision.digest }
+}
+
+async function decidePlan(ctx: DecisionContext, decision: PlanDecisionRequest): Promise<Response> {
   const { action, element } = decision
   const reason = decision.reason?.trim()
   const entry = (outcome: DecisionLogEntry['outcome'], file: string, message?: string): DecisionLogEntry => ({
-    at: ctx.now().toISOString(), action, plan: file, ...(element ? { element } : {}), ...(reason ? { reason } : {}), digest: decision.digest, outcome, ...(message ? { message } : {}),
+    at: ctx.now().toISOString(), action, target: file, ...(element ? { element } : {}), ...(reason ? { reason } : {}), digest: decision.digest, outcome, ...(message ? { message } : {}),
   })
-  const finish = async (status: number, logged: DecisionLogEntry) => {
-    const unlogged = await ctx.log(logged).then(() => undefined, (error: Error) => error.message)
-    const message = logged.message ?? (logged.outcome === 'done' ? `plan:${action} ran.` : `plan:${action} did not run.`)
-    return answer(status, { outcome: logged.outcome, message: unlogged ? `${message} The decisions log could not be written: ${unlogged}` : message })
-  }
+  const finish = (status: number, logged: DecisionLogEntry) => finishDecision(ctx, status, logged, logged.outcome === 'done' ? `plan:${action} ran.` : `plan:${action} did not run.`)
   if (action === 'waive' && !reason) return answer(400, { error: { code: 'reason', message: 'A waiver needs a reason.' } })
   if (action !== 'waive' && element !== undefined) return answer(400, { error: { code: 'shape', message: `plan:${action} names no element.` } })
   const read = async () => {
@@ -225,8 +166,8 @@ async function decideNow(ctx: DecisionContext, decision: DecisionRequest): Promi
   const proposedNow = await proposedRefusal(again.path, again.plan, action)
   if (proposedNow) return finish(409, entry('refused', located.file, proposedNow))
   // Logged before it runs: a decision with no record of its start is not taken.
-  const started = await ctx.log(entry('started', located.file)).then(() => undefined, (error: Error) => error.message)
-  if (started) return answer(500, { outcome: 'refused', message: `The decisions log could not be written, so plan:${action} did not run: ${started}` })
+  const refused = await logDecisionStart(ctx, entry('started', located.file), `plan:${action}`)
+  if (refused) return refused
 
   // A root plan file may start with `-`; the reason goes as `--reason=` so one starting with `-` stays a value.
   const file = located.file.startsWith('-') ? `./${located.file}` : located.file
@@ -269,9 +210,9 @@ export interface DecisionsListener {
 }
 
 /** Opens the listener on a loopback port the system picks, with a fresh token; callers check {@link decisionsOff} first. */
-export function startDecisionsListener(options: { cwd: string; log: DecisionContext['log']; run?: ReadinessRunner; now?: () => Date; port?: number }): DecisionsListener {
+export function startDecisionsListener(options: { cwd: string; log: DecisionContext['log']; run?: ReadinessRunner; gh?: GhRunner; now?: () => Date; port?: number }): DecisionsListener {
   const token = randomBytes(32).toString('hex')
-  const ctx: DecisionContext = { cwd: options.cwd, origin: '', token, run: options.run ?? runReadinessChild, log: options.log, now: options.now ?? (() => new Date()) }
+  const ctx: DecisionContext = { cwd: options.cwd, origin: '', token, run: options.run ?? runReadinessChild, gh: options.gh ?? defaultGh, log: options.log, now: options.now ?? (() => new Date()) }
   // The dry run and the command each run a child and can outlast Bun's 10 s default.
   const server = Bun.serve({ hostname: '127.0.0.1', port: options.port ?? 0, idleTimeout: 255, fetch: (request, served) => handleDecisionRequest(request, served, ctx) })
   ctx.origin = `http://127.0.0.1:${server.port}`
