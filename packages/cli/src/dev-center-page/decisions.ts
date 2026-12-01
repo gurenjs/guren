@@ -27,9 +27,11 @@ export function planConfirmLink(decide: DecisionsAvailability, slug: string, dec
   return [el('p', 'meta', 'Or confirm it in the decisions listener, which runs the command once you click there:'), confirmAnchor(decisionConfirmUrl(decide.origin, decision, slug, elementId), `Confirm plan:${decision} here`)]
 }
 
-export function pullReviewLink(decide: DecisionsAvailability, pull: number): HTMLElement[] {
+/** `head` is the commit this page's evidence describes, which the confirmation refuses once the pull request moved past it. */
+export function pullReviewLink(decide: DecisionsAvailability, pull: number, head?: string): HTMLElement[] {
   if ('off' in decide) return [el('p', 'meta', decide.off)]
-  return [el('p', 'meta', 'Approve or request changes here: the confirmation shows the head your review is bound to and posts it through gh once you click.'), confirmAnchor(pullReviewConfirmUrl(decide.origin, pull), `Review #${pull} here`)]
+  const note = head ? 'Approve or request changes on the head this evidence describes: the confirmation posts your review through gh, bound to that commit.' : 'Approve or request changes here: the confirmation shows the head your review is bound to and posts it through gh once you click.'
+  return [el('p', 'meta', note), confirmAnchor(pullReviewConfirmUrl(decide.origin, pull, head), `Review #${pull} here`)]
 }
 
 /** Nothing when the listener is closed: the card already links the issue on GitHub. */

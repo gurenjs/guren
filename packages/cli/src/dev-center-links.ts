@@ -167,9 +167,9 @@ export function isDecisionsOrigin(value: unknown): value is string {
   return typeof value === 'string' && DECISIONS_ORIGIN.test(value)
 }
 
-/** The confirmation of a review of pull request `pull`, which reads its head through gh when opened. */
-export function pullReviewConfirmUrl(origin: string, pull: number): string {
-  return `${origin}/confirm?${new URLSearchParams({ action: 'pr-review', pull: String(pull) }).toString()}`
+/** The confirmation of a review of pull request `pull`; `head`, the commit the linking page read, is refused once it moved. */
+export function pullReviewConfirmUrl(origin: string, pull: number, head?: string): string {
+  return `${origin}/confirm?${new URLSearchParams({ action: 'pr-review', pull: String(pull), ...(head === undefined ? {} : { head }) }).toString()}`
 }
 
 /** The confirmation of a triage of issue `issue`. */

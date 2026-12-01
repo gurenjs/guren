@@ -9,7 +9,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto'
 
 import { z } from 'zod'
 
-import { answer, BASE_HEADERS, DECISION_PATH, DECISION_TOKEN_HEADER, decisionPage, decisionRows, finishDecision, logDecisionStart, refusedPage, type DecisionContext, type DecisionLogEntry } from './dev-center-decision-page'
+import { answer, BASE_HEADERS, DECISION_PATH, DECISION_TOKEN_HEADER, decisionPage, decisionRows, finishDecision, GRANT, grantConfirmation, logDecisionStart, refusedPage, takeGrant, type DecisionContext, type DecisionLogEntry } from './dev-center-decision-page'
 import { confirmIssue, confirmPull, decideIssue, decidePull, IssueTriageSchema, PullReviewSchema } from './dev-center-decisions-github'
 import type { PlanDecision } from './dev-center-links'
 import { lastReport, planReadiness, refusalText, runReadinessChild, STACK_FRAME, type ReadinessRunner } from './dev-center-readiness'
@@ -55,6 +55,7 @@ const PlanDecisionSchema = z.object({
   element: z.string().min(1).max(200).optional(),
   digest: z.string().regex(/^[0-9a-f]{64}$/u),
   reason: z.string().max(REASON_LIMIT).optional(),
+  grant: z.string().regex(GRANT),
 }).strict()
 
 const DecisionRequestSchema = z.union([PlanDecisionSchema, PullReviewSchema, IssueTriageSchema])
@@ -109,7 +110,7 @@ async function confirmation(ctx: DecisionContext, url: URL): Promise<Response> {
     `<button id="confirm" type="button">Confirm plan:${escapeHtml(decision)}</button>`,
     '<p id="status" role="status"></p>',
   ].join('')
-  return decisionPage(`Confirm plan:${decision}`, body, { token: ctx.token, payload: { action: decision, plan: slug, file: located.file, ...(element ? { element } : {}), digest: located.digest } })
+  return decisionPage(`Confirm plan:${decision}`, body, { token: ctx.token, payload: grantConfirmation(ctx, { action: decision, plan: slug, file: located.file, ...(element ? { element } : {}), digest: located.digest }) })
 }
 
 async function decide(ctx: DecisionContext, request: Request): Promise<Response> {
@@ -124,11 +125,19 @@ async function decide(ctx: DecisionContext, request: Request): Promise<Response>
   } catch {
     return answer(400, { error: { code: 'shape', message: 'The decision does not name an action and the target its confirmation showed.' } })
   }
+  if (!takeGrant(ctx, parsed.grant, confirmedTarget(parsed))) return answer(403, { error: { code: 'grant', message: 'This decision names no confirmation this listener served for its target, or one already used or expired. Open the confirmation again.' } })
   // One decision at a time: two clicks on the same plan would otherwise race past each other's re-read.
   const decideNow = (): Promise<Response> => (parsed.action === 'pr-review' ? decidePull(ctx, parsed) : parsed.action === 'issue-triage' ? decideIssue(ctx, parsed) : decidePlan(ctx, parsed))
   const run = (ctx.queue ?? Promise.resolve()).then(() => (ctx.closing ? answer(503, { error: { code: 'closing', message: 'The decisions listener is stopping; nothing was run.' } }) : decideNow()))
   ctx.queue = run.catch(() => undefined)
   return run
+}
+
+/** The fields a confirmation fixed, as `grantConfirmation()` recorded them; the rest is what the person filled in. */
+function confirmedTarget(decision: DecisionRequest): Record<string, unknown> {
+  if (decision.action === 'pr-review') return { action: decision.action, repository: decision.repository, pull: decision.pull, head: decision.head }
+  if (decision.action === 'issue-triage') return { action: decision.action, repository: decision.repository, issue: decision.issue }
+  return { action: decision.action, plan: decision.plan, file: decision.file, ...(decision.element ? { element: decision.element } : {}), digest: decision.digest }
 }
 
 async function decidePlan(ctx: DecisionContext, decision: PlanDecisionRequest): Promise<Response> {

@@ -3,11 +3,12 @@
  * confirmation document (one static script, admitted by its hash) and the JSON answer. `dev-center-decisions.ts`
  * takes the plan decisions and `dev-center-decisions-github.ts` the pull request and issue ones.
  */
-import { createHash } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 
 import type { ReadinessRunner } from './dev-center-readiness'
 import { escapeHtml } from './docs-render'
 import type { GhRunner } from './github-cli'
+import { canonicalJson } from './plan/identity'
 
 export const DECISION_TOKEN_HEADER = 'x-guren-decision-token'
 export const DECISION_PATH = '/decide'
@@ -47,6 +48,33 @@ export interface DecisionContext {
   queue?: Promise<unknown>
   /** Set by a stop: a decision that has not started is refused. */
   closing?: boolean
+  /** The confirmations this listener served, by grant id: a decision names one and must carry its target unchanged. */
+  grants?: Map<string, { target: string; expires: number }>
+}
+
+const GRANT_TTL_MS = 15 * 60_000
+const GRANT_LIMIT = 200
+export const GRANT = /^[0-9a-f]{32}$/u
+
+/**
+ * Records what a confirmation binds (`target`: the action and its target, never what the person fills in) and returns
+ * it with the grant id the click sends back, so a token alone cannot aim a decision at a target nobody confirmed.
+ */
+export function grantConfirmation(ctx: DecisionContext, target: Record<string, unknown>): Record<string, unknown> {
+  const grants = (ctx.grants ??= new Map())
+  const now = ctx.now().getTime()
+  for (const [id, grant] of grants) if (grant.expires <= now || grants.size >= GRANT_LIMIT) grants.delete(id)
+  const id = randomBytes(16).toString('hex')
+  grants.set(id, { target: canonicalJson(target), expires: now + GRANT_TTL_MS })
+  return { ...target, grant: id }
+}
+
+/** Takes the grant a decision names, once, when it binds exactly `target`; `false` for none, one expired or another target. */
+export function takeGrant(ctx: DecisionContext, id: string, target: Record<string, unknown>): boolean {
+  const grant = ctx.grants?.get(id)
+  if (!grant) return false
+  ctx.grants!.delete(id)
+  return grant.expires > ctx.now().getTime() && grant.target === canonicalJson(target)
 }
 
 export const BASE_HEADERS = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Cross-Origin-Resource-Policy': 'same-origin' }
