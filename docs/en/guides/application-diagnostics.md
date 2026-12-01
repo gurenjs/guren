@@ -336,7 +336,8 @@ The Dev Center your dev server mounts at `/_guren` takes the same flag. Add
 `GUREN_DECISIONS=1` to the `dev` script beside `GUREN_MCP=1`, which
 `guren add review` offers to you and never writes itself. That Dev Center opens
 its listener the first time a page asks for the listener's address, and a
-`bun --hot` reload replaces it with a new one and a new token.
+`bun --hot` reload replaces it with a new one and a new token. Once the
+application stops listening, the listener refuses every request and closes.
 
 It then opens a second listener, on another loopback port the system picks, and
 a check that would go through also offers **Confirm plan:approve here** (or

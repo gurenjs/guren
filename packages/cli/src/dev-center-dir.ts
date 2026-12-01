@@ -1,6 +1,6 @@
 /** `.guren/dev-center/`, where both Dev Centers keep what they write: `guren dev-center`'s record and every decision. */
 import { constants } from 'node:fs'
-import { lstat, mkdir, open } from 'node:fs/promises'
+import { lstat, mkdir, open, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import type { DecisionLogEntry } from './dev-center-decision-page'
@@ -17,6 +17,10 @@ export async function stateDir(cwd: string): Promise<string> {
   }
   const dir = join(cwd, DEV_CENTER_DIR)
   await mkdir(dir, { recursive: true })
+  // A decision's log holds the person's review text and waiver reasons, which no `git add -A` should take.
+  await writeFile(join(dir, '.gitignore'), '*\n', { flag: 'wx' }).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== 'EEXIST') throw error
+  })
   return dir
 }
 

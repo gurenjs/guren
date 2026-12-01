@@ -233,7 +233,7 @@ describe('requireConfirmedPlan', () => {
 
 describe('the Dev Center and its decisions listener', () => {
   test('should say where the listener answers, and why not when it is closed', async () => {
-    const off = createDevCenterHandler({ cwd: root })
+    const off = createDevCenterHandler({ cwd: root, decisions: mountedDecisions({ cwd: root, log: async () => {}, env: {} }) })
     const offBody = await (await off.fetch(new Request('http://127.0.0.1/_guren/decisions.json'))).json() as { off: string }
     expect(offBody.off).toContain('GUREN_DECISIONS=1')
 
@@ -278,61 +278,91 @@ describe('the Dev Center and its decisions listener', () => {
 })
 
 describe('the decisions listener of a mounted Dev Center', () => {
-  /** A start that opens nothing, recording each call and each stop. */
-  function fakeStart(events: string[]) {
-    let opened = 0
-    return (options: { unref?: boolean }): DecisionsListener => {
-      opened += 1
-      const origin = `http://127.0.0.1:${4600 + opened}`
-      events.push(`start ${origin} unref=${options.unref}`)
+  function fakeStart(events: string[], options: { failFirst?: boolean } = {}) {
+    let calls = 0
+    return (start: { unref?: boolean; active?: () => boolean }): DecisionsListener => {
+      calls += 1
+      if (options.failFirst && calls === 1) throw new Error('EMFILE')
+      const origin = `http://127.0.0.1:${4600 + calls}`
+      events.push(`start ${origin} unref=${start.unref} active=${start.active?.()}`)
       return { origin, stop: async () => { events.push(`stop ${origin}`) } }
     }
   }
+  const on = { GUREN_DECISIONS: '1' }
 
   test('should open on the first read of its address, unreferenced, and answer the same one after', () => {
     const events: string[] = []
-    const decisions = mountedDecisions({ cwd: join(root, 'mounted-on'), log: async () => {}, env: { GUREN_DECISIONS: '1' }, start: fakeStart(events) })
+    const decisions = mountedDecisions({ cwd: join(root, 'mounted-on'), log: async () => {}, env: on, start: fakeStart(events) })
     expect(events).toEqual([])
     expect(decisions()).toEqual({ origin: 'http://127.0.0.1:4601' })
     expect(decisions()).toEqual({ origin: 'http://127.0.0.1:4601' })
-    expect(events).toEqual(['start http://127.0.0.1:4601 unref=true'])
+    expect(events).toEqual(['start http://127.0.0.1:4601 unref=true active=true'])
   })
 
-  test('should open nothing without the flag or under production', () => {
+  test('should open nothing without the flag, under production, or while the application is not listening', () => {
     const events: string[] = []
     for (const env of [{}, { GUREN_DECISIONS: '1', NODE_ENV: 'production' }]) {
-      const answer = mountedDecisions({ cwd: join(root, 'mounted-off'), log: async () => {}, env, start: fakeStart(events) })()
-      expect('off' in answer).toBe(true)
+      expect('off' in mountedDecisions({ cwd: join(root, 'mounted-off'), log: async () => {}, env, start: fakeStart(events) })()).toBe(true)
     }
+    const idle = mountedDecisions({ cwd: join(root, 'mounted-off'), log: async () => {}, env: on, active: () => false, start: fakeStart(events) })()
+    expect(idle).toEqual({ off: 'The application is not listening, so no decisions listener is open; run the command in your terminal.' })
     expect(events).toEqual([])
   })
 
-  test('should close the listener a reloaded handler replaces, so its token goes with it', async () => {
+  test('should close the listener once the application stops listening, and refuse its requests from then on', () => {
+    const events: string[] = []
+    let listening = true
+    let active: (() => boolean) | undefined
+    const start = fakeStart(events)
+    const decisions = mountedDecisions({ cwd: join(root, 'mounted-stop'), log: async () => {}, env: on, active: () => listening, start: (options) => { active = options.active; return start(options) } })
+    expect(decisions()).toEqual({ origin: 'http://127.0.0.1:4601' })
+    listening = false
+    expect(active?.()).toBe(false)
+    expect('off' in decisions()).toBe(true)
+    expect(events).toEqual(['start http://127.0.0.1:4601 unref=true active=true', 'stop http://127.0.0.1:4601'])
+  })
+
+  test('should give the checkout to a reloaded handler, closing the old listener and refusing the old handler', () => {
     const events: string[] = []
     const cwd = join(root, 'mounted-reload')
     const start = fakeStart(events)
-    mountedDecisions({ cwd, log: async () => {}, env: { GUREN_DECISIONS: '1' }, start })()
-    const reloaded = mountedDecisions({ cwd, log: async () => {}, env: { GUREN_DECISIONS: '1' }, start })
-    await Bun.sleep(0)
+    const first = mountedDecisions({ cwd, log: async () => {}, env: on, start })
+    expect(first()).toEqual({ origin: 'http://127.0.0.1:4601' })
+    const reloaded = mountedDecisions({ cwd: `${cwd}/.`, log: async () => {}, env: on, start })
+    expect(first()).toEqual({ off: 'A newer Dev Center replaced this one; reload the page.' })
     expect(reloaded()).toEqual({ origin: 'http://127.0.0.1:4602' })
-    expect(events).toEqual(['start http://127.0.0.1:4601 unref=true', 'stop http://127.0.0.1:4601', 'start http://127.0.0.1:4602 unref=true'])
+    expect(events).toEqual(['start http://127.0.0.1:4601 unref=true active=true', 'stop http://127.0.0.1:4601', 'start http://127.0.0.1:4602 unref=true active=true'])
   })
 
-  test('should say why when the listener cannot open', () => {
-    const answer = mountedDecisions({ cwd: join(root, 'mounted-failed'), log: async () => {}, env: { GUREN_DECISIONS: '1' }, start: () => { throw new Error('EADDRINUSE') } })()
-    expect(answer).toEqual({ off: 'The decisions listener could not open (EADDRINUSE); run the command in your terminal.' })
+  test('should say why when the listener cannot open, and try again on the next read', () => {
+    const events: string[] = []
+    const decisions = mountedDecisions({ cwd: join(root, 'mounted-failed'), log: async () => {}, env: on, start: fakeStart(events, { failFirst: true }) })
+    expect(decisions()).toEqual({ off: 'The decisions listener could not open (EMFILE); run the command in your terminal.' })
+    expect(decisions()).toEqual({ origin: 'http://127.0.0.1:4602' })
   })
 
-  test('should serve a real listener a mounted handler opened, on a loopback port of its own', async () => {
-    const decisions = mountedDecisions({ cwd: await app('mounted-real'), log: async () => {}, env: { GUREN_DECISIONS: '1' } })
-    const handler = createDevCenterHandler({ cwd: root, decisions })
-    const published = await (await handler.fetch(new Request('http://127.0.0.1/_guren/decisions.json'))).json() as { origin?: string }
+  test('should open a real listener through the default handler, serve its confirmation, and close it once inactive', async () => {
+    const cwd = await app('mounted-real')
+    const previous = process.env.GUREN_DECISIONS
+    process.env.GUREN_DECISIONS = '1'
+    let listening = true
     try {
+      const handler = createDevCenterHandler({ cwd, active: () => listening })
+      const published = await (await handler.fetch(new Request('http://127.0.0.1/_guren/decisions.json'))).json() as { origin?: string }
       expect(isDecisionsOrigin(published.origin)).toBe(true)
-      expect((await fetch(`${published.origin}/nothing`)).status).toBe(404)
+      const confirmation = await fetch(decisionConfirmUrl(published.origin!, 'approve', 'comments'))
+      expect(confirmation.status).toBe(200)
+      expect(await confirmation.text()).toContain('comments.plan.json')
+      const rebound = await (await handler.fetch(new Request('http://attacker.example/_guren/decisions.json'))).json() as { off?: string }
+      expect(rebound.off).toContain('loopback host name')
+      listening = false
+      expect((await fetch(`${published.origin}/confirm`)).status).toBe(404)
+      await Bun.sleep(50)
+      await expect(fetch(`${published.origin}/confirm`)).rejects.toThrow()
     } finally {
-      // The next handler for this checkout closes it, as a reload does.
-      mountedDecisions({ cwd: join(root, 'mounted-real'), log: async () => {}, env: {} })
+      if (previous === undefined) delete process.env.GUREN_DECISIONS
+      else process.env.GUREN_DECISIONS = previous
+      listening = false
     }
   })
 })

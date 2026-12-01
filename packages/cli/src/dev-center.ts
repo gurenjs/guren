@@ -8,6 +8,7 @@ import { createRemoteHandler, type RemoteOptions } from './dev-center-remote'
 import { createChangeHandler, readChange, type ChangeReadOptions } from './dev-center-change'
 import { mountedDecisions } from './dev-center-decisions'
 import { appendDecision } from './dev-center-dir'
+import { isLoopbackHostname } from './loopback-address'
 import { createFactoryRead, createLineHandler } from './dev-center-line'
 import type { FactoryStatusReport } from './factory-status'
 import { handleEvidenceRequest, serveBrowserScreenshot } from './dev-center-evidence'
@@ -41,6 +42,8 @@ export function createDevCenterHandler(options: {
   viteUrl?: () => string | undefined
   /** Where the decisions listener answers; `guren dev-center` passes its own, and a mounted Dev Center opens one under `GUREN_DECISIONS=1`. */
   decisions?: () => DecisionsAvailability
+  /** The mounting application's state: listening, with the MCP gate open. A mounted listener closes once it is `false`. */
+  active?: () => boolean
 }): { fetch(request: Request): Promise<Response> } {
   const load = options.graph ?? freshApplicationGraph
   // Plan files and .guren/plans/ only, as `guren_get_plans` reads them, so no child process is needed.
@@ -52,7 +55,7 @@ export function createDevCenterHandler(options: {
   const change = createChangeHandler(options.cwd, options.change)
   const line = createLineHandler(options.cwd, factory)
   const viteUrl = options.viteUrl ?? (() => process.env.VITE_DEV_SERVER_URL)
-  const decisions = options.decisions ?? mountedDecisions({ cwd: options.cwd, log: (entry) => appendDecision(options.cwd, entry) })
+  const decisions = options.decisions ?? mountedDecisions({ cwd: options.cwd, log: (entry) => appendDecision(options.cwd, entry), active: options.active })
   let running: Promise<GraphResult> | undefined
   let queued: Promise<GraphResult> | undefined
   const start = (): Promise<GraphResult> => {
@@ -98,7 +101,11 @@ export function createDevCenterHandler(options: {
         catch { return Response.json({ schemaVersion: 1, error: { code: 'read-failed', message: 'Plans could not be read.' } }, { headers, status: 503 }) }
       }
       if (path === BOARDS_JSON_PATH) return handleBoardListRequest(options.cwd, options.boards)
-      if (path === DECISIONS_JSON_PATH) return Response.json({ schemaVersion: 1, ...decisions() }, { headers })
+      if (path === DECISIONS_JSON_PATH) {
+        // A rebound page reaches the mounted Dev Center under its own name, and would open a listener and read its address.
+        if (!isLoopbackHostname(new URL(request.url).hostname)) return Response.json({ schemaVersion: 1, off: 'Decisions are offered to a page on a loopback host name only.' }, { headers })
+        return Response.json({ schemaVersion: 1, ...decisions() }, { headers })
+      }
       if (path === INBOX_JSON_PATH || path === INBOX_LINE_PATH) return inbox(request)
       if (path === INBOX_REMOTE_PATH) return remote(request)
       if (path === LINE_JSON_PATH) return line(request)

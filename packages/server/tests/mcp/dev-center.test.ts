@@ -98,3 +98,24 @@ test('Dev Center board edits reach the CLI handler in an auth app, on the terms 
     expect((await app.fetch(post('http://localhost', '/_guren/boards/demo'), local)).status).toBe(403)
   } finally { await app.stop() }
 })
+
+test('Dev Center opens a decisions listener while the app listens under GUREN_DECISIONS=1, and closes it with app.stop()', async () => {
+  process.env.NODE_ENV = 'development'
+  process.env.GUREN_MCP = '1'
+  process.env.GUREN_DECISIONS = '1'
+  const app = new Application()
+  await app.boot()
+  const idle = await (await app.fetch(new Request('http://localhost/_guren/decisions.json'), local)).json() as { off?: string }
+  expect(idle.off).toContain('not listening')
+  const { port } = await app.listen({ port: 0, hostname: '127.0.0.1', vite: false })
+  let origin: string | undefined
+  try {
+    const published = await (await fetch(`http://127.0.0.1:${port}/_guren/decisions.json`)).json() as { origin?: string }
+    origin = published.origin
+    expect(origin).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/)
+    expect((await fetch(`${origin}/confirm?action=approve&plan=missing`)).status).toBe(200)
+  } finally { await app.stop() }
+  expect((await fetch(`${origin}/confirm`)).status).toBe(404)
+  await Bun.sleep(50)
+  await expect(fetch(`${origin}/confirm`)).rejects.toThrow()
+})

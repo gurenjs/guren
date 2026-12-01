@@ -52,7 +52,6 @@ export interface AddReviewResult {
   devSetsDecisions?: boolean
 }
 
-/** What the command prints after writing: the label commands, the duplicate gate when there is one, and the decisions flag. */
 export function reviewNextSteps(result: Pick<AddReviewResult, 'duplicateGate' | 'reviewDoc' | 'devSetsDecisions'>): string[] {
   const reviewDoc = result.reviewDoc
   return [
@@ -85,12 +84,25 @@ export async function addReview(options: WriterOptions = {}): Promise<AddReviewR
   return { created: [...created, ...written.map((file) => join(cwd, file))], duplicateGate: workflows.some(runsBareGate), reviewDoc, devSetsDecisions: await devSetsDecisions(cwd) }
 }
 
-/** A heuristic over the `dev` script's text, like {@link runsBareGate}: one it cannot read gets the offer. */
+/**
+ * Whether a command of `script` is prefixed by the assignment `GUREN_DECISIONS=1`, read as a shell reads the leading
+ * `NAME=value` words of each command; a mention anywhere else (`echo GUREN_DECISIONS=1`) still gets the offer.
+ */
+export function scriptSetsDecisions(script: string): boolean {
+  return script.split(/&&|\|\||;|\|/).some((command) => {
+    for (const word of command.trim().split(/\s+/)) {
+      if (word === 'GUREN_DECISIONS=1') return true
+      if (!/^[A-Za-z_][A-Za-z0-9_]*=/.test(word)) return false
+    }
+    return false
+  })
+}
+
 async function devSetsDecisions(cwd: string): Promise<boolean> {
   try {
     const manifest = JSON.parse(await readFile(join(cwd, 'package.json'), 'utf8')) as { scripts?: Record<string, unknown> }
     const dev = manifest.scripts?.dev
-    return typeof dev === 'string' && /(^|\s)GUREN_DECISIONS=1(\s|$)/.test(dev)
+    return typeof dev === 'string' && scriptSetsDecisions(dev)
   } catch {
     return false
   }

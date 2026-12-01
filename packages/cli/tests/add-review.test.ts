@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
-import { addReview, REVIEW_LANE_LABELS, reviewFileEntries, reviewNextSteps, runsBareGate } from '../src/add-review'
+import { addReview, REVIEW_LANE_LABELS, reviewFileEntries, reviewNextSteps, runsBareGate, scriptSetsDecisions } from '../src/add-review'
 import { readReviewPolicySource } from '../src/change/review-policy'
 import { builtinSubCommands } from '../src/commands'
 import { PLAN_COMMAND_CLASSES } from '../src/plan/command-allowlist'
@@ -177,6 +177,14 @@ describe('guren add review', () => {
     await writeFile(join(app, 'package.json'), JSON.stringify({ scripts: { dev: 'GUREN_MCP=1 GUREN_DECISIONS=1 bun run dev:server' } }), 'utf8')
     expect((await addReview({ cwd: app })).devSetsDecisions).toBe(true)
     expect((await addReview({ cwd: await createApp() })).devSetsDecisions).toBe(false)
+  })
+
+  test('should read the flag only where a command is prefixed by it', () => {
+    expect(scriptSetsDecisions('bun run codegen && GUREN_MCP=1 GUREN_DECISIONS=1 bun run dev:server')).toBe(true)
+    expect(scriptSetsDecisions('GUREN_DECISIONS=1 bun run dev:server')).toBe(true)
+    expect(scriptSetsDecisions('echo GUREN_DECISIONS=1 && bun run dev:server')).toBe(false)
+    expect(scriptSetsDecisions('GUREN_MCP=1 bun run dev:server --env GUREN_DECISIONS=1')).toBe(false)
+    expect(scriptSetsDecisions('GUREN_DECISIONS=0 bun run dev:server')).toBe(false)
   })
 
   test('should be registered, and refused to a plan', () => {
