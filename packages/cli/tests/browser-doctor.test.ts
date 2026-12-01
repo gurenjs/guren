@@ -119,7 +119,7 @@ describe('examine', () => {
   })
 
   test('fails a landmark whose body cannot be read, keeping the report', async () => {
-    const broken = () => new Response(new ReadableStream({ start(controller) { controller.error(new Error('reset')) } }), { status: 200 })
+    const broken = () => new Response(new ReadableStream({ start(controller) { controller.error(new Error('reset')) } }), { status: 200, headers: { 'Content-Type': 'text/html' } })
     const report = await examine(map([feature('posts', '/posts', 'posts/Index')]), ORIGIN, io({ '/posts': broken }))
     expect(report.features[0]).toMatchObject({ status: 'fail' })
     expect(report.features[0]!.reason).toContain('The body could not be read')
