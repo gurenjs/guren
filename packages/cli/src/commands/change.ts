@@ -194,3 +194,18 @@ export const changePolicyCommand = defineCommand({
     if (result.files.some((file) => file.state === 'stale' || file.state === 'missing')) markCommandFailed()
   },
 })
+
+export const changeStatsCommand = defineCommand({
+  meta: { name: 'change:stats', description: 'Count what git and docs/ give of RFC 0040 §11 over a window: reverts touching the app with what they revert, plans closed, waivers taken and lessons by status. Writes nothing and runs no application code.' },
+  args: {
+    since: { type: 'string', description: 'Start of the window, an ISO 8601 date (default: 30 days before --until).' },
+    until: { type: 'string', description: 'End of the window, exclusive, an ISO 8601 date (default: now).' },
+    json: { type: 'boolean', description: 'Print the report as JSON.' },
+    app: { type: 'string', description: 'Application root directory.' },
+  },
+  async run({ args }) {
+    const { changeStats, formatChangeStats } = await import('../change-stats')
+    const report = await changeStats(resolve(args.app ?? process.cwd()), { since: args.since, until: args.until })
+    console.log(args.json ? JSON.stringify(report, null, 2) : formatChangeStats(report))
+  },
+})

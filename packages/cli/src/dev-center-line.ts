@@ -2,7 +2,7 @@
  * The Dev Center's line page (RFC 0040 §12, "The line page"): `factory:status` per stage with what it read and the
  * command that moves it on, read with `--remote` so the merge stage is judged where `gh` can read the rules. The
  * inbox's line items come from the same read, so the two pages start one introspection between them. The numbers of
- * §11 come from `change:stats`, which this version does not have, and the page says so.
+ * §11 are not on the page yet; `guren change:stats` prints the ones git and `docs/` give, and the page says so.
  */
 import { createSharedRead, INBOX_VERSION, inboxResponse } from './dev-center-inbox'
 import { factoryStatus, type FactoryStatusReport } from './factory-status'
@@ -18,7 +18,7 @@ export interface LineReport {
 
 export type LineRead = LineReport | { schemaVersion: typeof INBOX_VERSION; status: 'reading' }
 
-export const LINE_STATS_UNCOUNTED = 'The share of changes per lane, the escaped defects and the other numbers of RFC 0040 §11 come from change:stats, which this version does not have.'
+export const LINE_STATS_UNCOUNTED = 'The share of changes per lane, the escaped defects and the other numbers of RFC 0040 §11 are not shown here yet. guren change:stats prints the ones git and docs/ give: reverts, plans closed, waivers and lessons.'
 /** One read answers every tab this long: the review stage introspects the app and the merge stage asks `gh`. */
 export const LINE_PAGE_REUSE_MS = 30_000
 /** Under the mounted server's 10 s idle timeout: a slower read answers `reading`, and the page asks again. */

@@ -104,6 +104,7 @@ export const PLAN_COMMAND_CLASSES: Readonly<Record<string, 'generator' | PlanCom
   'change:evidence': 'process',
   'change:policy': 'process',
   'change:records': 'process',
+  'change:stats': 'reads-only',
   'route:list': 'reads-only',
   'model:list': 'reads-only',
   'tool:list': 'reads-only',
