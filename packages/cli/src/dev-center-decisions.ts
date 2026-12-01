@@ -2,8 +2,8 @@
  * The decisions listener (RFC 0040 §12, "Deciding there"): a person approves or closes a plan, waives an element,
  * reviews a pull request or triages an issue by clicking on a confirmation served from a loopback port of its own,
  * never from a page on the application's origin. The token lives only in that document; the endpoint takes its exact
- * `Origin` and the token in a header, reads the target again, and only then runs the command it builds. Opened by
- * `guren dev-center` under `GUREN_DECISIONS=1`; it does not tell a person from an agent's browser.
+ * `Origin` and the token in a header, reads the target again, and only then runs the command it builds. Opened under
+ * `GUREN_DECISIONS=1` by `guren dev-center` and by the mounted Dev Center; it does not tell a person from an agent's browser.
  */
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 
@@ -11,7 +11,7 @@ import { z } from 'zod'
 
 import { answer, BASE_HEADERS, DECISION_PATH, DECISION_TOKEN_HEADER, decisionPage, decisionRows, finishDecision, GRANT, grantConfirmation, logDecisionStart, refusedPage, takeGrant, type DecisionContext, type DecisionLogEntry } from './dev-center-decision-page'
 import { confirmIssue, confirmPull, decideIssue, decidePull, IssueTriageSchema, PullReviewSchema } from './dev-center-decisions-github'
-import type { PlanDecision } from './dev-center-links'
+import type { DecisionsAvailability, PlanDecision } from './dev-center-links'
 import { lastReport, planReadiness, refusalText, runReadinessChild, STACK_FRAME, type ReadinessRunner } from './dev-center-readiness'
 import { locatePlan } from './dev-center-review'
 import { escapeHtml } from './docs-render'
@@ -30,7 +30,7 @@ const REASON_LIMIT = 2000
 /** Why the listener stays closed, or `undefined` when it may open. */
 export function decisionsOff(env: NodeJS.ProcessEnv = process.env): string | undefined {
   if (env.NODE_ENV === 'production') return 'Decisions are never taken under NODE_ENV=production.'
-  if (env[DECISIONS_ENV] !== '1') return `Start guren dev-center with ${DECISIONS_ENV}=1 to decide here; until then, run the command in your terminal.`
+  if (env[DECISIONS_ENV] !== '1') return `Start the Dev Center with ${DECISIONS_ENV}=1 (guren dev-center, or the dev server that mounts it) to decide here; until then, run the command in your terminal.`
   return undefined
 }
 
@@ -210,12 +210,13 @@ export interface DecisionsListener {
 }
 
 /** Opens the listener on a loopback port the system picks, with a fresh token; callers check {@link decisionsOff} first. */
-export function startDecisionsListener(options: { cwd: string; log: DecisionContext['log']; run?: ReadinessRunner; gh?: GhRunner; now?: () => Date; port?: number }): DecisionsListener {
+export function startDecisionsListener(options: { cwd: string; log: DecisionContext['log']; run?: ReadinessRunner; gh?: GhRunner; now?: () => Date; port?: number; unref?: boolean }): DecisionsListener {
   const token = randomBytes(32).toString('hex')
   const ctx: DecisionContext = { cwd: options.cwd, origin: '', token, run: options.run ?? runReadinessChild, gh: options.gh ?? defaultGh, log: options.log, now: options.now ?? (() => new Date()) }
   // The dry run and the command each run a child and can outlast Bun's 10 s default.
   const server = Bun.serve({ hostname: '127.0.0.1', port: options.port ?? 0, idleTimeout: 255, fetch: (request, served) => handleDecisionRequest(request, served, ctx) })
   ctx.origin = `http://127.0.0.1:${server.port}`
+  if (options.unref) server.unref()
   return {
     origin: ctx.origin,
     stop: async () => {
@@ -224,5 +225,36 @@ export function startDecisionsListener(options: { cwd: string; log: DecisionCont
       await server.stop(true)
       await ctx.queue
     },
+  }
+}
+
+const MOUNTED_LISTENERS = Symbol.for('guren.cli.mountedDecisions')
+
+type GlobalWithListeners = typeof globalThis & { [MOUNTED_LISTENERS]?: Map<string, DecisionsListener> }
+
+/**
+ * The listener of the Dev Center an application mounts: opened on the first read of its address, which the application
+ * answers only once it listens, and unreferenced, since no provider hook closes it with `app.stop()`. A `bun --hot`
+ * reload builds a new handler, which closes the listener the last one opened, and its token with it.
+ */
+export function mountedDecisions(options: { cwd: string; log: DecisionContext['log']; env?: NodeJS.ProcessEnv; start?: typeof startDecisionsListener }): () => DecisionsAvailability {
+  const listeners = ((globalThis as GlobalWithListeners)[MOUNTED_LISTENERS] ??= new Map())
+  const previous = listeners.get(options.cwd)
+  listeners.delete(options.cwd)
+  void previous?.stop().catch(() => undefined)
+  const off = decisionsOff(options.env ?? process.env)
+  const start = options.start ?? startDecisionsListener
+  let opened: DecisionsAvailability | undefined
+  return () => {
+    if (off !== undefined) return { off }
+    if (opened) return opened
+    try {
+      const listener = start({ cwd: options.cwd, log: options.log, unref: true })
+      listeners.set(options.cwd, listener)
+      opened = { origin: listener.origin }
+    } catch (error) {
+      opened = { off: `The decisions listener could not open (${error instanceof Error ? error.message : String(error)}); run the command in your terminal.` }
+    }
+    return opened
   }
 }

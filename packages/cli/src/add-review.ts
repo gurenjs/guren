@@ -48,16 +48,20 @@ export interface AddReviewResult {
   duplicateGate: boolean
   /** `REVIEW.md`: written from the application, kept as it was, or why it could not be generated. */
   reviewDoc: 'written' | 'kept' | { failed: string }
+  /** The `dev` script already sets `GUREN_DECISIONS=1`, so the offer to add it is not printed. */
+  devSetsDecisions?: boolean
 }
 
-/** What the command prints after writing: the label commands, and the duplicate gate when there is one. */
-export function reviewNextSteps(result: Pick<AddReviewResult, 'duplicateGate' | 'reviewDoc'>): string[] {
+/** What the command prints after writing: the label commands, the duplicate gate when there is one, and the decisions flag. */
+export function reviewNextSteps(result: Pick<AddReviewResult, 'duplicateGate' | 'reviewDoc' | 'devSetsDecisions'>): string[] {
   const reviewDoc = result.reviewDoc
   return [
     ...(reviewDoc === 'kept' ? [`${REVIEW_DOC_FILE} exists and was left as it is; \`bunx guren change:policy\` regenerates its block, and keeps \`.cursor/BUGBOT.md\` for an app that reviews with Cursor.`] : []),
     ...(typeof reviewDoc === 'object' ? [`${REVIEW_DOC_FILE} was not written: ${reviewDoc.failed}. Run \`bunx guren change:policy\` once that is fixed.`] : []),
     ...(result.duplicateGate ? ['.github/workflows/ci.yml appears to run `bunx guren gate`, which the Change workflow now runs too. Check that step, and remove it once the Change workflow has passed on a pull request.'] : []),
     `Create the labels the pull request template asks for (a reviewer can only pick one that exists):\n${REVIEW_LANE_LABELS.map((label) => `  gh label create ${label.name} --color ${label.color} --description "${label.description}"`).join('\n')}`,
+    // Offered, never written: opening the decisions listener is the owner's act (RFC 0040 §12).
+    ...(result.devSetsDecisions ? [] : ['To approve plans, review pull requests and triage issues from the Dev Center, add `GUREN_DECISIONS=1` to the `dev` script beside `GUREN_MCP=1`. Nothing sets it for you, and `browser:serve` turns it off.']),
   ]
 }
 
@@ -78,7 +82,18 @@ export async function addReview(options: WriterOptions = {}): Promise<AddReviewR
   const created = await writeScaffoldFiles(reviewFileEntries({ cursor }), { ...options, skipExisting: !options.force })
   const workflows = await Promise.all(CI_WORKFLOWS.map((file) => readFile(join(cwd, file), 'utf8').catch(() => '')))
   const { reviewDoc, written } = await writeReviewDoc(cwd, cursor)
-  return { created: [...created, ...written.map((file) => join(cwd, file))], duplicateGate: workflows.some(runsBareGate), reviewDoc }
+  return { created: [...created, ...written.map((file) => join(cwd, file))], duplicateGate: workflows.some(runsBareGate), reviewDoc, devSetsDecisions: await devSetsDecisions(cwd) }
+}
+
+/** A heuristic over the `dev` script's text, like {@link runsBareGate}: one it cannot read gets the offer. */
+async function devSetsDecisions(cwd: string): Promise<boolean> {
+  try {
+    const manifest = JSON.parse(await readFile(join(cwd, 'package.json'), 'utf8')) as { scripts?: Record<string, unknown> }
+    const dev = manifest.scripts?.dev
+    return typeof dev === 'string' && /(^|\s)GUREN_DECISIONS=1(\s|$)/.test(dev)
+  } catch {
+    return false
+  }
 }
 
 /** The author owns REVIEW.md once it exists, `--force` or not: only its generated block is ever rewritten, by `change:policy`. */

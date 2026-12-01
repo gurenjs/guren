@@ -4,7 +4,7 @@ import { join } from 'node:path'
 
 import { createDevCenterHandler } from '../src/dev-center'
 import { grantConfirmation } from '../src/dev-center-decision-page'
-import { DECISION_TOKEN_HEADER, decisionsOff, handleDecisionRequest, type DecisionContext, type DecisionLogEntry } from '../src/dev-center-decisions'
+import { DECISION_TOKEN_HEADER, decisionsOff, handleDecisionRequest, mountedDecisions, type DecisionContext, type DecisionLogEntry, type DecisionsListener } from '../src/dev-center-decisions'
 import { decisionConfirmUrl, isDecisionsOrigin } from '../src/dev-center-links'
 import type { ChildRun } from '../src/dev-center-readiness'
 import { locatePlan } from '../src/dev-center-review'
@@ -273,6 +273,66 @@ describe('the Dev Center and its decisions listener', () => {
       expect('running' in again).toBe(true)
     } finally {
       await serving.stop()
+    }
+  })
+})
+
+describe('the decisions listener of a mounted Dev Center', () => {
+  /** A start that opens nothing, recording each call and each stop. */
+  function fakeStart(events: string[]) {
+    let opened = 0
+    return (options: { unref?: boolean }): DecisionsListener => {
+      opened += 1
+      const origin = `http://127.0.0.1:${4600 + opened}`
+      events.push(`start ${origin} unref=${options.unref}`)
+      return { origin, stop: async () => { events.push(`stop ${origin}`) } }
+    }
+  }
+
+  test('should open on the first read of its address, unreferenced, and answer the same one after', () => {
+    const events: string[] = []
+    const decisions = mountedDecisions({ cwd: join(root, 'mounted-on'), log: async () => {}, env: { GUREN_DECISIONS: '1' }, start: fakeStart(events) })
+    expect(events).toEqual([])
+    expect(decisions()).toEqual({ origin: 'http://127.0.0.1:4601' })
+    expect(decisions()).toEqual({ origin: 'http://127.0.0.1:4601' })
+    expect(events).toEqual(['start http://127.0.0.1:4601 unref=true'])
+  })
+
+  test('should open nothing without the flag or under production', () => {
+    const events: string[] = []
+    for (const env of [{}, { GUREN_DECISIONS: '1', NODE_ENV: 'production' }]) {
+      const answer = mountedDecisions({ cwd: join(root, 'mounted-off'), log: async () => {}, env, start: fakeStart(events) })()
+      expect('off' in answer).toBe(true)
+    }
+    expect(events).toEqual([])
+  })
+
+  test('should close the listener a reloaded handler replaces, so its token goes with it', async () => {
+    const events: string[] = []
+    const cwd = join(root, 'mounted-reload')
+    const start = fakeStart(events)
+    mountedDecisions({ cwd, log: async () => {}, env: { GUREN_DECISIONS: '1' }, start })()
+    const reloaded = mountedDecisions({ cwd, log: async () => {}, env: { GUREN_DECISIONS: '1' }, start })
+    await Bun.sleep(0)
+    expect(reloaded()).toEqual({ origin: 'http://127.0.0.1:4602' })
+    expect(events).toEqual(['start http://127.0.0.1:4601 unref=true', 'stop http://127.0.0.1:4601', 'start http://127.0.0.1:4602 unref=true'])
+  })
+
+  test('should say why when the listener cannot open', () => {
+    const answer = mountedDecisions({ cwd: join(root, 'mounted-failed'), log: async () => {}, env: { GUREN_DECISIONS: '1' }, start: () => { throw new Error('EADDRINUSE') } })()
+    expect(answer).toEqual({ off: 'The decisions listener could not open (EADDRINUSE); run the command in your terminal.' })
+  })
+
+  test('should serve a real listener a mounted handler opened, on a loopback port of its own', async () => {
+    const decisions = mountedDecisions({ cwd: await app('mounted-real'), log: async () => {}, env: { GUREN_DECISIONS: '1' } })
+    const handler = createDevCenterHandler({ cwd: root, decisions })
+    const published = await (await handler.fetch(new Request('http://127.0.0.1/_guren/decisions.json'))).json() as { origin?: string }
+    try {
+      expect(isDecisionsOrigin(published.origin)).toBe(true)
+      expect((await fetch(`${published.origin}/nothing`)).status).toBe(404)
+    } finally {
+      // The next handler for this checkout closes it, as a reload does.
+      mountedDecisions({ cwd: join(root, 'mounted-real'), log: async () => {}, env: {} })
     }
   })
 })

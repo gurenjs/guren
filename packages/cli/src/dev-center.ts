@@ -6,6 +6,8 @@ import { handleBoardListRequest, handleBoardRequest } from './dev-center-board'
 import { createInboxHandler, type InboxSources } from './dev-center-inbox'
 import { createRemoteHandler, type RemoteOptions } from './dev-center-remote'
 import { createChangeHandler, readChange, type ChangeReadOptions } from './dev-center-change'
+import { mountedDecisions } from './dev-center-decisions'
+import { appendDecision } from './dev-center-dir'
 import { createFactoryRead, createLineHandler } from './dev-center-line'
 import type { FactoryStatusReport } from './factory-status'
 import { handleEvidenceRequest, serveBrowserScreenshot } from './dev-center-evidence'
@@ -16,8 +18,6 @@ import { devCenterShell } from './dev-center-shell'
 import { readPlanOverview, type PlanOverview } from './docs-viewer-plans'
 import { serveMcpAppsSandbox } from './mcp-apps-sandbox'
 import { readUiCatalog, uiCatalogPreviewOrigin, type UiCatalog } from './ui-catalog'
-
-const MOUNTED_DECISIONS_OFF = 'Decisions are taken in the Dev Center guren dev-center serves, started with GUREN_DECISIONS=1; here, run the command in your terminal.'
 
 /** The mounting server owns activation and peer/origin checks, as for dev MCP. */
 export function createDevCenterHandler(options: {
@@ -39,7 +39,7 @@ export function createDevCenterHandler(options: {
   line?: (cwd: string) => Promise<FactoryStatusReport>
   /** The app's Vite dev server, which renders the catalog's preview. */
   viteUrl?: () => string | undefined
-  /** Where the decisions listener answers; `guren dev-center` opens one under `GUREN_DECISIONS=1`, the mounted Dev Center none yet. */
+  /** Where the decisions listener answers; `guren dev-center` passes its own, and a mounted Dev Center opens one under `GUREN_DECISIONS=1`. */
   decisions?: () => DecisionsAvailability
 }): { fetch(request: Request): Promise<Response> } {
   const load = options.graph ?? freshApplicationGraph
@@ -52,6 +52,7 @@ export function createDevCenterHandler(options: {
   const change = createChangeHandler(options.cwd, options.change)
   const line = createLineHandler(options.cwd, factory)
   const viteUrl = options.viteUrl ?? (() => process.env.VITE_DEV_SERVER_URL)
+  const decisions = options.decisions ?? mountedDecisions({ cwd: options.cwd, log: (entry) => appendDecision(options.cwd, entry) })
   let running: Promise<GraphResult> | undefined
   let queued: Promise<GraphResult> | undefined
   const start = (): Promise<GraphResult> => {
@@ -97,7 +98,7 @@ export function createDevCenterHandler(options: {
         catch { return Response.json({ schemaVersion: 1, error: { code: 'read-failed', message: 'Plans could not be read.' } }, { headers, status: 503 }) }
       }
       if (path === BOARDS_JSON_PATH) return handleBoardListRequest(options.cwd, options.boards)
-      if (path === DECISIONS_JSON_PATH) return Response.json({ schemaVersion: 1, ...(options.decisions?.() ?? { off: MOUNTED_DECISIONS_OFF }) }, { headers })
+      if (path === DECISIONS_JSON_PATH) return Response.json({ schemaVersion: 1, ...decisions() }, { headers })
       if (path === INBOX_JSON_PATH || path === INBOX_LINE_PATH) return inbox(request)
       if (path === INBOX_REMOTE_PATH) return remote(request)
       if (path === LINE_JSON_PATH) return line(request)

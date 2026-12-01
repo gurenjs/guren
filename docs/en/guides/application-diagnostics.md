@@ -332,6 +332,12 @@ GUREN_DECISIONS=1 bunx guren dev-center
 A start or `--ensure` under the flag that finds a Dev Center running without it
 says so and names these two commands.
 
+The Dev Center your dev server mounts at `/_guren` takes the same flag. Add
+`GUREN_DECISIONS=1` to the `dev` script beside `GUREN_MCP=1`, which
+`guren add review` offers to you and never writes itself. That Dev Center opens
+its listener the first time a page asks for the listener's address, and a
+`bun --hot` reload replaces it with a new one and a new token.
+
 It then opens a second listener, on another loopback port the system picks, and
 a check that would go through also offers **Confirm plan:approve here** (or
 close, or waive). The link opens a confirmation on that listener: the action,
@@ -349,8 +355,8 @@ cannot be framed or fetched from another origin, so a script in an application
 page cannot take a decision. It still cannot tell you from an agent driving a
 browser, so the flag is yours to set and no template or hook sets it. A plan
 proposed in a pull request is never approved here: approve the pull request.
-The mounted Dev Center (`bun run dev`) has no listener yet and keeps giving you
-the command. Without the flag, nothing changes: approving, waiving and closing
+`guren browser:serve` sets the flag to `0`, so the app an agent drives for
+browser verification has no listener, whatever its `.env` says. Without the flag, nothing changes: approving, waiving and closing
 stay commands you run.
 
 The same listener takes two decisions on GitHub, through your own `gh`. A pull

@@ -169,6 +169,16 @@ describe('guren add review', () => {
     expect(reviewNextSteps({ duplicateGate: true, reviewDoc: 'written' })[0]).toContain('ci.yml appears to run')
   })
 
+  test('should offer the decisions flag for the dev script, and leave it out once the script sets it', async () => {
+    expect(reviewNextSteps({ duplicateGate: false, reviewDoc: 'written' }).at(-1)).toContain('add `GUREN_DECISIONS=1` to the `dev` script')
+    expect(reviewNextSteps({ duplicateGate: false, reviewDoc: 'written', devSetsDecisions: true }).join('\n')).not.toContain('GUREN_DECISIONS')
+
+    const app = await createApp()
+    await writeFile(join(app, 'package.json'), JSON.stringify({ scripts: { dev: 'GUREN_MCP=1 GUREN_DECISIONS=1 bun run dev:server' } }), 'utf8')
+    expect((await addReview({ cwd: app })).devSetsDecisions).toBe(true)
+    expect((await addReview({ cwd: await createApp() })).devSetsDecisions).toBe(false)
+  })
+
   test('should be registered, and refused to a plan', () => {
     expect(Object.keys((builtinSubCommands.add as { subCommands: Record<string, unknown> }).subCommands)).toContain('review')
     expect(PLAN_COMMAND_CLASSES['add review']).toBe('deploy')

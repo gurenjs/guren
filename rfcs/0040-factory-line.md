@@ -1765,8 +1765,13 @@ place. Decisions are confirmed on a listener of their own:
   task that is ready (§5).
 
 **Shipped first in `guren dev-center` (2026-12-01).** The listener opens in the
-Dev Center `guren dev-center` serves, before it records its address; the
-mounted Dev Center and `browser:serve`'s removal of the flag follow. Its log is
+Dev Center `guren dev-center` serves, before it records its address. The
+mounted Dev Center opens it on the first read of its address, which the
+application answers only once it listens; no provider hook runs on `app.stop()`,
+so the listener is unreferenced and closes with the process, and a `bun --hot`
+reload closes it when the new handler is built. `browser:serve` sets the flag to
+`0` rather than removing it, since Bun loads an application's `.env` for a name
+the environment lacks, and `guren add review` prints the offer. Its log is
 `.guren/dev-center/decisions.log`, since `.guren/` is not ignored in an
 application and that directory ignores itself. The confirmation runs no dry run
 (a navigation can request it); the confirmed request runs it, and the command
