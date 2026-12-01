@@ -1265,8 +1265,8 @@ a pull request, merging it is the approval, by this protocol:
 **Amended in implementation (2026-12-01), approval by merge in CI.** CI is a fresh clone: `change:evidence`
 asks GitHub the same questions for each proposed plan at the head, through `gh`
 and the workflow's `GITHUB_TOKEN`, and reads a plan a merge approved as approved
-for that run alone: nothing is cached, the plan's steps run as an approved plan's
-do, and a refusal is the `plan-unapproved` hold's reason. A proposed plan closed at
+for that run alone, asked before the gate: nothing is cached, the gate's check
+and the plan's steps read it as an approved plan, and a refusal is the `plan-unapproved` hold's reason. A proposed plan closed at
 its hash is read as closed without asking. `change:lane` stays a
 reader of git objects unless `--merge-approvals` is passed. The workflow
 `guren add review` writes grants `pull-requests: read` for the reviews.

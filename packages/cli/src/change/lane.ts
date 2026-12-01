@@ -844,7 +844,7 @@ function schemaResidue(text: string | null, file: string | undefined, tables: re
 }
 
 /** The plans at the head with the standing each has there, read from the head's own records, and the open ones. */
-async function readChangePlans(reader: ChangeReader, head: ReadonlySet<string>, appPrefix: string, mergeApprovals: MergeApprovalReader | undefined): Promise<{ listed: ChangePlan[]; open: OpenPlan[] }> {
+export async function readChangePlans(reader: ChangeReader, head: ReadonlySet<string>, appPrefix: string, mergeApprovals: MergeApprovalReader | undefined): Promise<{ listed: ChangePlan[]; open: OpenPlan[] }> {
   const inputs = [...head].filter(isPlanInput)
   if (!inputs.some((path) => isPlanFileName(posix.basename(path)))) return { listed: [], open: [] }
   const root = await reader.materialize('head', inputs)
@@ -876,7 +876,8 @@ async function readChangePlans(reader: ChangeReader, head: ReadonlySet<string>, 
         const closed = await readPlanClosedHash(root, planSlug(path))
         const state = 'unreadable' in closed ? 'unreadable' : closed.hash === hash ? 'closed' : 'open'
         plans.push({ file, hash, standing: state, ...merge })
-        if (state === 'open') open.push({ file, plan })
+        // A merge-approved plan has no approvals file: its proposal reached the mainline in the merge a person approved.
+        if (state === 'open') open.push({ file, plan, ...(merge.mergeApproval ? { approvalRecord: toPosixRelative(root, planProposalPath(path)) } : {}) })
       }
     } catch {
       plans.push({ file, hash: '', standing: 'unreadable' })

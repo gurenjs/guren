@@ -25,7 +25,7 @@ export type MergeApprovalReader = (query: MergeApprovalQuery) => Promise<MergeAp
 export function mergeApprovalReader(cwd: string, gh: GhRunner = defaultGh): MergeApprovalReader {
   let repository: Promise<GhRepository | undefined> | undefined
   return async ({ plan, files, hash, digest }) => {
-    repository ??= ghRepository(gh, cwd)
+    repository ??= ghRepository(gh, cwd).catch(() => undefined)
     const found = await repository
     if (!found) return { refused: 'gh could not name the repository (no gh, no login or token, or no GitHub remote), so whether a merge approved the plan was not read.' }
     try {

@@ -12,7 +12,7 @@ import { runGit } from '../changed-files'
 import { ownCliVersion } from '../cli-entry'
 import type { GateReport } from '../gate'
 import { writeFileAtomic } from '../plan/beside'
-import { declarationNote, judgeChangeLane, rendersPages, type ChangeLaneReport, type Lane } from './lane'
+import { declarationNote, judgeChangeLane, readChangePlans, rendersPages, type ChangeLaneReport, type Lane } from './lane'
 import { buildReadingList, renderReadingList, type ReadingList } from './reading-list'
 import { REVIEW_DOC_FILE, syncReviewDoc, type ReviewDocResult } from './review-doc'
 import { policyNote, REVIEW_POLICY_FILE } from './review-policy'
@@ -21,7 +21,8 @@ import { changeAdvisories } from './revision-advisories'
 import { loadBaseRecord } from './base-record'
 import { auditChangeRevisions, readHeadRecords, type HeadRecords } from './revision-audit'
 import type { SecurityRecords } from './security-records'
-import type { MergeApprovalReader } from './merge-approvals'
+import type { MergeApprovalReader, MergeApprovalReading } from './merge-approvals'
+import type { PlanMergeReading } from '../plan/approvals'
 import type { RedRunObservation } from './red-runs'
 import type { BehaviourFailure, BrowserEvidenceRun, BrowserEvidenceUnavailable, BrowserRunOptions } from './browser-evidence'
 import { BROWSER_MAP_DIR, BROWSER_MAP_INDEX } from '../browser-map'
@@ -369,6 +370,33 @@ async function judgeLane(cwd: string, base: string, head: string, audit: boolean
   }
 }
 
+/** One answer per question for the run: the gate's readings and the lane's are the same GitHub calls. */
+function askOnce(reader: MergeApprovalReader): MergeApprovalReader {
+  const answers = new Map<string, Promise<MergeApprovalReading>>()
+  return (query) => {
+    const key = JSON.stringify([query.plan, query.files.plan, query.files.proposal, query.hash, query.digest])
+    let answer = answers.get(key)
+    if (!answer) answers.set(key, (answer = reader(query)))
+    return answer
+  }
+}
+
+/** The merge approvals of the head's proposed plans, read from git objects before the gate; a change that does not resolve has none, and the lane says why. */
+async function headMergeReadings(cwd: string, base: string, head: string, mergeApprovals: MergeApprovalReader): Promise<PlanMergeReading[]> {
+  try {
+    const change = await resolveChange(cwd, base, head)
+    const { reader, dispose } = openChange(cwd, change)
+    try {
+      const { listed } = await readChangePlans(reader, await reader.paths('head'), change.appPrefix, mergeApprovals)
+      return listed.flatMap((plan) => (plan.mergeApproval ? [plan.mergeApproval] : []))
+    } finally {
+      await dispose()
+    }
+  } catch {
+    return []
+  }
+}
+
 async function runGateDefault(cwd: string, options: { deps: boolean; routesFile?: string }): Promise<GateReport> {
   const { runGate } = await import('../gate')
   return runGate({ cwd, ...options })
@@ -459,9 +487,15 @@ export async function collectChangeEvidence(options: ChangeEvidenceOptions): Pro
   if (dirty === null) hold('checkout-unreadable', 'git status did not answer, so uncommitted changes could not be ruled out')
   else if (dirty.length > 0) hold('checkout-dirty', `the checkout has ${dirty.length} uncommitted ${dirty.length === 1 ? 'change' : 'changes'} to tracked files, which the gate judged and the change does not hold: ${dirty.slice(0, 5).map((line) => statusPath(line)).join(', ')}`)
 
+  // GitHub's answers for this run, seen by every approval read (the gate's check, plan:verify, the browser map); nothing is cached.
+  // Asked before the gate: its check holds back a scaffolded routes file only while that file's plan reads as open.
+  const { withPlanMergeReadings } = await import('../plan/approvals')
+  const mergeApprovals = options.mergeApprovals === false ? undefined : askOnce(options.mergeApprovalReader ?? (await import('./merge-approvals')).mergeApprovalReader(cwd))
+  const gateReadings = mergeApprovals ? await headMergeReadings(cwd, options.base, options.head, mergeApprovals) : []
+
   let gate: GateReport
   try {
-    gate = await (options.gate ?? runGateDefault)(cwd, { deps: options.deps, ...(options.routesFile ? { routesFile: options.routesFile } : {}) })
+    gate = await withPlanMergeReadings(cwd, gateReadings, () => (options.gate ?? runGateDefault)(cwd, { deps: options.deps, ...(options.routesFile ? { routesFile: options.routesFile } : {}) }))
   } catch (error) {
     // A gate that could not run is a failed gate: the command still fails, and still writes its files.
     gate = { cwd, ok: false, changed: false, stages: [] }
@@ -489,8 +523,6 @@ export async function collectChangeEvidence(options: ChangeEvidenceOptions): Pro
     : { unavailable: 'change:evidence ran with --no-audit, which reads no application code', code: 'no-audit' }
   const keepRecords: HeadRecordsSink = (head) => { securityRecords = head }
   try {
-    // Imported here: the reader pulls in the plan readers, which nothing else on the gate's path needs.
-    const mergeApprovals = options.mergeApprovals === false ? undefined : (options.mergeApprovalReader ?? (await import('./merge-approvals')).mergeApprovalReader(cwd))
     lane = await (options.lane ?? judgeLane)(cwd, options.base, options.head, options.audit, options.deps, keepRecords, options.baseRecord, mergeApprovals)
   } catch (error) {
     hold('lane-unavailable', `the change could not be read: ${firstLine(error)}`)
@@ -515,9 +547,7 @@ export async function collectChangeEvidence(options: ChangeEvidenceOptions): Pro
   }
 
   const atHead = lane?.plans ?? []
-  // GitHub's answers for this run, seen by every approval read below (plan:verify, its check, the browser map); nothing is cached.
-  const { withPlanMergeReadings } = await import('../plan/approvals')
-  const readings = atHead.flatMap((plan) => (plan.mergeApproval ? [plan.mergeApproval] : []))
+  const readings = lane ? atHead.flatMap((plan) => (plan.mergeApproval ? [plan.mergeApproval] : [])) : gateReadings
   const openPlans = atHead.filter((plan) => plan.standing !== 'closed')
   let planEvidence: PlanEvidence[] = []
   let plansStatus: ChangeEvidence['plans']['status'] = openPlans.length > 0 || lane === undefined ? 'not-gathered' : 'gathered'
@@ -527,7 +557,7 @@ export async function collectChangeEvidence(options: ChangeEvidenceOptions): Pro
   } else if (openPlans.length > 0) {
     try {
       const judged = lane
-      planEvidence = await withPlanMergeReadings(readings, () => (options.planEvidence ?? gatherPlanEvidence)(cwd, judged))
+      planEvidence = await withPlanMergeReadings(cwd, readings, () => (options.planEvidence ?? gatherPlanEvidence)(cwd, judged))
       plansStatus = 'gathered'
       for (const evidence of planEvidence) for (const entry of planEvidenceHolds(evidence)) holds.push(entry)
     } catch (error) {
@@ -567,7 +597,7 @@ export async function collectChangeEvidence(options: ChangeEvidenceOptions): Pro
       const listing = await runGitText(cwd, ['ls-tree', '--name-only', `${lane.mergeBase}:./${BROWSER_MAP_DIR}`])
       const baseFeatureFiles = (listing ?? '').split('\n').filter((name) => name.endsWith('.md')).map((name) => `${BROWSER_MAP_DIR}/${name}`).filter((file) => file !== BROWSER_MAP_INDEX)
       const run = options.browserRun ?? (await import('./browser-evidence')).runBrowserEvidence
-      ran = await withPlanMergeReadings(readings, () => run(cwd, pages, everything, { baseFeatureFiles }))
+      ran = await withPlanMergeReadings(cwd, readings, () => run(cwd, pages, everything, { baseFeatureFiles }))
     } catch (error) {
       ran = { unavailable: `the browser specs could not run: ${firstLine(error)}` }
     }

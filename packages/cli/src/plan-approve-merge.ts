@@ -115,7 +115,9 @@ export interface PlanMergeCheck {
 export async function confirmPlanMerge({ gh, repository, files, hash, digest, cwd, planPath }: PlanMergeCheck): Promise<{ pull: number; mergeCommit: string; mergedAt: string; approver: string }> {
   const branch = repository.defaultBranch
   const { plan: planFile, proposal: proposalFile } = files
-  const commit = await api<string>(gh, repository, `${repository.apiPath}/commits?path=${encodeURIComponent(proposalFile)}&sha=${encodeURIComponent(branch)}&per_page=1`, cwd, '.[0].sha | @json')
+  const history = await gh(['api', '--hostname', repository.host, '--jq', '.[0].sha | @json', `${repository.apiPath}/commits?path=${encodeURIComponent(proposalFile)}&sha=${encodeURIComponent(branch)}&per_page=1`], cwd)
+  if (!history.ok) throw new CliError(`The history of ${proposalFile} on ${branch} could not be read, so the proposal stays proposed: ${history.stderr.trim().split('\n')[0] || 'gh failed'}.`)
+  const commit = parse<string>(history.stdout)
   if (!commit || !SHA.test(commit)) throw new CliError(`${proposalFile} is not on ${branch} of ${repository.name}: the proposal approves nothing until its pull request is merged.`)
   const pulls = await apiList<{ number: number; base: string; merged_at: string | null }>(gh, repository, `${repository.apiPath}/commits/${commit}/pulls?per_page=100`, cwd, '{ number, base: .base.ref, merged_at }')
   if (!pulls) throw new CliError(`The pull requests of the commit that put ${proposalFile} on ${branch} (${commit.slice(0, 12)}) could not be read, so the proposal stays proposed. On a private repository the token needs pull-requests: read.`)

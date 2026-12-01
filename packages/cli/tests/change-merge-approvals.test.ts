@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 
-import { planEvidenceHolds } from '../src/change/evidence'
+import { collectChangeEvidence, planEvidenceHolds } from '../src/change/evidence'
 import { judgeChangeLane, type ChangeLaneReport } from '../src/change/lane'
 import { mergeApprovalReader, type MergeApprovalReader } from '../src/change/merge-approvals'
 import { openChange, resolveChange } from '../src/change/resolve'
@@ -116,20 +116,50 @@ describe('mergeApprovalReader (RFC 0040 §5)', () => {
     const reading = await read({ plan: 'comments.plan.json', files: { plan: 'comments.plan.json', proposal: 'comments.proposal.json' }, hash, digest })
     expect('refused' in reading && reading.refused).toContain('gh could not name the repository')
   })
+
+  test('should refuse, not throw, when gh itself throws on the repository', async () => {
+    const { app, hash, digest } = await proposedRepo('reader-gh-throws')
+    const read = mergeApprovalReader(app, async () => {
+      throw new Error('spawn gh ENOENT')
+    })
+
+    const reading = await read({ plan: 'comments.plan.json', files: { plan: 'comments.plan.json', proposal: 'comments.proposal.json' }, hash, digest })
+    expect('refused' in reading && reading.refused).toContain('gh could not name the repository')
+  })
+
+  test('should say the history could not be read when GitHub fails, rather than that the proposal is not merged', async () => {
+    const { app, plan, hash, digest } = await proposedRepo('reader-rate-limited')
+    const gh = fakeGh(await remoteFiles(plan))
+    const read = mergeApprovalReader(app, async (args, cwd) => ((args.at(-1) ?? '').startsWith('repos/acme/app/commits?') ? { ok: false, stderr: 'HTTP 403: API rate limit exceeded' } : gh(args, cwd)))
+
+    const reading = await read({ plan: 'comments.plan.json', files: { plan: 'comments.plan.json', proposal: 'comments.proposal.json' }, hash, digest })
+    expect('refused' in reading && reading.refused).toContain('could not be read, so the proposal stays proposed: HTTP 403: API rate limit exceeded')
+  })
 })
 
 describe('merge readings for one run', () => {
   test('should approve a proposed plan inside the run with a reading bound to its hash, path and proposal, and nothing else', async () => {
-    const { plan, hash, digest } = await proposedRepo('standing')
+    const { app, plan, hash, digest } = await proposedRepo('standing')
     const parsed = PlanSchema.parse(JSON.parse(await readFile(plan, 'utf8')))
     const reading: PlanMergeReading = { hash, plan: 'comments.plan.json', proposal: digest, repository: 'github.com/acme/app', pull: 7, mergeCommit: MERGE, approver: 'reviewer', approvedAt: MERGED_AT }
-    const stateWith = (readings: PlanMergeReading[]) => withPlanMergeReadings(readings, async () => (await readPlanApprovalStanding(plan, parsed))?.state)
+    const stateWith = (readings: PlanMergeReading[]) => withPlanMergeReadings(app, readings, async () => (await readPlanApprovalStanding(plan, parsed))?.state)
 
-    expect(await withPlanMergeReadings([reading], () => readPlanApprovalStanding(plan, parsed))).toMatchObject({ state: 'approved', hash, approval: { approvedBy: 'reviewer', merged: { pull: 7, mergeCommit: MERGE } } })
+    expect(await withPlanMergeReadings(app, [reading], () => readPlanApprovalStanding(plan, parsed))).toMatchObject({ state: 'approved', hash, approval: { approvedBy: 'reviewer', merged: { pull: 7, mergeCommit: MERGE } } })
     expect(await stateWith([{ ...reading, proposal: 'e'.repeat(64) }])).toBe('proposed')
     expect(await stateWith([{ ...reading, plan: 'other.plan.json' }])).toBe('proposed')
     expect(await stateWith([{ ...reading, hash: 'f'.repeat(64) }])).toBe('proposed')
     expect((await readPlanApprovalStanding(plan, parsed))?.state).toBe('proposed')
+  })
+
+  test('should bind a reading to the app root it was read for, so the same plan in another app stays proposed', async () => {
+    const one = await proposedRepo('root-one')
+    const other = await proposedRepo('root-other')
+    const parsed = PlanSchema.parse(JSON.parse(await readFile(other.plan, 'utf8')))
+    const reading: PlanMergeReading = { hash: one.hash, plan: 'comments.plan.json', proposal: one.digest, repository: 'github.com/acme/app', pull: 7, mergeCommit: MERGE, approver: 'reviewer', approvedAt: MERGED_AT }
+
+    expect([other.hash, other.digest]).toEqual([one.hash, one.digest])
+    expect((await withPlanMergeReadings(one.app, [reading], () => readPlanApprovalStanding(other.plan, parsed)))?.state).toBe('proposed')
+    expect((await withPlanMergeReadings(other.app, [reading], () => readPlanApprovalStanding(other.plan, parsed)))?.state).toBe('approved')
   })
 
   test("should reach the readers change:evidence runs: plan:verify's gate and the open plans the check reads", async () => {
@@ -137,8 +167,8 @@ describe('merge readings for one run', () => {
     const parsed = PlanSchema.parse(JSON.parse(await readFile(plan, 'utf8')))
     const reading: PlanMergeReading = { hash, plan: 'comments.plan.json', proposal: digest, repository: 'github.com/acme/app', pull: 7, mergeCommit: MERGE, approver: 'reviewer', approvedAt: MERGED_AT }
 
-    expect(await withPlanMergeReadings([reading], () => requirePlanApproval(plan, parsed, 'nothing runs'))).toMatchObject({ state: 'approved' })
-    expect((await withPlanMergeReadings([reading], () => readOpenPlan(app, plan))).kind).toBe('open')
+    expect(await withPlanMergeReadings(app, [reading], () => requirePlanApproval(plan, parsed, 'nothing runs'))).toMatchObject({ state: 'approved' })
+    expect((await withPlanMergeReadings(app, [reading], () => readOpenPlan(app, plan))).kind).toBe('open')
     expect((await readOpenPlan(app, plan)).kind).toBe('skipped')
   })
 })
@@ -199,6 +229,47 @@ describe('change:lane and a plan approved by merge', () => {
 })
 
 describe('change:evidence and a plan approved by merge', () => {
+  test('should ask GitHub before the gate, so the gate reads the plan as approved, and ask once for the gate and the lane', async () => {
+    const { app, plan, base, head, hash, digest } = await proposedRepo('evidence-gate')
+    const parsed = PlanSchema.parse(JSON.parse(await readFile(plan, 'utf8')))
+    const reading: PlanMergeReading = { hash, plan: 'comments.plan.json', proposal: digest, repository: 'github.com/acme/app', pull: 7, mergeCommit: MERGE, approver: 'reviewer', approvedAt: MERGED_AT }
+    const asked: unknown[] = []
+    let atGate: string | undefined
+    const evidence = await collectChangeEvidence({
+      cwd: app, base, head, audit: false, deps: false,
+      gate: async (cwd) => {
+        atGate = (await readPlanApprovalStanding(plan, parsed))?.state
+        return { cwd, ok: true, changed: false, stages: [] }
+      },
+      mergeApprovalReader: async (query) => {
+        asked.push(query)
+        return { approved: reading }
+      },
+    })
+
+    expect(atGate).toBe('approved')
+    expect(asked).toHaveLength(1)
+    expect(evidence.plans.atHead).toEqual([{ file: 'comments.plan.json', hash, standing: 'open', mergeApproval: reading }])
+  })
+
+  test('should ask GitHub nothing under --no-merge-approvals, leaving the gate to read the plan as proposed', async () => {
+    const { app, plan, base, head } = await proposedRepo('evidence-no-merge')
+    const parsed = PlanSchema.parse(JSON.parse(await readFile(plan, 'utf8')))
+    let atGate: string | undefined
+    await collectChangeEvidence({
+      cwd: app, base, head, audit: false, deps: false, mergeApprovals: false,
+      gate: async (cwd) => {
+        atGate = (await readPlanApprovalStanding(plan, parsed))?.state
+        return { cwd, ok: true, changed: false, stages: [] }
+      },
+      mergeApprovalReader: async () => {
+        throw new Error('asked')
+      },
+    })
+
+    expect(atGate).toBe('proposed')
+  })
+
   test('should say why a proposed plan the change implements stays proposed', () => {
     const holds = planEvidenceHolds({ file: 'comments.plan.json', hash: 'h', standing: 'proposed', tasks: ['task/entity/model.comment'], unnamed: [], steps: [], redRuns: [], open: [], mergeRefusal: 'no approving review' })
 

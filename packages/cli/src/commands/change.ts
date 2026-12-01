@@ -33,7 +33,10 @@ export function renderChangeLane(report: ChangeLaneReport): string {
     lines.push('', 'Not judged', ...report.unjudged.map((entry) => `  ${entry.reader} (${entry.lane}): ${entry.reason}`))
   }
   if (report.plans.length > 0) {
-    lines.push('', 'Plans at the head', ...report.plans.map((plan) => `  ${plan.file}: ${plan.standing}${plan.hash ? ` at ${short(plan.hash)}` : ''}`))
+    lines.push('', 'Plans at the head', ...report.plans.flatMap((plan) => [
+      `  ${plan.file}: ${plan.standing}${plan.hash ? ` at ${short(plan.hash)}` : ''}${plan.mergeApproval ? `, approved by merging #${plan.mergeApproval.pull} with a review by ${plan.mergeApproval.approver}` : ''}`,
+      ...(plan.mergeRefusal ? [`    not approved by a merge: ${plan.mergeRefusal}`] : []),
+    ]))
   }
   lines.push('', 'What this rests on without checking', ...trustBoundary(report).map((line) => `  ${line}`))
   return lines.join('\n')

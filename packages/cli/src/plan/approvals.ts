@@ -6,13 +6,15 @@
 
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { createHash } from 'node:crypto'
+import { realpathSync } from 'node:fs'
+import { resolve } from 'node:path'
 
 import { z } from 'zod'
 
 import { CliError } from '../cli-error'
 import { planSiblingPath, readBesideRecord, writeFileAtomic, type BesideRecordRead } from './beside'
 import { canonicalJson, planHash } from './identity'
-import { planPathInApp, planProposalDigest, readPlanMergeApproval, readPlanProposal, type PlanMergeApproval, type PlanProposal } from './proposal'
+import { planAppRoot, planPathInApp, planProposalDigest, readPlanMergeApproval, readPlanProposal, type PlanMergeApproval, type PlanProposal } from './proposal'
 import { hasBaseline } from './render'
 import { listPlanAlterIds, type Plan, type PlanDraft } from './schema'
 import type { PlanPropertyReading } from './status'
@@ -209,11 +211,27 @@ export type PlanApprovedStanding = Extract<PlanApprovalStanding, { state: 'appro
 /** GitHub's answer read for one run and never cached (`change:evidence` in a fresh clone), held to the same bindings as the cache. */
 export type PlanMergeReading = Omit<PlanMergeApproval, 'mergeApprovalVersion'>
 
-const mergeReadings = new AsyncLocalStorage<readonly PlanMergeReading[]>()
+const mergeReadings = new AsyncLocalStorage<{ root: string; readings: readonly PlanMergeReading[] }>()
 
-/** Runs `fn` with these readings seen by every approval read inside it (plan:verify, check, the browser map), as a cache that is never written. */
-export function withPlanMergeReadings<T>(readings: readonly PlanMergeReading[], fn: () => Promise<T>): Promise<T> {
-  return readings.length === 0 ? fn() : mergeReadings.run(readings, fn)
+const realPath = (path: string): string => {
+  try {
+    return realpathSync(path)
+  } catch {
+    return resolve(path)
+  }
+}
+
+/**
+ * Runs `fn` with these readings seen by every approval read inside it (plan:verify, check, the browser map), as a cache
+ * that is never written. Like the cache, which sits under its app root, a reading binds only plans of `appRoot`.
+ */
+export function withPlanMergeReadings<T>(appRoot: string, readings: readonly PlanMergeReading[], fn: () => Promise<T>): Promise<T> {
+  return readings.length === 0 ? fn() : mergeReadings.run({ root: realPath(appRoot), readings }, fn)
+}
+
+function runReadings(planPath: string): readonly PlanMergeReading[] {
+  const scope = mergeReadings.getStore()
+  return scope && realPath(planAppRoot(planPath)) === scope.root ? scope.readings : []
 }
 
 /** `undefined` for a draft with no approvals file, or an empty one: nobody approved anything there to guard. */
@@ -234,7 +252,7 @@ export async function readPlanApprovalStanding(planPath: string, plan: PlanDraft
   const proposal = (await readPlanProposal(planPath)).value
   if (proposal?.hash !== hash) return { state: 'unapproved', hash }
   const binds = (reading: PlanMergeReading | undefined): reading is PlanMergeReading => reading?.hash === hash && reading.plan === planPathInApp(planPath) && reading.proposal === planProposalDigest(proposal)
-  const merged = (mergeReadings.getStore() ?? []).find(binds) ?? await readPlanMergeApproval(planPath)
+  const merged = runReadings(planPath).find(binds) ?? await readPlanMergeApproval(planPath)
   if (!binds(merged)) return { state: 'proposed', hash, proposal }
   return {
     state: 'approved',

@@ -82,6 +82,8 @@ export interface HeadRoutes {
 export interface OpenPlan {
   file: string
   plan: PlanDraft
+  /** The record whose first commit on the mainline marks the approval; the approvals file beside the plan when absent. */
+  approvalRecord?: string
 }
 
 /**
@@ -793,7 +795,7 @@ async function declarationOf(
   if (subject.kind === 'file' && !files.has(subject.path)) return undefined
   // The commit that recorded the plan's approval, on the merge base's history whatever the merge style, tells the
   // plan's own work from a file the application already had; a person read that commit, a plan-record change.
-  if (subject.kind === 'file' && subject.edited && (await presentWhenAdded(planApprovalsPath(open.file), subject.path)) !== false) return undefined
+  if (subject.kind === 'file' && subject.edited && (await presentWhenAdded(open.approvalRecord ?? planApprovalsPath(open.file), subject.path)) !== false) return undefined
   if (subject.kind === 'table') {
     const id = declaredTable(open.plan, subject, await readHead(subject.file))
     return id ? `${open.file}#${id}` : undefined
@@ -930,7 +932,7 @@ async function declaredRemovedFile(
     if (!headContaining || !(await importedElsewhere(imported, path, headContaining, readHead))) return undefined
   }
   // The file the plan was approved against: one a later change wrote after the approval is not the element it drops.
-  if ((await presentWhenAdded(planApprovalsPath(open.file), path)) !== true) return undefined
+  if ((await presentWhenAdded(open.approvalRecord ?? planApprovalsPath(open.file), path)) !== true) return undefined
   return `${open.file}#${dropped.id}`
 }
 
