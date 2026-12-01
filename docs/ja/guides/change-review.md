@@ -41,6 +41,8 @@ bunx guren add review
 
 ラベルは先に作っておかないと選べないので、コマンドは `gh label create` の 3 行を出力します。Change ワークフローは scaffold の `ci.yml` と同じ gate を実行します。`ci.yml` に `bunx guren gate` のステップが残っているときはそのことを知らせるので、Change ワークフローがプルリクエストで通ったら、そのステップは消してかまいません。
 
+あわせて、`dev` スクリプトに `GUREN_DECISIONS=1` を足す案内も出ます。足すと、開発サーバーがマウントする Dev Center から計画の承認、プルリクエストのレビュー、issue の整理ができるようになります（[Dev Center](./application-diagnostics.md#dev-center)）。コマンドがこのフラグを書き込むことはなく、スクリプトにすでにあれば案内は出ません。
+
 ## `REVIEW.md` を最新に保つ
 
 ルート、Policy、モデル、教訓、`guren.review.ts` を変えたら `bunx guren change:policy` を実行します。`--check` を付けると何も書かず、ブロックが古いときは終了コード 1 で終わります。アプリケーションを読み込めないときは、どちらも書かずに終了コード 1 で終わります。

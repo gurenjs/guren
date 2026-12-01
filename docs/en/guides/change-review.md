@@ -40,6 +40,8 @@ bunx guren add review
 
 The labels have to exist before a reviewer can pick one, so the command prints the three `gh label create` lines. The Change workflow runs the same gate as the scaffolded `ci.yml`, and the command says so when that file still has its `bunx guren gate` step, which can go once the Change workflow has passed on a pull request.
 
+It also offers `GUREN_DECISIONS=1` for your `dev` script, which lets the Dev Center your dev server mounts approve plans, review pull requests and triage issues ([Dev Center](./application-diagnostics.md#dev-center)). It never writes the flag, and says nothing once the script sets it.
+
 ## Keep `REVIEW.md` Current
 
 Run `bunx guren change:policy` after a change to routes, policies, models, lessons or `guren.review.ts`; `--check` writes nothing and exits 1 while the block is stale, and both exit 1 without writing when the application cannot be read.

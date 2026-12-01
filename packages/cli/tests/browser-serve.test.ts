@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 
 import { VITE_PORT_ENV } from '../../server/src/http/vite-dev-server'
-import { databaseRefusal, reportedPort, vitePortEnv } from '../src/browser-serve'
+import { browserServeEnv, databaseRefusal, reportedPort, vitePortEnv } from '../src/browser-serve'
 
 describe('databaseRefusal', () => {
   test('lets a local database through', () => {
@@ -55,5 +55,15 @@ describe('reportedPort', () => {
   test('reads nothing before the banner or for another address', () => {
     expect(reportedPort('[guren] Port 4317 is in use, trying 4318...')).toBeUndefined()
     expect(reportedPort('   \u2022 Bound address  : http://0.0.0.0:4317')).toBeUndefined()
+  })
+})
+
+describe('browserServeEnv', () => {
+  test('should turn the decisions listener off, whatever the caller or the app\'s .env asks for', () => {
+    const env = browserServeEnv(4317, { NODE_ENV: 'development' }, { GUREN_DECISIONS: '1', PATH: '/bin' })
+    expect(env.GUREN_DECISIONS).toBe('0')
+    expect(env.GUREN_MCP).toBe('1')
+    expect(env.PATH).toBe('/bin')
+    expect(env.PORT).toBe('4317')
   })
 })
