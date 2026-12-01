@@ -75,35 +75,45 @@ export const browserServeCommand = defineCommand({
   },
 })
 
+/** Text the app answered with (a component, a location) reaches the terminal escaped, so it cannot rewrite the report. */
+function printable(value: string): string {
+  return value.replace(/[\u0000-\u001f\u007f-\u009f]/g, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`)
+}
+
 function doctorLines(report: DoctorReport): string[] {
-  const window = report.window.status === 'conclusive' ? 'conclusive' : `${report.window.status} (${report.window.reason})`
+  const window = report.landmarksOnly ? 'not read (--landmarks-only: server errors are not counted)'
+    : report.window.status === 'conclusive' ? 'conclusive' : `${report.window.status} (${report.window.reason})`
   const lines = [`Map: ${report.map.complete ? 'complete' : `incomplete (${report.map.gaps.map((gap) => gap.section).join(', ')})`}   Runtime errors: ${window}`, '']
   for (const check of report.features) {
     const route = check.route ? `${check.route.method} ${check.route.path}` : ''
     const detail = check.status === 'pass' ? `${check.httpStatus} ${check.component}` : check.location ? `${check.httpStatus} -> ${check.location}` : check.reason ?? ''
-    lines.push(`  ${check.feature.padEnd(14)} ${check.status.padEnd(10)} ${route.padEnd(24)} ${detail}`)
+    lines.push(`  ${check.feature.padEnd(14)} ${check.status.padEnd(10)} ${route.padEnd(24)} ${printable(detail)}`)
     for (const event of check.events) lines.push(`      ${event.status} ${event.method} ${event.route?.pattern ?? '(no route)'}${event.frames[0] ? ` at ${event.frames[0].file}:${event.frames[0].line ?? '?'}` : ''}`)
   }
   for (const event of report.uncorrelated) lines.push(`  uncorrelated   ${event.status} ${event.method} ${event.route?.pattern ?? '(no route)'}`)
-  lines.push('', `Result: ${report.result}${report.reasons.length > 0 ? `. ${report.reasons.join(' ')}` : ''}`)
+  lines.push('', `Result: ${report.result}${report.reasons.length > 0 ? `. ${printable(report.reasons.join(' '))}` : ''}`)
   return lines
 }
 
 export const browserDoctorCommand = defineCommand({
   meta: { name: 'browser:doctor', description: 'Check that a running app serves every mapped landmark without a server error (RFC 0033).' },
   args: {
-    url: { type: 'string', required: true, description: 'Loopback origin of the running app, as browser:serve prints it.' },
+    url: { type: 'string', required: true, description: 'Loopback origin of the running app, as browser:serve prints it; with --landmarks-only, any http(s) origin.' },
+    'landmarks-only': { type: 'boolean', description: 'Judge the landmarks alone and read no runtime errors, for a deployed app (RFC 0040 §9).' },
     json: { type: 'boolean', description: 'Print the report as JSON.' },
     evidence: { type: 'string', description: 'Also write the report as doctor.json into this browser:record run.' },
     app: { type: 'string', description: 'Application root directory.' },
   },
   async run({ args }) {
     const cwd = resolve(args.app ?? process.cwd())
+    if (args.evidence && args['landmarks-only']) {
+      throw new CliError('--evidence files the report into a browser:record run, whose server errors --landmarks-only does not read; run one or the other.')
+    }
     // Before the doctor runs, so a mistyped run fails at once rather than after the whole check.
     if (args.evidence) await readRun(cwd, args.evidence)
     let report: DoctorReport
     try {
-      report = await runBrowserDoctor({ cwd, url: args.url })
+      report = await runBrowserDoctor({ cwd, url: args.url, landmarksOnly: args['landmarks-only'] })
     } catch (error) {
       throw new CliError(error instanceof Error ? error.message : String(error))
     }
