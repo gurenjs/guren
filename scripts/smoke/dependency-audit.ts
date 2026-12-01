@@ -31,6 +31,14 @@ const IGNORED_ADVISORIES: IgnoredAdvisory[] = [
       'minimatch (bundledDependencies), so an override does not reach it. aws-cdk-lib 2.275.0 still ' +
       'requires ^10.2.6. Remove once an aws-cdk-lib release bundles minimatch >=11.0.1.',
   },
+  {
+    id: 'GHSA-ghv9-86vm-4v8m',
+    reason:
+      'cross-spawn >=7.0.0 <7.1.0 command injection when spawning batch files on Windows; critical. ' +
+      'Reached through @ai-sdk/mcp (`bun pm why cross-spawn`). Every fixed release (7.1.0 to 7.1.2, ' +
+      '2026-11-28 to 29) is inside the 3-day release cooldown the scaffold applies. Remove once ' +
+      'bun.lock resolves cross-spawn >=7.1.0, through an override taken with --minimum-release-age 259200.',
+  },
 ]
 
 const ignoredIds = new Set<string>()
