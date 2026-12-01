@@ -44,12 +44,12 @@ export interface DoctorIo {
   readErrors: RuntimeErrorRead
 }
 
+/** A landmark page is a few hundred kilobytes; a body past this is read as a failure, never buffered whole. */
+const MAX_PAGE_BYTES = 5 * 1024 * 1024
+
 const LANDMARKS_ONLY_WINDOW: ErrorWindow = { status: 'unavailable', reason: 'Not read: --landmarks-only judges the landmarks alone, so server errors are not counted.', events: [] }
 
-/**
- * The origin of a deployed app, which `--landmarks-only` may check: http or https, with no credentials, path, query or
- * fragment. The loopback rule of {@link runtimeOrigin} guards the collector, which this mode never reads.
- */
+/** The loopback rule of {@link runtimeOrigin} guards the collector, which `--landmarks-only` never reads. */
 export function deployedOrigin(value: string): URL {
   const url = new URL(value)
   if ((url.protocol !== 'http:' && url.protocol !== 'https:') || url.username || url.password || url.pathname !== '/' || url.search || url.hash) {
@@ -58,14 +58,36 @@ export function deployedOrigin(value: string): URL {
   return url
 }
 
+/** The body as text, or `undefined` once it passes `maxBytes`, so a remote origin cannot make the CLI buffer an unbounded body. */
+export async function readBoundedText(response: Response, maxBytes = MAX_PAGE_BYTES): Promise<string | undefined> {
+  if (!response.body) return ''
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  let read = 0
+  let text = ''
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) return text + decoder.decode()
+    read += value.byteLength
+    if (read > maxBytes) {
+      await reader.cancel()
+      return undefined
+    }
+    text += decoder.decode(value, { stream: true })
+  }
+}
+
 async function checkLandmark(io: DoctorIo, origin: string, feature: BrowserFeature): Promise<FeatureCheck> {
   const { landmark } = feature
   if (!landmark) return { feature: feature.name, status: 'skipped', reason: 'Every route rendering this feature takes a path parameter.', events: [] }
   const route = { method: landmark.method, path: landmark.path, ...(landmark.name ? { name: landmark.name } : {}) }
   const base = { feature: feature.name, route, expected: landmark.pages, events: [] }
+  const url = new URL(landmark.path, origin)
+  // WHATWG URL reads a path such as `/\host` as an authority, which would credit another host's answer to this origin.
+  if (url.origin !== origin) return { ...base, status: 'fail', reason: `The path resolves to ${url.origin}, outside ${origin}; nothing was requested.` }
   let response: Response
   try {
-    response = await io.fetch(new URL(landmark.path, origin).href, { redirect: 'manual', headers: { Accept: 'text/html' }, signal: AbortSignal.timeout(15_000) })
+    response = await io.fetch(url.href, { redirect: 'manual', headers: { Accept: 'text/html' }, signal: AbortSignal.timeout(15_000) })
   } catch (error) {
     return { ...base, status: 'fail', reason: `The request failed: ${error instanceof Error ? error.message : String(error)}` }
   }
@@ -80,12 +102,18 @@ async function checkLandmark(io: DoctorIo, origin: string, feature: BrowserFeatu
     await response.body?.cancel()
     return { ...base, status: 'fail', httpStatus: response.status, reason: `HTTP ${response.status}.` }
   }
-  let html: string
+  const contentType = response.headers.get('content-type') ?? ''
+  if (!/^text\/html\b/i.test(contentType)) {
+    await response.body?.cancel()
+    return { ...base, status: 'fail', httpStatus: 200, reason: `Served as ${contentType || 'no content type'}, not text/html, so no browser would open it as a page.` }
+  }
+  let html: string | undefined
   try {
-    html = await response.text()
+    html = await readBoundedText(response)
   } catch (error) {
     return { ...base, status: 'fail', httpStatus: 200, reason: `The body could not be read: ${error instanceof Error ? error.message : String(error)}` }
   }
+  if (html === undefined) return { ...base, status: 'fail', httpStatus: 200, reason: `The body is larger than ${MAX_PAGE_BYTES} bytes; it was not read.` }
   let page: unknown
   try {
     page = readInitialPage(html)

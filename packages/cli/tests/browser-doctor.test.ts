@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 
-import { deployedOrigin, examine, type DoctorIo } from '../src/browser-doctor'
+import { deployedOrigin, examine, readBoundedText, type DoctorIo } from '../src/browser-doctor'
 import type { BrowserFeature, BrowserMap } from '../src/browser-map'
 import type { RuntimeErrorQuery, RuntimeErrorResult } from '../src/runtime-errors'
 
@@ -19,7 +19,7 @@ function map(features: BrowserFeature[], complete = true): BrowserMap {
 }
 
 function page(component: string): Response {
-  return new Response(`<html><script>document.querySelector('script[data-page="app"][type="application/json"]')</script><script data-page="app" type="application/json">${JSON.stringify({ component, props: {} })}</script></html>`, { status: 200 })
+  return new Response(`<html><script>document.querySelector('script[data-page="app"][type="application/json"]')</script><script data-page="app" type="application/json">${JSON.stringify({ component, props: {} })}</script></html>`, { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } })
 }
 
 type Event = Extract<RuntimeErrorResult, { status: 'available' }>['events'][number]
@@ -29,12 +29,13 @@ function event(sequence: number, pattern: string, sessionId = 's1'): Event {
 }
 
 /** A collector whose events the requests themselves add, read with the server's cursor rules. */
-function io(responses: Record<string, () => Response>, options: { onRequest?: Record<string, Event>; sessionAfter?: string; droppedAfter?: number; unavailable?: boolean } = {}): DoctorIo {
+function io(responses: Record<string, () => Response>, options: { onRequest?: Record<string, Event>; sessionAfter?: string; droppedAfter?: number; unavailable?: boolean; requests?: { url: string; init: RequestInit }[] } = {}): DoctorIo {
   const events: Event[] = [event(1, '/old')]
   let requested = false
   return {
-    async fetch(url) {
+    async fetch(url, init) {
       requested = true
+      options.requests?.push({ url, init })
       const path = new URL(url).pathname
       const added = options.onRequest?.[path]
       if (added) events.push(added)
@@ -174,20 +175,55 @@ describe('examine with landmarksOnly (RFC 0040 §9)', () => {
     expect(report.reasons).toEqual([])
   })
 
-  test('still fails a landmark and stays inconclusive on an incomplete map or a sign-in', async () => {
+  test('requests the landmark on the deployed origin, without following a redirect', async () => {
+    const requests: { url: string; init: RequestInit }[] = []
+    await examine(features, DEPLOYED, io({ '/posts': () => page('posts/Index') }, { requests }), { landmarksOnly: true })
+    expect(requests.map((entry) => entry.url)).toEqual(['https://app.example.com/posts'])
+    expect(requests[0]!.init).toMatchObject({ redirect: 'manual', headers: { Accept: 'text/html' } })
+    expect(requests[0]!.init.body).toBeUndefined()
+  })
+
+  test('still fails a landmark and stays inconclusive on an incomplete map', async () => {
     expect((await examine(features, DEPLOYED, io({ '/posts': () => page('Error') }), { landmarksOnly: true })).result).toBe('fail')
     expect((await examine(map([feature('posts', '/posts', 'posts/Index')], false), DEPLOYED, io({ '/posts': () => page('posts/Index') }), { landmarksOnly: true })).result).toBe('inconclusive')
+  })
+
+  test('stays inconclusive beside a passing landmark when another needs a signed-in user', async () => {
     const dashboard = feature('dashboard', '/dashboard', 'dashboard/Index')
     const guarded = { ...dashboard.landmark!, authentication: 'required' as const }
-    const signIn = await examine(map([{ ...dashboard, routes: [guarded], landmark: guarded }]), DEPLOYED,
-      io({ '/dashboard': () => new Response(null, { status: 302, headers: { location: '/login' } }) }), { landmarksOnly: true })
-    expect(signIn.result).toBe('inconclusive')
+    const report = await examine(map([feature('posts', '/posts', 'posts/Index'), { ...dashboard, routes: [guarded], landmark: guarded }]), DEPLOYED,
+      io({ '/posts': () => page('posts/Index'), '/dashboard': () => new Response(null, { status: 302, headers: { location: '/login' } }) }), { landmarksOnly: true })
+    expect(report.features.map((check) => check.status)).toEqual(['pass', 'auth-required'])
+    expect(report.result).toBe('inconclusive')
+    expect(report.reasons).toEqual(['1 landmark(s) need a signed-in user, so their pages were not compared.'])
+  })
+
+  test('fails a path that resolves outside the origin without requesting it', async () => {
+    const requests: { url: string; init: RequestInit }[] = []
+    const report = await examine(map([feature('posts', '/\\evil.example', 'posts/Index')]), DEPLOYED, io({}, { requests }), { landmarksOnly: true })
+    expect(requests).toEqual([])
+    expect(report.result).toBe('fail')
+    expect(report.features[0]!.reason).toContain('outside https://app.example.com')
+  })
+
+  test('fails a page payload served as anything but text/html', async () => {
+    const plain = () => { const html = page('posts/Index'); return new Response(html.body, { status: 200, headers: { 'content-type': 'text/plain' } }) }
+    const report = await examine(features, DEPLOYED, io({ '/posts': plain }), { landmarksOnly: true })
+    expect(report.result).toBe('fail')
+    expect(report.features[0]!.reason).toContain('text/plain')
   })
 
   test('leaves a run without the flag as it was', async () => {
     const report = await examine(features, ORIGIN, io({ '/posts': () => page('posts/Index') }, { unavailable: true }))
     expect(report.landmarksOnly).toBeUndefined()
     expect(report.result).toBe('inconclusive')
+  })
+})
+
+describe('readBoundedText', () => {
+  test('reads a body within the limit and gives up past it', async () => {
+    expect(await readBoundedText(new Response('héllo'), 16)).toBe('héllo')
+    expect(await readBoundedText(new Response('x'.repeat(17)), 16)).toBeUndefined()
   })
 })
 
