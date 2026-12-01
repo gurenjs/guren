@@ -1,7 +1,9 @@
 import type { InboxItem, InboxLineReport, InboxReport } from '../dev-center-inbox'
 import { INBOX_JSON_PATH, INBOX_LINE_PATH, INBOX_REMOTE_PATH } from '../dev-center-links'
 import type { InboxRemoteReading, InboxRemoteReport } from '../dev-center-remote'
+import type { DecisionsAvailability } from '../dev-center-links'
 import { commandRow, el } from '../docs-viewer-page/dom'
+import { issueTriageLink, readDecisions } from './decisions'
 
 const KIND_LABEL: Record<InboxItem['kind'], string> = {
   'plan-review': 'Plan to review',
@@ -40,7 +42,7 @@ function link(href: string, text: string, className: string): HTMLAnchorElement 
 }
 
 /** A card whose title carries its link, so a second link (GitHub's) sits beside it rather than inside it. */
-function itemCard(item: InboxItem): HTMLElement {
+function itemCard(item: InboxItem, decide: DecisionsAvailability): HTMLElement {
   const box = el('div', 'g-card plan-card inbox-item')
   const title = el('h3', 'g-card-title')
   title.append(item.link ? link(item.link, item.title, '') : item.title)
@@ -48,6 +50,7 @@ function itemCard(item: InboxItem): HTMLElement {
   if (item.file) box.append(el('div', 'meta mono', item.file))
   if (item.external?.startsWith('https://')) box.append(link(item.external, 'Open on GitHub', 'meta'))
   if (item.command) box.append(commandRow(item.command))
+  if (item.issue !== undefined) box.append(...issueTriageLink(decide, item.issue))
   return box
 }
 
@@ -70,7 +73,7 @@ async function readRemoteReport(query: string): Promise<InboxRemoteReport | 'unm
 function collapsed(title: string, items: InboxItem[]): HTMLElement[] {
   if (!items.length) return []
   const details = el('details', 'section-gap')
-  details.append(el('summary', '', `${title} (${items.length})`), ...items.map(itemCard))
+  details.append(el('summary', '', `${title} (${items.length})`), ...items.map((item) => itemCard(item, { off: '' })))
   return [details]
 }
 
@@ -98,13 +101,15 @@ export async function loadInbox(parts: { status: HTMLElement; list: HTMLElement;
       return
     }
     const items = [...report.items]
+    let decide: DecisionsAvailability = { off: '' }
     const render = () => {
-      list.replaceChildren(...items.map(itemCard))
+      list.replaceChildren(...items.map((item) => itemCard(item, decide)))
       status.textContent = items.length ? `${items.length} waiting on a person` : 'Nothing read here waits on a person.'
       status.className = items.length ? 'warning' : ''
       setTitle(items.length)
     }
     render()
+    void readDecisions().then((read) => { decide = read; render() })
     const withAgent = [...report.withAgent]
     const flowing: InboxItem[] = []
     const pending: InboxItem[] = []

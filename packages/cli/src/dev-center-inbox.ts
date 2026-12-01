@@ -30,6 +30,8 @@ export interface InboxItem {
   command?: string
   /** The file the item was read from, app-relative. */
   file?: string
+  /** An open issue's number, which the page offers a triage confirmation for when the decisions listener is open. */
+  issue?: number
 }
 
 export interface InboxReport {

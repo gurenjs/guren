@@ -46,7 +46,7 @@ async function app(name: string, document: Record<string, unknown> = { ...loadCo
 }
 
 function context(cwd: string, calls: Call[], logged: DecisionLogEntry[], dryRun?: ChildRun): DecisionContext {
-  return { cwd, origin: ORIGIN, token: TOKEN, run: runner(calls, dryRun), log: async (entry) => { logged.push(entry) }, now: NOW }
+  return { cwd, origin: ORIGIN, token: TOKEN, run: runner(calls, dryRun), gh: async () => ({ ok: false, stderr: 'no gh in this test' }), log: async (entry) => { logged.push(entry) }, now: NOW }
 }
 
 const digestOf = async (cwd: string) => (await locatePlan(cwd, 'comments')).digest
@@ -139,7 +139,7 @@ describe('the decisions listener', () => {
     expect(calls[0]!.env.GUREN_PLAN_DRY_RUN).toBe('1')
     expect(calls[1]!.env.GUREN_PLAN_DRY_RUN).toBeUndefined()
     expect(calls[1]!.env.GUREN_PLAN_EXPECT_DIGEST).toBe(await digestOf(cwd))
-    const head = { at: NOW().toISOString(), action: 'approve' as const, plan: 'comments.plan.json', digest: await digestOf(cwd) }
+    const head = { at: NOW().toISOString(), action: 'approve' as const, target: 'comments.plan.json', digest: await digestOf(cwd) }
     expect(logged).toEqual([{ ...head, outcome: 'started' }, { ...head, outcome: 'done', message: 'plan:approve ran: approved abc.' }])
   })
 

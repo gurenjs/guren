@@ -167,6 +167,16 @@ export function isDecisionsOrigin(value: unknown): value is string {
   return typeof value === 'string' && DECISIONS_ORIGIN.test(value)
 }
 
+/** The confirmation of a review of pull request `pull`, which reads its head through gh when opened. */
+export function pullReviewConfirmUrl(origin: string, pull: number): string {
+  return `${origin}/confirm?${new URLSearchParams({ action: 'pr-review', pull: String(pull) }).toString()}`
+}
+
+/** The confirmation of a triage of issue `issue`. */
+export function issueTriageConfirmUrl(origin: string, issue: number): string {
+  return `${origin}/confirm?${new URLSearchParams({ action: 'issue-triage', issue: String(issue) }).toString()}`
+}
+
 /** The confirmation a person opens to take `decision`; a waiver's reason is written there, never carried in the link. */
 export function decisionConfirmUrl(origin: string, decision: PlanDecision, slug: string, element?: string): string {
   const query = new URLSearchParams({ action: decision, plan: slug, ...(element === undefined ? {} : { element }) })
