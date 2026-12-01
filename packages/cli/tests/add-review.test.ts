@@ -149,6 +149,7 @@ describe('guren add review', () => {
     const workflow = reviewFileEntries().find((entry) => entry.path === '.github/workflows/change.yml')!.contents
 
     expect(workflow).toContain('actions: read')
+    expect(workflow).toContain('pull-requests: read')
     expect(workflow).toContain('gh run list --workflow change.yml --event push --branch "$DEFAULT_BRANCH" --commit "$merge_base"')
     expect(workflow).toContain('gh run download "$run_id" --name "guren-record-$merge_base"')
     expect(workflow).toContain('args+=(--base-record "$RUNNER_TEMP/base-record/record.json")')

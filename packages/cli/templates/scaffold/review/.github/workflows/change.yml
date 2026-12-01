@@ -16,6 +16,8 @@ jobs:
       contents: read
       # To find the merge base's record among this workflow's runs and download it.
       actions: read
+      # To read whether a merged, reviewed pull request approved a proposed plan (RFC 0040 §5).
+      pull-requests: read
     env:
       # The record names the pull request's own head, never GitHub's merge commit (RFC 0040 §8).
       BASE: ${{ github.event.pull_request.base.sha || github.event.before }}

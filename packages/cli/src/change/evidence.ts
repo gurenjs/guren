@@ -21,6 +21,7 @@ import { changeAdvisories } from './revision-advisories'
 import { loadBaseRecord } from './base-record'
 import { auditChangeRevisions, readHeadRecords, type HeadRecords } from './revision-audit'
 import type { SecurityRecords } from './security-records'
+import type { MergeApprovalReader } from './merge-approvals'
 import type { RedRunObservation } from './red-runs'
 import type { BehaviourFailure, BrowserEvidenceRun, BrowserEvidenceUnavailable, BrowserRunOptions } from './browser-evidence'
 import { BROWSER_MAP_DIR, BROWSER_MAP_INDEX } from '../browser-map'
@@ -96,6 +97,10 @@ export interface PlanEvidence {
   open: Array<{ id: string; state: string }>
   /** Why the steps were not verified, or the decision log did not read. */
   unavailable?: string
+  /** The pull request whose merge approved the plan, read from GitHub for this run (RFC 0040 §5). */
+  mergeApproval?: { pull: number; approver: string }
+  /** Why a proposed plan stays proposed, when GitHub was asked. */
+  mergeRefusal?: string
 }
 
 /** Why a record holds no security records: a code, since the reason may carry an application's error text. */
@@ -152,6 +157,8 @@ export interface RecordedPlanEvidence {
   unnamed: number
   /** The evidence could not be gathered; why is the hold's message, which the record does not keep. */
   unavailable: boolean
+  /** The pull request whose merge approved the plan for this run. */
+  approvedByMerge?: number
 }
 
 export interface RecordedBrowserEvidence {
@@ -189,7 +196,11 @@ export interface ChangeEvidenceOptions {
   /** The merge base's stored record, read where the base does not rebuild from this install (`--base-record`). */
   baseRecord?: string
   /** Defaults to `change:lane`'s own judgement; `records` takes the head's security records, or why there are none. */
-  lane?: (cwd: string, base: string, head: string, audit: boolean, deps: boolean, records?: HeadRecordsSink, baseRecord?: string) => Promise<ChangeLaneReport>
+  lane?: (cwd: string, base: string, head: string, audit: boolean, deps: boolean, records?: HeadRecordsSink, baseRecord?: string, mergeApprovals?: MergeApprovalReader) => Promise<ChangeLaneReport>
+  /** Ask GitHub whether a merge approved each proposed plan (RFC 0040 §5); on unless `false`. */
+  mergeApprovals?: boolean
+  /** Defaults to {@link mergeApprovalReader} over `gh`. */
+  mergeApprovalReader?: MergeApprovalReader
   /** Builds the reading list from the judged change; defaults to `buildReadingList()`. */
   readingList?: (cwd: string, lane: ChangeLaneReport) => Promise<ReadingList>
   /** Defaults to `runBrowserEvidence()`: asked only for a change a page renders from, in an app with the Playwright config. */
@@ -223,7 +234,11 @@ export async function gatherPlanEvidence(cwd: string, lane: ChangeLaneReport): P
   const gathered: PlanEvidence[] = []
   for (const listed of lane.plans) {
     if (listed.standing === 'closed') continue
-    const evidence: PlanEvidence = { file: listed.file, hash: listed.hash, standing: listed.standing, tasks: [], unnamed: [], steps: [], redRuns: [], open: [] }
+    const evidence: PlanEvidence = {
+      file: listed.file, hash: listed.hash, standing: listed.standing, tasks: [], unnamed: [], steps: [], redRuns: [], open: [],
+      ...(listed.mergeApproval ? { mergeApproval: { pull: listed.mergeApproval.pull, approver: listed.mergeApproval.approver } } : {}),
+      ...(listed.mergeRefusal ? { mergeRefusal: listed.mergeRefusal } : {}),
+    }
     gathered.push(evidence)
     const plan = await planAt(change.head, listed.file)
     if (plan === undefined) {
@@ -242,7 +257,7 @@ export async function gatherPlanEvidence(cwd: string, lane: ChangeLaneReport): P
         cwd,
         appRoot: cwd,
         app: () => loadPlanAppState(cwd, { detail: true }),
-        fresh: { steps: stepIds, redRuns: evidence.redRuns.filter((run) => run.state === 'reproduced' || run.state === 'landed').map((run) => run.id) },
+        fresh: { steps: stepIds, redRuns: evidence.redRuns.filter((run) => run.state === 'reproduced' || run.state === 'landed').map((run) => run.id), ...(listed.mergeApproval ? { merge: listed.mergeApproval } : {}) },
       })
       // The checkout's plan is what plan:verify read; one that is not the head's judged another plan.
       if (report.plan.hash !== listed.hash) {
@@ -298,7 +313,7 @@ export function planEvidenceHolds(evidence: PlanEvidence): ChangeHold[] {
     return holds
   }
   if (evidence.standing !== 'open') {
-    hold('plan-unapproved', `its standing is ${evidence.standing}, not approved at its current hash`)
+    hold('plan-unapproved', `its standing is ${evidence.standing}, not approved at its current hash${evidence.mergeRefusal ? `: ${evidence.mergeRefusal}` : ''}`)
     return holds
   }
   if (evidence.unavailable) hold('plan-evidence-unavailable', evidence.unavailable)
@@ -320,7 +335,7 @@ const runGitText = (cwd: string, args: string[]): Promise<string | undefined> =>
 /** Takes the head's security records, or why there are none: what the record of this run carries for later changes. */
 export type HeadRecordsSink = (head: SecurityRecords | { unavailable: string; code: SecurityRecordsUnavailable }) => void
 
-async function judgeLane(cwd: string, base: string, head: string, audit: boolean, deps: boolean, records?: HeadRecordsSink, baseRecord?: string): Promise<ChangeLaneReport> {
+async function judgeLane(cwd: string, base: string, head: string, audit: boolean, deps: boolean, records?: HeadRecordsSink, baseRecord?: string, mergeApprovals?: MergeApprovalReader): Promise<ChangeLaneReport> {
   const change = await resolveChange(cwd, base, head)
   const { reader, dispose } = openChange(cwd, change)
   let kept = false
@@ -343,6 +358,7 @@ async function judgeLane(cwd: string, base: string, head: string, audit: boolean
         headRecords: headAlone,
       } : {}),
       ...(deps ? { advisories: (files) => changeAdvisories(cwd, change, files) } : {}),
+      ...(mergeApprovals ? { mergeApprovals } : {}),
       ...(baseRecord ? { baseRecord: await loadBaseRecord(baseRecord, { mergeBase: change.mergeBase, recordVersion: RECORD_VERSION, target: 'default', environment: process.env.NODE_ENV ?? null }) } : {}),
     })
     // Every run's record carries the head's records, whatever the change touched: a later change's base is read from it.
@@ -473,7 +489,9 @@ export async function collectChangeEvidence(options: ChangeEvidenceOptions): Pro
     : { unavailable: 'change:evidence ran with --no-audit, which reads no application code', code: 'no-audit' }
   const keepRecords: HeadRecordsSink = (head) => { securityRecords = head }
   try {
-    lane = await (options.lane ?? judgeLane)(cwd, options.base, options.head, options.audit, options.deps, keepRecords, options.baseRecord)
+    // Imported here: the reader pulls in the plan readers, which nothing else on the gate's path needs.
+    const mergeApprovals = options.mergeApprovals === false ? undefined : (options.mergeApprovalReader ?? (await import('./merge-approvals')).mergeApprovalReader(cwd))
+    lane = await (options.lane ?? judgeLane)(cwd, options.base, options.head, options.audit, options.deps, keepRecords, options.baseRecord, mergeApprovals)
   } catch (error) {
     hold('lane-unavailable', `the change could not be read: ${firstLine(error)}`)
   }
@@ -655,6 +673,7 @@ function recordedPlans(evidence: ChangeEvidence): RecordedPlans {
       open: plan.open,
       unnamed: plan.unnamed.length,
       unavailable: plan.unavailable !== undefined,
+      ...(plan.mergeApproval ? { approvedByMerge: plan.mergeApproval.pull } : {}),
     })),
     untouched: gathered.length - touched.length,
   }
@@ -711,7 +730,8 @@ export function renderEvidenceMarkdown(evidence: ChangeEvidence): string {
   if (planned.length > 0) {
     lines.push('', '### Plans', '')
     for (const plan of planned) {
-      lines.push(`- \`${plan.file}\` (${plan.standing}): ${plan.tasks.length > 0 ? plan.tasks.map((task) => `\`${task}\``).join(', ') : 'no task named'}${plan.unavailable ? `; ${escapeCell(plan.unavailable)}` : ''}`)
+      const merged = plan.mergeApproval ? `, approved by merging #${plan.mergeApproval.pull} with a review by ${escapeCell(plan.mergeApproval.approver)}` : ''
+      lines.push(`- \`${plan.file}\` (${plan.standing}${merged}): ${plan.tasks.length > 0 ? plan.tasks.map((task) => `\`${task}\``).join(', ') : 'no task named'}${plan.unavailable ? `; ${escapeCell(plan.unavailable)}` : ''}`)
       for (const entry of plan.unnamed) lines.push(`  - not named: ${escapeCell(entry)}`)
       for (const step of plan.steps) lines.push(`  - \`${step.id}\`: ${step.outcome}${step.staleContext ? ', on stale context' : ''}`)
       for (const run of plan.redRuns) lines.push(`  - red run of \`${run.id}\`: ${run.state}${run.commit ? ` at ${run.commit.slice(0, 12)}` : ''}${run.reason ? `: ${escapeCell(run.reason)}` : ''}`)

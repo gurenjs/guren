@@ -1,0 +1,167 @@
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
+import { readFile, rm } from 'node:fs/promises'
+import { join } from 'node:path'
+
+import { planEvidenceHolds } from '../src/change/evidence'
+import { judgeChangeLane, type ChangeLaneReport } from '../src/change/lane'
+import { mergeApprovalReader, type MergeApprovalReader } from '../src/change/merge-approvals'
+import { openChange, resolveChange } from '../src/change/resolve'
+import type { GhResult, GhRunner } from '../src/github-cli'
+import { planApproveFile } from '../src/plan-approve'
+import { readPlanApprovalStanding, requirePlanApproval, type PlanMergeReading } from '../src/plan/approvals'
+import { planProposalDigest, planProposalPath, readPlanProposal } from '../src/plan/proposal'
+import { PlanSchema } from '../src/plan/schema'
+import { createTempRoot, writeWorkspaceFiles } from './helpers'
+import { loadCommentsPlan, PLAN_APP_FILES, planAppState } from './plan-fixture'
+
+let ROOT: string
+const NOW = () => new Date('2026-12-01T09:00:00.000Z')
+const MERGE = 'a'.repeat(40)
+const HEAD = 'b'.repeat(40)
+const COMMIT = 'd'.repeat(40)
+const MERGED_AT = '2026-12-01T08:00:00Z'
+const BEFORE = '2026-12-01T07:00:00Z'
+
+beforeAll(async () => {
+  ROOT = await createTempRoot('guren-change-merge-approvals-')
+})
+
+afterAll(async () => {
+  await rm(ROOT, { recursive: true, force: true })
+})
+
+function git(dir: string, ...args: string[]): string {
+  const result = Bun.spawnSync(['git', '-c', 'user.name=Proposer', '-c', 'user.email=proposer@example.com', ...args], { cwd: dir, stdout: 'pipe', stderr: 'pipe' })
+  if (result.exitCode !== 0) throw new Error(`git ${args.join(' ')} failed: ${result.stderr.toString()}`)
+  return result.stdout.toString().trim()
+}
+
+/** A repository whose head commits the comments plan as `plan:approve --propose` leaves it, and the commit before. */
+async function proposedRepo(name: string) {
+  const app = join(ROOT, name)
+  await writeWorkspaceFiles(app, { ...PLAN_APP_FILES, 'package.json': '{}', 'comments.plan.json': JSON.stringify({ ...loadCommentsPlan(), questions: [] }) })
+  git(app, 'init', '-q', '--initial-branch=main')
+  git(app, 'add', '-A')
+  git(app, 'commit', '-q', '-m', 'init')
+  const base = git(app, 'rev-parse', 'HEAD')
+  const plan = join(app, 'comments.plan.json')
+  const report = await planApproveFile(plan, { app: planAppState(), appRoot: app, now: NOW, propose: true })
+  git(app, 'add', '-A')
+  git(app, 'commit', '-q', '-m', 'propose')
+  const proposal = (await readPlanProposal(plan)).value!
+  return { app, plan, base, head: git(app, 'rev-parse', 'HEAD'), hash: report.plan.hash, digest: planProposalDigest(proposal) }
+}
+
+type Review = { user: string; type: string; state: string; commit: string; submitted: string | null }
+
+/** `gh` answering the questions `confirmPlanMerge()` asks for pull request #7, as `--jq` would print them. */
+function fakeGh(files: Record<string, string>, options: { reviews?: Review[]; noRepository?: boolean } = {}): GhRunner {
+  const ok = (value: unknown): GhResult => ({ ok: true, stdout: `${JSON.stringify(value)}\n` })
+  const lines = (values: unknown[]): GhResult => ({ ok: true, stdout: values.map((value) => `${JSON.stringify(value)}\n`).join('') })
+  return async (args) => {
+    if (args[0] === 'repo') return options.noRepository ? { ok: false, stderr: 'not logged in' } : { ok: true, stdout: 'https://github.com/acme/app acme/app main\n' }
+    const path = args.at(-1) ?? ''
+    if (path.startsWith('repos/acme/app/commits?')) return ok(COMMIT)
+    if (path.startsWith('repos/acme/app/commits/') && path.includes('/pulls?')) return lines([{ number: 7, base: 'main', merged_at: MERGED_AT }])
+    if (path === 'repos/acme/app/pulls/7') return ok({ author: 'proposer', head: HEAD, mergeCommit: MERGE, merged: true, mergedAt: MERGED_AT, base: 'main' })
+    if (path.includes('/reviews?')) return lines(options.reviews ?? [{ user: 'reviewer', type: 'User', state: 'APPROVED', commit: HEAD, submitted: BEFORE }])
+    const contents = /^repos\/acme\/app\/contents\/(.+)\?ref=.+$/u.exec(path)
+    if (contents) {
+      const text = files[decodeURIComponent(contents[1]!)]
+      return text === undefined ? ok(null) : ok(Buffer.from(text).toString('base64'))
+    }
+    return { ok: false, stderr: `unexpected: ${args.join(' ')}` }
+  }
+}
+
+async function remoteFiles(plan: string): Promise<Record<string, string>> {
+  return { 'comments.plan.json': await readFile(plan, 'utf8'), 'comments.proposal.json': await readFile(planProposalPath(plan), 'utf8') }
+}
+
+async function laneOf(cwd: string, base: string, head: string, mergeApprovals?: MergeApprovalReader): Promise<ChangeLaneReport> {
+  const change = await resolveChange(cwd, base, head)
+  const { reader, dispose } = openChange(cwd, change)
+  try {
+    return await judgeChangeLane(change, reader, mergeApprovals ? { mergeApprovals } : {})
+  } finally {
+    await dispose()
+  }
+}
+
+describe('mergeApprovalReader (RFC 0040 §5)', () => {
+  test('should read a merged, reviewed proposal as approved by that merge, writing nothing', async () => {
+    const { app, plan, hash, digest } = await proposedRepo('reader-approved')
+    const read = mergeApprovalReader(app, fakeGh(await remoteFiles(plan)))
+
+    expect(await read({ plan: 'comments.plan.json', files: { plan: 'comments.plan.json', proposal: 'comments.proposal.json' }, hash, digest })).toEqual({
+      approved: { hash, plan: 'comments.plan.json', proposal: digest, repository: 'github.com/acme/app', pull: 7, mergeCommit: MERGE, approver: 'reviewer', approvedAt: MERGED_AT },
+    })
+    expect(await Bun.file(join(app, '.guren/plans/comments.merge-approval.json')).exists()).toBe(false)
+  })
+
+  test('should refuse a merge no other person approved, with the reason the plan stays proposed', async () => {
+    const { app, plan, hash, digest } = await proposedRepo('reader-unreviewed')
+    const read = mergeApprovalReader(app, fakeGh(await remoteFiles(plan), { reviews: [] }))
+
+    const reading = await read({ plan: 'comments.plan.json', files: { plan: 'comments.plan.json', proposal: 'comments.proposal.json' }, hash, digest })
+    expect('refused' in reading && reading.refused).toContain('no approving review of its last head')
+  })
+
+  test('should refuse when gh cannot name the repository', async () => {
+    const { app, plan, hash, digest } = await proposedRepo('reader-no-gh')
+    const read = mergeApprovalReader(app, fakeGh(await remoteFiles(plan), { noRepository: true }))
+
+    const reading = await read({ plan: 'comments.plan.json', files: { plan: 'comments.plan.json', proposal: 'comments.proposal.json' }, hash, digest })
+    expect('refused' in reading && reading.refused).toContain('gh could not name the repository')
+  })
+})
+
+describe('a merge reading in the approval standing', () => {
+  test('should approve a proposed plan with a reading bound to its hash, path and proposal, and nothing else', async () => {
+    const { plan, hash, digest } = await proposedRepo('standing')
+    const parsed = PlanSchema.parse(JSON.parse(await readFile(plan, 'utf8')))
+    const reading: PlanMergeReading = { hash, plan: 'comments.plan.json', proposal: digest, repository: 'github.com/acme/app', pull: 7, mergeCommit: MERGE, approver: 'reviewer', approvedAt: MERGED_AT }
+
+    expect(await readPlanApprovalStanding(plan, parsed, reading)).toMatchObject({ state: 'approved', hash, approval: { approvedBy: 'reviewer', merged: { pull: 7, mergeCommit: MERGE } } })
+    expect(await requirePlanApproval(plan, parsed, 'nothing runs', reading)).toMatchObject({ state: 'approved' })
+    expect((await readPlanApprovalStanding(plan, parsed, { ...reading, proposal: 'e'.repeat(64) }))?.state).toBe('proposed')
+    expect((await readPlanApprovalStanding(plan, parsed, { ...reading, plan: 'other.plan.json' }))?.state).toBe('proposed')
+    expect((await readPlanApprovalStanding(plan, parsed))?.state).toBe('proposed')
+  })
+})
+
+describe('change:lane and a plan approved by merge', () => {
+  test('should list the plan as open when GitHub says a merge approved it', async () => {
+    const { app, base, head, hash, digest } = await proposedRepo('lane-approved')
+    const asked: unknown[] = []
+    const reading: PlanMergeReading = { hash, plan: 'comments.plan.json', proposal: digest, repository: 'github.com/acme/app', pull: 7, mergeCommit: MERGE, approver: 'reviewer', approvedAt: MERGED_AT }
+    const report = await laneOf(app, base, head, async (query) => {
+      asked.push(query)
+      return { approved: reading }
+    })
+
+    expect(asked).toEqual([{ plan: 'comments.plan.json', files: { plan: 'comments.plan.json', proposal: 'comments.proposal.json' }, hash, digest }])
+    expect(report.plans).toEqual([{ file: 'comments.plan.json', hash, standing: 'open', mergeApproval: reading }])
+  })
+
+  test('should keep the plan proposed, with the reason, when GitHub refuses the merge', async () => {
+    const { app, base, head, hash } = await proposedRepo('lane-refused')
+    const report = await laneOf(app, base, head, async () => ({ refused: 'no approving review' }))
+
+    expect(report.plans).toEqual([{ file: 'comments.plan.json', hash, standing: 'proposed', mergeRefusal: 'no approving review' }])
+  })
+
+  test('should keep the plan proposed and ask nothing without a reader, as git alone reads it', async () => {
+    const { app, base, head, hash } = await proposedRepo('lane-git-only')
+
+    expect((await laneOf(app, base, head)).plans).toEqual([{ file: 'comments.plan.json', hash, standing: 'proposed' }])
+  })
+})
+
+describe('change:evidence and a plan approved by merge', () => {
+  test('should say why a proposed plan the change implements stays proposed', () => {
+    const holds = planEvidenceHolds({ file: 'comments.plan.json', hash: 'h', standing: 'proposed', tasks: ['task/entity/model.comment'], unnamed: [], steps: [], redRuns: [], open: [], mergeRefusal: 'no approving review' })
+
+    expect(holds.map((hold) => [hold.code, hold.message])).toEqual([['plan-unapproved', 'comments.plan.json: its standing is proposed, not approved at its current hash: no approving review']])
+  })
+})

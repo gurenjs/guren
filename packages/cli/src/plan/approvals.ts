@@ -11,7 +11,7 @@ import { z } from 'zod'
 import { CliError } from '../cli-error'
 import { planSiblingPath, readBesideRecord, writeFileAtomic, type BesideRecordRead } from './beside'
 import { canonicalJson, planHash } from './identity'
-import { planPathInApp, planProposalDigest, readPlanMergeApproval, readPlanProposal, type PlanProposal } from './proposal'
+import { planPathInApp, planProposalDigest, readPlanMergeApproval, readPlanProposal, type PlanMergeApproval, type PlanProposal } from './proposal'
 import { hasBaseline } from './render'
 import { listPlanAlterIds, type Plan, type PlanDraft } from './schema'
 import type { PlanPropertyReading } from './status'
@@ -205,8 +205,11 @@ export type PlanApprovalStanding =
 
 export type PlanApprovedStanding = Extract<PlanApprovalStanding, { state: 'approved' }>
 
+/** GitHub's answer read for one run and never cached (`change:evidence` in a fresh clone), held to the same bindings as the cache. */
+export type PlanMergeReading = Omit<PlanMergeApproval, 'mergeApprovalVersion'>
+
 /** `undefined` for a draft with no approvals file, or an empty one: nobody approved anything there to guard. */
-export async function readPlanApprovalStanding(planPath: string, plan: PlanDraft | Plan): Promise<PlanApprovalStanding | undefined> {
+export async function readPlanApprovalStanding(planPath: string, plan: PlanDraft | Plan, merge?: PlanMergeReading): Promise<PlanApprovalStanding | undefined> {
   const hash = hasBaseline(plan) ? planHash(plan) : null
   const read = await readPlanApprovals(planPath)
   if (read.unreadable) return { state: 'unreadable', hash, reason: read.unreadable }
@@ -222,8 +225,9 @@ export async function readPlanApprovalStanding(planPath: string, plan: PlanDraft
   // A proposal at this hash is approved once a merged, reviewed pull request said so; else it waits on that merge.
   const proposal = (await readPlanProposal(planPath)).value
   if (proposal?.hash !== hash) return { state: 'unapproved', hash }
-  const merged = await readPlanMergeApproval(planPath)
-  if (merged?.hash !== hash || merged.plan !== planPathInApp(planPath) || merged.proposal !== planProposalDigest(proposal)) return { state: 'proposed', hash, proposal }
+  const binds = (reading: PlanMergeReading | undefined): reading is PlanMergeReading => reading?.hash === hash && reading.plan === planPathInApp(planPath) && reading.proposal === planProposalDigest(proposal)
+  const merged = binds(merge) ? merge : await readPlanMergeApproval(planPath)
+  if (!binds(merged)) return { state: 'proposed', hash, proposal }
   return {
     state: 'approved',
     hash,
@@ -257,10 +261,10 @@ export function describeUnapproved(planPath: string, standing: Exclude<PlanAppro
  * `undefined` for a draft nobody approved, which the commands accepting drafts go on with.
  * An approvals file that will not read refuses: an approval nobody can read approves nothing.
  */
-export async function requirePlanApproval(planPath: string, plan: Plan, consequence: string): Promise<PlanApprovedStanding>
-export async function requirePlanApproval(planPath: string, plan: PlanDraft | Plan, consequence: string): Promise<PlanApprovedStanding | undefined>
-export async function requirePlanApproval(planPath: string, plan: PlanDraft | Plan, consequence: string): Promise<PlanApprovedStanding | undefined> {
-  const standing = await readPlanApprovalStanding(planPath, plan)
+export async function requirePlanApproval(planPath: string, plan: Plan, consequence: string, merge?: PlanMergeReading): Promise<PlanApprovedStanding>
+export async function requirePlanApproval(planPath: string, plan: PlanDraft | Plan, consequence: string, merge?: PlanMergeReading): Promise<PlanApprovedStanding | undefined>
+export async function requirePlanApproval(planPath: string, plan: PlanDraft | Plan, consequence: string, merge?: PlanMergeReading): Promise<PlanApprovedStanding | undefined> {
+  const standing = await readPlanApprovalStanding(planPath, plan, merge)
   if (standing === undefined || standing.state === 'approved') return standing
   throw new CliError(describeUnapproved(planPath, standing, consequence))
 }
