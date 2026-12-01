@@ -4,6 +4,7 @@
  * decision log: who approved is also who the repository's history says committed it.
  */
 
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { createHash } from 'node:crypto'
 
 import { z } from 'zod'
@@ -208,8 +209,15 @@ export type PlanApprovedStanding = Extract<PlanApprovalStanding, { state: 'appro
 /** GitHub's answer read for one run and never cached (`change:evidence` in a fresh clone), held to the same bindings as the cache. */
 export type PlanMergeReading = Omit<PlanMergeApproval, 'mergeApprovalVersion'>
 
+const mergeReadings = new AsyncLocalStorage<readonly PlanMergeReading[]>()
+
+/** Runs `fn` with these readings seen by every approval read inside it (plan:verify, check, the browser map), as a cache that is never written. */
+export function withPlanMergeReadings<T>(readings: readonly PlanMergeReading[], fn: () => Promise<T>): Promise<T> {
+  return readings.length === 0 ? fn() : mergeReadings.run(readings, fn)
+}
+
 /** `undefined` for a draft with no approvals file, or an empty one: nobody approved anything there to guard. */
-export async function readPlanApprovalStanding(planPath: string, plan: PlanDraft | Plan, merge?: PlanMergeReading): Promise<PlanApprovalStanding | undefined> {
+export async function readPlanApprovalStanding(planPath: string, plan: PlanDraft | Plan): Promise<PlanApprovalStanding | undefined> {
   const hash = hasBaseline(plan) ? planHash(plan) : null
   const read = await readPlanApprovals(planPath)
   if (read.unreadable) return { state: 'unreadable', hash, reason: read.unreadable }
@@ -226,7 +234,7 @@ export async function readPlanApprovalStanding(planPath: string, plan: PlanDraft
   const proposal = (await readPlanProposal(planPath)).value
   if (proposal?.hash !== hash) return { state: 'unapproved', hash }
   const binds = (reading: PlanMergeReading | undefined): reading is PlanMergeReading => reading?.hash === hash && reading.plan === planPathInApp(planPath) && reading.proposal === planProposalDigest(proposal)
-  const merged = binds(merge) ? merge : await readPlanMergeApproval(planPath)
+  const merged = (mergeReadings.getStore() ?? []).find(binds) ?? await readPlanMergeApproval(planPath)
   if (!binds(merged)) return { state: 'proposed', hash, proposal }
   return {
     state: 'approved',
@@ -261,10 +269,10 @@ export function describeUnapproved(planPath: string, standing: Exclude<PlanAppro
  * `undefined` for a draft nobody approved, which the commands accepting drafts go on with.
  * An approvals file that will not read refuses: an approval nobody can read approves nothing.
  */
-export async function requirePlanApproval(planPath: string, plan: Plan, consequence: string, merge?: PlanMergeReading): Promise<PlanApprovedStanding>
-export async function requirePlanApproval(planPath: string, plan: PlanDraft | Plan, consequence: string, merge?: PlanMergeReading): Promise<PlanApprovedStanding | undefined>
-export async function requirePlanApproval(planPath: string, plan: PlanDraft | Plan, consequence: string, merge?: PlanMergeReading): Promise<PlanApprovedStanding | undefined> {
-  const standing = await readPlanApprovalStanding(planPath, plan, merge)
+export async function requirePlanApproval(planPath: string, plan: Plan, consequence: string): Promise<PlanApprovedStanding>
+export async function requirePlanApproval(planPath: string, plan: PlanDraft | Plan, consequence: string): Promise<PlanApprovedStanding | undefined>
+export async function requirePlanApproval(planPath: string, plan: PlanDraft | Plan, consequence: string): Promise<PlanApprovedStanding | undefined> {
+  const standing = await readPlanApprovalStanding(planPath, plan)
   if (standing === undefined || standing.state === 'approved') return standing
   throw new CliError(describeUnapproved(planPath, standing, consequence))
 }

@@ -29,7 +29,7 @@ export function mergeApprovalReader(cwd: string, gh: GhRunner = defaultGh): Merg
     const found = await repository
     if (!found) return { refused: 'gh could not name the repository (no gh, no login or token, or no GitHub remote), so whether a merge approved the plan was not read.' }
     try {
-      const merged = await confirmPlanMerge({ gh, repository: found, files, hash, digest, cwd, planPath: files.plan })
+      const merged = await confirmPlanMerge({ gh, repository: found, files, hash, digest, cwd, planPath: plan })
       return { approved: { hash, plan, proposal: digest, repository: `${found.host}/${found.name}`, pull: merged.pull, mergeCommit: merged.mergeCommit, approver: merged.approver, approvedAt: merged.mergedAt } }
     } catch (error) {
       return { refused: error instanceof CliError ? error.message : `the merge could not be read: ${error instanceof Error ? error.message : String(error)}` }

@@ -861,6 +861,12 @@ async function readChangePlans(reader: ChangeReader, head: ReadonlySet<string>, 
       const hash = standing?.hash ?? planDigest(plan)
       let merge: Pick<ChangePlan, 'mergeApproval' | 'mergeRefusal'> = {}
       if (standing?.state === 'proposed' && mergeApprovals) {
+        // plan:close needed an approval at this hash, and its document is a plan record a person merged: GitHub is not asked again for every closed plan.
+        const closed = await readPlanClosedHash(root, planSlug(path))
+        if (!('unreadable' in closed) && closed.hash === hash) {
+          plans.push({ file, hash, standing: 'closed' })
+          continue
+        }
         const reading = await mergeApprovals({ plan: file, files: { plan: `${appPrefix}${file}`, proposal: `${appPrefix}${toPosixRelative(root, planProposalPath(path))}` }, hash, digest: planProposalDigest(standing.proposal) })
         merge = 'approved' in reading ? { mergeApproval: reading.approved } : { mergeRefusal: reading.refused }
       }

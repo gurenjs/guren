@@ -257,7 +257,7 @@ export async function gatherPlanEvidence(cwd: string, lane: ChangeLaneReport): P
         cwd,
         appRoot: cwd,
         app: () => loadPlanAppState(cwd, { detail: true }),
-        fresh: { steps: stepIds, redRuns: evidence.redRuns.filter((run) => run.state === 'reproduced' || run.state === 'landed').map((run) => run.id), ...(listed.mergeApproval ? { merge: listed.mergeApproval } : {}) },
+        fresh: { steps: stepIds, redRuns: evidence.redRuns.filter((run) => run.state === 'reproduced' || run.state === 'landed').map((run) => run.id) },
       })
       // The checkout's plan is what plan:verify read; one that is not the head's judged another plan.
       if (report.plan.hash !== listed.hash) {
@@ -515,6 +515,9 @@ export async function collectChangeEvidence(options: ChangeEvidenceOptions): Pro
   }
 
   const atHead = lane?.plans ?? []
+  // GitHub's answers for this run, seen by every approval read below (plan:verify, its check, the browser map); nothing is cached.
+  const { withPlanMergeReadings } = await import('../plan/approvals')
+  const readings = atHead.flatMap((plan) => (plan.mergeApproval ? [plan.mergeApproval] : []))
   const openPlans = atHead.filter((plan) => plan.standing !== 'closed')
   let planEvidence: PlanEvidence[] = []
   let plansStatus: ChangeEvidence['plans']['status'] = openPlans.length > 0 || lane === undefined ? 'not-gathered' : 'gathered'
@@ -523,7 +526,8 @@ export async function collectChangeEvidence(options: ChangeEvidenceOptions): Pro
     hold('plan-evidence-unavailable', `change:evidence ran with --no-audit, which runs no application code, so no step was verified: ${openPlans.map((plan) => `${plan.file} (${plan.standing})`).join(', ')}`)
   } else if (openPlans.length > 0) {
     try {
-      planEvidence = await (options.planEvidence ?? gatherPlanEvidence)(cwd, lane)
+      const judged = lane
+      planEvidence = await withPlanMergeReadings(readings, () => (options.planEvidence ?? gatherPlanEvidence)(cwd, judged))
       plansStatus = 'gathered'
       for (const evidence of planEvidence) for (const entry of planEvidenceHolds(evidence)) holds.push(entry)
     } catch (error) {
@@ -562,7 +566,8 @@ export async function collectChangeEvidence(options: ChangeEvidenceOptions): Pro
       // The feature documents browser:map committed at the merge base: a feature the change's routes removed is in them.
       const listing = await runGitText(cwd, ['ls-tree', '--name-only', `${lane.mergeBase}:./${BROWSER_MAP_DIR}`])
       const baseFeatureFiles = (listing ?? '').split('\n').filter((name) => name.endsWith('.md')).map((name) => `${BROWSER_MAP_DIR}/${name}`).filter((file) => file !== BROWSER_MAP_INDEX)
-      ran = await (options.browserRun ?? (await import('./browser-evidence')).runBrowserEvidence)(cwd, pages, everything, { baseFeatureFiles })
+      const run = options.browserRun ?? (await import('./browser-evidence')).runBrowserEvidence
+      ran = await withPlanMergeReadings(readings, () => run(cwd, pages, everything, { baseFeatureFiles }))
     } catch (error) {
       ran = { unavailable: `the browser specs could not run: ${firstLine(error)}` }
     }

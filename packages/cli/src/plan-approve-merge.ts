@@ -110,14 +110,15 @@ export interface PlanMergeCheck {
 
 /**
  * Whether GitHub says a merge approved the proposal, written nowhere: `--from-merge` caches the answer and
- * `change:lane` reads it for one run. Each refusal throws a `CliError` that says why the plan stays proposed.
+ * `change:evidence` (or `change:lane --merge-approvals`) reads it for one run. Each refusal throws a `CliError` that says why the plan stays proposed.
  */
 export async function confirmPlanMerge({ gh, repository, files, hash, digest, cwd, planPath }: PlanMergeCheck): Promise<{ pull: number; mergeCommit: string; mergedAt: string; approver: string }> {
   const branch = repository.defaultBranch
   const { plan: planFile, proposal: proposalFile } = files
   const commit = await api<string>(gh, repository, `${repository.apiPath}/commits?path=${encodeURIComponent(proposalFile)}&sha=${encodeURIComponent(branch)}&per_page=1`, cwd, '.[0].sha | @json')
   if (!commit || !SHA.test(commit)) throw new CliError(`${proposalFile} is not on ${branch} of ${repository.name}: the proposal approves nothing until its pull request is merged.`)
-  const pulls = (await apiList<{ number: number; base: string; merged_at: string | null }>(gh, repository, `${repository.apiPath}/commits/${commit}/pulls?per_page=100`, cwd, '{ number, base: .base.ref, merged_at }')) ?? []
+  const pulls = await apiList<{ number: number; base: string; merged_at: string | null }>(gh, repository, `${repository.apiPath}/commits/${commit}/pulls?per_page=100`, cwd, '{ number, base: .base.ref, merged_at }')
+  if (!pulls) throw new CliError(`The pull requests of the commit that put ${proposalFile} on ${branch} (${commit.slice(0, 12)}) could not be read, so the proposal stays proposed. On a private repository the token needs pull-requests: read.`)
   const merged = pulls.find((pull) => pull.base === branch && pull.merged_at)
   if (!merged) throw new CliError(`The commit that put ${proposalFile} on ${branch} (${commit.slice(0, 12)}) came from no merged pull request: a direct push approves nothing. Approve it with guren plan:approve ${planPath}.`)
   const pull = await api<{ author: string; head: string; mergeCommit: string; merged: boolean; mergedAt: string; base: string }>(gh, repository, `${repository.apiPath}/pulls/${merged.number}`, cwd, '{ author: .user.login, head: .head.sha, mergeCommit: .merge_commit_sha, merged, mergedAt: .merged_at, base: .base.ref }')

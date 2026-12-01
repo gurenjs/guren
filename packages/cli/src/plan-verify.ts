@@ -16,7 +16,7 @@ import { refuseSharedPlanSlug } from './plan-check'
 import { readPlanFile } from './plan-render'
 import { formatPlanStatus, type PlanStatusReport, PLAN_STATUS_REPORT_VERSION } from './plan-status'
 import type { PlanAppState } from './plan/app-state'
-import { approvedReadings, requirePlanApproval, type PlanMergeReading } from './plan/approvals'
+import { approvedReadings, requirePlanApproval } from './plan/approvals'
 import { judgeFreshness, type PlanFreshness } from './plan/freshness'
 import { hasBaseline } from './plan/render'
 import { describeDependency, HELD_STEP_REMEDY, judgeStepContext, stepInProgress, type PlanStepContext } from './plan/step-context'
@@ -74,7 +74,7 @@ export interface PlanVerifyFileOptions {
    * A fresh-clone run (RFC 0040 §4): these steps, in task order, with no state file read or written, and the
    * behaviours whose red run the change's commits showed carried as seen failing before their implementation.
    */
-  fresh?: { steps: readonly string[]; redRuns: readonly string[]; merge?: PlanMergeReading }
+  fresh?: { steps: readonly string[]; redRuns: readonly string[] }
 }
 
 /** The record a fresh-clone run starts from: the red runs a change's commits showed, which no state file holds. */
@@ -99,7 +99,7 @@ export async function planVerifyFile(planPath: string, options: PlanVerifyFileOp
   const { path, plan } = await readPlanFile(planPath, options.cwd)
   // Judged on the plan this run read, never a caller's earlier reading: the file may have changed since.
   // Before anything runs or is recorded: a result about a hash nobody approved verifies nothing anyone agreed to.
-  const approval = await requirePlanApproval(path, plan, 'no step is verified against it', options.fresh?.merge)
+  const approval = await requirePlanApproval(path, plan, 'no step is verified against it')
   const readings = approvedReadings(approval)
   const app = options.app
   const loadApp = typeof app === 'function' ? app : async () => app

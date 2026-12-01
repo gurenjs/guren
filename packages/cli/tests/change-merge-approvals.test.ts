@@ -8,7 +8,8 @@ import { mergeApprovalReader, type MergeApprovalReader } from '../src/change/mer
 import { openChange, resolveChange } from '../src/change/resolve'
 import type { GhResult, GhRunner } from '../src/github-cli'
 import { planApproveFile } from '../src/plan-approve'
-import { readPlanApprovalStanding, requirePlanApproval, type PlanMergeReading } from '../src/plan/approvals'
+import { readPlanApprovalStanding, requirePlanApproval, withPlanMergeReadings, type PlanMergeReading } from '../src/plan/approvals'
+import { readOpenPlan } from '../src/plan/open-plan'
 import { planProposalDigest, planProposalPath, readPlanProposal } from '../src/plan/proposal'
 import { PlanSchema } from '../src/plan/schema'
 import { createTempRoot, writeWorkspaceFiles } from './helpers'
@@ -36,13 +37,14 @@ function git(dir: string, ...args: string[]): string {
   return result.stdout.toString().trim()
 }
 
-/** A repository whose head commits the comments plan as `plan:approve --propose` leaves it, and the commit before. */
-async function proposedRepo(name: string) {
-  const app = join(ROOT, name)
+/** A repository whose head commits the comments plan as `plan:approve --propose` leaves it, and the commit before; the app sits at `below` in it. */
+async function proposedRepo(name: string, below = '') {
+  const repo = join(ROOT, name)
+  const app = join(repo, below)
   await writeWorkspaceFiles(app, { ...PLAN_APP_FILES, 'package.json': '{}', 'comments.plan.json': JSON.stringify({ ...loadCommentsPlan(), questions: [] }) })
-  git(app, 'init', '-q', '--initial-branch=main')
-  git(app, 'add', '-A')
-  git(app, 'commit', '-q', '-m', 'init')
+  git(repo, 'init', '-q', '--initial-branch=main')
+  git(repo, 'add', '-A')
+  git(repo, 'commit', '-q', '-m', 'init')
   const base = git(app, 'rev-parse', 'HEAD')
   const plan = join(app, 'comments.plan.json')
   const report = await planApproveFile(plan, { app: planAppState(), appRoot: app, now: NOW, propose: true })
@@ -116,17 +118,28 @@ describe('mergeApprovalReader (RFC 0040 §5)', () => {
   })
 })
 
-describe('a merge reading in the approval standing', () => {
-  test('should approve a proposed plan with a reading bound to its hash, path and proposal, and nothing else', async () => {
+describe('merge readings for one run', () => {
+  test('should approve a proposed plan inside the run with a reading bound to its hash, path and proposal, and nothing else', async () => {
     const { plan, hash, digest } = await proposedRepo('standing')
     const parsed = PlanSchema.parse(JSON.parse(await readFile(plan, 'utf8')))
     const reading: PlanMergeReading = { hash, plan: 'comments.plan.json', proposal: digest, repository: 'github.com/acme/app', pull: 7, mergeCommit: MERGE, approver: 'reviewer', approvedAt: MERGED_AT }
+    const stateWith = (readings: PlanMergeReading[]) => withPlanMergeReadings(readings, async () => (await readPlanApprovalStanding(plan, parsed))?.state)
 
-    expect(await readPlanApprovalStanding(plan, parsed, reading)).toMatchObject({ state: 'approved', hash, approval: { approvedBy: 'reviewer', merged: { pull: 7, mergeCommit: MERGE } } })
-    expect(await requirePlanApproval(plan, parsed, 'nothing runs', reading)).toMatchObject({ state: 'approved' })
-    expect((await readPlanApprovalStanding(plan, parsed, { ...reading, proposal: 'e'.repeat(64) }))?.state).toBe('proposed')
-    expect((await readPlanApprovalStanding(plan, parsed, { ...reading, plan: 'other.plan.json' }))?.state).toBe('proposed')
+    expect(await withPlanMergeReadings([reading], () => readPlanApprovalStanding(plan, parsed))).toMatchObject({ state: 'approved', hash, approval: { approvedBy: 'reviewer', merged: { pull: 7, mergeCommit: MERGE } } })
+    expect(await stateWith([{ ...reading, proposal: 'e'.repeat(64) }])).toBe('proposed')
+    expect(await stateWith([{ ...reading, plan: 'other.plan.json' }])).toBe('proposed')
+    expect(await stateWith([{ ...reading, hash: 'f'.repeat(64) }])).toBe('proposed')
     expect((await readPlanApprovalStanding(plan, parsed))?.state).toBe('proposed')
+  })
+
+  test("should reach the readers change:evidence runs: plan:verify's gate and the open plans the check reads", async () => {
+    const { app, plan, hash, digest } = await proposedRepo('readers')
+    const parsed = PlanSchema.parse(JSON.parse(await readFile(plan, 'utf8')))
+    const reading: PlanMergeReading = { hash, plan: 'comments.plan.json', proposal: digest, repository: 'github.com/acme/app', pull: 7, mergeCommit: MERGE, approver: 'reviewer', approvedAt: MERGED_AT }
+
+    expect(await withPlanMergeReadings([reading], () => requirePlanApproval(plan, parsed, 'nothing runs'))).toMatchObject({ state: 'approved' })
+    expect((await withPlanMergeReadings([reading], () => readOpenPlan(app, plan))).kind).toBe('open')
+    expect((await readOpenPlan(app, plan)).kind).toBe('skipped')
   })
 })
 
@@ -149,6 +162,33 @@ describe('change:lane and a plan approved by merge', () => {
     const report = await laneOf(app, base, head, async () => ({ refused: 'no approving review' }))
 
     expect(report.plans).toEqual([{ file: 'comments.plan.json', hash, standing: 'proposed', mergeRefusal: 'no approving review' }])
+  })
+
+  test('should ask GitHub for the paths from the repository root when the app sits below it', async () => {
+    const { app, base, head, hash, digest } = await proposedRepo('lane-below', 'apps/web')
+    const asked: unknown[] = []
+    await laneOf(app, base, head, async (query) => {
+      asked.push(query)
+      return { refused: 'not asked for real' }
+    })
+
+    expect(asked).toEqual([{ plan: 'comments.plan.json', files: { plan: 'apps/web/comments.plan.json', proposal: 'apps/web/comments.proposal.json' }, hash, digest }])
+  })
+
+  test('should read a proposed plan closed at its hash as closed without asking GitHub', async () => {
+    const { app, hash } = await proposedRepo('lane-closed')
+    const base = git(app, 'rev-parse', 'HEAD')
+    await writeWorkspaceFiles(app, { 'docs/plans/comments.md': `---\ntype: plan\nclosed: true\nplan_hash: ${hash}\n---\n\n# Comments\n` })
+    git(app, 'add', '-A')
+    git(app, 'commit', '-q', '-m', 'close')
+    const asked: unknown[] = []
+    const report = await laneOf(app, base, git(app, 'rev-parse', 'HEAD'), async (query) => {
+      asked.push(query)
+      return { refused: 'asked' }
+    })
+
+    expect(asked).toEqual([])
+    expect(report.plans).toEqual([{ file: 'comments.plan.json', hash, standing: 'closed' }])
   })
 
   test('should keep the plan proposed and ask nothing without a reader, as git alone reads it', async () => {
