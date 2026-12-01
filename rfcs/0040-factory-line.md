@@ -1741,9 +1741,10 @@ place. Decisions are confirmed on a listener of their own:
 - It starts only under the guards the Dev Center has (development,
   `GUREN_MCP=1`) and `GUREN_DECISIONS=1`. No template sets that flag;
   `guren add review` offers to add it to the `dev` script, so turning it on is
-  the owner's act. `browser:serve` never sets it and removes it from the
-  child's environment: the instance an agent drives for browser verification
-  has no decisions listener.
+  the owner's act. `browser:serve` sets it to `0` in the child's environment
+  (Bun would load it from the application's `.env` if it were only removed):
+  the instance an agent drives for browser verification has no decisions
+  listener.
 - It answers one `Host` (its own address and port) and 404s every other, which
   closes DNS rebinding. It serves the confirmation document and the decision
   endpoint and nothing else.
@@ -1759,14 +1760,21 @@ place. Decisions are confirmed on a listener of their own:
 - A request names an action and a target. The server builds the command;
   nothing from the request reaches a shell. The action is refused unless the
   existing dry run says it would go through, and every action is appended to
-  `.guren/decisions.log`.
+  `.guren/dev-center/decisions.log`.
 - Merging is not an action. The platform does it once the approvals are
   there: the repository's auto-merge, or for a stack the merge of the highest
   task that is ready (§5).
 
 **Shipped first in `guren dev-center` (2026-12-01).** The listener opens in the
-Dev Center `guren dev-center` serves, before it records its address; the
-mounted Dev Center and `browser:serve`'s removal of the flag follow. Its log is
+Dev Center `guren dev-center` serves, before it records its address. The
+mounted Dev Center opens it on the first read of its address while the
+application listens. No provider hook runs on `app.stop()`, so the provider
+hands the handler the application's state (its listening address and the MCP
+gate), and the listener refuses every request and closes once that state is
+gone, which is also what a reload that supersedes the server does; until then
+it is unreferenced, so it holds no process open. A new handler for the checkout
+takes it over and closes the old one. `browser:serve` sets the flag to `0`, and
+`guren add review` prints the offer. Its log is
 `.guren/dev-center/decisions.log`, since `.guren/` is not ignored in an
 application and that directory ignores itself. The confirmation runs no dry run
 (a navigation can request it); the confirmed request runs it, and the command

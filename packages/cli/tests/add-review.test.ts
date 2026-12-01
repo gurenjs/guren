@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
-import { addReview, REVIEW_LANE_LABELS, reviewFileEntries, reviewNextSteps, runsBareGate } from '../src/add-review'
+import { addReview, REVIEW_LANE_LABELS, reviewFileEntries, reviewNextSteps, runsBareGate, scriptSetsDecisions } from '../src/add-review'
 import { readReviewPolicySource } from '../src/change/review-policy'
 import { builtinSubCommands } from '../src/commands'
 import { PLAN_COMMAND_CLASSES } from '../src/plan/command-allowlist'
@@ -167,6 +167,24 @@ describe('guren add review', () => {
     for (const label of REVIEW_LANE_LABELS) expect(plain).toContain(`gh label create ${label.name} --color ${label.color}`)
     expect(plain).not.toContain('ci.yml')
     expect(reviewNextSteps({ duplicateGate: true, reviewDoc: 'written' })[0]).toContain('ci.yml appears to run')
+  })
+
+  test('should offer the decisions flag for the dev script, and leave it out once the script sets it', async () => {
+    expect(reviewNextSteps({ duplicateGate: false, reviewDoc: 'written' }).at(-1)).toContain('add `GUREN_DECISIONS=1` to the `dev` script')
+    expect(reviewNextSteps({ duplicateGate: false, reviewDoc: 'written', devSetsDecisions: true }).join('\n')).not.toContain('GUREN_DECISIONS')
+
+    const app = await createApp()
+    await writeFile(join(app, 'package.json'), JSON.stringify({ scripts: { dev: 'GUREN_MCP=1 GUREN_DECISIONS=1 bun run dev:server' } }), 'utf8')
+    expect((await addReview({ cwd: app })).devSetsDecisions).toBe(true)
+    expect((await addReview({ cwd: await createApp() })).devSetsDecisions).toBe(false)
+  })
+
+  test('should read the flag only where a command is prefixed by it', () => {
+    expect(scriptSetsDecisions('bun run codegen && GUREN_MCP=1 GUREN_DECISIONS=1 bun run dev:server')).toBe(true)
+    expect(scriptSetsDecisions('GUREN_DECISIONS=1 bun run dev:server')).toBe(true)
+    expect(scriptSetsDecisions('echo GUREN_DECISIONS=1 && bun run dev:server')).toBe(false)
+    expect(scriptSetsDecisions('GUREN_MCP=1 bun run dev:server --env GUREN_DECISIONS=1')).toBe(false)
+    expect(scriptSetsDecisions('GUREN_DECISIONS=0 bun run dev:server')).toBe(false)
   })
 
   test('should be registered, and refused to a plan', () => {

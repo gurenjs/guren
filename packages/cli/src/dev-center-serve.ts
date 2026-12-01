@@ -7,21 +7,20 @@
 import { spawn } from 'node:child_process'
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { closeSync, constants, openSync } from 'node:fs'
-import { lstat, mkdir, open, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
+import { readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 
 import { cliEntry, ownCliVersion } from './cli-entry'
 import { createDevCenterHandler } from './dev-center'
-import { decisionsOff, startDecisionsListener, type DecisionLogEntry, type DecisionsListener } from './dev-center-decisions'
+import { decisionsOff, startDecisionsListener, type DecisionsListener } from './dev-center-decisions'
+import { appendDecision, DECISIONS_LOG_FILE, DEV_CENTER_DIR, stateDir } from './dev-center-dir'
 import { boardRoute, DECISIONS_JSON_PATH, reviewRoute } from './dev-center-links'
 import { withFileLock } from './file-lock'
 import { isLoopbackAddress, isLoopbackHostname } from './loopback-address'
 
-export const DEV_CENTER_DIR = '.guren/dev-center'
+export { DECISIONS_LOG_FILE, DEV_CENTER_DIR }
 export const DEV_CENTER_STATE_FILE = `${DEV_CENTER_DIR}/server.json`
 export const DEV_CENTER_LOG_FILE = `${DEV_CENTER_DIR}/server.log`
-/** Every decision the listener took or refused, one JSON line each (RFC 0040 §12 names `.guren/decisions.log`; this directory ignores itself). */
-export const DECISIONS_LOG_FILE = `${DEV_CENTER_DIR}/decisions.log`
 export const DEV_CENTER_HEALTH_PATH = '/_guren/dev-center.json'
 export const DEV_CENTER_STOP_PATH = '/_guren/dev-center/stop'
 const TOKEN_HEADER = 'x-guren-dev-center-token'
@@ -112,17 +111,6 @@ export function guardDevCenterRequest(request: Request, server: PeerServer, iden
 
 const lockedError = (who: string) => new Error(`${DEV_CENTER_DIR} is locked by ${who}`)
 
-/** `.guren/dev-center/`, refused where it or `.guren/` is a link: a checkout can track one pointing anywhere. */
-async function stateDir(cwd: string): Promise<string> {
-  for (const path of [join(cwd, '.guren'), join(cwd, DEV_CENTER_DIR)]) {
-    const info = await lstat(path).catch(() => undefined)
-    if (info?.isSymbolicLink()) throw new Error(`${path} is a symbolic link; the Dev Center records its address only in a directory of the checkout`)
-  }
-  const dir = join(cwd, DEV_CENTER_DIR)
-  await mkdir(dir, { recursive: true })
-  return dir
-}
-
 const withStateLock = async <T>(cwd: string, run: () => Promise<T>): Promise<T> => withFileLock(await stateDir(cwd), 'state.lock', 5000, run, lockedError)
 
 /** Written beside the record and renamed over it, which replaces a link at that path rather than its target. */
@@ -190,17 +178,6 @@ export interface ServeOptions {
   handler?: Handler
   /** The environment the decisions flag is read from; defaults to the process's. */
   env?: NodeJS.ProcessEnv
-}
-
-/** Appended with O_NOFOLLOW inside the checked state directory, so a tracked link at that path is refused. */
-async function appendDecision(cwd: string, entry: DecisionLogEntry): Promise<void> {
-  await stateDir(cwd)
-  const handle = await open(join(cwd, DECISIONS_LOG_FILE), constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | constants.O_NOFOLLOW, 0o600)
-  try {
-    await handle.write(`${JSON.stringify(entry)}\n`)
-  } finally {
-    await handle.close()
-  }
 }
 
 export interface ServingDevCenter {

@@ -9,7 +9,7 @@ import { createMcpAccessGuard, DEV_CENTER_WRITE_ROUTES, isMcpEndpointEnabled, MC
  * build as `any`. Same seam as `DocsViewerServiceProvider`'s.
  */
 export interface DevMcpCliApi {
-  createDevCenterHandler?(options: { cwd: string }): { fetch(request: Request): Promise<Response> }
+  createDevCenterHandler?(options: { cwd: string; active?: () => boolean }): { fetch(request: Request): Promise<Response> }
   createDevMcpHandler?(options: { cwd: string; runtimeErrors?: (query: RuntimeErrorQuery) => unknown }): {
     fetch(request: Request): Promise<Response>
   }
@@ -23,7 +23,7 @@ const DEV_CENTER_READ_PATHS = [
   '/_guren/ui', '/_guren/ui.json', '/_guren/mcp-apps', '/_guren/mcp-apps/sandbox',
   '/_guren/boards', '/_guren/boards.json', '/_guren/boards/:slug', '/_guren/boards/:slug/board.json', '/_guren/boards/:slug/status',
   '/_guren/inbox.json', '/_guren/inbox/line.json', '/_guren/inbox/remote.json',
-  '/_guren/changes/:id', '/_guren/changes/:id/change.json', '/_guren/line', '/_guren/line.json',
+  '/_guren/changes/:id', '/_guren/changes/:id/change.json', '/_guren/line', '/_guren/line.json', '/_guren/decisions.json',
 ]
 
 export const DEV_MCP_CLI_TOO_OLD =
@@ -51,7 +51,8 @@ export class McpServiceProvider extends ServiceProvider {
       return
     }
 
-    const { hono } = this.container.make<{ hono: import('hono').Hono }>('app')
+    const app = this.container.make<{ hono: import('hono').Hono; readonly address: unknown }>('app')
+    const { hono } = app
 
     // Dynamic: @guren/cli depends on this package, and is resolved from the app.
     // Outside `mountDevEndpoint`'s load step, so a failure here is caught here:
@@ -73,7 +74,8 @@ export class McpServiceProvider extends ServiceProvider {
 
     // Optional capability: older CLIs keep serving their existing MCP tools.
     if (cli.createDevCenterHandler) {
-      const center = cli.createDevCenterHandler({ cwd: process.cwd() })
+      // `address` is undefined once this app stopped or a reload's server superseded it: its decisions listener closes then.
+      const center = cli.createDevCenterHandler({ cwd: process.cwd(), active: () => isMcpEndpointEnabled() && app.address !== undefined })
       for (const path of [...DEV_CENTER_READ_PATHS, ...DEV_CENTER_WRITE_ROUTES.map(({ route }) => route)]) {
         hono.use(path, createMcpAccessGuard())
         hono.get(path, (ctx) => isMcpEndpointEnabled() ? center.fetch(ctx.req.raw) : ctx.notFound())

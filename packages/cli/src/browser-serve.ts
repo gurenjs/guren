@@ -114,6 +114,14 @@ async function answers(origin: string): Promise<boolean> {
 }
 
 /**
+ * The served app's environment. `GUREN_DECISIONS` is set to `0`, not dropped, so the app's `.env` (which Bun loads
+ * only for a name the environment lacks) cannot open a decisions listener in the instance an agent's browser drives.
+ */
+export function browserServeEnv(port: number, overrides: Readonly<Record<string, string>>, parent: Readonly<Record<string, string | undefined>> = process.env): Record<string, string | undefined> {
+  return { ...parent, ...overrides, ...vitePortEnv(port, parent), PORT: String(port), HOST, GUREN_STRICT_PORT: '1', GUREN_MCP: '1', GUREN_DECISIONS: '0', GUREN_DEV_BANNER: '1', GUREN_BROWSER_SEED: '1', FORCE_COLOR: '0', NO_COLOR: '1' }
+}
+
+/**
  * Starts the app and resolves once it reports binding the port and answers there. From the
  * spawn on, SIGINT/SIGTERM/SIGHUP stop the app (a second one kills it) and this process's exit
  * kills it, so no path leaves it running.
@@ -144,7 +152,7 @@ export async function startBrowserServe(options: BrowserServeOptions): Promise<B
     cwd,
     detached: GROUPED,
     stdio: ['ignore', 'pipe', 'pipe'],
-    env: { ...process.env, ...env, ...vitePortEnv(port), PORT: String(port), HOST, GUREN_STRICT_PORT: '1', GUREN_MCP: '1', GUREN_DEV_BANNER: '1', GUREN_BROWSER_SEED: '1', FORCE_COLOR: '0', NO_COLOR: '1' },
+    env: browserServeEnv(port, env),
   })
   const forward = (chunk: Buffer): void => {
     process.stderr.write(chunk)

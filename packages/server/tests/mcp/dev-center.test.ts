@@ -6,7 +6,7 @@ process.env.APP_KEY = 'base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='
 const original = { ...process.env }
 afterEach(() => { process.env = { ...original } })
 const local = { server: { requestIP: () => ({ address: '127.0.0.1' }) } }
-const DEV_CENTER_PATHS = ['/_guren', '/_guren/', '/_guren/graph.json', '/_guren/plans.json', '/_guren/plans/comments', '/_guren/plans/comments/review', '/_guren/plans/comments/feedback', '/_guren/plans/comments/evidence', '/_guren/plans/comments/readiness/approve', `/_guren/browser/2026-10-31T00-00-00Z-posts/screenshots/${'0'.repeat(64)}`, '/_guren/ui', '/_guren/ui.json', '/_guren/mcp-apps', '/_guren/mcp-apps/sandbox', '/_guren/boards', '/_guren/boards.json', '/_guren/boards/demo', '/_guren/boards/demo/board.json', '/_guren/boards/demo/status', '/_guren/boards/demo/ops', '/_guren/inbox.json', '/_guren/inbox/line.json', '/_guren/inbox/remote.json', '/_guren/changes/local', '/_guren/changes/12/change.json', '/_guren/line', '/_guren/line.json']
+const DEV_CENTER_PATHS = ['/_guren', '/_guren/', '/_guren/graph.json', '/_guren/plans.json', '/_guren/plans/comments', '/_guren/plans/comments/review', '/_guren/plans/comments/feedback', '/_guren/plans/comments/evidence', '/_guren/plans/comments/readiness/approve', `/_guren/browser/2026-10-31T00-00-00Z-posts/screenshots/${'0'.repeat(64)}`, '/_guren/ui', '/_guren/ui.json', '/_guren/mcp-apps', '/_guren/mcp-apps/sandbox', '/_guren/boards', '/_guren/boards.json', '/_guren/boards/demo', '/_guren/boards/demo/board.json', '/_guren/boards/demo/status', '/_guren/boards/demo/ops', '/_guren/inbox.json', '/_guren/inbox/line.json', '/_guren/inbox/remote.json', '/_guren/changes/local', '/_guren/changes/12/change.json', '/_guren/line', '/_guren/line.json', '/_guren/decisions.json']
 
 test('Dev Center uses the MCP opt-in and guards its shell, graph and plan routes', async () => {
   process.env.NODE_ENV = 'development'
@@ -97,4 +97,25 @@ test('Dev Center board edits reach the CLI handler in an auth app, on the terms 
     expect((await app.fetch(post('http://localhost', '/_guren/boards/demo/board.json'), local)).status).toBe(403)
     expect((await app.fetch(post('http://localhost', '/_guren/boards/demo'), local)).status).toBe(403)
   } finally { await app.stop() }
+})
+
+test('Dev Center opens a decisions listener while the app listens under GUREN_DECISIONS=1, and closes it with app.stop()', async () => {
+  process.env.NODE_ENV = 'development'
+  process.env.GUREN_MCP = '1'
+  process.env.GUREN_DECISIONS = '1'
+  const app = new Application()
+  await app.boot()
+  const idle = await (await app.fetch(new Request('http://localhost/_guren/decisions.json'), local)).json() as { off?: string }
+  expect(idle.off).toContain('not listening')
+  const { port } = await app.listen({ port: 0, hostname: '127.0.0.1', vite: false })
+  let origin: string | undefined
+  try {
+    const published = await (await fetch(`http://127.0.0.1:${port}/_guren/decisions.json`)).json() as { origin?: string }
+    origin = published.origin
+    expect(origin).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/)
+    expect((await fetch(`${origin}/confirm?action=approve&plan=missing`)).status).toBe(200)
+  } finally { await app.stop() }
+  expect((await fetch(`${origin}/confirm`)).status).toBe(404)
+  await Bun.sleep(50)
+  await expect(fetch(`${origin}/confirm`)).rejects.toThrow()
 })

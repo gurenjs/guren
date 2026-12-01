@@ -2,16 +2,18 @@
  * The decisions listener (RFC 0040 §12, "Deciding there"): a person approves or closes a plan, waives an element,
  * reviews a pull request or triages an issue by clicking on a confirmation served from a loopback port of its own,
  * never from a page on the application's origin. The token lives only in that document; the endpoint takes its exact
- * `Origin` and the token in a header, reads the target again, and only then runs the command it builds. Opened by
- * `guren dev-center` under `GUREN_DECISIONS=1`; it does not tell a person from an agent's browser.
+ * `Origin` and the token in a header, reads the target again, and only then runs the command it builds. Opened under
+ * `GUREN_DECISIONS=1` by `guren dev-center` and by the mounted Dev Center; it does not tell a person from an agent's browser.
  */
 import { randomBytes, timingSafeEqual } from 'node:crypto'
+import { realpathSync } from 'node:fs'
+import { resolve } from 'node:path'
 
 import { z } from 'zod'
 
 import { answer, BASE_HEADERS, DECISION_PATH, DECISION_TOKEN_HEADER, decisionPage, decisionRows, finishDecision, GRANT, grantConfirmation, logDecisionStart, refusedPage, takeGrant, type DecisionContext, type DecisionLogEntry } from './dev-center-decision-page'
 import { confirmIssue, confirmPull, decideIssue, decidePull, IssueTriageSchema, PullReviewSchema } from './dev-center-decisions-github'
-import type { PlanDecision } from './dev-center-links'
+import type { DecisionsAvailability, PlanDecision } from './dev-center-links'
 import { lastReport, planReadiness, refusalText, runReadinessChild, STACK_FRAME, type ReadinessRunner } from './dev-center-readiness'
 import { locatePlan } from './dev-center-review'
 import { escapeHtml } from './docs-render'
@@ -30,7 +32,7 @@ const REASON_LIMIT = 2000
 /** Why the listener stays closed, or `undefined` when it may open. */
 export function decisionsOff(env: NodeJS.ProcessEnv = process.env): string | undefined {
   if (env.NODE_ENV === 'production') return 'Decisions are never taken under NODE_ENV=production.'
-  if (env[DECISIONS_ENV] !== '1') return `Start guren dev-center with ${DECISIONS_ENV}=1 to decide here; until then, run the command in your terminal.`
+  if (env[DECISIONS_ENV] !== '1') return `Start the Dev Center with ${DECISIONS_ENV}=1 (guren dev-center, or the dev server that mounts it) to decide here; until then, run the command in your terminal.`
   return undefined
 }
 
@@ -209,20 +211,81 @@ export interface DecisionsListener {
   stop(): Promise<void>
 }
 
-/** Opens the listener on a loopback port the system picks, with a fresh token; callers check {@link decisionsOff} first. */
-export function startDecisionsListener(options: { cwd: string; log: DecisionContext['log']; run?: ReadinessRunner; gh?: GhRunner; now?: () => Date; port?: number }): DecisionsListener {
+/**
+ * Opens the listener on a loopback port the system picks, with a fresh token; callers check {@link decisionsOff} first.
+ * `active` is asked on every request: once it answers `false` the request is refused and the listener closes.
+ */
+export function startDecisionsListener(options: { cwd: string; log: DecisionContext['log']; run?: ReadinessRunner; gh?: GhRunner; now?: () => Date; port?: number; unref?: boolean; active?: () => boolean }): DecisionsListener {
   const token = randomBytes(32).toString('hex')
   const ctx: DecisionContext = { cwd: options.cwd, origin: '', token, run: options.run ?? runReadinessChild, gh: options.gh ?? defaultGh, log: options.log, now: options.now ?? (() => new Date()) }
-  // The dry run and the command each run a child and can outlast Bun's 10 s default.
-  const server = Bun.serve({ hostname: '127.0.0.1', port: options.port ?? 0, idleTimeout: 255, fetch: (request, served) => handleDecisionRequest(request, served, ctx) })
-  ctx.origin = `http://127.0.0.1:${server.port}`
-  return {
-    origin: ctx.origin,
-    stop: async () => {
+  let stopping: Promise<void> | undefined
+  // `force: false` when the listener closes itself from a request, so that request still gets its refusal.
+  const close = (force: boolean): Promise<void> => {
+    stopping ??= (async () => {
       // No new request is taken; a decision already running finishes and logs before the stop returns.
       ctx.closing = true
-      await server.stop(true)
+      await server.stop(force)
       await ctx.queue
-    },
+    })()
+    return stopping
+  }
+  const stop = () => close(true)
+  const serve = (request: Request, served: PeerServer): Promise<Response> | Response => {
+    if (options.active?.() === false) {
+      void close(false).catch(() => undefined)
+      return notFound()
+    }
+    return handleDecisionRequest(request, served, ctx)
+  }
+  // The dry run and the command each run a child and can outlast Bun's 10 s default.
+  const server = Bun.serve({ hostname: '127.0.0.1', port: options.port ?? 0, idleTimeout: 255, fetch: serve })
+  ctx.origin = `http://127.0.0.1:${server.port}`
+  if (options.unref) server.unref()
+  return { origin: ctx.origin, stop }
+}
+
+const MOUNTED_SLOTS = Symbol.for('guren.cli.mountedDecisions')
+
+/** One per checkout: the handler that owns it, by identity, and the listener that handler opened. */
+interface MountedSlot { listener?: DecisionsListener }
+
+type GlobalWithSlots = typeof globalThis & { [MOUNTED_SLOTS]?: Map<string, MountedSlot> }
+
+const canonicalPath = (path: string): string => {
+  try { return realpathSync(path) } catch { return resolve(path) }
+}
+
+/**
+ * The listener of the Dev Center an application mounts, opened on the first read of its address. `active` is the
+ * application's own state (the provider passes its listening address and the MCP gate): the listener refuses and
+ * closes once it answers `false`, which is how `app.stop()` and a reload that supersedes the server close it, since
+ * no provider hook runs then. A new handler for the checkout takes the slot, closing the listener the last one opened.
+ */
+export function mountedDecisions(options: { cwd: string; log: DecisionContext['log']; env?: NodeJS.ProcessEnv; active?: () => boolean; start?: typeof startDecisionsListener }): () => DecisionsAvailability {
+  const slots = ((globalThis as GlobalWithSlots)[MOUNTED_SLOTS] ??= new Map())
+  const key = canonicalPath(options.cwd)
+  void slots.get(key)?.listener?.stop().catch(() => undefined)
+  const slot: MountedSlot = {}
+  slots.set(key, slot)
+  const flagOff = () => decisionsOff(options.env ?? process.env)
+  const owned = () => slots.get(key) === slot
+  const live = () => owned() && flagOff() === undefined && (options.active?.() ?? true)
+  const start = options.start ?? startDecisionsListener
+  return () => {
+    const off = flagOff()
+    if (off !== undefined) return { off }
+    if (!owned()) return { off: 'A newer Dev Center replaced this one; reload the page.' }
+    if (!live()) {
+      void slot.listener?.stop().catch(() => undefined)
+      slot.listener = undefined
+      return { off: 'The application is not listening, so no decisions listener is open; run the command in your terminal.' }
+    }
+    if (slot.listener) return { origin: slot.listener.origin }
+    try {
+      slot.listener = start({ cwd: options.cwd, log: options.log, unref: true, active: live })
+      return { origin: slot.listener.origin }
+    } catch (error) {
+      return { off: `The decisions listener could not open (${error instanceof Error ? error.message : String(error)}); run the command in your terminal.` }
+    }
   }
 }
