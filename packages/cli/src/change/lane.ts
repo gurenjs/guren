@@ -25,6 +25,8 @@ import type { ChangedPath, ChangeReader, ChangeSide, ResolvedChange } from './re
 import type { ChangedDependencyFile, LockfileAdvisories } from './revision-advisories'
 import type { BaseRecordReading } from './base-record'
 import type { DeclarationSubject, OpenPlan } from './declarations'
+import type { MergeApprovalReader } from './merge-approvals'
+import type { PlanMergeReading } from '../plan/approvals'
 import type { ChangeAudits, HeadRecords } from './revision-audit'
 import { ROUTES_ENTRY_CANDIDATES } from '../route-registrar'
 import { APP_ENTRY_CANDIDATES } from '../provider-registrar'
@@ -66,6 +68,10 @@ export interface ChangePlan {
   /** Empty where the plan does not read. */
   hash: string
   standing: 'open' | 'closed' | 'unapproved' | 'proposed' | 'draft' | 'baseline-removed' | 'unreadable'
+  /** Where a proposal was approved by merging its pull request, read from GitHub for this run (RFC 0040 §5). */
+  mergeApproval?: PlanMergeReading
+  /** Why a proposed plan stays proposed, when GitHub was asked. */
+  mergeRefusal?: string
 }
 
 export interface ChangeLaneReport {
@@ -248,6 +254,8 @@ export interface JudgeChangeLaneOptions {
   baseRecord?: BaseRecordReading
   /** The head's records read alone, asked only when a stored base stands in. */
   headRecords?: () => Promise<HeadRecords>
+  /** Asks GitHub whether a merge approved each proposed plan; without it a proposed plan stays proposed, as git alone reads it. */
+  mergeApprovals?: MergeApprovalReader
 }
 
 /**
@@ -733,7 +741,7 @@ export async function judgeChangeLane(change: ResolvedChange, reader: ChangeRead
     }
   }
 
-  const plans = await readChangePlans(reader, trees.head)
+  const plans = await readChangePlans(reader, trees.head, change.appPrefix, options.mergeApprovals)
   // A change that writes a plan record is high already, and must not cite what it wrote.
   const declared = plans.open.length > 0 && subjects.size > 0 && !facts.some((entry) => entry.code === 'plan-record')
     ? await (await import('./declarations')).applyPlanDeclarations(facts, subjects, plans.open, (path) => reader.read('head', path), (path) => reader.read('base', path), (record, path) => reader.presentWhenAdded(record, path), recordsCoverRoutes, (needle) => reader.containing('head', needle))
@@ -836,12 +844,12 @@ function schemaResidue(text: string | null, file: string | undefined, tables: re
 }
 
 /** The plans at the head with the standing each has there, read from the head's own records, and the open ones. */
-async function readChangePlans(reader: ChangeReader, head: ReadonlySet<string>): Promise<{ listed: ChangePlan[]; open: OpenPlan[] }> {
+export async function readChangePlans(reader: ChangeReader, head: ReadonlySet<string>, appPrefix: string, mergeApprovals: MergeApprovalReader | undefined): Promise<{ listed: ChangePlan[]; open: OpenPlan[] }> {
   const inputs = [...head].filter(isPlanInput)
   if (!inputs.some((path) => isPlanFileName(posix.basename(path)))) return { listed: [], open: [] }
   const root = await reader.materialize('head', inputs)
-  const [{ readPlanFile }, { readPlanApprovalStanding }, { readPlanClosedHash }, { planDigest }] = await Promise.all([
-    import('../plan-render'), import('../plan/approvals'), import('../plan/open-plan'), import('../plan/identity'),
+  const [{ readPlanFile }, { readPlanApprovalStanding }, { readPlanClosedHash }, { planDigest }, { planProposalDigest, planProposalPath }] = await Promise.all([
+    import('../plan-render'), import('../plan/approvals'), import('../plan/open-plan'), import('../plan/identity'), import('../plan/proposal'),
   ])
   const plans: ChangePlan[] = []
   const open: OpenPlan[] = []
@@ -851,13 +859,25 @@ async function readChangePlans(reader: ChangeReader, head: ReadonlySet<string>):
       const { plan } = await readPlanFile(path, root)
       const standing = await readPlanApprovalStanding(path, plan)
       const hash = standing?.hash ?? planDigest(plan)
+      let merge: Pick<ChangePlan, 'mergeApproval' | 'mergeRefusal'> = {}
+      if (standing?.state === 'proposed' && mergeApprovals) {
+        // plan:close needed an approval at this hash, and its document is a plan record a person merged: GitHub is not asked again for every closed plan.
+        const closed = await readPlanClosedHash(root, planSlug(path))
+        if (!('unreadable' in closed) && closed.hash === hash) {
+          plans.push({ file, hash, standing: 'closed' })
+          continue
+        }
+        const reading = await mergeApprovals({ plan: file, files: { plan: `${appPrefix}${file}`, proposal: `${appPrefix}${toPosixRelative(root, planProposalPath(path))}` }, hash, digest: planProposalDigest(standing.proposal) })
+        merge = 'approved' in reading ? { mergeApproval: reading.approved } : { mergeRefusal: reading.refused }
+      }
       if (standing === undefined) plans.push({ file, hash, standing: 'draft' })
-      else if (standing.state !== 'approved') plans.push({ file, hash, standing: standing.state })
+      else if (standing.state !== 'approved' && !merge.mergeApproval) plans.push({ file, hash, standing: standing.state, ...merge })
       else {
         const closed = await readPlanClosedHash(root, planSlug(path))
         const state = 'unreadable' in closed ? 'unreadable' : closed.hash === hash ? 'closed' : 'open'
-        plans.push({ file, hash, standing: state })
-        if (state === 'open') open.push({ file, plan })
+        plans.push({ file, hash, standing: state, ...merge })
+        // A merge-approved plan has no approvals file: its proposal reached the mainline in the merge a person approved.
+        if (state === 'open') open.push({ file, plan, ...(merge.mergeApproval ? { approvalRecord: toPosixRelative(root, planProposalPath(path)) } : {}) })
       }
     } catch {
       plans.push({ file, hash: '', standing: 'unreadable' })

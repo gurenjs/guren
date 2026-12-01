@@ -33,7 +33,10 @@ export function renderChangeLane(report: ChangeLaneReport): string {
     lines.push('', 'Not judged', ...report.unjudged.map((entry) => `  ${entry.reader} (${entry.lane}): ${entry.reason}`))
   }
   if (report.plans.length > 0) {
-    lines.push('', 'Plans at the head', ...report.plans.map((plan) => `  ${plan.file}: ${plan.standing}${plan.hash ? ` at ${short(plan.hash)}` : ''}`))
+    lines.push('', 'Plans at the head', ...report.plans.flatMap((plan) => [
+      `  ${plan.file}: ${plan.standing}${plan.hash ? ` at ${short(plan.hash)}` : ''}${plan.mergeApproval ? `, approved by merging #${plan.mergeApproval.pull} with a review by ${plan.mergeApproval.approver}` : ''}`,
+      ...(plan.mergeRefusal ? [`    not approved by a merge: ${plan.mergeRefusal}`] : []),
+    ]))
   }
   lines.push('', 'What this rests on without checking', ...trustBoundary(report).map((line) => `  ${line}`))
   return lines.join('\n')
@@ -63,6 +66,7 @@ export const changeEvidenceCommand = defineCommand({
     deps: { type: 'boolean', default: true, description: "Scan dependencies in the gate's audit stage, as `guren gate --deps` does (needs registry access). Disable with --no-deps." },
     'base-record': { type: 'string', description: "The merge base's record.json from a push run of the Change workflow, compared with where the base does not rebuild from this install." },
     audit: { type: 'boolean', default: true, description: "Audit both sides of the change, which loads the application's code. Disable with --no-audit." },
+    'merge-approvals': { type: 'boolean', default: true, description: 'Ask GitHub through gh whether a merge approved each proposed plan, as plan:approve --from-merge does, writing nothing. Disable with --no-merge-approvals.' },
     json: { type: 'boolean', description: 'Print the evidence as JSON.' },
     routes: { type: 'string', description: 'Path to routes entry file, as `guren gate --routes` takes it.' },
     app: { type: 'string', description: 'Application root directory.' },
@@ -72,7 +76,7 @@ export const changeEvidenceCommand = defineCommand({
     const cwd = args.app ?? process.cwd()
     const [base, head, deps] = [String(args.base), String(args.head), args.deps !== false]
     const evidence = await collectChangeEvidence({
-      cwd, base, head, deps, audit: args.audit !== false,
+      cwd, base, head, deps, audit: args.audit !== false, mergeApprovals: args['merge-approvals'] !== false,
       ...(args.routes ? { routesFile: String(args.routes) } : {}),
       ...(args['base-record'] ? { baseRecord: resolve(String(args['base-record'])) } : {}),
     })
@@ -101,6 +105,7 @@ export const changeLaneCommand = defineCommand({
     audit: { type: 'boolean', default: true, description: "Audit both sides of the change, which runs the application's code as `guren audit` does. Disable with --no-audit." },
     deps: { type: 'boolean', default: true, description: "Run `bun audit` on both sides' lockfiles when the change touches dependencies (needs registry access). Disable with --no-deps." },
     'base-record': { type: 'string', description: "The merge base's record.json from a push run of the Change workflow, compared with where the base does not rebuild from this install." },
+    'merge-approvals': { type: 'boolean', description: 'Ask GitHub through gh whether a merge approved each proposed plan, as plan:approve --from-merge does, writing nothing. Without it a proposed plan stays proposed.' },
     app: { type: 'string', description: 'Application root directory.' },
   },
   async run({ args }) {
@@ -112,6 +117,7 @@ export const changeLaneCommand = defineCommand({
       const report = await judgeChangeLane(change, reader, {
         ...(args.audit === false ? {} : { audit: () => auditChangeRevisions(cwd, change), headRecords: () => readHeadRecords(cwd, change) }),
         ...(args.deps === false ? {} : { advisories: (files) => changeAdvisories(cwd, change, files) }),
+        ...(args['merge-approvals'] ? { mergeApprovals: (await import('../change/merge-approvals')).mergeApprovalReader(cwd) } : {}),
         ...(args['base-record'] ? { baseRecord: await loadBaseRecord(resolve(String(args['base-record'])), { mergeBase: change.mergeBase, recordVersion: RECORD_VERSION, target: 'default', environment: process.env.NODE_ENV ?? null }) } : {}),
       })
       console.log(args.json ? JSON.stringify(report) : renderChangeLane(report))

@@ -96,6 +96,49 @@ async function pairAt(gh: GhRunner, repository: GhRepository, files: { plan: str
   return { hash: parsedPlan?.success ? planHash(parsedPlan.data) : undefined, proposal: parsedProposal?.success ? planProposalDigest(parsedProposal.data) : undefined }
 }
 
+export interface PlanMergeCheck {
+  gh: GhRunner
+  repository: GhRepository
+  /** The plan and its proposal, each from the repository root. */
+  files: { plan: string; proposal: string }
+  hash: string
+  digest: string
+  cwd: string
+  /** How the refusals name the plan in their remedy. */
+  planPath: string
+}
+
+/**
+ * Whether GitHub says a merge approved the proposal, written nowhere: `--from-merge` caches the answer and
+ * `change:evidence` (or `change:lane --merge-approvals`) reads it for one run. Each refusal throws a `CliError` that says why the plan stays proposed.
+ */
+export async function confirmPlanMerge({ gh, repository, files, hash, digest, cwd, planPath }: PlanMergeCheck): Promise<{ pull: number; mergeCommit: string; mergedAt: string; approver: string }> {
+  const branch = repository.defaultBranch
+  const { plan: planFile, proposal: proposalFile } = files
+  const history = await gh(['api', '--hostname', repository.host, '--jq', '.[0].sha | @json', `${repository.apiPath}/commits?path=${encodeURIComponent(proposalFile)}&sha=${encodeURIComponent(branch)}&per_page=1`], cwd)
+  if (!history.ok) throw new CliError(`The history of ${proposalFile} on ${branch} could not be read, so the proposal stays proposed: ${history.stderr.trim().split('\n')[0] || 'gh failed'}.`)
+  const commit = parse<string>(history.stdout)
+  if (!commit || !SHA.test(commit)) throw new CliError(`${proposalFile} is not on ${branch} of ${repository.name}: the proposal approves nothing until its pull request is merged.`)
+  const pulls = await apiList<{ number: number; base: string; merged_at: string | null }>(gh, repository, `${repository.apiPath}/commits/${commit}/pulls?per_page=100`, cwd, '{ number, base: .base.ref, merged_at }')
+  if (!pulls) throw new CliError(`The pull requests of the commit that put ${proposalFile} on ${branch} (${commit.slice(0, 12)}) could not be read, so the proposal stays proposed. On a private repository the token needs pull-requests: read.`)
+  const merged = pulls.find((pull) => pull.base === branch && pull.merged_at)
+  if (!merged) throw new CliError(`The commit that put ${proposalFile} on ${branch} (${commit.slice(0, 12)}) came from no merged pull request: a direct push approves nothing. Approve it with guren plan:approve ${planPath}.`)
+  const pull = await api<{ author: string; head: string; mergeCommit: string; merged: boolean; mergedAt: string; base: string }>(gh, repository, `${repository.apiPath}/pulls/${merged.number}`, cwd, '{ author: .user.login, head: .head.sha, mergeCommit: .merge_commit_sha, merged, mergedAt: .merged_at, base: .base.ref }')
+  if (!pull?.merged || pull.base !== branch || !SHA.test(pull.mergeCommit) || !SHA.test(pull.head) || Number.isNaN(Date.parse(pull.mergedAt))) throw new CliError(`Pull request #${merged.number} is not merged into ${branch}.`)
+
+  // The pair the reviewer saw (the head), the one the merge put on the branch, and the one the branch holds now.
+  for (const [ref, where] of [[pull.head, `the head of #${merged.number} (${pull.head.slice(0, 12)})`], [pull.mergeCommit, `the merge of #${merged.number} (${pull.mergeCommit.slice(0, 12)})`], [branch, `the tip of ${branch}`]] as const) {
+    const pair = await pairAt(gh, repository, files, ref, cwd)
+    if (pair.hash !== hash || pair.proposal !== digest) throw new CliError(`At ${where}, ${planFile} and its proposal are not the ones this checkout proposes at ${hash}: the plan or the proposal was edited after it was proposed, or the branch carries another version. Pull ${branch} and read the plan again.`)
+  }
+
+  const reviews = (await apiList<Review>(gh, repository, `${repository.apiPath}/pulls/${merged.number}/reviews?per_page=100`, cwd, '{ user: .user.login, type: .user.type, state, commit: .commit_id, submitted: .submitted_at }'))
+  if (!reviews) throw new CliError(`The reviews of pull request #${merged.number} could not be read in full, so the proposal stays proposed.`)
+  const approver = approvingReviewer(reviews, pull.author, pull.head, pull.mergedAt)
+  if (!approver) throw new CliError(`Pull request #${merged.number} was merged with no approving review of its last head (${pull.head.slice(0, 12)}) by a person other than its author (${pull.author}) before the merge, so the proposal stays proposed. Where there is no second person, approve it with guren plan:approve ${planPath}.`)
+  return { pull: merged.number, mergeCommit: pull.mergeCommit, mergedAt: pull.mergedAt, approver }
+}
+
 export async function planApproveFromMerge(planPath: string, options: PlanFromMergeOptions): Promise<PlanFromMergeReport> {
   const { path, plan } = await readPlanFile(planPath, options.cwd)
   const appRoot = resolve(options.appRoot)
@@ -115,29 +158,8 @@ export async function planApproveFromMerge(planPath: string, options: PlanFromMe
   const planFile = inRepository(path)
   const proposalFile = inRepository(planProposalPath(path))
   if (planFile === undefined || proposalFile === undefined) throw new CliError(`${path} is outside the repository at ${root}.`)
-  const files = { plan: planFile, proposal: proposalFile }
-  const branch = repository.defaultBranch
-
-  const commit = await api<string>(gh, repository, `${repository.apiPath}/commits?path=${encodeURIComponent(proposalFile)}&sha=${encodeURIComponent(branch)}&per_page=1`, appRoot, '.[0].sha | @json')
-  if (!commit || !SHA.test(commit)) throw new CliError(`${proposalFile} is not on ${branch} of ${repository.name}: the proposal approves nothing until its pull request is merged.`)
-  const pulls = (await apiList<{ number: number; base: string; merged_at: string | null }>(gh, repository, `${repository.apiPath}/commits/${commit}/pulls?per_page=100`, appRoot, '{ number, base: .base.ref, merged_at }')) ?? []
-  const merged = pulls.find((pull) => pull.base === branch && pull.merged_at)
-  if (!merged) throw new CliError(`The commit that put ${proposalFile} on ${branch} (${commit.slice(0, 12)}) came from no merged pull request: a direct push approves nothing. Approve it with guren plan:approve ${planPath}.`)
-  const pull = await api<{ author: string; head: string; mergeCommit: string; merged: boolean; mergedAt: string; base: string }>(gh, repository, `${repository.apiPath}/pulls/${merged.number}`, appRoot, '{ author: .user.login, head: .head.sha, mergeCommit: .merge_commit_sha, merged, mergedAt: .merged_at, base: .base.ref }')
-  if (!pull?.merged || pull.base !== branch || !SHA.test(pull.mergeCommit) || !SHA.test(pull.head) || Number.isNaN(Date.parse(pull.mergedAt))) throw new CliError(`Pull request #${merged.number} is not merged into ${branch}.`)
-
-  // The pair the reviewer saw (the head), the one the merge put on the branch, and the one the branch holds now.
-  for (const [ref, where] of [[pull.head, `the head of #${merged.number} (${pull.head.slice(0, 12)})`], [pull.mergeCommit, `the merge of #${merged.number} (${pull.mergeCommit.slice(0, 12)})`], [branch, `the tip of ${branch}`]] as const) {
-    const pair = await pairAt(gh, repository, files, ref, appRoot)
-    if (pair.hash !== hash || pair.proposal !== digest) throw new CliError(`At ${where}, ${planFile} and its proposal are not the ones this checkout proposes at ${hash}: the plan or the proposal was edited after it was proposed, or the branch carries another version. Pull ${branch} and read the plan again.`)
-  }
-
-  const reviews = (await apiList<Review>(gh, repository, `${repository.apiPath}/pulls/${merged.number}/reviews?per_page=100`, appRoot, '{ user: .user.login, type: .user.type, state, commit: .commit_id, submitted: .submitted_at }'))
-  if (!reviews) throw new CliError(`The reviews of pull request #${merged.number} could not be read in full, so the proposal stays proposed.`)
-  const approver = approvingReviewer(reviews, pull.author, pull.head, pull.mergedAt)
-  if (!approver) throw new CliError(`Pull request #${merged.number} was merged with no approving review of its last head (${pull.head.slice(0, 12)}) by a person other than its author (${pull.author}) before the merge, so the proposal stays proposed. Where there is no second person, approve it with guren plan:approve ${planPath}.`)
-
-  const approval = { hash, plan: planPathInApp(path), proposal: digest, repository: `${repository.host}/${repository.name}`, pull: merged.number, mergeCommit: pull.mergeCommit, approver, approvedAt: (options.now ?? (() => new Date()))().toISOString() }
+  const { pull, mergeCommit, approver } = await confirmPlanMerge({ gh, repository, files: { plan: planFile, proposal: proposalFile }, hash, digest, cwd: appRoot, planPath })
+  const approval = { hash, plan: planPathInApp(path), proposal: digest, repository: `${repository.host}/${repository.name}`, pull, mergeCommit, approver, approvedAt: (options.now ?? (() => new Date()))().toISOString() }
   if (!options.dryRun) await writePlanMergeApproval(path, approval)
   return { plan: { file: posix.basename(planFile), title: plan.title, hash }, approval, cacheFile: toPosixRelative(appRoot, planMergeApprovalPath(path)), dryRun: options.dryRun === true }
 }
