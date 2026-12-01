@@ -11,9 +11,10 @@ import { listPlanSteps, planElementParents, type PlanTaskDerivation } from './ta
  * Which references a behaviour's reach follows (RFC 0030 §6). A route runs its action, which
  * validates, authorizes and responds with what it names; a page shows its props' resources.
  * A view's form and action routes do not: posting to a route shows nothing of the page that
- * links to it. Total, so a new reference is a decision here.
+ * links to it. Total, so a new reference is a decision here. `'named'` carries a behaviour to
+ * the elements it names and adds no section to {@link BEHAVIOUR_TARGETS} (RFC 0044 §4).
  */
-const REFERENCE_CARRIES_BEHAVIOUR: Record<PlanReferenceField, boolean> = {
+const REFERENCE_CARRIES_BEHAVIOUR: Record<PlanReferenceField, boolean | 'named'> = {
   'acceptance.route': true,
   'acceptance.inertia': true,
   'route.action': true,
@@ -37,19 +38,23 @@ const REFERENCE_CARRIES_BEHAVIOUR: Record<PlanReferenceField, boolean> = {
   'flow.node': false,
   'task.covers': false,
   'sideEffect.triggeredBy': false,
-  // Carries nothing until `plan:verify` reads the fake's assertion in the test (RFC 0044 §4).
-  'acceptance.sideEffects': false,
+  // `plan:verify` reads the fake's assertion in the test; a side effect no behaviour names stays outside reach.
+  'acceptance.sideEffects': 'named',
 }
 
 /**
  * The elements the behaviours `acceptanceIds` exercise: what the carrying references reach
- * from them, and the controller of every action reached. A behaviour's `expect.sideEffects`
- * carries nothing yet, so no job, event, listener, mail or notification is ever reached.
+ * from them, and the controller of every action reached. A side effect is reached only where a
+ * behaviour's `expect.sideEffects` names it as happening.
  */
 export function behaviourReach(plan: PlanDraft | Plan, acceptanceIds: Iterable<string>): Set<string> {
+  // `times: 0` asserts an absence, which a test passes before the side effect exists, so it shows nothing of it.
+  const absent = new Set(plan.tasks.flatMap((task) => task.acceptance.flatMap((behaviour) =>
+    (behaviour.expect.sideEffects ?? []).filter((entry) => entry.times === 0).map((entry) => `${behaviour.id}\0${entry.element}`))))
   const edges = new Map<string, string[]>()
   for (const reference of listPlanReferences(plan)) {
-    if (!REFERENCE_CARRIES_BEHAVIOUR[reference.field]) continue
+    if (REFERENCE_CARRIES_BEHAVIOUR[reference.field] === false) continue
+    if (reference.field === 'acceptance.sideEffects' && absent.has(`${reference.from.id}\0${reference.to}`)) continue
     edges.set(reference.from.id, [...(edges.get(reference.from.id) ?? []), reference.to])
   }
   const parents = planElementParents(plan)
@@ -79,13 +84,13 @@ export function behaviourCarriers(plan: PlanDraft | Plan, derivation: PlanTaskDe
 }
 
 /** The sections a carrying reference may name; `null` is a reference that may name any element. */
-const BEHAVIOUR_TARGETS = new Set(PLAN_REFERENCES.filter((entry) => REFERENCE_CARRIES_BEHAVIOUR[entry.field]).flatMap((entry): Array<PlanElementSection | null> => (entry.expected === null ? [null] : [...entry.expected])))
+const BEHAVIOUR_TARGETS = new Set(PLAN_REFERENCES.filter((entry) => REFERENCE_CARRIES_BEHAVIOUR[entry.field] === true).flatMap((entry): Array<PlanElementSection | null> => (entry.expected === null ? [null] : [...entry.expected])))
 
 /**
  * The elements some behaviour could reach, were one added: every element of a section a carrying
  * reference names, and what {@link behaviourReach} walks to from them and from the plan's
- * behaviours. The rest (a column, a command, a job, event, listener, mail or notification) no
- * behaviour reaches, so only a waiver lifts one for which `restsOnReach()` holds.
+ * behaviours. The rest (a column, a command, a side effect no behaviour names) no behaviour
+ * reaches, so only an approval or a waiver lifts one for which `restsOnReach()` holds.
  */
 export function behaviourCanReach(plan: PlanDraft | Plan): Set<string> {
   const targets = listPlanElementEntries(plan)

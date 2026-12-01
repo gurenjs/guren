@@ -7,14 +7,15 @@
  * and none is skipped. Requests are spelled so `test-requests.ts` reads each one back to its route.
  */
 
-import { MODELS_DIR } from '../discovery'
+import { MODELS_DIR, SIDE_EFFECT_DIRS } from '../discovery'
 import { collectionSlug } from '../inflect'
 import { quoteString } from '../schema-columns'
 import { escapeTemplateLiteral, importSpecifier, isBindingName, PATH_PARAM_PATTERN, quoteObjectKey } from '../utils'
 import { alreadyHoldingIds, bracketedTokens, isAcceptanceId, SKELETON_BOOT_FAILED } from './acceptance-status'
+import { EXPECTABLE_SIDE_EFFECTS, fakedKinds, fakedUpstream } from './expected-side-effects'
 import type { PlanScaffoldFile } from './scaffold'
 import type { PlanScaffoldUnwritten } from './scaffold-http'
-import type { PlanAcceptance, PlanColumn, PlanDraft, PlanModel, PlanRoute } from './schema'
+import type { PlanAcceptance, PlanColumn, PlanDraft, PlanModel, PlanRoute, PlanSideEffect } from './schema'
 import type { PlanDerivedStep, PlanDerivedTask, PlanTaskDerivation } from './tasks'
 
 export interface PlanTestsApp {
@@ -22,6 +23,8 @@ export interface PlanTestsApp {
   entry: string
   /** The root's model classes, by name, with the app-relative file declaring each. */
   modelFiles: Readonly<Record<string, string>>
+  /** The root's event, job and notification classes as `<kind>:<Class>`, with the app-relative file exporting each. */
+  sideEffectFiles?: Readonly<Record<string, string>>
 }
 
 export interface PlanTestsOutput {
@@ -69,7 +72,14 @@ export function routeAnswersBefore(plan: PlanDraft, derivation: PlanTaskDerivati
 export const PLAN_TESTS_CSRF_ABSENT = 'withCsrf(): GET / did not set an XSRF-TOKEN cookie.'
 
 /** Names the file declares itself, which a parameter or a model import must not take. */
-const FILE_NAMES: ReadonlySet<string> = new Set(['beforeAll', 'describe', 'expect', 'test', 'TestApp', 'booted', 'ready', 'client', 'given', 'unwritten', 'actor', 'response', 'body'])
+const FILE_NAMES: ReadonlySet<string> = new Set(['beforeAll', 'describe', 'expect', 'test', 'TestApp', 'booted', 'ready', 'client', 'given', 'unwritten', 'actor', 'response', 'body', 'http', 'events', 'queue', 'notifications'])
+
+/** The `TestApp` fake an expected side effect is asserted on (RFC 0044 §4), and its assertions by what the plan expects. */
+const FAKES: Partial<Record<PlanSideEffect['kind'], { binding: string; member: string; happens: string; times: string; never: string }>> = {
+  event: { binding: 'events', member: 'fakeEvents', happens: 'assertDispatched', times: 'assertDispatchedTimes', never: 'assertNotDispatched' },
+  job: { binding: 'queue', member: 'fakeQueue', happens: 'assertPushed', times: 'assertPushedTimes', never: 'assertNotPushed' },
+  notification: { binding: 'notifications', member: 'fakeNotifications', happens: 'assertSent', times: 'assertSentTimes', never: 'assertNotSent' },
+}
 
 /** A file name from a plan id or slug: what a path segment may hold on every platform. */
 function fileSegment(text: string): string {
@@ -199,6 +209,8 @@ class TestsEmitter {
   readonly mayPassNow: Array<{ id: string; because: PlanRouteAnswersBefore }> = []
   readonly refusals: string[] = []
   readonly models = new Map<string, string>()
+  /** Side-effect classes a test asserts on, by name, with the file each is imported from. */
+  readonly classes = new Map<string, string>()
   private readonly taken: ReadonlySet<string>
   private readonly holding: ReadonlySet<string>
   private usesGiven = false
@@ -252,6 +264,19 @@ class TestsEmitter {
     return { model }
   }
 
+  /** The side effect a test asserts on, its class imported from the root; a reason when it cannot be. */
+  private sideEffectFor(id: string): { effect: PlanSideEffect; reason?: undefined } | { effect?: undefined; reason: string } {
+    const effect = this.plan.sideEffects.find((candidate) => candidate.id === id)
+    if (!effect) return { reason: `the plan declares no side effect ${id}` }
+    if (!EXPECTABLE_SIDE_EFFECTS.has(effect.kind) || !FAKES[effect.kind]) return { reason: `no fake records a ${effect.kind} by its class` }
+    if (effect.module) return { reason: `${effect.name} is in the module ${effect.module}, whose classes a root test does not import` }
+    const file = this.app.sideEffectFiles?.[`${effect.kind}:${effect.name}`]
+    if (file === undefined) return { reason: `no file at ${SIDE_EFFECT_DIRS[effect.kind]}/${effect.name}.ts exports ${effect.name} yet, so the test cannot import it` }
+    if (this.taken.has(effect.name) || (this.classes.get(effect.name) ?? file) !== file) return { reason: `${effect.name} would shadow a name the test file declares` }
+    this.classes.set(effect.name, file)
+    return { effect }
+  }
+
   /** Whether a `has` row was written, which a route that does not exist yet cannot satisfy. */
   private databaseRow(behaviour: PlanAcceptance, row: NonNullable<PlanAcceptance['expect']['database']>[number], lines: string[]): boolean {
     let failsUnrouted = false
@@ -303,10 +328,45 @@ class TestsEmitter {
     const url = path.request(route.path, safe ? queryString(behaviour.input) : '')
     for (const param of path.params) lines.push(this.given(`the :${param.label} parameter`, { name: param.variable, type: 'number | string' }))
 
+    // Each expected side effect is asserted on a fake bound before the request, which `using` releases when the test ends.
+    const fakes = new Map<string, string>()
+    const asserted: string[] = []
+    let effectsFailUnrouted = false
+    const faked = fakedKinds(this.plan, (behaviour.expect.sideEffects ?? []).map((entry) => entry.element))
+    for (const expected of behaviour.expect.sideEffects ?? []) {
+      const detail = `sideEffects ${expected.element}${expected.times === undefined ? '' : ` times ${expected.times}`}`
+      const planned = this.plan.sideEffects.find((candidate) => candidate.id === expected.element)
+      const upstream = planned && fakedUpstream(this.plan, planned, faked)
+      if (planned && upstream) {
+        // A faked event runs no listener and a faked job never runs, so this test cannot see what they would send.
+        const service = upstream.kind === 'event' ? 'events' : 'the queue'
+        this.leave(behaviour, detail, `${planned.name} is sent behind ${upstream.name}, and this test fakes ${service}: assert it in a second test carrying this id that does not`, asserted)
+        if (expected.times !== 0) effectsFailUnrouted = true
+        continue
+      }
+      const found = this.sideEffectFor(expected.element)
+      const fake = found.effect && FAKES[found.effect.kind]
+      if (!found.effect || !fake) this.leave(behaviour, detail, found.reason ?? 'no fake records it', asserted)
+      else {
+        fakes.set(fake.binding, fake.member)
+        const name = found.effect.name
+        if (expected.times === undefined) asserted.push(`    ${fake.binding}.${fake.happens}(${name})`)
+        else if (expected.times === 0) asserted.push(`    ${fake.binding}.${fake.never}(${name})`)
+        else asserted.push(`    ${fake.binding}.${fake.times}(${name}, ${expected.times})`)
+      }
+      // One that must happen fails against a route that does not exist; one that must not happen passes there.
+      if (expected.times !== 0) effectsFailUnrouted = true
+    }
+    if (fakes.size > 0) {
+      // Primed first, so withCsrf()'s GET / is not counted by the fakes the planned request is measured on.
+      lines.push(`    const http = await client(${user ? 'actor' : ''})`)
+      for (const [binding, member] of fakes) lines.push(`    using ${binding} = (await ready()).${member}()`)
+    }
+
     const body = !safe && behaviour.input?.length ? `, ${literal(Object.fromEntries(behaviour.input.map(({ name, json }) => [name, parseJson(json)])))}` : ''
     const view = behaviour.expect.inertia === undefined ? undefined : this.plan.views.find((candidate) => candidate.id === behaviour.expect.inertia)
     // Accept: application/json takes the page as JSON through the same renderer, without the X-Inertia version check's 409.
-    const receiver = `(await client(${user ? 'actor' : ''}))${view ? '.json()' : ''}`
+    const receiver = `${fakes.size > 0 ? 'http' : `(await client(${user ? 'actor' : ''}))`}${view ? '.json()' : ''}`
     const chain: string[] = []
     const after: string[] = []
     let failsUnrouted = false
@@ -343,13 +403,8 @@ class TestsEmitter {
     for (const row of behaviour.expect.database ?? []) {
       if (this.databaseRow(behaviour, row, lines)) failsUnrouted = true
     }
-    // A side effect is asserted on a fake the request is made under, which this skeleton does not install yet.
-    for (const effect of behaviour.expect.sideEffects ?? []) {
-      const count = effect.times === undefined ? '' : ` times ${effect.times}`
-      this.leave(behaviour, `sideEffects ${effect.element}${count}`, 'no assertion is written for a side effect yet', lines)
-      // Once written, one that must happen fails against a route that does not exist; one that must not happen passes there.
-      if (effect.times !== 0) failsUnrouted = true
-    }
+    lines.push(...asserted)
+    if (effectsFailUnrouted) failsUnrouted = true
     if (status === 404) {
       this.leave(behaviour, 'status 404', 'a route that does not exist yet answers 404 as well, so assert what tells the two apart', lines)
     } else if (!failsUnrouted) {
@@ -366,7 +421,7 @@ class TestsEmitter {
     const imports = [
       `import { ${testImports.join(', ')} } from 'bun:test'`,
       "import { TestApp } from '@guren/testing'",
-      ...[...this.models].sort(([left], [right]) => (left < right ? -1 : 1)).map(([name, file]) => `import { ${name} } from '${importSpecifier(this.path, file)}'`),
+      ...[...this.models, ...this.classes].sort(([left], [right]) => (left < right ? -1 : 1)).map(([name, file]) => `import { ${name} } from '${importSpecifier(this.path, file)}'`),
     ]
     const helpers = [
       [
@@ -446,12 +501,19 @@ function writeTests(plan: PlanDraft, derivation: PlanTaskDerivation, task: PlanD
  * Every behaviour whose test, as `plan:scaffold` writes it, may pass before its implementation exists:
  * a route that answers already ({@link routeAnswersBefore}), no `given()` or `unwritten()` call, no
  * `alreadyHolds` mark. The scaffold reports it, the §2 checks warn on it before approval. `rootModels`
- * are the root's model classes now; a tests step finds them as the tasks ahead left them (each root
- * model they own added, renamed or dropped) plus those its own task's scaffold step wrote.
+ * are the root's model classes now; a tests step finds them, and the plan's root side effects, as the
+ * tasks ahead left them plus those its own task's scaffold step wrote.
  */
 export function planMayPassNow(plan: PlanDraft, derivation: PlanTaskDerivation, rootModels: Iterable<string>): PlanMayPassNow[] {
   const present = new Set(rootModels)
   const models = plan.models.filter((model) => !model.module)
+  const effects = plan.sideEffects.filter((effect) => !effect.module)
+  const key = (effect: PlanSideEffect, name = effect.name): string => `${effect.kind}:${name}`
+  const presentEffects = new Set(effects.flatMap((effect) => {
+    if (effect.change.kind === 'rename') return [key(effect, effect.change.from)]
+    return effect.change.kind === 'add' ? [] : [key(effect)]
+  }))
+  const owned = (task: PlanDerivedTask, id: string): boolean => task.steps.some((owner) => owner.elementIds.includes(id))
   const found: PlanMayPassNow[] = []
   for (const task of derivation.tasks) {
     const step = task.steps.find((candidate) => candidate.kind === 'tests')
@@ -459,13 +521,23 @@ export function planMayPassNow(plan: PlanDraft, derivation: PlanTaskDerivation, 
       const scaffolded = task.steps.filter((candidate) => candidate.kind === 'scaffold').flatMap((candidate) => candidate.generates)
       const names = [...present, ...models.filter((model) => scaffolded.includes(model.id)).map((model) => model.name)]
       const modelFiles = Object.fromEntries(names.map((name) => [name, `${MODELS_DIR}/${name}.ts`]))
-      const { emitter } = writeTests(plan, derivation, task, step, planTestsFilePath('plan', task), { entry: 'src/app.ts', modelFiles })
+      const effectKeys = [...presentEffects, ...effects.filter((effect) => scaffolded.includes(effect.id)).map((effect) => key(effect))]
+      const sideEffectFiles = Object.fromEntries(effectKeys.map((entry) => {
+        const [kind, name] = entry.split(':') as [PlanSideEffect['kind'], string]
+        return [entry, `${SIDE_EFFECT_DIRS[kind]}/${name}.ts`]
+      }))
+      const { emitter } = writeTests(plan, derivation, task, step, planTestsFilePath('plan', task), { entry: 'src/app.ts', modelFiles, sideEffectFiles })
       found.push(...emitter.mayPassNow.map(({ id, because }) => ({ id, step: step.id, because })))
     }
-    for (const model of models.filter((candidate) => task.steps.some((owner) => owner.elementIds.includes(candidate.id)))) {
+    for (const model of models.filter((candidate) => owned(task, candidate.id))) {
       if (model.change.kind === 'drop') present.delete(model.name)
       else if (model.change.kind === 'rename') present.delete(model.change.from)
       if (model.change.kind === 'add' || model.change.kind === 'rename') present.add(model.name)
+    }
+    for (const effect of effects.filter((candidate) => owned(task, candidate.id))) {
+      if (effect.change.kind === 'drop') presentEffects.delete(key(effect))
+      else if (effect.change.kind === 'rename') presentEffects.delete(key(effect, effect.change.from))
+      if (effect.change.kind === 'add' || effect.change.kind === 'rename') presentEffects.add(key(effect))
     }
   }
   return found

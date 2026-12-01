@@ -39,7 +39,7 @@ flowchart LR
 | 状態 | 要素の進み具合。`planned`、`present`、`wired`、`verified`、`accepted`、`drifted`、`unjudged`、`blocked`、`waived` のどれか（[進捗を読む](#進捗を読む-planstatus)） |
 | 到達 | 通った振る舞いが、ルートと期待するページから計画の参照をたどって、その要素まで達しているか（[規則](./implementation-plan-verification.md#要素が完了と数えられる条件)） |
 | 鮮度 | 要素が依存するものが、基準点のときのままか（[鮮度](./implementation-plan-verification.md#鮮度)）。依存先が古くなったステップは、`plan:next` が保留する |
-| 承認時の了承 | どの振る舞いも届かない要素 (コマンド、副作用、変更するカラム) を、ステップの検証が通った時点で完了とすることを、計画の承認で認めること（[承認](#承認-planapprove)） |
+| 承認時の了承 | どの振る舞いも届かない要素 (コマンド、どの振る舞いも期待していない副作用、変更するカラム) を、ステップの検証が通った時点で完了とすることを、計画の承認で認めること（[承認](#承認-planapprove)） |
 | 免除(waive) | 人が理由を付けて、要素を未完成のまま受け入れること（[要素を waive する](#要素を-waive-する-planwaive)） |
 
 ## 置き場所
@@ -156,7 +156,7 @@ Stamped the baseline at 0c871a5b9dc25587d33ae3d6bb6c3befe2c7e6a2: 14 element(s) 
 Approved 22735cb551ac15559cd5cabc344925f8f75af7a62efe39570ac49d8c032a59c0, recorded in docs/plans/comments/approvals.json.
 ```
 
-どの振る舞いも届かない要素がある計画では、出力にもう 1 つのまとまりが加わります。ルートへのリクエストを見ても、そのルートがディスパッチするジョブや、計画が実行するコマンド、読み取りがすでに一致していたカラムの変更はわからないので、振る舞いではこれらを検証できません。そこで計画を承認すると、それぞれをステップの検証が通った時点で完了とすることを了承したことになり、その一覧が表示されます。例のコピーの計画に、`CommentController.store` から発行する `CommentPosted` イベントを足した場合は次のとおりです。
+どの振る舞いも届かない要素がある計画では、出力にもう 1 つのまとまりが加わります。ルートへのリクエストを見ても、振る舞いが期待していない限り、そのルートがディスパッチするジョブや、計画が実行するコマンド、読み取りがすでに一致していたカラムの変更はわからないので、振る舞いではこれらを検証できません。そこで計画を承認すると、それぞれをステップの検証が通った時点で完了とすることを了承したことになり、その一覧が表示されます。例のコピーの計画に、`CommentController.store` から発行する `CommentPosted` イベントを足した場合は次のとおりです。
 
 ```text
 Accepted as complete on their step's verified run, since no behaviour can reach them (plan:status reports each one accepted once that run holds, and plan:close needs no waiver for it):
@@ -309,7 +309,7 @@ Recorded in .guren/plans/comments.state.json
 
 `tests` ステップの検証が通るのは、すべての振る舞いにテストがあり、そのすべてが失敗したときだけです。コードより先に通ってしまうテストは何も証明しませんし、skip したテストは失敗に数えません。`plan:verify` は、ステップの id がソースに書かれたテストファイルを選んで `bun test` で実行します。後のステップでも同じファイルを実行し、今度は通ることを求めます。検証結果のあとには計画の状態が表示されますが、その読み方は後で説明します。
 
-`plan:verify` は、テストを実行する前に、各振る舞いのテストがその振る舞いのルートにリクエストしているかを確かめます（[`plan:verify` によるテストのリクエストの読み取り](./implementation-plan-verification.md#planverify-によるテストのリクエストの読み取り)）。
+`plan:verify` は、テストを実行する前に、各振る舞いのテストがその振る舞いのルートにリクエストしているか、振る舞いが期待する副作用を偽物で確かめているかを確認します（[`plan:verify` によるテストのリクエストの読み取り](./implementation-plan-verification.md#planverify-によるテストのリクエストの読み取り)）。
 
 ### scaffold と tests のステップ
 

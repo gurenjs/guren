@@ -17,7 +17,7 @@ import { cliEntry } from '../cli-entry'
 import { NON_SOURCE_DIR_NAMES, TEST_FILE_PATTERN } from '../discovery'
 import { ParseCache, parseSourceFile } from '../parse-cache'
 import { acceptanceStatus, alreadyHoldingIds, bracketedTokens, planAcceptanceIds, SKELETON_BOOT_FAILED } from '../plan/acceptance-status'
-import { judgeBehaviourRequests } from '../plan/behaviour-requests'
+import { behaviourRequestsHold, judgeBehaviourRequests } from '../plan/behaviour-requests'
 import type { Plan, PlanDraft } from '../plan/schema'
 import type { PlanTaskDerivation } from '../plan/tasks'
 import { behaviourShape } from '../plan/verification'
@@ -245,7 +245,7 @@ export async function observeRedRuns(
       const found = new Set<string>()
       for (const [id, carrying] of carriers) {
         const findings = judgeBehaviourRequests(plan, [id], scan, new Map([[id, carrying]]))
-        if (findings.misses.length === 0 && findings.unreadable.length === 0) found.add(id)
+        if (behaviourRequestsHold(findings)) found.add(id)
       }
       return found
     } finally {

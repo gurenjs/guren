@@ -7,6 +7,8 @@
  * compared here, since `@guren/cli` does not depend on hono at runtime.
  */
 
+import { posix } from 'node:path'
+
 import type { File } from '@babel/types'
 
 import { literalString, memberKeyName, unwrapTypeAssertion, walk, type BabelNode } from './ast-walk'
@@ -25,6 +27,69 @@ const TESTING = '@guren/testing'
 export const REQUEST_METHODS: Readonly<Record<string, string>> = { get: 'GET', head: 'GET', post: 'POST', put: 'PUT', patch: 'PATCH', delete: 'DELETE', query: 'QUERY' }
 /** `TestApp` members returning a `TestApp` or a promise of one; `withCsrf(path = '/')` also GETs its path. */
 export const BUILDERS: ReadonlySet<string> = new Set(['actingAs', 'json', 'withHeaders', 'withHeader', 'withCsrf'])
+
+/** A `TestApp` fake an expected side effect is asserted on (RFC 0044 §4), by the member that binds it. */
+export type FakeKind = 'events' | 'broadcasts' | 'queue' | 'notifications'
+export const FAKE_METHODS: Readonly<Record<string, FakeKind>> = { fakeEvents: 'events', fakeBroadcasts: 'broadcasts', fakeQueue: 'queue', fakeNotifications: 'notifications' }
+
+/** What an assertion says of a class: `classAt` is its class argument, `'list'` an array of them, `null` every class. */
+interface AssertionShape {
+  says: 'happens' | 'never' | 'times'
+  classAt: number | 'list' | null
+}
+
+/** Every `assert*` member of each fake; `tests/plan-expected-side-effects.test.ts` pins them to the classes of `@guren/testing`. */
+export const FAKE_ASSERTIONS: Readonly<Record<FakeKind, Readonly<Record<string, AssertionShape>>>> = {
+  events: {
+    assertDispatched: { says: 'happens', classAt: 0 },
+    assertDispatchedWith: { says: 'happens', classAt: 0 },
+    assertDispatchedInOrder: { says: 'happens', classAt: 'list' },
+    assertDispatchedTimes: { says: 'times', classAt: 0 },
+    assertNotDispatched: { says: 'never', classAt: 0 },
+    assertNothingDispatched: { says: 'never', classAt: null },
+  },
+  broadcasts: {
+    assertBroadcast: { says: 'happens', classAt: 0 },
+    assertBroadcastOn: { says: 'happens', classAt: 1 },
+    assertBroadcastTimes: { says: 'times', classAt: 0 },
+    assertNotBroadcast: { says: 'never', classAt: 0 },
+    assertNothingBroadcast: { says: 'never', classAt: null },
+  },
+  queue: {
+    assertPushed: { says: 'happens', classAt: 0 },
+    assertPushedOn: { says: 'happens', classAt: 1 },
+    assertPushedWithDelay: { says: 'happens', classAt: 0 },
+    assertPushedTimes: { says: 'times', classAt: 0 },
+    assertNotPushed: { says: 'never', classAt: 0 },
+    assertNothingPushed: { says: 'never', classAt: null },
+  },
+  notifications: {
+    assertSent: { says: 'happens', classAt: 0 },
+    assertSentTo: { says: 'happens', classAt: 1 },
+    assertSentTimes: { says: 'times', classAt: 0 },
+    assertNotSent: { says: 'never', classAt: 0 },
+    assertNothingSent: { says: 'never', classAt: null },
+  },
+}
+
+export interface FakeAssertion extends TestRequestSite {
+  fake: FakeKind
+  says: AssertionShape['says']
+  /** The class, imported from a module of its name; `null` for an assertion on every class of the fake. */
+  className: string | null
+  /** The module the class is imported from, app-relative without an extension, or the package specifier. */
+  from?: string
+  /** The line the fake's binding is made on; the assertion's own line for a `fake*()` chained into it. */
+  boundLine: number
+  /** The count a `times` assertion spells. */
+  times?: number
+}
+
+/** An assertion on a fake whose class or count the file does not spell. */
+export interface UnreadFakeAssertion extends TestRequestSite {
+  fake: FakeKind
+  reason: string
+}
 
 /** A path segment the file spells, or one a runtime value fills whole. */
 export type TestRequestSegment = { literal: string } | { runtime: true }
@@ -84,6 +149,10 @@ interface Receivers {
   /** Bindings holding what such a call returned, and which kind of call it was. */
   foreign: Map<string, ForeignReason>
   agents: Set<string>
+  /** Bindings holding a fake a `TestApp` bound; `mixed` for a name bound to two kinds in the file. */
+  fakes: Map<string, FakeKind | 'mixed'>
+  /** The first line each fake binding is made on. */
+  fakeLines: Map<string, number>
 }
 
 type ForeignReason = Extract<UnresolvedReason, 'unknownReceiver' | 'localReceiver'>
@@ -190,6 +259,15 @@ function isAgent(value: unknown, receivers: Receivers): boolean {
   return member?.name === 'agent' && isTestApp(member.object, receivers)
 }
 
+/** The fake `value` is: a binding of one, or a `fake*()` call on a `TestApp`. */
+function fakeKind(value: unknown, receivers: Receivers): FakeKind | 'mixed' | undefined {
+  const node = unwrapTypeAssertion(value as BabelNode)
+  if (!node) return undefined
+  if (node.type === 'Identifier') return receivers.fakes.get(node.name as string)
+  const member = calleeMember(node)
+  return member !== undefined && Object.hasOwn(FAKE_METHODS, member.name) && isTestApp(member.object, receivers) ? FAKE_METHODS[member.name] : undefined
+}
+
 function returnsTestApp(fn: BabelNode, receivers: Receivers): boolean {
   if (typeNamesTestApp(fn.returnType as BabelNode | undefined, receivers)) return true
   const body = fn.body as BabelNode
@@ -207,9 +285,21 @@ function collectReceivers(ast: File, local: ReadonlySet<string>): Receivers {
     functions: new Set(),
     foreign: new Map(),
     agents: new Set(),
+    fakes: new Map(),
+    fakeLines: new Map(),
   }
   const addTo = (set: Set<string>, name: string): boolean => (set.has(name) ? false : (set.add(name), true))
+  const bindFake = (name: string, value: unknown): boolean => {
+    const fake = fakeKind(value, receivers)
+    const current = receivers.fakes.get(name)
+    if (fake === undefined || current === fake || current === 'mixed') return false
+    receivers.fakes.set(name, current === undefined ? fake : 'mixed')
+    const line = (value as BabelNode).loc?.start.line ?? 0
+    receivers.fakeLines.set(name, Math.min(receivers.fakeLines.get(name) ?? line, line))
+    return true
+  }
   const bind = (name: string, value: unknown): boolean => {
+    if (bindFake(name, value)) return true
     if (isTestApp(value, receivers)) return addTo(receivers.names, name)
     if (isAgent(value, receivers)) return addTo(receivers.agents, name)
     const reason = foreignReason(value, receivers)
@@ -291,6 +381,8 @@ type ScannedCall =
   | { kind: 'unresolved'; request: UnresolvedTestRequest }
   /** A call handing a `TestApp` (or its agent) to code the file may not show, which could request anything. */
   | { kind: 'handoff'; site: TestRequestSite; callee?: string }
+  | { kind: 'assertions'; assertions: FakeAssertion[] }
+  | { kind: 'unreadAssertions'; assertions: UnreadFakeAssertion[] }
 
 function calleeText(callee: BabelNode): string | undefined {
   if (callee.type === 'Identifier') return callee.name as string
@@ -306,16 +398,80 @@ interface ScannedEntry {
   call: ScannedCall
 }
 
+/** Local name → class, for each value import of a module named after what it imports (`import { X } from '../Events/X'`). */
+function classImports(ast: File, file: string): Map<string, { name: string; from: string }> {
+  const classes = new Map<string, { name: string; from: string }>()
+  for (const statement of ast.program.body) {
+    if (statement.type !== 'ImportDeclaration' || statement.importKind === 'type') continue
+    const specifier = statement.source.value
+    const resolved = specifier.startsWith('.') ? posix.join(posix.dirname(file), specifier) : specifier.startsWith('@/') ? specifier.slice(2) : specifier
+    const from = resolved.replace(/\.[cm]?[jt]sx?$/u, '')
+    const module = from.split('/').pop()
+    if (module === undefined) continue
+    for (const entry of statement.specifiers) {
+      if (entry.type === 'ImportDefaultSpecifier') classes.set(entry.local.name, { name: module, from })
+      if (entry.type !== 'ImportSpecifier' || entry.importKind === 'type') continue
+      const imported = entry.imported.type === 'Identifier' ? entry.imported.name : entry.imported.value
+      if (imported === module) classes.set(entry.local.name, { name: imported, from })
+    }
+  }
+  return classes
+}
+
+/** An `assert*` call on a fake, with each class it names through an import of a module of that name. */
+function scanAssertion(
+  member: { object: BabelNode; name: string; line: number },
+  args: BabelNode[],
+  file: string,
+  receivers: Receivers,
+  classes: ReadonlyMap<string, { name: string; from: string }>,
+): ScannedCall | undefined {
+  const fake = fakeKind(member.object, receivers)
+  if (fake === undefined) return undefined
+  const site = { file, line: member.line }
+  const receiver = unwrapTypeAssertion(member.object)
+  const boundLine = receiver.type === 'Identifier' ? (receivers.fakeLines.get(receiver.name as string) ?? member.line) : member.line
+  if (fake === 'mixed') {
+    const kinds = (Object.keys(FAKE_ASSERTIONS) as FakeKind[]).filter((kind) => Object.hasOwn(FAKE_ASSERTIONS[kind], member.name))
+    const reason = 'its receiver is a name the file binds to more than one kind of fake'
+    return kinds.length === 0 ? undefined : { kind: 'unreadAssertions', assertions: kinds.map((kind) => ({ ...site, text: `${member.name}(…)`, fake: kind, reason })) }
+  }
+  if (!Object.hasOwn(FAKE_ASSERTIONS[fake], member.name)) return undefined
+  const { says, classAt } = FAKE_ASSERTIONS[fake][member.name]!
+  const unread = (reason: string): ScannedCall => ({ kind: 'unreadAssertions', assertions: [{ ...site, text: `${member.name}(…)`, fake, reason }] })
+  if (classAt === null) return { kind: 'assertions', assertions: [{ ...site, text: `${member.name}()`, fake, says, className: null, boundLine }] }
+  const listed = classAt === 'list' ? unwrapTypeAssertion(args[0] as BabelNode) : undefined
+  if (classAt === 'list' && listed?.type !== 'ArrayExpression') return unread('its classes are not an array the file spells')
+  const named = classAt === 'list' ? (listed!.elements as BabelNode[]) : [args[classAt]!]
+  const assertions: FakeAssertion[] = []
+  for (const argument of named) {
+    const node = unwrapTypeAssertion(argument)
+    if (node?.type !== 'Identifier') return unread('its class argument is not a name')
+    const imported = classes.get(node.name as string)
+    if (imported === undefined) return unread(`its class ${node.name as string} is not imported from a module of that name`)
+    const className = imported.name
+    let times: number | undefined
+    if (says === 'times') {
+      const count = unwrapTypeAssertion(args[(classAt as number) + 1] as BabelNode)
+      if (count?.type !== 'NumericLiteral') return unread('its count is not a number the file spells')
+      times = count.value as number
+    }
+    assertions.push({ ...site, text: `${member.name}(${className})`, fake, says, className, from: imported.from, boundLine, ...(times === undefined ? {} : { times }) })
+  }
+  return { kind: 'assertions', assertions }
+}
+
 function scanFile(ast: File, file: string, functions: ReadonlyMap<string, Range[]>): ScannedEntry[] {
   const receivers = collectReceivers(ast, new Set(functions.keys()))
   const constants = stringConstants(ast)
+  const classes = classImports(ast, file)
   const entries: ScannedEntry[] = []
 
   walk(ast.program, (node) => {
     if (node.type !== 'CallExpression' || typeof node.start !== 'number') return
     const args = node.arguments as BabelNode[]
     const member = calleeMember(node)
-    const call = member && scanRequest(member, args, file, receivers, constants)
+    const call = member && (scanRequest(member, args, file, receivers, constants) ?? scanAssertion(member, args, file, receivers, classes))
     if (call) entries.push({ start: node.start, call })
     if (member && (isTestApp(member.object, receivers) || isAgent(member.object, receivers))) return
     if (args.some((arg) => isTestApp(arg, receivers) || isAgent(arg, receivers))) {
@@ -383,6 +539,9 @@ export interface TestCaseRequests extends Omit<TestRequestScan, 'unparsed'> {
   title: string
   /** Calls in the case handing a `TestApp` to code the file does not define, which may request anything. */
   handedOff: TestRequestSite[]
+  /** Assertions on a fake a `TestApp` bound (RFC 0044 §4). */
+  assertions: FakeAssertion[]
+  unreadAssertions: UnreadFakeAssertion[]
 }
 
 export interface TestCaseScan {
@@ -518,11 +677,13 @@ function scanCases(ast: File, file: string, accept: (token: string) => boolean, 
       return
     }
     const ranges = caseRanges(range, functions, calls)
-    const entry: TestCaseRequests = { file, line, title: shown, requests: [], unresolved: [], handedOff: [] }
+    const entry: TestCaseRequests = { file, line, title: shown, requests: [], unresolved: [], handedOff: [], assertions: [], unreadAssertions: [] }
     for (const { start, call } of found) {
       if (!within(ranges, start)) continue
       if (call.kind === 'request') entry.requests.push(call.request)
       else if (call.kind === 'unresolved') entry.unresolved.push(call.request)
+      else if (call.kind === 'assertions') entry.assertions.push(...call.assertions)
+      else if (call.kind === 'unreadAssertions') entry.unreadAssertions.push(...call.assertions)
       else if (call.callee === undefined || !functions.has(call.callee)) entry.handedOff.push(call.site)
     }
     for (const token of tokens) scan.cases.set(token, [...(scan.cases.get(token) ?? []), entry])

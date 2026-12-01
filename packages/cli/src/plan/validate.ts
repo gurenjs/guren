@@ -32,6 +32,7 @@ import type { PlanLocale } from './locales'
 import { PLAN_COMMAND_FORM, refusedPlanCommands } from './command-allowlist'
 import { planCommandTargets, type PlanCommandTargetHit } from './command-targets'
 import { elementsAtPlannedEnd, judgeFreshness } from './freshness'
+import { EXPECTABLE_SIDE_EFFECTS, fakedKinds, fakedUpstream } from './expected-side-effects'
 import { listPlanReferences } from './references'
 import { planEnvEntry } from '../env-declarations'
 import { isRawEnvKey } from '@guren/server'
@@ -519,9 +520,9 @@ const TRIGGER_KINDS: Record<PlanSideEffect['kind'], { actions: boolean; sideEffe
 
 /**
  * `plan:trigger-kind`: each id a side effect's `triggeredBy` names is of a kind that can cause it,
- * and a listener names one event. `plan:expected-side-effect`: a behaviour expects an event, job,
- * mail or notification, never a listener, which does not run under a faked event manager. An id
- * of the wrong section or none is `plan:reference`'s, so it is passed over here.
+ * and a listener names one event. `plan:expected-side-effect`: a behaviour expects an event, job or
+ * notification. Never a listener, which does not run under a faked event manager, nor a mail, whose
+ * class never reaches `fakeMail()`. An id of the wrong section or none is `plan:reference`'s.
  */
 function checkTriggers(plan: PlanDraft, index: PlanIndex, results: PlanCheckResult[]): void {
   const effects = new Map(plan.sideEffects.map((effect) => [effect.id, effect]))
@@ -550,6 +551,7 @@ function checkTriggers(plan: PlanDraft, index: PlanIndex, results: PlanCheckResu
   for (const task of plan.tasks) {
     for (const behaviour of task.acceptance) {
       const named = new Set<string>()
+      const faked = fakedKinds(plan, (behaviour.expect.sideEffects ?? []).map((entry) => entry.element))
       for (const { element } of behaviour.expect.sideEffects ?? []) {
         if (named.has(element)) {
           results.push(finding('plan:expected-side-effect', 'fail', `Behaviour "${behaviour.id}" expects "${element}" twice; state it once, with the count it must happen.`, {
@@ -559,12 +561,30 @@ function checkTriggers(plan: PlanDraft, index: PlanIndex, results: PlanCheckResu
           }))
         }
         named.add(element)
-        if (effects.get(element)?.kind !== 'listener') continue
-        results.push(finding('plan:expected-side-effect', 'fail', `Behaviour "${behaviour.id}" expects listener "${element}"; a listener does not run under a faked event manager, so expect the event it handles, or what it sends.`, {
-          elementId: behaviour.id,
-          section: 'acceptance',
-          ja: { message: `振る舞い「${behaviour.id}」がリスナー「${element}」を期待しています。イベントを偽物にするとリスナーは動かないので、処理するイベントか、リスナーが送るものを期待してください。` },
-        }))
+        const effect = effects.get(element)
+        const kind = effect?.kind
+        const upstream = effect && EXPECTABLE_SIDE_EFFECTS.has(effect.kind) ? fakedUpstream(plan, effect, faked) : undefined
+        if (upstream) {
+          const service = upstream.kind === 'event' ? 'the event manager' : 'the queue'
+          results.push(finding('plan:expected-side-effect', 'warn', `Behaviour "${behaviour.id}" expects "${element}", which is sent behind "${upstream.id}"; it also expects a side effect asserted on a fake of ${service}, which then runs nothing that sends ${effect!.name}, so the two are asserted in two tests carrying the id.`, {
+            elementId: behaviour.id,
+            section: 'acceptance',
+            ja: { message: `振る舞い「${behaviour.id}」は「${element}」を期待していますが、これは「${upstream.id}」の先で送られます。同じ振る舞いが${upstream.kind === 'event' ? 'イベント' : 'キュー'}の偽物で確かめる副作用も期待しているため、そのテストでは ${effect!.name} を送る処理が動きません。id を持つテストを 2 つに分けて確かめます。` },
+          }))
+        }
+        if (kind === 'listener') {
+          results.push(finding('plan:expected-side-effect', 'fail', `Behaviour "${behaviour.id}" expects listener "${element}"; a listener does not run under a faked event manager, so expect the event it handles, or what it sends.`, {
+            elementId: behaviour.id,
+            section: 'acceptance',
+            ja: { message: `振る舞い「${behaviour.id}」がリスナー「${element}」を期待しています。イベントを偽物にするとリスナーは動かないので、処理するイベントか、リスナーが送るものを期待してください。` },
+          }))
+        } else if (kind === 'mail') {
+          results.push(finding('plan:expected-side-effect', 'fail', `Behaviour "${behaviour.id}" expects mail "${element}"; fakeMail() records the message and not the class that built it, so no test can assert this mail by class. Expect the event, job or notification that sends it, or leave the mail to the approval.`, {
+            elementId: behaviour.id,
+            section: 'acceptance',
+            ja: { message: `振る舞い「${behaviour.id}」がメール「${element}」を期待しています。fakeMail() が記録するのはメッセージだけで、組み立てたクラスは残らないため、このメールをクラスで確かめるテストは書けません。メールを送るイベント、ジョブ、通知を期待するか、メールは承認に任せてください。` },
+          }))
+        }
       }
     }
   }

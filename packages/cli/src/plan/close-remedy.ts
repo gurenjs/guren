@@ -7,6 +7,7 @@
 import type { Plan, PlanDraft } from './schema'
 import { awaitsVerification, type PlanElementState, type PlanElementStatus } from './status'
 import { listPlanSteps, type PlanTaskDerivation } from './tasks'
+import { EXPECTABLE_SIDE_EFFECTS } from './expected-side-effects'
 import { behaviourCanReach, behaviourCarriers, planElementsWithoutBehaviour } from './reach'
 import { cannotFingerprint, restsOnReach } from './verification'
 
@@ -22,6 +23,8 @@ interface BlockerContext {
   withoutBehaviour: Set<string>
   /** What the approval of the plan's current hash accepted; `undefined` where none stands. */
   accepted: ReadonlySet<string> | undefined
+  /** The side effects a behaviour can expect, by id: an event, job or notification, which a fake asserts by class. */
+  expectable: ReadonlyMap<string, string>
 }
 
 export interface CloseBlocker {
@@ -51,6 +54,7 @@ export function describeCloseBlockers(
     reachable: behaviourCanReach(plan),
     withoutBehaviour: new Set(planElementsWithoutBehaviour(plan).map((entry) => entry.id)),
     accepted,
+    expectable: new Map(plan.sideEffects.filter((effect) => EXPECTABLE_SIDE_EFFECTS.has(effect.kind)).map((effect) => [effect.id, effect.name])),
   }
   for (const { step } of listPlanSteps(derivation)) for (const id of step.elementIds) context.owners.set(id, step.id)
   return elements.map((element) => {
@@ -88,10 +92,16 @@ function closeRemedy(element: PlanElementStatus<PlanElementState>, context: Bloc
   const unmatched = restsOnReach(element) && !(withoutBehaviour && context.accepted?.has(element.id) === true)
   const carriers = context.carriers.get(element.id) ?? []
   const unreached = unmatched && carriers.length === 0
+  // RFC 0044 §4: only a behaviour that names it reaches a side effect, so `reachable` never holds for one no behaviour expects.
+  const expect = context.expectable.has(element.id)
+    ? `Name it in a behaviour's \`expect.sideEffects\` and assert it on its fake in that behaviour's test, then approve the plan again and run plan:verify for the step carrying the behaviour; or `
+    : ''
   if (unreached && !context.reachable.has(element.id)) {
     if (withoutBehaviour && context.accepted !== undefined) {
+      if (expect) return `${expect}approve the plan again with \`bunx guren plan:approve ${context.planArgument}\`, which accepts it as complete without one, then run ${verify(owner)}${orWaive}`
       return `No planned property of it matched beyond its existence and no behaviour can reach it, and the approval of this hash did not accept it as complete without one: approve the plan again with \`bunx guren plan:approve ${context.planArgument}\`, which records that, then run ${verify(owner)} if plan:status does not report it accepted${orWaive}`
     }
+    if (expect) return `${expect}waive it: ${waive}`
     return `No planned property of it matched beyond its existence and no behaviour can reach it, so no plan:verify run lifts it: waive it with ${waive}`
   }
   // Ahead of offering a behaviour: one added to the plan would still leave nothing to fingerprint.

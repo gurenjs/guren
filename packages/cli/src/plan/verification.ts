@@ -12,6 +12,7 @@ import { resolve } from 'node:path'
 import { toPosixRelative } from '../discovery'
 import { approvedAcceptance, readPlanApprovalStanding, type PlanApprovalStanding } from './approvals'
 import { planDecisionsPath, planWaiverHash, readPlanDecisions, type PlanDecisions, type PlanWaiver } from './decisions'
+import { EXPECTABLE_SIDE_EFFECTS } from './expected-side-effects'
 import { canonicalJson } from './identity'
 import { behaviourCanReach, behaviourCarriers, planElementsWithoutBehaviour } from './reach'
 import type { Plan, PlanDraft } from './schema'
@@ -100,11 +101,23 @@ export function applyVerification(
   )
   const reachable = behaviourCanReach(plan)
   const withoutBehaviour = new Set(planElementsWithoutBehaviour(plan).map((entry) => entry.id))
+  const expectable = new Set(plan.sideEffects.filter((effect) => EXPECTABLE_SIDE_EFFECTS.has(effect.kind)).map((effect) => effect.id))
+  const effectIds = new Set(plan.sideEffects.map((effect) => effect.id))
+  // A side effect is reached by a behaviour naming it, which a run carries only where its tests read the assertion.
+  const carries = (stepId: string, id: string): boolean =>
+    standing.has(stepId) && (!effectIds.has(id) || records[stepId]?.assertedSideEffects?.includes(id) === true)
   const unreached = (element: PlanElementStatus<PlanElementState>): string => {
     const reaching = carriers.get(element.id) ?? []
     if (reaching.length === 0 && !reachable.has(element.id)) {
       // Only an approval recorded before plan:approve accepted these leaves one out; approving again records it.
-      if (accepted !== undefined && withoutBehaviour.has(element.id)) {
+      const reapprove = accepted !== undefined && withoutBehaviour.has(element.id)
+      // RFC 0044 §4: a behaviour reaches it by naming it, which `describeCloseBlockers()` offers first too.
+      if (expectable.has(element.id)) {
+        const name = "no behaviour names it in expect.sideEffects, so name it there and assert it in that behaviour's test"
+        if (reapprove) return `no verified behaviour reaches it, so that result is not counted: ${name}; or, since the approval of this hash did not accept it as complete without one, approve the plan again (plan:approve records that), or waive it`
+        return `no verified behaviour reaches it, so that result is not counted: ${name}, or waive it`
+      }
+      if (reapprove) {
         return 'no verified behaviour reaches it, so that result is not counted: no behaviour can reach it, and the approval of this hash did not accept it as complete without one, so approve the plan again (plan:approve records that), or waive it'
       }
       return 'no verified behaviour reaches it, so that result is not counted: no behaviour can reach it, so waive it'
@@ -143,7 +156,7 @@ export function applyVerification(
           element.state = state
           delete element.reason
         }
-        const reachHeld = unmatched && !(carriers.get(id) ?? []).some((stepId) => standing.has(stepId))
+        const reachHeld = unmatched && !(carriers.get(id) ?? []).some((stepId) => carries(stepId, id))
         const byAcceptance = reachHeld && withoutBehaviour.has(id) && accepted?.has(id) === true
         // A hold added to this chain goes before the `byAcceptance` settle, or an accepted element skips it.
         if (!awaitsVerification(element)) {

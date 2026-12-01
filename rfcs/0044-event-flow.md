@@ -529,6 +529,33 @@ would stall. A listener imports an event only from a file at
 `app/Events/<Name>` that exports it by name, and never under a name its own
 file binds (its class, or `Listener`).
 
+The second PR gives `acceptance.sideEffects` the value `'named'`. A mail
+cannot be expected after all: `fakeMail()` records the `MailMessage` a
+transport receives, and `Mail.send()` builds it before the class could be
+recorded, so no assertion names the mail's class. `plan:expected-side-effect`
+refuses a mail as it refuses a listener, and the close remedy keeps the
+listener's remedies for it. The tests step binds each fake with `using` before
+the request (`using events = (await ready()).fakeEvents()`) and writes the
+assertion after it, importing the class from the root file that exports it by
+name; anything else stays an `unwritten()` call. `plan:verify` reads the
+assertions in `judgeBehaviourRequests()`, so the drift re-check and the red
+runs of `change:evidence` hold to them too: an assertion of the opposite
+polarity, or another count than `times`, meets nothing, and one whose class or
+count is not spelled is reported apart. Only a `tests` command checks them, in a
+case that requests the route: a `tests:fail` run may precede the class. An
+entry with `times: 0` carries no reach, since its assertion passes before the
+side effect exists, and an expectation sent behind an event or job the same
+behaviour expects (`fakedUpstream()` in `plan/expected-side-effects.ts`) is a
+warning and an `unwritten()` call, since a test faking the first runs nothing
+that sends it, read against the kinds the test fakes, since a fake is
+service-wide. An absence counts only on a fake bound before a request in the
+case's own body and asserted after it, and a class only through an import of
+the file it lives in. A record carries the side effects its `tests` run held
+to assertions (`assertedSideEffects`), and only those lift, so a record a CLI
+without the check wrote lifts none. The generated test primes CSRF before it
+binds the fakes. The assertion tables are `FAKE_ASSERTIONS` in
+`test-requests.ts`, pinned to the classes of `@guren/testing`.
+
 ### Package boundaries
 
 Most of it is in `@guren/cli`: `event-flow.ts`, the graph readers, the spec

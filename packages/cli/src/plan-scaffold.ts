@@ -44,6 +44,7 @@ import { exportedNames, readValidatorExports } from './plan/app-detail'
 import { requirePlanApproval } from './plan/approvals'
 import { writeFileAtomic } from './plan/beside'
 import { entityDocPath } from './plan/close-docs'
+import { EXPECTABLE_SIDE_EFFECTS } from './plan/expected-side-effects'
 import {
   emitPlanScaffold,
   plannedProviderFilePath,
@@ -172,6 +173,12 @@ function refuseStep(stepId: string, refusals: readonly string[], hint: string): 
   refuse([`plan:scaffold cannot write ${stepId}:`, ...refusals.map((line) => `  ${line}`), hint])
 }
 
+/** `<kind>:<Class>` → the app-relative file a test imports an expected side effect from (RFC 0044 §4). */
+async function rootSideEffectFiles(root: string): Promise<Record<string, string>> {
+  const found = await Promise.all([...EXPECTABLE_SIDE_EFFECTS].map(async (kind) => (await exportingClassFiles(root, kind)).map((file) => [`${kind}:${classNameFromPath(file)}`, file] as const)))
+  return Object.fromEntries(found.flat())
+}
+
 /** The root's model classes, and the app-relative file each is declared in, which the emitted files import. */
 async function rootModelFiles(root: string, cache: ParseCache): Promise<Record<string, string>> {
   const models = (await discoverModelClasses(root, cache)).filter((model) => model.module === null)
@@ -260,7 +267,7 @@ export async function planScaffoldFile(planPath: string, options: PlanScaffoldFi
     sideEffects: Object.fromEntries(
       await Promise.all((Object.keys(SIDE_EFFECT_DIRS) as SideEffectKind[]).map(async (kind) => [kind, await rootClassNames(root, (appRoot) => discoverSideEffectFiles(appRoot, kind))] as const)),
     ),
-    eventFiles: await eventClassFiles(root),
+    eventFiles: await exportingClassFiles(root, 'event'),
     modelFiles,
     validatorFiles: validators.files,
     docs: await existingEntityDocs(root, plan),
@@ -348,6 +355,7 @@ async function planScaffoldTests(
   const output = emitPlanTests(plan, derivation, task, step, { slug: planSlug(path), planFile: basename(path) }, {
     entry: entry ?? 'src/app.ts',
     modelFiles: await rootModelFiles(root, new ParseCache()),
+    sideEffectFiles: await rootSideEffectFiles(root),
   })
   refusals.push(...output.refusals)
   if (await pathExists(resolve(root, output.file.path))) refusals.push(`${output.file.path} already exists.`)
@@ -396,9 +404,9 @@ async function rootClassNames(root: string, discover: (appRoot: string) => Promi
   return files.filter((file) => moduleNameFor(root, file) === null).map(classNameFromPath)
 }
 
-/** The root's event files that export, by name, the class their file name gives: what a listener's import can name. */
-async function eventClassFiles(root: string): Promise<string[]> {
-  const files = excludeBarrelFiles(await discoverSideEffectFiles(root, 'event')).filter((file) => moduleNameFor(root, file) === null)
+/** The root's files of `kind` that export, by name, the class their file name gives: what an import of the class can name. */
+async function exportingClassFiles(root: string, kind: SideEffectKind): Promise<string[]> {
+  const files = excludeBarrelFiles(await discoverSideEffectFiles(root, kind)).filter((file) => moduleNameFor(root, file) === null)
   const exporting = await Promise.all(files.map(async (file) => {
     const relative = toPosixRelative(root, file)
     const source = await readIfExists(root, relative)

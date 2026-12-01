@@ -101,6 +101,11 @@ export const PlanStepRecordSchema = z.object({
   fingerprint: PlanFingerprintSchema,
   /** Absent on a record written before the field existed. */
   work: PlanStepWorkSchema.optional(),
+  /**
+   * The side effects this step's verified `tests` run held its behaviours to asserting on a fake (RFC 0044 §4),
+   * the only reach to one a record carries: a record written before the check lifts none.
+   */
+  assertedSideEffects: z.array(z.string()).optional(),
 })
 
 const PlanStallSchema = z.object({

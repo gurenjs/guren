@@ -39,7 +39,7 @@ The page uses these words in a fixed sense. Each is explained in full in its sec
 | State | How far an element is: `planned`, `present`, `wired`, `verified`, `accepted`, `drifted`, `unjudged`, `blocked` or `waived` ([Reading progress](#reading-progress-planstatus)) |
 | Reach | Whether a passing behaviour exercises an element, following the plan's references from its route and expected page ([rules](./implementation-plan-verification.md#when-an-element-counts-as-complete)) |
 | Fresh, stale | Whether what an element depends on still matches the baseline ([Freshness](./implementation-plan-verification.md#freshness)). `plan:next` holds back a step whose context went stale |
-| Accepted | An element no behaviour can reach (a command, a side effect, an altered column), which approving the plan accepts as complete once its step verifies it ([Approving](#approving-planapprove)) |
+| Accepted | An element no behaviour can reach (a command, a side effect no behaviour expects, an altered column), which approving the plan accepts as complete once its step verifies it ([Approving](#approving-planapprove)) |
 | Waiver | A person accepting an element incomplete, with a reason ([Waiving](#waiving-an-element-planwaive)) |
 
 ## Where a plan lives
@@ -136,7 +136,7 @@ Stamped the baseline at 0c871a5b9dc25587d33ae3d6bb6c3befe2c7e6a2: 14 element(s) 
 Approved 22735cb551ac15559cd5cabc344925f8f75af7a62efe39570ac49d8c032a59c0, recorded in docs/plans/comments/approvals.json.
 ```
 
-A plan with elements no behaviour can reach gets one more block. A request to a route shows nothing of a job the route dispatches, a command the plan runs, or a column it changes in a way the schema reader already matched, so no behaviour can verify one. Approving the plan accepts each of them as complete once its step's verified run holds, and the output says which. In a copy of the example whose plan also declared a `CommentPosted` event, emitted from `CommentController.store`:
+A plan with elements no behaviour can reach gets one more block. A request to a route shows nothing of a job the route dispatches unless a behaviour expects it, a command the plan runs, or a column it changes in a way the schema reader already matched, so no behaviour can verify one. Approving the plan accepts each of them as complete once its step's verified run holds, and the output says which. In a copy of the example whose plan also declared a `CommentPosted` event, emitted from `CommentController.store`:
 
 ```text
 Accepted as complete on their step's verified run, since no behaviour can reach them (plan:status reports each one accepted once that run holds, and plan:close needs no waiver for it):
@@ -285,7 +285,7 @@ The `work:` line counts the files and lines the step changed since `plan:next` m
 
 The `tests` step passes only when every behaviour has a test and each one fails: a test that passes before the code exists proves nothing, and a skipped test is not a failing one. `plan:verify` selects the test files whose source carries the step's ids, and runs them with `bun test`. Later steps run the same files and need them to pass. After the verify output it prints the plan's status, described below.
 
-Before it runs the tests, `plan:verify` checks that each behaviour's test requests the route the behaviour names ([How `plan:verify` reads test requests](./implementation-plan-verification.md#how-planverify-reads-test-requests)).
+Before it runs the tests, `plan:verify` checks that each behaviour's test requests the route the behaviour names, and asserts on a fake each side effect the behaviour expects ([How `plan:verify` reads test requests](./implementation-plan-verification.md#how-planverify-reads-test-requests)).
 
 ### Scaffold and tests steps
 
