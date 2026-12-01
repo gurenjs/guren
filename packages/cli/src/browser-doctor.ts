@@ -2,7 +2,8 @@
  * `guren browser:doctor --url` (RFC 0033 §4): does this instance serve every mapped landmark
  * without a server failure? It renders nothing and starts nothing. A pass needs a complete map,
  * a conclusive runtime-error window and at least one landmark served as the graph says; an
- * unavailable collector or an expired cursor is never read as zero errors.
+ * unavailable collector or an expired cursor is never read as zero errors. `--landmarks-only`
+ * (RFC 0040 §9) reads no window, for a deployed app where the collector is absent by design.
  */
 
 import { readInitialPage } from '@guren/server/internal/inertia-page'
@@ -28,6 +29,8 @@ export interface FeatureCheck {
 export interface DoctorReport {
   result: 'pass' | 'fail' | 'inconclusive'
   origin: string
+  /** No runtime-error window was read: the result judges the landmarks alone. */
+  landmarksOnly?: true
   map: Pick<BrowserMap, 'complete' | 'gaps'>
   window: ErrorWindow
   features: FeatureCheck[]
@@ -39,6 +42,20 @@ export interface DoctorReport {
 export interface DoctorIo {
   fetch: (url: string, init: RequestInit) => Promise<Response>
   readErrors: RuntimeErrorRead
+}
+
+const LANDMARKS_ONLY_WINDOW: ErrorWindow = { status: 'unavailable', reason: 'Not read: --landmarks-only judges the landmarks alone, so server errors are not counted.', events: [] }
+
+/**
+ * The origin of a deployed app, which `--landmarks-only` may check: http or https, with no credentials, path, query or
+ * fragment. The loopback rule of {@link runtimeOrigin} guards the collector, which this mode never reads.
+ */
+export function deployedOrigin(value: string): URL {
+  const url = new URL(value)
+  if ((url.protocol !== 'http:' && url.protocol !== 'https:') || url.username || url.password || url.pathname !== '/' || url.search || url.hash) {
+    throw new Error('Expected an http or https origin without credentials, path, query or fragment.')
+  }
+  return url
 }
 
 async function checkLandmark(io: DoctorIo, origin: string, feature: BrowserFeature): Promise<FeatureCheck> {
@@ -85,11 +102,11 @@ async function checkLandmark(io: DoctorIo, origin: string, feature: BrowserFeatu
 }
 
 /** The doctor over a map already built; `io` is the network, so the judgement is testable without a server. */
-export async function examine(map: BrowserMap, origin: string, io: DoctorIo): Promise<DoctorReport> {
-  const start = await readWindowStart(io.readErrors, origin)
+export async function examine(map: BrowserMap, origin: string, io: DoctorIo, options: { landmarksOnly?: boolean } = {}): Promise<DoctorReport> {
+  const start = options.landmarksOnly ? undefined : await readWindowStart(io.readErrors, origin)
   const features: FeatureCheck[] = []
   for (const feature of map.features) features.push(await checkLandmark(io, origin, feature))
-  const window = await windowSince(io.readErrors, origin, start)
+  const window = start === undefined ? LANDMARKS_ONLY_WINDOW : await windowSince(io.readErrors, origin, start)
 
   const uncorrelated: RuntimeErrorEvent[] = []
   for (const event of window.events) {
@@ -113,14 +130,14 @@ export async function examine(map: BrowserMap, origin: string, io: DoctorIo): Pr
   const signIn = features.filter((check) => check.status === 'auth-required').length
   if (signIn > 0) reasons.push(`${signIn} landmark(s) need a signed-in user, so their pages were not compared.`)
   if (!map.complete) reasons.push(`The map is incomplete (${map.gaps.map((gap) => gap.section).join(', ')}).`)
-  if (window.status !== 'conclusive') reasons.push(`The runtime-error window is ${window.status}: ${window.reason}`)
+  if (start !== undefined && window.status !== 'conclusive') reasons.push(`The runtime-error window is ${window.status}: ${window.reason}`)
   if (!features.some((check) => check.status === 'pass')) reasons.push('No landmark was served as the graph says.')
   const result = failed ? 'fail' : reasons.length > 0 ? 'inconclusive' : 'pass'
-  return { result, origin, map: { complete: map.complete, gaps: map.gaps }, window, features, uncorrelated, reasons }
+  return { result, origin, ...(start === undefined ? { landmarksOnly: true as const } : {}), map: { complete: map.complete, gaps: map.gaps }, window, features, uncorrelated, reasons }
 }
 
-export async function runBrowserDoctor(options: { cwd: string; url: string }): Promise<DoctorReport> {
-  const origin = runtimeOrigin(options.url).origin
+export async function runBrowserDoctor(options: { cwd: string; url: string; landmarksOnly?: boolean }): Promise<DoctorReport> {
+  const origin = (options.landmarksOnly ? deployedOrigin(options.url) : runtimeOrigin(options.url)).origin
   const graph = await loadApplicationGraph({ cwd: options.cwd, introspect: true })
-  return examine(buildBrowserMap(graph, []), origin, { fetch: (url, init) => fetch(url, init), readErrors: fetchRuntimeErrors })
+  return examine(buildBrowserMap(graph, []), origin, { fetch: (url, init) => fetch(url, init), readErrors: fetchRuntimeErrors }, { landmarksOnly: options.landmarksOnly })
 }

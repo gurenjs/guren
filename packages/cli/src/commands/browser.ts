@@ -76,7 +76,8 @@ export const browserServeCommand = defineCommand({
 })
 
 function doctorLines(report: DoctorReport): string[] {
-  const window = report.window.status === 'conclusive' ? 'conclusive' : `${report.window.status} (${report.window.reason})`
+  const window = report.landmarksOnly ? 'not read (--landmarks-only: server errors are not counted)'
+    : report.window.status === 'conclusive' ? 'conclusive' : `${report.window.status} (${report.window.reason})`
   const lines = [`Map: ${report.map.complete ? 'complete' : `incomplete (${report.map.gaps.map((gap) => gap.section).join(', ')})`}   Runtime errors: ${window}`, '']
   for (const check of report.features) {
     const route = check.route ? `${check.route.method} ${check.route.path}` : ''
@@ -92,7 +93,8 @@ function doctorLines(report: DoctorReport): string[] {
 export const browserDoctorCommand = defineCommand({
   meta: { name: 'browser:doctor', description: 'Check that a running app serves every mapped landmark without a server error (RFC 0033).' },
   args: {
-    url: { type: 'string', required: true, description: 'Loopback origin of the running app, as browser:serve prints it.' },
+    url: { type: 'string', required: true, description: 'Loopback origin of the running app, as browser:serve prints it; with --landmarks-only, any http(s) origin.' },
+    'landmarks-only': { type: 'boolean', description: 'Judge the landmarks alone and read no runtime errors, for a deployed app (RFC 0040 §9).' },
     json: { type: 'boolean', description: 'Print the report as JSON.' },
     evidence: { type: 'string', description: 'Also write the report as doctor.json into this browser:record run.' },
     app: { type: 'string', description: 'Application root directory.' },
@@ -103,7 +105,7 @@ export const browserDoctorCommand = defineCommand({
     if (args.evidence) await readRun(cwd, args.evidence)
     let report: DoctorReport
     try {
-      report = await runBrowserDoctor({ cwd, url: args.url })
+      report = await runBrowserDoctor({ cwd, url: args.url, landmarksOnly: args['landmarks-only'] })
     } catch (error) {
       throw new CliError(error instanceof Error ? error.message : String(error))
     }

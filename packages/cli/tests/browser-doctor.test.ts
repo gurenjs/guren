@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 
-import { examine, type DoctorIo } from '../src/browser-doctor'
+import { deployedOrigin, examine, type DoctorIo } from '../src/browser-doctor'
 import type { BrowserFeature, BrowserMap } from '../src/browser-map'
 import type { RuntimeErrorQuery, RuntimeErrorResult } from '../src/runtime-errors'
 
@@ -155,5 +155,48 @@ describe('examine', () => {
     const posts = feature('posts', '/posts/:id', 'posts/Show')
     const report = await examine(map([{ ...posts, landmark: undefined }]), ORIGIN, io({}))
     expect(report.features[0]!.status).toBe('skipped')
+  })
+})
+
+describe('examine with landmarksOnly (RFC 0040 §9)', () => {
+  const DEPLOYED = 'https://app.example.com'
+  const features = map([feature('posts', '/posts', 'posts/Index')])
+
+  test('passes on the landmarks alone, reads no runtime errors, and says so', async () => {
+    let reads = 0
+    const network = io({ '/posts': () => page('posts/Index') }, { unavailable: true })
+    const report = await examine(features, DEPLOYED, { ...network, readErrors: async (...args) => { reads += 1; return network.readErrors(...args) } }, { landmarksOnly: true })
+    expect(reads).toBe(0)
+    expect(report.result).toBe('pass')
+    expect(report.landmarksOnly).toBe(true)
+    expect(report.window).toMatchObject({ status: 'unavailable', events: [] })
+    expect(report.window.reason).toContain('--landmarks-only')
+    expect(report.reasons).toEqual([])
+  })
+
+  test('still fails a landmark and stays inconclusive on an incomplete map or a sign-in', async () => {
+    expect((await examine(features, DEPLOYED, io({ '/posts': () => page('Error') }), { landmarksOnly: true })).result).toBe('fail')
+    expect((await examine(map([feature('posts', '/posts', 'posts/Index')], false), DEPLOYED, io({ '/posts': () => page('posts/Index') }), { landmarksOnly: true })).result).toBe('inconclusive')
+    const dashboard = feature('dashboard', '/dashboard', 'dashboard/Index')
+    const guarded = { ...dashboard.landmark!, authentication: 'required' as const }
+    const signIn = await examine(map([{ ...dashboard, routes: [guarded], landmark: guarded }]), DEPLOYED,
+      io({ '/dashboard': () => new Response(null, { status: 302, headers: { location: '/login' } }) }), { landmarksOnly: true })
+    expect(signIn.result).toBe('inconclusive')
+  })
+
+  test('leaves a run without the flag as it was', async () => {
+    const report = await examine(features, ORIGIN, io({ '/posts': () => page('posts/Index') }, { unavailable: true }))
+    expect(report.landmarksOnly).toBeUndefined()
+    expect(report.result).toBe('inconclusive')
+  })
+})
+
+describe('deployedOrigin', () => {
+  test('takes an http or https origin and refuses credentials, a path, a query or a fragment', () => {
+    expect(deployedOrigin('https://app.example.com').origin).toBe('https://app.example.com')
+    expect(deployedOrigin('http://127.0.0.1:4317').origin).toBe('http://127.0.0.1:4317')
+    for (const bad of ['ftp://app.example.com', 'https://user:pw@app.example.com', 'https://app.example.com/posts', 'https://app.example.com/?a=1', 'https://app.example.com/#x']) {
+      expect(() => deployedOrigin(bad)).toThrow('Expected an http or https origin')
+    }
   })
 })

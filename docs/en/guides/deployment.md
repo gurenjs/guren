@@ -170,5 +170,12 @@ Workers has no filesystem and shares no memory between requests, so sessions and
 - Configure logging and monitoring. Bun prints to stdout/stderr, so ship logs to your chosen aggregator.
 - Schedule automated backups for the PostgreSQL database.
 - Implement health checks (e.g. expose `/health` from a `registerHealthRoutes(router)` registrar via `router.get('/health', (ctx) => ctx.json({ ok: true }))`) and wire them into your load balancer.
+- Check that each feature's landmark page renders, from a checkout of the deployed commit:
+
+  ```bash
+  bunx guren browser:doctor --url https://app.example.com --landmarks-only
+  ```
+
+  For each feature it requests the first route with no path parameter and compares the Inertia component with the page the application graph says that route renders. A route behind a sign-in is reported as needing a user, not compared. A deployed app has no runtime-error collector, so `--landmarks-only` counts no server errors and the report says so. It exits 0 only on `pass`: the feature map is complete, no landmark fails or needs a user, and at least one passes.
 
 Following this checklist ensures each release is reproducible, migrates the database safely, and keeps your application responsive in production.
