@@ -4,7 +4,8 @@
 **Date:** 2026-11-29
 **Status:** Accepted (2026-11-29; the deciding maintainer explicitly approved the
 proposal and shortened the standard discussion period before implementation.
-The open questions are decided in the milestones that reach them.)
+The open questions are decided in the milestones that reach them; once M4
+landed, the two no milestone reached were deferred, 2026-12-01.)
 
 ## Problem
 
@@ -650,14 +651,34 @@ gains `arrows` within its version.
    silently.~~ **Resolved (M1b), a minor.** The deciding maintainer chose a
    minor of `@guren/cli`: the field is the signal, and the guide tells a
    consumer to check it before reading the rest.
-2. **An emit from a service class.** It is read but adds no edge, which leaves
+2. ~~**An emit from a service class.** It is read but adds no edge, which leaves
    an application that dispatches from services with few edges and its board
    arrows `missing`. A `service` node kind for a class under `app/Services/`
-   is the narrow alternative.
-3. **Listeners and tests.** With events faked a listener never runs, so no
+   is the narrow alternative.~~ **Deferred to later work.** A `service` node
+   kind is a new value of the graph's `kind`, so it would move the graph to
+   `schemaVersion: 3` one release after version 2, and no application has
+   asked for it yet. Until then, a site in a service is read and counted
+   (`event-flow.ts` keeps it with an `other` owner), and a board arrow
+   from a command whose action calls the service reads `missing`. The
+   question is reopened by an RFC of its own when an application needs it.
+3. ~~**Listeners and tests.** With events faked a listener never runs, so no
    behaviour can close one. A behaviour could instead run with real events and
    expect what the listener sends, which would need reach from the event to
-   its listener.
+   its listener.~~ **Deferred to later work.** A listener is closed by the
+   approval that accepts it without a behaviour, or by a waiver, as before M4.
+   What a listener sends can be expected by a behaviour in a test of its own
+   that does not fake events (`fakedUpstream()` warns when one test would hold
+   both), but that expectation reaches the sent class, not the listener. Reach
+   from an event to its listener would need a test that runs listeners and a
+   reference this RFC does not add.
+5. ~~**How `--from-app` maps a job.** A job is written as a `command` note here,
+   since it is work the system does; event storming practice is split between
+   that and a `reaction`.~~ **Resolved in implementation (M2c), a `command`.**
+   `board/from-app.ts` writes a job as a `command` note and a listener as a
+   `reaction`, so the two stay apart on the board: a `reaction` is what
+   handles an event, and a job is work the system is asked to do, whatever
+   dispatched it. A board drawn by hand may still use a `reaction` for a job;
+   `board:status` judges a note by its link, not its kind.
 4. ~~**`times: 0` for a delayed job.** `dispatchAfter()` records a push the
    fake sees at once. Whether `times` counts pushes or runs has to be decided
    with M3.~~ **Resolved in implementation (M3), `times` counts pushes.**
