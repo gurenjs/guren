@@ -111,7 +111,7 @@ describe('reviewing a pull request from the decisions listener (RFC 0040 §12)',
     expect((await decide(context({ pull: PULL, repository: 'acme/fork' }, calls, logged), base)).status).toBe(409)
     expect((await decide(context({ pull: PULL }, calls, logged), { ...base, event: 'request-changes', body: '  ' })).status).toBe(400)
     expect(writes(calls)).toEqual([])
-    expect(logged.map((entry) => entry.outcome)).toEqual(['moved', 'moved', 'refused'])
+    expect(logged.map((entry) => entry.outcome)).toEqual(['started', 'moved', 'started', 'moved', 'refused'])
   })
 
   test('should report what gh refused, on its first line', async () => {
