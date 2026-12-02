@@ -277,7 +277,7 @@ What a run uploaded is rebuilt field by field before the page sees it: an artifa
 
 ### Line page
 
-`/_guren/line` shows each stage of the line as `guren factory:status --remote` reads it: its state, what it read, and the command that moves it on (to run in the application root the page names), so the merge stage is judged where `gh` can read the repository's rules. The inbox's line items come from the same read, which answers every tab for 30 seconds. The numbers of RFC 0040 §11 come from `change:stats`, which this version does not have, and the page says so.
+`/_guren/line` shows each stage of the line as `guren factory:status --remote` reads it: its state, what it read, and the command that moves it on (to run in the application root the page names), so the merge stage is judged where `gh` can read the repository's rules. The inbox's line items come from the same read, which answers every tab for 30 seconds. The numbers of RFC 0040 §11 are not on the page yet, and the page says so. `guren change:stats` prints the ones git and `docs/` give over a window: the reverts touching the app with the commit each reverts, the plans closed, the waivers taken and the lessons by status.
 
 ### When to look
 

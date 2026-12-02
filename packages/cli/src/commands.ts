@@ -37,7 +37,7 @@ import { migrateCommand, seedCommand, resetCommand, freshCommand, rollbackComman
 import { introspectCommand } from './commands/introspect'
 import { graphCommand } from './commands/graph'
 import { depsExposureCommand, depsWhyCommand } from './commands/deps'
-import { changeEvidenceCommand, changeLaneCommand, changePolicyCommand, changeRecordsCommand } from './commands/change'
+import { changeEvidenceCommand, changeLaneCommand, changePolicyCommand, changeRecordsCommand, changeStatsCommand } from './commands/change'
 import { devCenterCommand, inboxCommand } from './commands/dev-center'
 import { factoryStatusCommand } from './commands/factory'
 import { browserDoctorCommand, browserMapCommand, browserRecordCommand, browserServeCommand } from './commands/browser'
@@ -1908,6 +1908,7 @@ export const builtinSubCommands = {
   'change:policy': changePolicyCommand,
   'factory:status': factoryStatusCommand,
   'change:records': changeRecordsCommand,
+  'change:stats': changeStatsCommand,
   'browser:map': browserMapCommand,
   'browser:serve': browserServeCommand,
   'browser:doctor': browserDoctorCommand,

@@ -1,6 +1,6 @@
 # Change Review
 
-`bunx guren add review` installs a GitHub workflow that judges every pull request before a person reads it. For each change it records the facts that matter to a reviewer (a migration, a route that lost its policy check, a new dependency advisory) and the review lane they set as a floor: `low`, `medium` or `high`. The four `change:*` commands are what that workflow runs, and you can run each of them locally.
+`bunx guren add review` installs a GitHub workflow that judges every pull request before a person reads it. For each change it records the facts that matter to a reviewer (a migration, a route that lost its policy check, a new dependency advisory) and the review lane they set as a floor: `low`, `medium` or `high`. The workflow runs the first four `change:*` commands below, and you can run each of them locally; `change:stats` counts what came out of the line afterwards.
 
 | Command | What it does |
 |---------|--------------|
@@ -8,6 +8,7 @@
 | [`change:evidence`](#changeevidence) | What CI runs: the gate plus the lane, written as files for the job summary |
 | [`change:records`](#changerecords) | Prints each route's security record, the input `change:lane` compares |
 | [`change:policy`](#changepolicy) | Regenerates the generated block of `REVIEW.md` |
+| [`change:stats`](#changestats) | Counts reverts, closed plans, waivers and lessons over a window |
 | [`make:lesson`](#lessons) | Records a lesson that reviewers and agents read |
 
 ## Set Up the Workflow
@@ -256,6 +257,21 @@ bunx guren change:policy --check
 A stable lesson that names `paths` and no entity is listed there too, and written into a `lessons` rule for each installed agent (`.claude/rules/lessons.md`, `.agents/rules/lessons.md`, `.cursor/rules/lessons.mdc`, `.github/instructions/lessons.instructions.md`), scoped to the lessons' globs (relative to the application root, a module's lessons included; a `{a,b}` brace is expanded for Cursor and Copilot, whose lists are comma-joined) and removed once none stands; a file of that name it did not write is refused, and left alone while no lesson needs it.
 
 Text outside the `guren:review` markers is yours and is kept; markers it cannot rewrite safely refuse the run with nothing written. `--check` writes nothing and exits 1 when a file it keeps is missing or stale.
+
+## `change:stats`
+
+```bash
+bunx guren change:stats --since 2026-11-01 --until 2026-12-01
+```
+
+`change:stats` counts what git and `docs/` say about the line over a window, by default the 30 days up to now (`--until` is exclusive):
+
+- the commits touching the application whose message says `This reverts commit <sha>`, by committer date, each with the commit it reverts (the `(#N)` either subject ends with is also given as `pull` in the JSON);
+- the plans closed, from the closing documents under `docs/plans/`, placed in the window by the commit that closed each one (an earlier draft at the same path or a later re-close does not move it), with a close not committed yet listed apart;
+- the waivers in each plan's decision log, placed by the date they were taken;
+- the lessons by status as the working tree has them now, how many stable ones name a check in `enforcedBy` (whether that check exists is `check --docs`'s to judge), and which stable ones are past their `review:` date.
+
+Both flags take an ISO 8601 date, or a date-time with its zone, since git would read any other text as a date; anything else exits 1. A history, closing document or decision log it cannot read, a shallow clone and two plans sharing a slug are listed under "Not read" rather than counted as zero. It writes nothing, runs no application code and otherwise exits 0; `--json` prints the report. The numbers that need the change records on GitHub (the floor against the `lane:` label, holds, review rounds, reverts by lane) are not read in this version.
 
 ## Lessons
 
