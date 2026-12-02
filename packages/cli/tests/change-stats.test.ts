@@ -75,7 +75,7 @@ describe('changeStats (RFC 0040 §11)', () => {
     const outside = await commit('feat: posts (#13)', { 'b.ts': 'export const b = 1\n' }, '2026-10-01T00:00:00Z')
     await commit(`Revert "feat: posts (#13)"\n\nThis reverts commit ${outside}.`, { 'b.ts': '' }, '2026-10-02T00:00:00Z')
     const revert = await commit(`Revert "feat: comments (#12)" (#14)\n\nThis reverts commit ${reverted}.`, { 'a.ts': '' }, '2026-11-20T00:00:00Z')
-    await commit('Revert "something gone" (#15)\n\nThis reverts commit 0123456789abcdef0123456789abcdef01234567.', {}, '2026-11-21T00:00:00Z')
+    await commit('Revert "something gone" (#15)\n\nThis reverts commit 0123456789abcdef0123456789abcdef01234567.', { 'c.ts': '' }, '2026-11-21T00:00:00Z')
 
     const report = await changeStats(dir, { now: NOW })
     expect(report.unread).toEqual([])
