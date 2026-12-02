@@ -322,15 +322,38 @@ the prompt's "The commands run before every other step"
 which prints `route ${behaviour.route}` and tells the implementer to request
 it through a `TestApp`.
 
-Two limits come with the move, and Open Question 1 asks about both:
+Two limits come with the move. Both are accepted (Open Question 1, decided):
 
 - Every task waits for Foundation, and none waits for another task's
-  `commands` step. No plan element can name a command, so a task whose code
-  imports the generated class is not known to need it.
-- The plan cannot say what a command reads. A behaviour placed in an intent
-  of its own makes a story task that waits for Foundation alone. `plan:next`
-  hands steps out in task order, entity tasks first, so the work is there in
-  practice, and nothing holds the step if it is not.
+  `commands` step. No plan element can name a command, so a plan has no way
+  to say that a task needs one, and Foundation's ordering covered a need
+  nobody could state. Later tasks are not made to wait for a moved command.
+  That would make its task a second Foundation with unrelated slices in a
+  line behind it, and a slice the command's own task waits for could not
+  wait for it in turn. What imports a generated class is `src/console.ts`,
+  which the generator patches in the same step; a schedule names a command
+  by its console name (`schedule.command('posts:scheduled')`). A command
+  another task must have early stays in Foundation, as every command no
+  behaviour names does.
+- The plan cannot say what a command reads. A behaviour in the intent of the
+  model its command reads lands in that model's slice, where it is judged
+  after the slice's `data` step, and needs nothing more. A behaviour placed
+  in an intent of its own makes a story task that waits for Foundation
+  alone. Document order puts that task after every model's slice
+  (`derivePlanTasks()` drafts Foundation, the models' slices, then the rest)
+  and ahead of a cross-entity task, and a slice that is held does not hold
+  it. The derivation says so with a note, `command-reads-unstated`, on a
+  story task that owns a named command while another task has work. It is a
+  note and no refusal, since a command that reads no model is a fair plan.
+  A step that runs before the work it reads fails its tests and stops
+  there; it does not verify.
+
+No field is added for what a command reads. `covers` cannot carry it:
+`coveredOnce()` places an element by the one intent that covers it, so a
+second intent covering a model to say its command reads it would move that
+model's edit. The reference belongs to a structured `given` (Open Question
+3), whose model would order the behaviour's task as a behaviour's route
+orders it today.
 
 **Red runs.** `behaviourShape()` (`plan/verification.ts`) decides when a red
 run observed under one plan hash still counts under another, and reads a
@@ -461,8 +484,11 @@ to it:
   in an intent of its own. The step that judges a behaviour must pass every
   behaviour of its task, and the references ship no test for the thirteen
   and ten behaviours those plans already have (they are `pending` in the
-  baseline), so in the existing intents no reference could verify. Both
-  plans are revised with `plan:revise` and approved at the new hash.
+  baseline), so in the existing intents no reference could verify. The
+  scheduled-posts command therefore lands in a story task, the derivation
+  prints `command-reads-unstated` for that plan, and the Post slice comes
+  first by document order. Both plans are revised with `plan:revise` and
+  approved at the new hash.
 - **The references.** Each gains the one plan-linked test.
 - **The runner.** `run.py` targets `task/foundation/commands` for scheduled
   posts; it targets the new judging step. It makes one feature commit, so it
@@ -493,7 +519,8 @@ The proposal has worked when:
   a failure to its smallest case, needs Guren to seed rows, and `given` is
   prose. No property-testing library is added (Alternatives Considered).
 - **Declaring console commands in a plan.** A command the plan does not
-  generate, or one in a module, cannot be named (Open Question 2).
+  generate, or one in a module, cannot be named. Open Question 2 records the
+  direction for both and what would start the work.
 - **Arguments, options and prompts.** A command behaviour carries no `input`.
 - **The tag bound** of the first row, for the reasons in Problem.
 
@@ -582,18 +609,41 @@ Nothing breaks for an application that changes nothing:
 
 ## Open Questions
 
-1. **What a command needs, and who needs it.** Moving a named command out of
+1. ~~**What a command needs, and who needs it.** Moving a named command out of
    Foundation drops the one ordering every task had on it, and a behaviour in
    an intent of its own waits for nothing it reads. Is task order enough, or
    should a behaviour name the models its command reads (a structured `given`
    would carry that reference, see 3) and a moved command keep every later
-   task waiting?
-2. **A command the plan does not generate.** A plan that changes the order of
+   task waiting?~~
+   **Decided 2026-12-03 by the maintainer: task order, and a note.** No field
+   is added and no later task waits for a moved command. "Where the work
+   lands" in §3 has the rule, the `command-reads-unstated` note and the
+   reasons. The reference a command's reads would need is left to a
+   structured `given` (3).
+2. ~~**A command the plan does not generate.** A plan that changes the order of
    an existing command has no element to name, and a module's command is
    refused. The candidates are a console name resolved against the app's
    command classes, or a plan section for console commands with a `change`.
    Which, and does a real pull request need it before the section's cost is
-   paid?
+   paid?~~
+   **Decided 2026-12-03 by the maintainer: refused for now, and a section
+   once a plan needs one.** Changing an existing command is work, and work
+   lands on an element with a `change`, which is what gives it a step, a
+   status, a fingerprint and a waiver. A console name resolved against the
+   app's classes says which class and leaves the work nowhere to land: a
+   task with behaviours and no elements has only a `tests` step that must
+   pass at once. So the later answer is a section of console commands judged
+   by console name. `acceptance.command` reaches it by gaining a second
+   expected section, as `sideEffect.triggeredBy` has two. An `add` there is
+   written by `plan:scaffold`, and a `make:command` call for the same name
+   is then a `plan:command-target` finding, as a generator call for anything
+   the scaffold writes is. The section is built when a plan that changes an
+   existing command turns up; the proposal that holds expectations outside
+   the implementation's pull request is where one is expected. A module's
+   command needs no schema: its refusal lifts once the status reader follows
+   `defineModule({ commands })` and the entry's
+   `registerMany(<module>.commands)`, with the readers `console-check.ts`
+   has for a module's registration.
 3. **Insertion order.** `unexercised` catches too few rows and a key no pair
    decides, not rows inserted already sorted. A structured `given` (a table
    and rows, as `expect.database` has) would let the scaffold seed in a
