@@ -266,12 +266,12 @@ bunx guren change:stats --since 2026-11-01 --until 2026-12-01
 
 `change:stats` counts what git and `docs/` say about the line over a window, by default the 30 days up to now (`--until` is exclusive):
 
-- the commits touching the application whose message says `This reverts commit <sha>`, each with the commit it reverts and the pull request number either subject ends with;
-- the plans closed, placed in the window by the commit that added their closing document (`docs/plans/<slug>.md`), with one not committed yet listed apart;
+- the commits touching the application whose message says `This reverts commit <sha>`, by committer date, each with the commit it reverts (the `(#N)` either subject ends with is also given as `pull` in the JSON);
+- the plans closed, from the closing documents under `docs/plans/`, placed in the window by the commit that closed each one (an earlier draft at the same path or a later re-close does not move it), with a close not committed yet listed apart;
 - the waivers in each plan's decision log, placed by the date they were taken;
-- the lessons by status, how many stable ones name a check in `enforcedBy`, and which are past their `review:` date.
+- the lessons by status as the working tree has them now, how many stable ones name a check in `enforcedBy` (whether that check exists is `check --docs`'s to judge), and which stable ones are past their `review:` date.
 
-Both flags take ISO 8601 dates, since git would read any other text as a date. A history or decision log it cannot read is listed under "Not read" rather than counted as zero. It writes nothing, runs no application code and exits 0; `--json` prints the report. The numbers that need the change records on GitHub (the floor against the `lane:` label, holds, review rounds, reverts by lane) are not read in this version.
+Both flags take an ISO 8601 date, or a date-time with its zone, since git would read any other text as a date; anything else exits 1. A history, closing document or decision log it cannot read, a shallow clone and two plans sharing a slug are listed under "Not read" rather than counted as zero. It writes nothing, runs no application code and otherwise exits 0; `--json` prints the report. The numbers that need the change records on GitHub (the floor against the `lane:` label, holds, review rounds, reverts by lane) are not read in this version.
 
 ## Lessons
 

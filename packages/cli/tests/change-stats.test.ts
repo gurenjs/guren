@@ -20,6 +20,14 @@ describe('statsWindow', () => {
     expect(() => parseStatsDate('2 weeks ago', '--since')).toThrow(CliError)
     expect(() => parseStatsDate('2026-13-40', '--since')).toThrow(CliError)
     expect(parseStatsDate('2026-11-01', '--since').toISOString()).toBe('2026-11-01T00:00:00.000Z')
+    expect(parseStatsDate('2026-11-01T09:00:00+09:00', '--since').toISOString()).toBe('2026-11-01T00:00:00.000Z')
+  })
+
+  test('should refuse an impossible calendar date, a time with no zone and an empty value rather than move the window', () => {
+    expect(() => parseStatsDate('2026-02-30', '--since')).toThrow(CliError)
+    expect(() => parseStatsDate('2026-11-01T09:00', '--since')).toThrow(CliError)
+    expect(() => parseStatsDate('2026-11-01T25:00:00Z', '--since')).toThrow(CliError)
+    expect(() => statsWindow({ since: '' })).toThrow(CliError)
   })
 
   test('should refuse a window whose start is not before its end', () => {
@@ -112,6 +120,45 @@ describe('changeStats (RFC 0040 §11)', () => {
     expect(report.waivers).toEqual({ total: 2, inWindow: 1, undated: 0, byPlan: [{ plan: 'docs/plans/comments/plan.json', waivers: 2, inWindow: 1 }] })
   })
 
+  test('should place reverts by committer date at both edges, past a skewed clock, and only those touching the app', async () => {
+    const { dir, commit } = await repo()
+    const app = join(dir, 'apps/web')
+    const base = await commit('feat: web (#1)', { 'apps/web/a.ts': 'export const a = 1\n' }, '2026-10-01T00:00:00Z')
+    await commit(`Revert "feat: web (#1)" (#2)\n\nThis reverts commit ${base}.`, { 'apps/web/a.ts': '' }, '2026-11-01T00:00:00Z')
+    await commit(`Revert "feat: web (#1)" (#3)\n\nThis reverts commit ${base}.`, { 'apps/web/a.ts': 'export const a = 2\n' }, '2026-11-10T00:00:00Z')
+    await commit('chore: a commit behind a skewed clock', { 'apps/web/b.ts': '' }, '2026-10-15T00:00:00Z')
+    await commit(`Revert "feat: api (#4)" (#5)\n\nThis reverts commit ${base}.`, { 'apps/api/a.ts': '' }, '2026-11-12T00:00:00Z')
+    await commit(`Revert "feat: web (#1)" (#6)\n\nThis reverts commit ${base}.`, { 'apps/web/a.ts': 'export const a = 3\n' }, '2026-12-01T00:00:00Z')
+
+    const report = await changeStats(app, { now: NOW, since: '2026-11-01', until: '2026-12-01' })
+    expect(report.reverts.map((entry) => entry.pull)).toEqual([3, 2])
+    expect(report.reverts[0]!.reverts).toEqual([{ commit: base, subject: 'feat: web (#1)', pull: 1 }])
+  })
+
+  test('should date a close by the commit that closed it, not by an earlier draft at the same path', async () => {
+    const { dir, commit } = await repo()
+    await commit('docs: a draft plan document', { 'docs/plans/comments.md': '---\ntype: plan\n---\n' }, '2026-10-01T00:00:00Z')
+    await commit('docs: close comments', { 'docs/plans/comments.md': closedDoc }, '2026-11-20T00:00:00Z')
+    await commit('docs: close the revision', { 'docs/plans/comments.md': closedDoc.replace('abc123', 'def456') }, '2026-12-05T00:00:00Z')
+    await commit('docs: a draft', { 'docs/plans/tags.md': '---\ntype: plan\n---\n' }, '2026-11-02T00:00:00Z')
+    await writeFile(join(dir, 'docs/plans/tags.md'), closedDoc, 'utf8')
+
+    const report = await changeStats(dir, { now: NOW })
+    expect(report.plans.closed).toBe(2)
+    expect(report.plans.closedInWindow).toEqual([{ slug: 'comments', path: 'docs/plans/comments.md', at: '2026-11-20T00:00:00.000Z' }])
+    expect(report.plans.uncommitted).toEqual(['docs/plans/tags.md'])
+  })
+
+  test('should count a closing document whatever file its plan was read from, and say when two plans share a slug', async () => {
+    const { dir, commit } = await repo()
+    await commit('docs: close a plan kept outside docs/plans', { 'planning/comments.json': '{}\n', 'docs/plans/comments.md': closedDoc }, '2026-11-20T00:00:00Z')
+    await commit('docs: two plans of one slug', { 'tags.plan.json': '{}\n', 'docs/plans/tags/plan.json': '{}\n' }, '2026-11-21T00:00:00Z')
+
+    const report = await changeStats(dir, { now: NOW })
+    expect(report.plans.closedInWindow.map((plan) => plan.slug)).toEqual(['comments'])
+    expect(report.unread).toEqual(['docs/plans/tags/plan.json and tags.plan.json share the slug tags, so docs/plans/tags.md is one closing document for both.'])
+  })
+
   test('should report a decision log that does not read rather than count it as no waivers', async () => {
     const { dir, commit } = await repo()
     await commit('docs: a plan', { 'docs/plans/comments.plan.json': '{}\n', 'docs/plans/comments.decisions.json': '{ not json' }, '2026-11-15T00:00:00Z')
@@ -126,7 +173,8 @@ describe('changeStats (RFC 0040 §11)', () => {
     await commit('docs: lessons', {
       'docs/lessons/0001-a.md': lesson('status: stable\nrule: Load a comment through its post.\nenforcedBy: guren.arch.ts#comments\nreview: 2026-06-01'),
       'docs/lessons/0002-b.md': lesson('rule: A lesson with no status is stable.\nreview: 2027-06-01'),
-      'docs/lessons/0003-c.md': lesson('status: draft\nrule: A draft.'),
+      'docs/lessons/0003-c.md': lesson('status: draft\nrule: A draft.\nreview: 2025-01-01'),
+      'docs/lessons/0006-f.md': lesson('status: stable\nrule: An impossible review date.\nreview: 2026-02-30'),
       'docs/lessons/0004-d.md': lesson('status: deprecated\nrule: Retired.\nreview: 2025-01-01'),
       'docs/lessons/0005-e.md': lesson('status: proposed\nrule: Another status.'),
       'docs/adr/0001-x.md': '---\ntype: adr\nstatus: stable\n---\n\n# Not a lesson\n',
@@ -134,10 +182,10 @@ describe('changeStats (RFC 0040 §11)', () => {
     const report = await changeStats(dir, { now: NOW })
     expect(report.lessons).toEqual({
       draft: 1,
-      stable: 2,
+      stable: 3,
       deprecated: 1,
       other: 1,
-      enforced: 1,
+      namingCheck: 1,
       pastReview: [{ path: 'docs/lessons/0001-a.md', review: '2026-06-01' }],
     })
   })
