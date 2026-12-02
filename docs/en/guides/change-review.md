@@ -8,7 +8,7 @@
 | [`change:evidence`](#changeevidence) | What CI runs: the gate plus the lane, written as files for the job summary |
 | [`change:records`](#changerecords) | Prints each route's security record, the input `change:lane` compares |
 | [`change:policy`](#changepolicy) | Regenerates the generated block of `REVIEW.md` |
-| [`change:stats`](#changestats) | Counts reverts, closed plans, waivers and lessons over a window |
+| [`change:stats`](#changestats) | Counts reverts, closed plans, waivers and lessons over a window, and with `--remote` the floor against the lane label |
 | [`make:lesson`](#lessons) | Records a lesson that reviewers and agents read |
 
 ## Set Up the Workflow
@@ -271,7 +271,17 @@ bunx guren change:stats --since 2026-11-01 --until 2026-12-01
 - the waivers in each plan's decision log, placed by the date they were taken;
 - the lessons by status as the working tree has them now, how many stable ones name a check in `enforcedBy` (whether that check exists is `check --docs`'s to judge), and which stable ones are past their `review:` date.
 
-Both flags take an ISO 8601 date, or a date-time with its zone, since git would read any other text as a date; anything else exits 1. A history, closing document or decision log it cannot read, a shallow clone and two plans sharing a slug are listed under "Not read" rather than counted as zero. It writes nothing, runs no application code and otherwise exits 0; `--json` prints the report. The numbers that need the change records on GitHub (the floor against the `lane:` label, holds, review rounds, reverts by lane) are not read in this version.
+Both flags take an ISO 8601 date, or a date-time with its zone, since git would read any other text as a date; anything else exits 1. A history, closing document or decision log it cannot read, a shallow clone and two plans sharing a slug are listed under "Not read" rather than counted as zero. It writes nothing, runs no application code and otherwise exits 0; `--json` prints the report.
+
+With `--remote`, it also reads the pull requests merged in the window through your own `gh`, 100 at most. For each one it reads the `record.json` the Change workflow uploaded for its head (`guren-record-<sha>`, found as the Dev Center's inbox finds it), its `lane:low|medium|high` label and its reviews, and prints:
+
+- the floor against the label, the table the shadow period of RFC 0040 §8 is read from;
+- the approvals by floor (reviewers other than the author whose latest review approves), the holds by code, and the review rounds (changes requested plus one);
+- the low lane: how many low changes a person labelled higher, how many drew changes requested, and how many were reverted;
+- the reverts by the lane the reverted change had, read from that pull request's record even when it was merged before the window. A low change that was reverted is printed first, before anything else;
+- the default bar for enforcing the low lane, each condition with its number: at least 50 pull requests with a record over at least four weeks, no low change reverted or labelled high, and at most one in twenty labelled medium. A low change reverted or labelled high fails it at once. Otherwise a pull request with no readable record, a list cut at the limit or a shallow clone leaves it not judged.
+
+An expired record, a run that has not finished and a pull request GitHub did not return are counted as not read, with the reason, and never given a floor. Without `--remote` the command does not call GitHub.
 
 ## Lessons
 

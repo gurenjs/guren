@@ -129,13 +129,29 @@ export function recordVerdict(value: unknown): RecordVerdict | undefined {
 
 type Sorted = { bucket: 'items' | 'withAgent' | 'flowing' | 'pending'; item: InboxItem }
 
-interface Context {
+/** What reading a pull request's record needs: `gh`, the repository it names, and how a run's record is downloaded. */
+export interface RecordContext {
   repository: GhRepository
   repo: string
   gh: GhRunner
   cwd: string
   download: NonNullable<RemoteOptions['downloadRecord']>
 }
+
+type Context = RecordContext
+
+export function recordContext(gh: GhRunner, repository: GhRepository, cwd: string, download?: RemoteOptions['downloadRecord']): RecordContext {
+  const read: RecordContext['download'] = download ?? ((runner, _repo, runId, sha, root) => readArtifactJson({ gh: runner, repository, runId, artifact: `guren-record-${sha}`, file: 'record.json', cwd: root, limit: RECORD_BYTES_LIMIT }))
+  return { repository, repo: `${repository.host}/${repository.name}`, gh, cwd, download: read }
+}
+
+/** The record of a pull request's head, or why there is none: its runs are unlisted, running, failed before recording, or left none. */
+export type PullRecordRead =
+  | { state: 'recorded'; verdict: RecordVerdict }
+  | { state: 'unlisted'; reason: string }
+  | { state: 'running'; status: string }
+  | { state: 'failed'; conclusion: string }
+  | { state: 'missing'; runs: number }
 
 /** Whether `base` is on the pull request's base branch: a record made against another base answers another change. */
 export async function baseOnBranch(gh: GhRunner, repository: GhRepository, base: string, branch: string, cwd: string): Promise<boolean> {
@@ -144,36 +160,47 @@ export async function baseOnBranch(gh: GhRunner, repository: GhRepository, base:
 }
 
 /**
- * Where one pull request goes. The runs on its head are read newest first: a skipped run (an `edited` event that did
- * not change the base) and one whose record answers another base are passed over, so neither hides an earlier verdict.
+ * The runs on a head are read newest first: a skipped run (an `edited` event that did not change the base) and one
+ * whose record answers another base are passed over, so neither hides an earlier verdict.
  */
+export async function readPullRecord(pull: { headRefOid: string; baseRefName: string }, context: RecordContext): Promise<PullRecordRead> {
+  const listed = await context.gh(['run', 'list', '--repo', context.repo, '--workflow', CHANGE_WORKFLOW, '--event', 'pull_request', '--commit', pull.headRefOid, '--limit', String(RUNS_PER_HEAD), '--json', 'databaseId,status,conclusion'], context.cwd)
+  const runs = listed.ok ? parseJson<RunRow[]>(listed.stdout) : undefined
+  if (!runs) return { state: 'unlisted', reason: listed.ok ? 'the answer did not parse' : listed.stderr.trim().split('\n')[0] ?? '' }
+  for (const run of runs) {
+    if (run.conclusion === 'skipped') continue
+    if (run.status !== 'completed') return { state: 'running', status: run.status }
+    if (run.conclusion === 'cancelled') continue
+    const verdict = recordVerdict(await context.download(context.gh, context.repo, run.databaseId, pull.headRefOid, context.cwd))
+    if (!verdict || verdict.head !== pull.headRefOid) {
+      if (run.conclusion !== 'success') return { state: 'failed', conclusion: run.conclusion }
+      continue
+    }
+    if (!(await baseOnBranch(context.gh, context.repository, verdict.base, pull.baseRefName, context.cwd))) continue
+    return { state: 'recorded', verdict }
+  }
+  return { state: 'missing', runs: runs.length }
+}
+
+/** Where one pull request goes, by its draft flag and the record of its head. */
 async function sortPull(pull: PullRequest, context: Context): Promise<Sorted> {
   // Each pull request opens on its change page; GitHub stays one link away for a change the page cannot read.
   const external = safeLink(pull.url, context.repository)
   const base = { title: `#${pull.number} ${pull.title}`, link: changePagePath(pull.number), ...(external ? { external } : {}) }
   const pending = (detail: string): Sorted => ({ bucket: 'pending', item: { kind: 'change-pending', ...base, detail } })
   if (pull.isDraft) return { bucket: 'withAgent', item: { kind: 'change-draft', ...base, detail: 'A draft pull request: the agent has not handed it over.' } }
-  const listed = await context.gh(['run', 'list', '--repo', context.repo, '--workflow', CHANGE_WORKFLOW, '--event', 'pull_request', '--commit', pull.headRefOid, '--limit', String(RUNS_PER_HEAD), '--json', 'databaseId,status,conclusion'], context.cwd)
-  const runs = listed.ok ? parseJson<RunRow[]>(listed.stdout) : undefined
-  if (!runs) return pending(`No ${CHANGE_WORKFLOW} run could be listed for its head.`)
-  for (const run of runs) {
-    if (run.conclusion === 'skipped') continue
-    if (run.status !== 'completed') return pending(`Its ${CHANGE_WORKFLOW} run is ${run.status}.`)
-    if (run.conclusion === 'cancelled') continue
-    const verdict = recordVerdict(await context.download(context.gh, context.repo, run.databaseId, pull.headRefOid, context.cwd))
-    if (!verdict || verdict.head !== pull.headRefOid) {
-      if (run.conclusion !== 'success') return { bucket: 'withAgent', item: { kind: 'change-failed', ...base, detail: `Its ${CHANGE_WORKFLOW} run ended ${run.conclusion} before it recorded the change: the agent's to fix.` } }
-      continue
-    }
-    if (!(await baseOnBranch(context.gh, context.repository, verdict.base, pull.baseRefName, context.cwd))) continue
-    if (!verdict.gateOk) return { bucket: 'withAgent', item: { kind: 'change-failed', ...base, detail: 'Its gate failed: the agent\'s to fix.' } }
-    if (verdict.floor !== 'low' || verdict.holds.length > 0) {
-      const why = [`floor ${verdict.floor}`, ...(verdict.holds.length ? [`held by ${verdict.holds.join(', ')}`] : [])].join(', ')
-      return { bucket: 'items', item: { kind: 'held-change', ...base, detail: `Approve it or request changes: ${why}.` } }
-    }
-    return { bucket: 'flowing', item: { kind: 'change-flowing', ...base, detail: 'Low, with no hold.' } }
+  const read = await readPullRecord(pull, context)
+  if (read.state === 'unlisted') return pending(`No ${CHANGE_WORKFLOW} run could be listed for its head.`)
+  if (read.state === 'running') return pending(`Its ${CHANGE_WORKFLOW} run is ${read.status}.`)
+  if (read.state === 'failed') return { bucket: 'withAgent', item: { kind: 'change-failed', ...base, detail: `Its ${CHANGE_WORKFLOW} run ended ${read.conclusion} before it recorded the change: the agent's to fix.` } }
+  if (read.state === 'missing') return pending(read.runs ? `No ${CHANGE_WORKFLOW} run on its head left a readable guren-record-${pull.headRefOid.slice(0, 12)} for its base (expired, or the upload failed).` : `No ${CHANGE_WORKFLOW} run on its head yet.`)
+  const { verdict } = read
+  if (!verdict.gateOk) return { bucket: 'withAgent', item: { kind: 'change-failed', ...base, detail: 'Its gate failed: the agent\'s to fix.' } }
+  if (verdict.floor !== 'low' || verdict.holds.length > 0) {
+    const why = [`floor ${verdict.floor}`, ...(verdict.holds.length ? [`held by ${verdict.holds.join(', ')}`] : [])].join(', ')
+    return { bucket: 'items', item: { kind: 'held-change', ...base, detail: `Approve it or request changes: ${why}.` } }
   }
-  return pending(runs.length ? `No ${CHANGE_WORKFLOW} run on its head left a readable guren-record-${pull.headRefOid.slice(0, 12)} for its base (expired, or the upload failed).` : `No ${CHANGE_WORKFLOW} run on its head yet.`)
+  return { bucket: 'flowing', item: { kind: 'change-flowing', ...base, detail: 'Low, with no hold.' } }
 }
 
 /** The files a pull request touches inside the application, app-relative, `prefix` being the app's place in the repository. */
@@ -200,7 +227,7 @@ async function draftLesson(context: Context, path: string, sha: string): Promise
   return typeof frontmatter.rule === 'string' && frontmatter.rule.trim() ? frontmatter.rule.trim() : path
 }
 
-async function inBatches<T, R>(values: readonly T[], size: number, run: (value: T) => Promise<R>): Promise<R[]> {
+export async function inBatches<T, R>(values: readonly T[], size: number, run: (value: T) => Promise<R>): Promise<R[]> {
   const results: R[] = []
   for (let index = 0; index < values.length; index += size) results.push(...(await Promise.all(values.slice(index, index + size).map(run))))
   return results
@@ -252,8 +279,7 @@ export async function readInboxRemote(cwd: string, options: RemoteOptions = {}):
   const gh = options.gh ?? defaultGh
   const repository = await ghRepository(gh, cwd)
   if (!repository) return unavailable('gh could not name the repository (no gh, no login, or no GitHub remote), so pull requests and issues are not read.')
-  const download: Context['download'] = options.downloadRecord ?? ((runner, _repo, runId, sha, root) => readArtifactJson({ gh: runner, repository, runId, artifact: `guren-record-${sha}`, file: 'record.json', cwd: root, limit: RECORD_BYTES_LIMIT }))
-  const context: Context = { repository, repo: `${repository.host}/${repository.name}`, gh, cwd, download }
+  const context = recordContext(gh, repository, cwd, options.downloadRecord)
   const root = options.repositoryRoot ?? (await repositoryRoot(cwd))
   const prefix = relative(root, cwd).split(sep).join('/')
   const report: InboxRemoteReport = { schemaVersion: INBOX_VERSION, status: 'read', items: [], withAgent: [], flowing: [], pending: [], unread: [] }
