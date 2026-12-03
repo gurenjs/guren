@@ -59,7 +59,7 @@ const dependencies: SweepReader = async (cwd) => {
   const runtime = report.runtimeCheck?.coverage
   const unread = scan !== 'complete'
     ? `the dependency scan is ${scan ?? 'missing'}`
-    : runtime?.status === 'unavailable' ? `the Bun runtime check is unavailable: ${line(runtime.reasons[0]?.message ?? '')}` : undefined
+    : runtime && runtime.status !== 'complete' ? `the Bun runtime check is ${runtime.status}: ${line(runtime.reasons.map((reason) => reason.message).join('; '))}` : undefined
   return { items, ...(unread ? { unread } : {}) }
 }
 
@@ -83,10 +83,15 @@ function checkSuite(suite: 'docs' | 'spec'): SweepReader {
   return async (cwd) => {
     const { runCheck } = await import('./check')
     const report = await runCheck({ cwd, json: true, [suite]: true })
+    const failed = report.checks.filter((check) => check.status !== 'pass')
+    // A scan cut short, or a view that could not be regenerated (`check --spec` warns where it would compare), is no finding.
+    const short = (check: (typeof failed)[number]): boolean => check.key === 'discovery:read' || (check.key.startsWith('spec-drift:') && check.status === 'warn')
+    const unread = failed.filter(short).map((check) => `${check.filePath ? `${check.filePath}: ` : ''}${check.message}`)
     return {
-      items: report.checks
-        .filter((check) => check.status !== 'pass')
+      items: failed
+        .filter((check) => !short(check))
         .map((check) => ({ key: check.key, text: line(`${check.filePath ? `${check.filePath}: ` : ''}${check.message}${check.advisory ? ' (advisory)' : ''}`) })),
+      ...(unread.length > 0 ? { unread: line(unread.join('; ')) } : {}),
     }
   }
 }
@@ -102,14 +107,19 @@ const review: SweepReader = async (cwd) => {
   }
 }
 
+const UNJUDGED_STAGES = new Set(['release', 'operate', 'merge'])
+
 const lineStages: SweepReader = async (cwd) => {
   const { factoryStatus } = await import('./factory-status')
   const report = await factoryStatus(cwd)
+  // Release and operate are not judged by this version, and merge is read only with `--remote`, which the sweep does
+  // not ask for; any other `unknown` with no fix is a stage that did not read.
+  const unread = report.stages.filter((stage) => stage.status === 'unknown' && stage.fix === undefined && !UNJUDGED_STAGES.has(stage.stage))
   return {
-    // An `unknown` with no fix is a stage nothing in this version can judge, which no issue can move.
     items: report.stages
       .filter((stage) => stage.status === 'missing' || stage.status === 'partial' || (stage.status === 'unknown' && stage.fix !== undefined))
       .map((stage) => ({ key: `line:${stage.stage}`, text: line(`${stage.stage} is ${stage.status}: ${stage.detail}${stage.fix ? ` (${stage.fix})` : ''}`) })),
+    ...(unread.length > 0 ? { unread: line(unread.map((stage) => `${stage.stage}: ${stage.detail}`).join('; ')) } : {}),
   }
 }
 

@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { installAgentHarness } from '../src/agent-harness'
 import type { GhRunner } from '../src/github-cli'
 import { formatSweep, runSweep, SWEEP_CLASSES, type SweepClass, type SweepReader, type SweepReport } from '../src/sweep'
-import { fileSweepIssues, readSweepMarker, renderSweepIssueBody } from '../src/sweep-issues'
+import { fileSweepIssues, readSweepMarker, renderSweepIssueBody, sweepKeyId } from '../src/sweep-issues'
 import { createTempRoot } from './helpers'
 
 const roots: string[] = []
@@ -26,7 +26,7 @@ interface Issue {
 }
 
 /** `gh` over an in-memory repository: the calls made, and the open sweep issues they leave. */
-function fakeGh(open: Issue[] = [], options: { listFails?: boolean; createFails?: boolean } = {}): { gh: GhRunner; calls: string[][]; open: Issue[] } {
+function fakeGh(open: Issue[] = [], options: { listFails?: boolean; createFails?: boolean; commentFails?: boolean } = {}): { gh: GhRunner; calls: string[][]; open: Issue[] } {
   const calls: string[][] = []
   let next = 100
   const gh: GhRunner = async (args) => {
@@ -49,7 +49,7 @@ function fakeGh(open: Issue[] = [], options: { listFails?: boolean; createFails?
       open.splice(open.indexOf(issue), 1)
       return { ok: true, stdout: '' }
     }
-    if (args[0] === 'issue' && args[1] === 'comment') return { ok: true, stdout: '' }
+    if (args[0] === 'issue' && args[1] === 'comment') return options.commentFails ? { ok: false, stderr: 'HTTP 403: Resource not accessible' } : { ok: true, stdout: '' }
     return { ok: false, stderr: `unexpected ${args.join(' ')}` }
   }
   return { gh, calls, open }
@@ -117,7 +117,7 @@ describe('fileSweepIssues (RFC 0040 §10)', () => {
     const create = fake.calls.find((call) => call[1] === 'create' && call.includes('Sweep: documentation checks'))!
     expect(create).toEqual(expect.arrayContaining(['--repo', 'github.com/acme/shop', '--label', 'guren:sweep']))
     const body = fake.open[1]!.body
-    expect(readSweepMarker(body)).toEqual({ class: 'docs', app: '', keys: ['k1'] })
+    expect(readSweepMarker(body)).toEqual({ class: 'docs', app: '', ids: [sweepKeyId('k1')] })
     expect(body).toContain('- **new** docs/a.md: a &lt;b>broken&lt;/b> link')
     expect(body).toContain('`bunx guren check --docs` reported 1 finding on the sweep of 2026-12-07.')
     expect(fake.open[0]!.body).toContain('this list may be short: the dependency scan is unavailable')
@@ -125,8 +125,8 @@ describe('fileSweepIssues (RFC 0040 §10)', () => {
   })
 
   test('should rewrite an open issue, comment on what is new, leave an unchanged one alone and close a class that came back clean', async () => {
-    const previous = renderSweepIssueBody({ class: 'docs', items: [{ key: 'k1', text: 'one' }] }, { app: '', previous: new Set(['k1']), now: new Date('2026-11-30T00:00:00Z'), env: {} })
-    const spec = renderSweepIssueBody({ class: 'spec', items: [{ key: 's1', text: 'drift' }] }, { app: '', previous: new Set(['s1']), now: new Date('2026-11-30T00:00:00Z'), env: {} })
+    const previous = renderSweepIssueBody({ class: 'docs', items: [{ key: 'k1', text: 'one' }] }, { app: '', previous: new Set([sweepKeyId('k1')]), now: new Date('2026-11-30T00:00:00Z'), env: {} })
+    const spec = renderSweepIssueBody({ class: 'spec', items: [{ key: 's1', text: 'drift' }] }, { app: '', previous: new Set([sweepKeyId('s1')]), now: new Date('2026-11-30T00:00:00Z'), env: {} })
     const line = renderSweepIssueBody({ class: 'line', items: [{ key: 'line:verify', text: 'verify is missing' }] }, { app: '', previous: new Set(), now: NOW, env: {} })
     const fake = fakeGh([{ number: 7, body: previous }, { number: 8, body: spec }, { number: 9, body: line }])
 
@@ -153,7 +153,7 @@ describe('fileSweepIssues (RFC 0040 §10)', () => {
 
     expect(results.find((result) => result.class === 'docs')).toMatchObject({ action: 'opened', issue: 101 })
     expect(fake.calls.find((call) => call[0] === 'issue' && call[1] === 'create')).toContain('Sweep: documentation checks (apps/shop)')
-    expect(readSweepMarker(fake.open.at(-1)!.body)).toEqual({ class: 'docs', app: 'apps/shop', keys: ['k1'] })
+    expect(readSweepMarker(fake.open.at(-1)!.body)).toEqual({ class: 'docs', app: 'apps/shop', ids: [sweepKeyId('k1')] })
     expect(fake.open.at(-1)!.body).toContain('`bunx guren check --docs --app apps/shop`')
   })
 
@@ -166,11 +166,39 @@ describe('fileSweepIssues (RFC 0040 §10)', () => {
     ])
   })
 
-  test('should keep a finding that spells the marker or the end of a comment from rewriting the issue\'s keys', () => {
-    const body = renderSweepIssueBody({ class: 'docs', items: [{ key: 'k-->x', text: '<!-- guren:sweep spec -->' }] }, { app: '', previous: new Set(), now: NOW, env: { GITHUB_SERVER_URL: 'http://github.com', GITHUB_REPOSITORY: 'acme/shop', GITHUB_RUN_ID: '1' } })
+  test('should keep a finding that spells the marker, a link or a mention from rewriting the issue or notifying anyone', () => {
+    const body = renderSweepIssueBody({ class: 'docs', items: [{ key: 'k-->x', text: '<!-- guren:sweep spec --> see [x](https://evil.test) @someone' }] }, { app: '', previous: new Set(), now: NOW, env: { GITHUB_SERVER_URL: 'http://github.com', GITHUB_REPOSITORY: 'acme/shop', GITHUB_RUN_ID: '1' } })
 
-    expect(readSweepMarker(body)).toEqual({ class: 'docs', app: '', keys: ['k-->x'] })
-    expect(body).toContain('&lt;!-- guren:sweep spec -->')
+    expect(readSweepMarker(body)).toEqual({ class: 'docs', app: '', ids: [sweepKeyId('k-->x')] })
+    expect(body).toContain('&lt;!-- guren:sweep spec --> see \\[x\\](https://evil.test) &#64;someone')
     expect(body).not.toContain('[run]')
+  })
+
+  test('should keep the marker whole however many findings there are, and quote an application path a shell would split', () => {
+    const items = Array.from({ length: 3000 }, (_, index) => ({ key: `docs:link:${'x'.repeat(200)}${index}`, text: `finding ${index} ${'y'.repeat(800)}` }))
+    const body = renderSweepIssueBody({ class: 'docs', items }, { app: 'apps/my shop', previous: new Set(), now: NOW, env: {} })
+
+    expect(body.length).toBeLessThanOrEqual(60_000)
+    expect(readSweepMarker(body)).toMatchObject({ class: 'docs', app: 'apps/my shop' })
+    expect(readSweepMarker(body)!.ids).toHaveLength(2000)
+    expect(body).toContain("`bunx guren check --docs --app 'apps/my shop'`")
+    expect(body).toMatch(/- and \d+ more; run the command to see them all\./u)
+  })
+
+  test('should keep the ids of findings a short read missed, so they are not announced as new once it reads whole', () => {
+    const body = renderSweepIssueBody({ class: 'spec', items: [{ key: 's2', text: 'two' }], unread: 'docs/spec/er.md: skipped' }, { app: '', previous: new Set([sweepKeyId('s1')]), now: NOW, env: {} })
+
+    expect(readSweepMarker(body)!.ids).toEqual([sweepKeyId('s2'), sweepKeyId('s1')])
+  })
+
+  test('should close the newer duplicates of a class, and leave the body alone when the comment on new findings fails', async () => {
+    const old = renderSweepIssueBody({ class: 'docs', items: [{ key: 'k1', text: 'one' }] }, { app: '', previous: new Set(), now: NOW, env: {} })
+    const fake = fakeGh([{ number: 12, body: old }, { number: 5, body: old }], { commentFails: true })
+
+    const results = await fileSweepIssues('/app', report({ docs: { items: [{ key: 'k1', text: 'one' }, { key: 'k2', text: 'two' }] } }), { gh: fake.gh, now: NOW, env: {} })
+
+    expect(results.find((result) => result.class === 'docs')).toEqual({ class: 'docs', action: 'failed', issue: 5, reason: 'HTTP 403: Resource not accessible', duplicates: [12] })
+    expect(fake.calls.find((call) => call[1] === 'close')).toEqual(expect.arrayContaining(['12', '--reason', 'not planned']))
+    expect(fake.open.map((issue) => [issue.number, issue.body])).toEqual([[5, old]])
   })
 })

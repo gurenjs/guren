@@ -7,6 +7,11 @@ on:
     - cron: '23 4 * * 1'
   workflow_dispatch:
 
+# One sweep at a time: two runs listing the issues together would each open the same one.
+concurrency:
+  group: guren-sweep
+  cancel-in-progress: false
+
 jobs:
   sweep:
     runs-on: ubuntu-latest
@@ -15,7 +20,10 @@ jobs:
       # To open, rewrite and close the guren:sweep issues, and create that label once.
       issues: write
     steps:
+      # The default branch whichever branch a manual run starts from: an issue closes only on what has merged.
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
 
       - uses: oven-sh/setup-bun@v2
 

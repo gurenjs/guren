@@ -169,4 +169,19 @@ describe('factoryStatus (RFC 0040 §12)', () => {
     expect(byStage(stages)).toMatchObject({ intake: 'ready', verify: 'ready' })
     expect(stageOf(stages, 'verify')?.detail).toContain('../../.github/workflows/change.yml')
   })
+
+  test('should read the maintain stage ready for the application a sweep line names, never for another or for one it only prints', async () => {
+    const maintainOf = async (run: string) => {
+      const repository = await app({ '.github/workflows/sweep.yml': workflow(run) })
+      const nested = join(repository, 'apps/shop')
+      await mkdir(nested, { recursive: true })
+      return stageOf((await factoryStatus(nested, { reviewDoc: current, repositoryRoot: repository })).stages, 'maintain')?.status
+    }
+
+    expect(await maintainOf('      - run: bunx guren sweep --file\n')).toBe('missing')
+    expect(await maintainOf('      - run: echo bunx guren sweep --file --app apps/shop\n')).toBe('missing')
+    expect(await maintainOf('      - run: bunx guren sweep --app apps/shop # --file\n')).toBe('partial')
+    expect(await maintainOf('      - run: bunx guren sweep --file --app ./apps/shop/\n')).toBe('ready')
+    expect(await maintainOf('      - run: cd apps/shop && bunx guren sweep --file\n')).toBe('ready')
+  })
 })

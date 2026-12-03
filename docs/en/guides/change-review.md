@@ -232,7 +232,7 @@ bunx guren factory:status
 | review | `REVIEW.md` and the files `change:policy` keeps beside it | `change:policy --check` finds every generated block current; an application that does not read is `unknown` |
 | merge | `guren.review.ts`, and with `--remote` the default branch's rulesets and branch protection through `gh` | the branch needs a pull request and the review policy reads; without `--remote`, with no `gh` or login, or with branch protection the token cannot read, `unknown` |
 | release, operate | nothing yet | always `unknown` in this version |
-| maintain | every workflow under the repository's `.github/workflows/` | an enabled step's `run:` calls `guren sweep --file`; one running `guren sweep` without `--file` files nothing and is `partial` |
+| maintain | every workflow under the repository's `.github/workflows/` | an enabled step's `run:` calls `guren sweep --file` for this application (its `--app`, or a `cd` into it on the same line); one running `guren sweep` without `--file` files nothing and is `partial` |
 | learn | `docs/lessons/` | a lesson is kept there |
 
 At merge, it does not read who may bypass a ruleset, or whether agents open pull requests under the owner's login, which the native floor does not hold. For an application below the repository root, the hints name the files to add at the root, since GitHub reads `.github/` there alone.
@@ -303,11 +303,11 @@ bunx guren sweep
 | review | `guren change:policy --check` |
 | line | `guren factory:status`, each stage `missing` or `partial`, or `unknown` with a command that moves it |
 
-A command that throws, or a dependency scan that did not complete, is listed as not read with the reason, never as clean. Without `--file` the command writes nothing and exits 0; `--json` prints the report.
+A command that throws or reads short (a dependency scan or Bun runtime check that did not complete, a directory `check --docs` could not list, a spec view that could not be regenerated, a line stage that did not read) is listed as not read with the reason, never as clean. Without `--file` the command writes nothing and exits 0; `--json` prints the report.
 
-With `--file`, it keeps one GitHub issue per class through your own `gh`, labelled `guren:sweep`. A class with findings opens its issue, or rewrites the body of the one already open and adds a comment when a finding is new since the last run (the body marks it **new**). A class whose command did not report whole is filed too, saying so. A class that comes back clean closes its issue with a comment. Each issue is found by a marker on the first lines of its body, so an issue written by hand with the same title is left alone, and two applications in one repository keep separate issues. The sweep fixes nothing: each issue reaches the Dev Center's inbox as intake, where a person plans it, assigns it or closes it. An issue whose only label is `guren:sweep` still counts as untriaged. The command exits 1 when `gh` cannot list the issues or an issue could not be written.
+With `--file`, it keeps one GitHub issue per class through your own `gh`, labelled `guren:sweep`. A class with findings opens its issue, or rewrites the body of the one already open and adds a comment when a finding is new since the last run (the body marks it **new**). A class whose command did not report whole is filed too, saying so, and keeps the findings it missed counted as filed, so they are not announced again once it reads whole. A class that comes back clean closes its issue with a comment. Each issue is found by a marker on the first lines of its body, so an issue written by hand with the same title is left alone, and two applications in one repository keep separate issues. Where two open issues carry the same class's marker, the older is kept and the newer closed as its duplicate. The sweep fixes nothing: each issue reaches the Dev Center's inbox as intake, where a person plans it, assigns it or closes it. An issue whose only label is `guren:sweep` still counts as untriaged. The command exits 1 when `gh` cannot list the issues or an issue could not be written.
 
-The workflow `guren add review` writes runs it weekly with the job's token. A repository that ran `add review` before this file existed gets it by running `add review` again, which leaves the files that exist alone.
+The workflow `guren add review` writes runs it weekly with the job's token, on the default branch whichever branch a manual run starts from, one run at a time. A repository that ran `add review` before this file existed gets it by running `add review` again, which leaves the files that exist alone.
 
 ## Lessons
 

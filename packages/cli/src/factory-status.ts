@@ -5,7 +5,7 @@
  * as `change:policy --check` does, so the command runs the application's registration.
  */
 import { readdir, readFile, stat } from 'node:fs/promises'
-import { join, relative, resolve } from 'node:path'
+import { join, posix, relative, resolve } from 'node:path'
 
 import { loadAgentTemplates, installedHarnessComponents } from './agent-harness'
 import { planComponents } from './agent-targets'
@@ -178,12 +178,24 @@ async function verify(layout: Layout, workflows: Workflows): Promise<FactoryStag
   return { stage: 'verify', status: unparsed.length > 0 ? 'unknown' : 'missing', read, detail: `no enabled workflow step runs change:evidence or the gate${unread}`, fix }
 }
 
-/** Ready once a workflow files the sweep's issues; a sweep that only reads files nothing for intake. */
+const ECHO = /^\s*(?:echo|printf)\b/u
+const withoutInlineComment = (line: string): string => line.replace(/\s#.*$/u, '')
+
+/** The application a sweep line reads, from the repository root: its `--app`, else the directory a `cd` on the line enters. */
+function sweepTarget(line: string): string {
+  const dir = /(?:^|[;&|]\s*)cd\s+(?:"([^"]+)"|'([^']+)'|(\S+))/u.exec(line)
+  const app = /\s--app(?:\s+|=)(?:"([^"]+)"|'([^']+)'|(\S+))/u.exec(line)
+  const base = dir ? (dir[1] ?? dir[2] ?? dir[3])! : '.'
+  return posix.normalize(app ? posix.join(base, (app[1] ?? app[2] ?? app[3])!) : base).replace(/^\.$/u, '').replace(/\/$/u, '')
+}
+
+/** Ready once a workflow files this application's sweep issues; a sweep that only reads files nothing for intake. */
 function maintain(layout: Layout, workflows: Workflows): FactoryStageStatus {
   const read = [`${layout.show(workflows.dir)}/`]
   let reads: string | undefined
+  const app = layout.nested ? toPosixRelative(layout.root, layout.cwd) : ''
   for (const { shown, scripts } of workflows.parsed) {
-    const sweeps = scripts.flatMap((script) => script.split('\n')).filter((line) => SWEEP_COMMAND.test(line))
+    const sweeps = scripts.flatMap((script) => script.split('\n')).map(withoutInlineComment).filter((line) => SWEEP_COMMAND.test(line) && !ECHO.test(line) && sweepTarget(line) === app)
     if (sweeps.some((line) => /\s--file\b/u.test(line))) return { stage: 'maintain', status: 'ready', read, detail: `${shown} files the sweep's issues` }
     if (reads === undefined && sweeps.length > 0) reads = shown
   }
