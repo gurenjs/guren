@@ -5,6 +5,14 @@ import { createPostgresDatabase } from '../src/postgres'
 import { createSqliteDatabase } from '../src/sqlite'
 
 describe('describeServerDatabase', () => {
+  it('reads an empty client option key as one that may choose the endpoint', () => {
+    expect(describeServerDatabase('mysql', 'mysql://guren:guren@127.0.0.1:33306/guren', { '': 1, host: 'db.example.com' }).location).toBe('unknown')
+  })
+
+  it('reads an empty query key as one that may choose the endpoint', () => {
+    expect(describeServerDatabase('mysql', 'mysql://guren:guren@127.0.0.1:33306/guren?=1&host=db.example.com', undefined).location).toBe('unknown')
+  })
+
   it('reads a loopback host as local, in any case', () => {
     expect(describeServerDatabase('postgres', 'postgres://guren:guren@localhost:54322/guren', undefined).location).toBe('local')
     expect(describeServerDatabase('postgres', 'postgres://u@127.0.0.1/db', undefined).location).toBe('local')

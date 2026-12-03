@@ -5,6 +5,7 @@ import { integer, numeric as sqliteNumeric, sqliteTable, text } from 'drizzle-or
 import { pgTable, integer as pgInteger, numeric, text as pgText, timestamp } from 'drizzle-orm/pg-core'
 import { mysqlTable, int, decimal, varchar, datetime } from 'drizzle-orm/mysql-core'
 import type { DrizzleDatabase } from '../src/adapters/drizzle-types'
+import { publicKeyRetrievalDefault } from '../src/mysql-key-retrieval'
 import { databaseUrl } from './database-url'
 
 export interface WriteFixture {
@@ -73,7 +74,7 @@ export async function mysqlWriteFixture(url: string): Promise<WriteFixture> {
   const { createPool } = await import('mysql2')
   const { drizzle } = await import('drizzle-orm/mysql2')
   const name = `guren_contract_${randomUUID().replaceAll('-', '')}`
-  const admin = createPool({ uri: url, connectionLimit: 1 }).promise()
+  const admin = createPool({ uri: url, connectionLimit: 1, ...publicKeyRetrievalDefault(url, undefined, true) }).promise()
   const discard = async () => {
     try { await admin.query(`DROP DATABASE \`${name}\``) } finally { await admin.end() }
   }
@@ -83,7 +84,7 @@ export async function mysqlWriteFixture(url: string): Promise<WriteFixture> {
     await admin.end()
     throw error
   }
-  const pool = createPool({ uri: databaseUrl(url, name), connectionLimit: 2 })
+  const pool = createPool({ uri: databaseUrl(url, name), connectionLimit: 2, ...publicKeyRetrievalDefault(url, undefined, true) })
   const client = pool.promise()
   try {
     await client.query('CREATE TABLE entries (id integer primary key, tenant integer not null, name varchar(255) not null, deleted_at datetime, balance decimal(30, 2) not null default 0)')
