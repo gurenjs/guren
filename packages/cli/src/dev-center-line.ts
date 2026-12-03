@@ -27,7 +27,7 @@ export const LINE_PAGE_REUSE_MS = 30_000
 export const LINE_PAGE_WAIT_MS = 7_000
 /** A count lists the merged pull requests and downloads a record for each, so it answers every tab this long. */
 export const LINE_STATS_REUSE_MS = 10 * 60_000
-/** How long a failed count is shown before the next ask starts another. */
+/** How long a failed count, or one that could not read GitHub, is kept before the next ask starts another. */
 export const LINE_STATS_RETRY_MS = 30_000
 
 /** One `factory:status --remote` read for the checkout, shared by the line page and the inbox's line items. */
@@ -39,11 +39,18 @@ export function createFactoryRead(cwd: string, read: (cwd: string) => Promise<Fa
 export function createStatsRead(cwd: string, read: (cwd: string) => Promise<ChangeStatsReport> = (root) => changeStats(root, { remote: true }), now: () => number = Date.now): (fresh: boolean) => LineStats {
   let current: { state: LineStats; settledAt?: number } | undefined
   return (fresh) => {
-    const keepFor = current?.state.status === 'failed' ? LINE_STATS_RETRY_MS : LINE_STATS_REUSE_MS
+    const failed = current?.state.status === 'failed' || (current?.state.status === 'counted' && current.state.report.remote?.status === 'unavailable')
+    const keepFor = failed ? LINE_STATS_RETRY_MS : LINE_STATS_REUSE_MS
     if (!current || (current.settledAt !== undefined && (fresh || now() - current.settledAt > keepFor))) {
       const entry: { state: LineStats; settledAt?: number } = { state: { status: 'reading' } }
       current = entry
-      Promise.resolve().then(() => read(cwd)).then(
+      let reading: Promise<ChangeStatsReport>
+      try {
+        reading = read(cwd)
+      } catch (error) {
+        reading = Promise.reject(error)
+      }
+      reading.then(
         (report) => { entry.state = { status: 'counted', report }; entry.settledAt = now() },
         (error: unknown) => { entry.state = { status: 'failed', reason: (error instanceof Error ? error.message : String(error)).split('\n')[0] || 'the count failed' }; entry.settledAt = now() },
       )

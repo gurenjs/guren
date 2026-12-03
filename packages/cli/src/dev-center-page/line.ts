@@ -66,7 +66,8 @@ async function followStats(section: HTMLElement): Promise<void> {
     await new Promise((settle) => setTimeout(settle, STATS_POLL_MS))
     const response = await fetch(LINE_JSON_PATH, { cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(15_000) }).catch(() => undefined)
     const body = await response?.json().catch(() => undefined) as LineRead | undefined
-    if (!body || body.status === 'reading' || body.stats.status === 'reading') continue
+    // A failed stage read answers 503 with no stats; the count goes on regardless, so ask again.
+    if (!body || body.status === 'reading' || body.stats?.status === undefined || body.stats.status === 'reading') continue
     renderStats(section, body.stats)
     return
   }
@@ -121,6 +122,11 @@ function remoteCard(remote: NonNullable<Extract<LineStats, { status: 'counted' }
   card.append(el('div', 'meta', `Low lane: ${low.pulls}; ${low.labelledMedium} labelled medium, ${low.labelledHigh} labelled high, ${low.changesRequested} drew changes requested, ${low.reverted} reverted`))
   const holds = Object.entries(remote.holds)
   if (holds.length) card.append(el('div', 'meta', `Holds: ${holds.map(([code, count]) => `${code} ${count}`).join(', ')}`))
+  card.append(
+    el('div', 'meta', `Approvals of the head by floor (none/one/two or more): ${FLOORS.map((floor) => { const counts = remote.approvalsByFloor[floor]; return `${name(floor)} ${counts.none}/${counts.one}/${counts.more}` }).join(', ')}`),
+    el('div', 'meta', `Review rounds: ${Object.entries(remote.reviewRounds).map(([rounds, count]) => `${rounds}: ${count}`).join(', ') || 'none'}`),
+    el('div', 'meta', `Reverts by lane: ${FLOORS.map((floor) => `${name(floor)} ${remote.revertsByLane[floor]}`).join(', ')}`),
+  )
   const verdict = { met: ['ok', 'met'], 'not-met': ['warn', 'not met'], unjudged: ['muted', 'not judged'] }[remote.bar.verdict] as [string, string]
   const bar = el('div', '')
   bar.append(el('span', `g-badge g-badge-${verdict[0]}`, verdict[1]), el('span', 'meta', ' enforcing the low lane, by RFC 0040 §8\'s default bar'))

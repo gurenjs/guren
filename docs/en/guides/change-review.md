@@ -276,12 +276,12 @@ Both flags take an ISO 8601 date, or a date-time with its zone, since git would 
 With `--remote`, it also reads the pull requests merged in the window through your own `gh`, 100 at most. For each one it reads the `record.json` the Change workflow uploaded for its head (`guren-record-<sha>`, found as the Dev Center's inbox finds it), its `lane:low|medium|high` label and its reviews, and prints:
 
 - the floor against the label, the table the shadow period of RFC 0040 §8 is read from;
-- the approvals by floor (reviewers other than the author whose latest review approves), the holds by code, and the review rounds (changes requested plus one);
+- the approvals by floor (people other than the author whose latest decisive review approves the merged head; a login ending in `[bot]` is not counted), the holds by code, and the review rounds (changes requested plus one);
 - the low lane: how many low changes a person labelled higher, how many drew changes requested, and how many were reverted;
-- the reverts by the lane the reverted change had, read from that pull request's record even when it was merged before the window. A low change that was reverted is printed first, before anything else;
-- the default bar for enforcing the low lane, each condition with its number: at least 50 pull requests with a record over at least four weeks, no low change reverted or labelled high, and at most one in twenty labelled medium. A low change reverted or labelled high fails it at once. Otherwise a pull request with no readable record, a list cut at the limit or a shallow clone leaves it not judged.
+- the reverts by the lane the reverted change had. The pull request is the one GitHub ties to the reverted commit, and its record is read even when it was merged before the window. A low change that was reverted is printed first, before anything else;
+- the default bar for enforcing the low lane, each condition with its number: at least 50 pull requests with a record over at least four weeks, no low change reverted or labelled high, and at most one in twenty labelled medium. A low change reverted or labelled high fails it at once. Otherwise it is not judged while a pull request in the window has no readable record or no `lane:` label, the list was cut at the limit, or the checkout's history may lack a revert (a shallow clone, or a pull request merged in the window that the current branch does not contain).
 
-An expired record, a run that has not finished and a pull request GitHub did not return are counted as not read, with the reason, and never given a floor. Without `--remote` the command does not call GitHub.
+An expired record, a run that has not finished and a pull request GitHub did not return are counted as not read, with the reason, and never given a floor; what was not read on GitHub is listed after the numbers. Each record is downloaded to a temporary directory and removed, so the checkout is still not written. Without `--remote` the command does not call GitHub.
 
 ## Lessons
 
