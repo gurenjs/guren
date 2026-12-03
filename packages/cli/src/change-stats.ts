@@ -1,6 +1,7 @@
 import { readdir, readFile } from 'node:fs/promises'
 import { join, relative, sep } from 'node:path'
 
+import { formatRemoteStats, formatRevertedLow, readRemoteStats, type RemoteStatsOptions, type RemoteStatsReport } from './change-stats-remote'
 import { runGitRaw } from './changed-files'
 import { CliError } from './cli-error'
 import { scanDocs } from './docs-index'
@@ -18,6 +19,8 @@ export interface ChangeStatsReport {
   lessons: StatsLessons
   /** What could not be read, so a zero is never a silent one. */
   unread: string[]
+  /** The change records, labels and reviews on GitHub, with `--remote`. */
+  remote?: RemoteStatsReport
 }
 
 export interface StatsRevert {
@@ -56,6 +59,8 @@ export interface ChangeStatsOptions {
   since?: string
   until?: string
   now?: Date
+  /** Read the change records on GitHub as well, through `gh`. */
+  remote?: boolean | RemoteStatsOptions
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -172,8 +177,10 @@ export async function changeStats(appRoot: string, options: ChangeStatsOptions =
   const window = statsWindow(options)
   const unread: string[] = []
   const reverts = await readReverts(appRoot, window)
-  if (!reverts) unread.push('git: the history could not be read, so reverts and closing dates are not counted.')
-  else if (await isShallow(appRoot)) unread.push('git: this is a shallow clone, so reverts and closing dates older than its history are not counted; fetch with fetch-depth 0.')
+  let revertsIncomplete: string | undefined
+  if (!reverts) revertsIncomplete = 'git: the history could not be read, so reverts and closing dates are not counted.'
+  else if (await isShallow(appRoot)) revertsIncomplete = 'git: this is a shallow clone, so reverts and closing dates older than its history are not counted; fetch with fetch-depth 0.'
+  if (revertsIncomplete) unread.push(revertsIncomplete)
 
   const plans: ChangeStatsReport['plans'] = { closed: 0, closedInWindow: [], uncommitted: [] }
   for (const path of await closingDocs(appRoot, unread)) {
@@ -235,6 +242,7 @@ export async function changeStats(appRoot: string, options: ChangeStatsOptions =
     if (review && /^\d{4}-\d{2}-\d{2}$/.test(review) && readIsoDate(review) && review < today) lessons.pastReview.push({ path: ref.path, review })
   }
 
+  const remote = options.remote ? await readRemoteStats(appRoot, window, reverts ?? [], revertsIncomplete, options.remote === true ? {} : options.remote) : undefined
   return {
     window: { since: window.since.toISOString(), until: window.until.toISOString() },
     reverts: reverts ?? [],
@@ -242,15 +250,16 @@ export async function changeStats(appRoot: string, options: ChangeStatsOptions =
     waivers,
     lessons,
     unread,
+    ...(remote ? { remote } : {}),
   }
 }
 
-export const STATS_REMOTE_UNCOUNTED = 'The floor against the lane label, holds by code, review rounds and reverts by lane come from the change records on GitHub, which this version does not read.'
+export const STATS_REMOTE_UNCOUNTED = 'The floor against the lane label, holds by code, review rounds and reverts by lane come from the change records on GitHub: run with --remote to read them through gh.'
 
 export function formatChangeStats(report: ChangeStatsReport): string {
   const days = Math.round((Date.parse(report.window.until) - Date.parse(report.window.since)) / DAY_MS)
   const short = (sha: string): string => sha.slice(0, 12)
-  const lines = [`Change stats from ${report.window.since} to ${report.window.until} (${days} days)`, '']
+  const lines = [`Change stats from ${report.window.since} to ${report.window.until} (${days} days)`, '', ...(report.remote ? formatRevertedLow(report.remote) : [])]
   lines.push(`Reverts: ${report.reverts.length}`)
   for (const revert of report.reverts) {
     lines.push(`  ${short(revert.commit)} ${revert.at.slice(0, 10)} ${revert.subject}`)
@@ -266,6 +275,6 @@ export function formatChangeStats(report: ChangeStatsReport): string {
   lines.push(`Lessons now: ${lessons.stable} stable (${lessons.namingCheck} name a check), ${lessons.draft} draft, ${lessons.deprecated} deprecated${lessons.other > 0 ? `, ${lessons.other} with another status` : ''}`)
   for (const lesson of lessons.pastReview) lines.push(`  past its review date: ${lesson.path} (${lesson.review})`)
   if (report.unread.length > 0) lines.push('', 'Not read', ...report.unread.map((entry) => `  ${entry}`))
-  lines.push('', STATS_REMOTE_UNCOUNTED)
+  lines.push('', ...(report.remote ? formatRemoteStats(report.remote) : [STATS_REMOTE_UNCOUNTED]))
   return lines.join('\n')
 }

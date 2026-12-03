@@ -196,16 +196,17 @@ export const changePolicyCommand = defineCommand({
 })
 
 export const changeStatsCommand = defineCommand({
-  meta: { name: 'change:stats', description: 'Count what git and docs/ give of RFC 0040 §11 over a window: reverts touching the app with what they revert, plans closed, waivers taken and lessons by status. Writes nothing and runs no application code.' },
+  meta: { name: 'change:stats', description: 'Count what git and docs/ give of RFC 0040 §11 over a window: reverts touching the app with what they revert, plans closed, waivers taken and lessons by status; with --remote, the floor against the lane label from the change records on GitHub. Writes nothing and runs no application code.' },
   args: {
     since: { type: 'string', description: 'Start of the window, an ISO 8601 date (default: 30 days before --until).' },
     until: { type: 'string', description: 'End of the window, exclusive, an ISO 8601 date (default: now).' },
+    remote: { type: 'boolean', description: 'Also read, through gh, the change records, lane labels and reviews of the pull requests merged in the window, and judge the default bar for enforcing the low lane.' },
     json: { type: 'boolean', description: 'Print the report as JSON.' },
     app: { type: 'string', description: 'Application root directory.' },
   },
   async run({ args }) {
     const { changeStats, formatChangeStats } = await import('../change-stats')
-    const report = await changeStats(resolve(args.app ?? process.cwd()), { since: args.since, until: args.until })
+    const report = await changeStats(resolve(args.app ?? process.cwd()), { since: args.since, until: args.until, remote: args.remote === true })
     console.log(args.json ? JSON.stringify(report, null, 2) : formatChangeStats(report))
   },
 })
