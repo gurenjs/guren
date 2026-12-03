@@ -9,7 +9,8 @@ import { createChangeHandler, readChange, type ChangeReadOptions } from './dev-c
 import { mountedDecisions } from './dev-center-decisions'
 import { appendDecision } from './dev-center-dir'
 import { isLoopbackHostname } from './loopback-address'
-import { createFactoryRead, createLineHandler } from './dev-center-line'
+import { createFactoryRead, createLineHandler, createStatsRead } from './dev-center-line'
+import type { ChangeStatsReport } from './change-stats'
 import type { FactoryStatusReport } from './factory-status'
 import { handleEvidenceRequest, serveBrowserScreenshot } from './dev-center-evidence'
 import { boardRoute, BOARDS_JSON_PATH, DECISIONS_JSON_PATH, type DecisionsAvailability, INBOX_JSON_PATH, INBOX_LINE_PATH, INBOX_REMOTE_PATH, changeRoute, LINE_JSON_PATH, LINE_PAGE_PATH, BOARDS_PAGE_PATH, boardSlugFromPath, browserScreenshotRoute, MCP_APPS_PAGE_PATH, MCP_APPS_SANDBOX_PATH, mcpAppsSandboxOrigin, planEvidenceSlug, planReadinessRoute, planSlugFromPath, reviewRoute, UI_CATALOG_JSON_PATH, UI_CATALOG_PAGE_PATH } from './dev-center-links'
@@ -38,6 +39,8 @@ export function createDevCenterHandler(options: {
   change?: ChangeReadOptions
   /** `factory:status` for the line page, for tests; defaults to a `--remote` read. */
   line?: (cwd: string) => Promise<FactoryStatusReport>
+  /** The §11 count the line page shows; defaults to `change:stats --remote`. */
+  stats?: (cwd: string) => Promise<ChangeStatsReport>
   /** The app's Vite dev server, which renders the catalog's preview. */
   viteUrl?: () => string | undefined
   /** Where the decisions listener answers; `guren dev-center` passes its own, and a mounted Dev Center opens one under `GUREN_DECISIONS=1`. */
@@ -53,7 +56,7 @@ export function createDevCenterHandler(options: {
   const inbox = createInboxHandler(options.cwd, { plans: loadPlans, localChange: (root) => readChange(root, 'local'), line: () => factory(false), ...options.inbox })
   const remote = createRemoteHandler(options.cwd, options.remote)
   const change = createChangeHandler(options.cwd, options.change)
-  const line = createLineHandler(options.cwd, factory)
+  const line = createLineHandler(options.cwd, factory, createStatsRead(options.cwd, options.stats))
   const viteUrl = options.viteUrl ?? (() => process.env.VITE_DEV_SERVER_URL)
   const decisions = options.decisions ?? mountedDecisions({ cwd: options.cwd, log: (entry) => appendDecision(options.cwd, entry), active: options.active })
   let running: Promise<GraphResult> | undefined

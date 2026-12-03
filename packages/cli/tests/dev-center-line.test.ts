@@ -3,7 +3,8 @@ import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { createDevCenterHandler } from '../src/dev-center'
-import { createFactoryRead, createLineHandler, LINE_STATS_UNCOUNTED } from '../src/dev-center-line'
+import type { ChangeStatsReport } from '../src/change-stats'
+import { createFactoryRead, createLineHandler, createStatsRead, LINE_STATS_RETRY_MS, LINE_STATS_REUSE_MS } from '../src/dev-center-line'
 import type { InboxLineReport, InboxReport } from '../src/dev-center-inbox'
 import type { InboxRemoteReport } from '../src/dev-center-remote'
 import type { FactoryStatusReport } from '../src/factory-status'
@@ -36,12 +37,64 @@ const remote = (count: number, unread: string[] = []): InboxRemoteReport => ({ s
 const ensure = async () => ({ url: 'http://127.0.0.1:4100/_guren' })
 const quiet = { local: async () => local(0), line: async () => line(0), ensure, env: {} }
 
+const counted: ChangeStatsReport = {
+  window: { since: '2026-11-01T00:00:00.000Z', until: '2026-12-01T00:00:00.000Z' },
+  reverts: [],
+  plans: { closed: 0, closedInWindow: [], uncommitted: [] },
+  waivers: { total: 0, inWindow: 0, undated: 0, byPlan: [] },
+  lessons: { draft: 0, stable: 0, deprecated: 0, other: 0, namingCheck: 0, pastReview: [] },
+  unread: [],
+}
+const noStats = () => ({ status: 'reading' as const })
+
 describe('the line page (RFC 0040 §12)', () => {
-  test('should serve every stage of factory:status with what it read, its fix and where to run it, and say the numbers are not counted', async () => {
-    const handler = createLineHandler('/app', async () => report)
+  test('should serve every stage of factory:status with what it read, its fix and where to run it, beside the count as it stands', async () => {
+    const handler = createLineHandler('/app', async () => report, noStats)
     const body = await (await handler(new Request('http://127.0.0.1/_guren/line.json'))).json()
 
-    expect(body).toEqual({ schemaVersion: 1, root: '/app', status: report, stats: { counted: false, reason: LINE_STATS_UNCOUNTED } })
+    expect(body).toEqual({ schemaVersion: 1, root: '/app', status: report, stats: { status: 'reading' } })
+  })
+
+  test('should answer the count reading until it settles, keep it for every tab, and show a failure before trying again', async () => {
+    let reads = 0
+    let release: (value: ChangeStatsReport) => void = () => {}
+    let clock = 0
+    const stats = createStatsRead('/app', () => { reads++; return new Promise<ChangeStatsReport>((done) => { release = done }) }, () => clock)
+
+    expect(stats(false)).toEqual({ status: 'reading' })
+    release(counted)
+    await Bun.sleep(0)
+    expect(stats(false)).toEqual({ status: 'counted', report: counted })
+    clock = LINE_STATS_REUSE_MS - 1
+    expect(stats(false)).toMatchObject({ status: 'counted' })
+    expect(reads).toBe(1)
+
+    clock = LINE_STATS_REUSE_MS + 1
+    expect(stats(false)).toEqual({ status: 'reading' })
+    expect(reads).toBe(2)
+
+    let failures = 0
+    let failedClock = 0
+    const failing = createStatsRead('/app', async () => { failures++; throw new Error('gh: HTTP 502\nstack') }, () => failedClock)
+    failing(false)
+    await Bun.sleep(0)
+    expect(failing(false)).toEqual({ status: 'failed', reason: 'gh: HTTP 502' })
+    expect(failures).toBe(1)
+    failedClock = LINE_STATS_RETRY_MS + 1
+    expect(failing(false)).toEqual({ status: 'reading' })
+    expect(failures).toBe(2)
+  })
+
+  test('should hand the page a count that settled while the stages were read', async () => {
+    let release: () => void = () => {}
+    const gate = new Promise<void>((done) => { release = done })
+    const stats = createStatsRead('/app', async () => counted)
+    const handler = createLineHandler('/app', async () => { await gate; return report }, stats)
+    const pending = handler(new Request('http://127.0.0.1/_guren/line.json'))
+    await Bun.sleep(0)
+    release()
+
+    expect(await (await pending).json()).toMatchObject({ status: report, stats: { status: 'counted', report: counted } })
   })
 
   test('should share one read between the line page and the inbox, and answer reading while it outlasts a request', async () => {
@@ -49,7 +102,7 @@ describe('the line page (RFC 0040 §12)', () => {
     let release: () => void = () => {}
     const gate = new Promise<void>((done) => { release = done })
     const factory = createFactoryRead('/app', async () => { reads++; await gate; return report })
-    const handler = createLineHandler('/app', factory, 20)
+    const handler = createLineHandler('/app', factory, noStats, 20)
     const read = async () => (await handler(new Request('http://127.0.0.1/_guren/line.json'))).json()
 
     expect(await read()).toEqual({ schemaVersion: 1, status: 'reading' })
@@ -62,7 +115,7 @@ describe('the line page (RFC 0040 §12)', () => {
 
   test('should serve the page, its JSON and the inbox line items from one read through the Dev Center', async () => {
     let reads = 0
-    const handler = createDevCenterHandler({ cwd: '/app', line: async () => { reads++; return report } })
+    const handler = createDevCenterHandler({ cwd: '/app', line: async () => { reads++; return report }, stats: async () => counted })
 
     expect((await handler.fetch(new Request('http://127.0.0.1/_guren/line'))).headers.get('content-type')).toContain('text/html')
     expect(await (await handler.fetch(new Request('http://127.0.0.1/_guren/line.json'))).json()).toMatchObject({ status: report })

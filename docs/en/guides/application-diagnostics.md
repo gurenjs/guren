@@ -277,7 +277,7 @@ What a run uploaded is rebuilt field by field before the page sees it: an artifa
 
 ### Line page
 
-`/_guren/line` shows each stage of the line as `guren factory:status --remote` reads it: its state, what it read, and the command that moves it on (to run in the application root the page names), so the merge stage is judged where `gh` can read the repository's rules. The inbox's line items come from the same read, which answers every tab for 30 seconds. The numbers of RFC 0040 §11 come from `change:stats`, which this version does not have, and the page says so.
+`/_guren/line` shows each stage of the line as `guren factory:status --remote` reads it: its state, what it read, and the command that moves it on (to run in the application root the page names), so the merge stage is judged where `gh` can read the repository's rules. The inbox's line items come from the same read, which answers every tab for 30 seconds. Below the stages, the page shows the numbers of RFC 0040 §11 as `guren change:stats --remote` counts them over the last 30 days. A low change that was reverted comes first. Then come the reverts, plans closed, waivers and lessons that git and `docs/` give, and, from the change records on GitHub, the floor against the `lane:` label, the low lane and the default bar for enforcing it. The count downloads a record per pull request, so it is read apart from the stages and kept for 10 minutes; while it runs the page says so and asks again. A failed count, or one that could not reach GitHub, is kept for 30 seconds, and the first visit after that counts again.
 
 ### When to look
 
