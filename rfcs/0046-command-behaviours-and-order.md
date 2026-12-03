@@ -2,7 +2,10 @@
 
 **Author:** Guren contributors
 **Date:** 2026-12-02
-**Status:** Draft
+**Status:** Accepted (2026-12-04; the deciding maintainer explicitly approved the
+proposal and shortened the standard discussion period before implementation.
+Open questions 1 and 2 were decided on 2026-12-03 and 3 to 7 with the
+acceptance; each decision is recorded under Open Questions.)
 
 ## Problem
 
@@ -424,14 +427,21 @@ does (the `measured()` rule for an absence included).
 `@guren/testing`. `console()` and `assertOrdered()` each get the same pin.
 
 **The report.** After the run, the rows come from the junit report. Measured
-on Bun 1.4.5, a failed case's `<failure message="…">` holds the whole thrown
-message, the `guren:order` line included; `readCase()` in
-`plan/acceptance-status.ts` keeps only the outcome today, and the comment in
-`plan/verify.ts` that says the report carries no message is out of date. The
-line is read from the failed case, so it belongs to the behaviours that
-case's title names, with no label for a test to pass. A report with no
-message leaves the rows in the command's output, where the findings already
-show its tail.
+on Bun 1.4.0, 1.4.2, 1.4.4 and 1.4.5, a failed case's `<failure message="…">`
+holds the whole thrown message, the `guren:order` line included. On 1.3.0,
+1.3.11 and 1.3.14 the element carries a `type` and no message, which is what
+the comment in `plan/verify.ts` describes. `readCase()` in
+`plan/acceptance-status.ts` keeps only the outcome today. The line is read
+from the failed case, so it belongs to the behaviours that case's title
+names, with no label for a test to pass.
+
+On a Bun that writes no message the behaviour still fails by its id, since
+the outcome never rested on the message. The record then holds no rows, and
+they stay in the command's output, where the findings already show its tail.
+Bun 1.3.x is best-effort in the support matrix and runs in no CI lane, so the
+fallback stops there (Open Question 7, decided). A CLI test runs a failing
+`assertOrdered()` under `bun test --reporter=junit` and reads the payload
+back, so a Bun that stops writing the message fails that test.
 
 The step record gains the payload (`acceptance[n].order` in
 `plan/state.ts`), as do `--json` and the text:
@@ -476,7 +486,7 @@ call that throws until written.
 
 ### How this is measured
 
-The evaluation that found the gap is the test of the fix, with three changes
+The evaluation that found the gap is the test of the fix, with four changes
 to it:
 
 - **The plans.** The scheduled-posts plan gains the behaviour above, and the
@@ -493,12 +503,20 @@ to it:
 - **The runner.** `run.py` targets `task/foundation/commands` for scheduled
   posts; it targets the new judging step. It makes one feature commit, so it
   shows nothing about red runs, which are measured apart.
+- **A second changed version.** The scheduled-posts reference is also run
+  with its ordering removed, where the first changed version reverses it.
+  The reference's test inserts its rows out of the expected order, as the
+  prompt's rule asks, so this version has to fail on the same behaviour. It
+  measures whether that rule is enough while `given` is prose (Open Question
+  3).
 
 The proposal has worked when:
 
 - the scheduled-posts reference verifies the step and the changed version
   fails it on `AC-scheduled-publish-14` with the two rows, and the comments
   pair does the same through `prop`;
+- the scheduled-posts version with no ordering fails the step on the same
+  behaviour as `violated`;
 - deleting the `assertOrdered()` call from the test fails the step without a
   run, naming the behaviour;
 - deleting the command's class after its step verified expires the record;
@@ -644,23 +662,55 @@ Nothing breaks for an application that changes nothing:
    `defineModule({ commands })` and the entry's
    `registerMany(<module>.commands)`, with the readers `console-check.ts`
    has for a module's registration.
-3. **Insertion order.** `unexercised` catches too few rows and a key no pair
+3. ~~**Insertion order.** `unexercised` catches too few rows and a key no pair
    decides, not rows inserted already sorted. A structured `given` (a table
    and rows, as `expect.database` has) would let the scaffold seed in a
    stated order and later in several. Is that the next step, and does a loop
-   over insertion orders then cover what generated data would?
-4. **Values that do not compare.** A `null` fails the assertion. A list with
+   over insertion orders then cover what generated data would?~~
+   **Decided 2026-12-04 by the maintainer: a proposal of its own, after M4.**
+   A structured `given` carries three things this proposal leaves open: the
+   model a command reads (1), a seed the scaffold can write in a stated
+   order and then in every order, and the point at which generated data is
+   weighed again (Alternatives Considered). For an order the loop is enough:
+   three or four rows have 6 or 24 insertion orders. This proposal keeps the
+   prompt's rule and the `plan:order-given` warning, and M4 runs a version
+   with the ordering removed to measure whether the rule holds until then.
+4. ~~**Values that do not compare.** A `null` fails the assertion. A list with
    unscheduled rows first or last needs `nulls: 'first' | 'last'`; timestamps
    with offsets need `as: 'time'`. Add them now or on the first plan that
-   needs one?
-5. **What counts as a red run.** Before its generator runs, a command
+   needs one?~~
+   **Decided 2026-12-04 by the maintainer: on the first plan that needs one.**
+   A `null` already fails as `unreadable`, so nothing passes by accident. A
+   date in a JSON body or an Inertia prop is written by `toISOString()` and
+   compares in time order as a string; zoned times mix only where an
+   application formats each row itself, a command's lines included. Each
+   option is an addition in `@guren/testing` and one more plan version in
+   the CLI, so when the first is needed both go into that one version.
+5. ~~**What counts as a red run.** Before its generator runs, a command
    behaviour fails because `console()` rejects the name. `tests:fail` counts
    any failing case, as it counts a skeleton's throwing `given()` and an
    unmounted route. Should a command behaviour's red run have to reach the
-   command, which would move `tests` after `commands` for it?
-6. **Arguments.** Should `input` name a signature's arguments and options, and
+   command, which would move `tests` after `commands` for it?~~
+   **Decided 2026-12-04 by the maintainer: any failing case, as for a
+   route.** `tests` stays ahead of `commands`. Once the generator has run,
+   its stub answers, and a behaviour that expects exit 0 and no order passes
+   against it, so its red run could never be observed. Whether the order
+   assertion can fail is held elsewhere: by the call `plan:verify` requires
+   and by `unexercised`.
+6. ~~**Arguments.** Should `input` name a signature's arguments and options, and
    how does the scaffold tell `{user}` from `{--user=}` before the class
-   exists?
-7. **A Bun whose junit report has no failure message.** The attribution in §4
+   exists?~~
+   **Decided 2026-12-04 by the maintainer: not in this proposal.** A command
+   behaviour carries no `input` (Non-goals). The second half has its answer
+   for when one is added: the signature is in the plan, in the generator
+   call's `--command` value, and `parseSignature()` reads its arguments and
+   options as it reads the name, so the scaffold needs no class. A test
+   written by hand passes arguments to `console()` today.
+7. ~~**A Bun whose junit report has no failure message.** The attribution in §4
    was measured on 1.4.5 only. Is the unattributed fallback enough for the
-   1.3.x line, which CI does not run?
+   1.3.x line, which CI does not run?~~
+   **Decided 2026-12-04 by the maintainer: the fallback is enough.** Measured
+   since: Bun 1.4.0, 1.4.2, 1.4.4 and 1.4.5 write the message, and 1.3.0,
+   1.3.11 and 1.3.14 do not (§4). A behaviour passes or fails by its id on
+   both. Only the two rows in the record are lost on 1.3.x, which the
+   support matrix lists as best-effort.
