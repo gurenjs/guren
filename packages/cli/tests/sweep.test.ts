@@ -152,7 +152,7 @@ describe('fileSweepIssues (RFC 0040 §10)', () => {
     const results = await fileSweepIssues('/repo/apps/shop', report({ docs: { items: [{ key: 'k1', text: 'one' }] } }), { gh: fake.gh, app: 'apps/shop', now: NOW, env: {} })
 
     expect(results.find((result) => result.class === 'docs')).toMatchObject({ action: 'opened', issue: 101 })
-    expect(fake.calls.find((call) => call[1] === 'create')).toContain('Sweep: documentation checks (apps/shop)')
+    expect(fake.calls.find((call) => call[0] === 'issue' && call[1] === 'create')).toContain('Sweep: documentation checks (apps/shop)')
     expect(readSweepMarker(fake.open.at(-1)!.body)).toEqual({ class: 'docs', app: 'apps/shop', keys: ['k1'] })
     expect(fake.open.at(-1)!.body).toContain('`bunx guren check --docs --app apps/shop`')
   })
