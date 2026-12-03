@@ -27,6 +27,10 @@ describe('publicKeyRetrievalDefault', () => {
     expect(publicKeyRetrievalDefault('mysql://guren:guren@127.0.0.1:33306/guren', { host: 'db.example.com' }, true)).toEqual({})
   })
 
+  it('does not opt in when an empty client option key sits before a host override', () => {
+    expect(publicKeyRetrievalDefault('mysql://guren:guren@127.0.0.1:33306/guren', { '': 1, host: 'db.example.com' }, true)).toEqual({})
+  })
+
   it('passes nothing to a driver that does not know the option', () => {
     expect(publicKeyRetrievalDefault('mysql://guren:guren@127.0.0.1:33306/guren', undefined, false)).toEqual({})
   })

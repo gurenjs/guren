@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { gt, sql } from 'drizzle-orm'
 import { bigint, datetime, decimal, int, mysqlTable, varchar } from 'drizzle-orm/mysql-core'
 import { createMySqlDatabase, type MySqlDatabase } from '../src/mysql'
+import { publicKeyRetrievalDefault } from '../src/mysql-key-retrieval'
 import { Model, defineModel } from '../src/Model'
 import { SoftDeletes } from '../src/SoftDeletes'
 import { DrizzleAdapter } from '../src/adapters/drizzle-adapter'
@@ -23,12 +24,16 @@ const TEST_DATABASE = 'guren_orm_test'
 
 async function ensureTestDatabase(url: string, database: string = TEST_DATABASE): Promise<void> {
   const { createPool } = await import('mysql2/promise')
-  // A bare mysql2 pool, so it opts in itself where createMySqlDatabase() does for a loopback host.
-  const pool = createPool({ uri: databaseUrl(url, 'mysql'), allowPublicKeyRetrieval: true })
+  const uri = databaseUrl(url, 'mysql')
+  // A bare mysql2 pool, so it takes the factory's loopback-only default explicitly.
+  const pool = createPool({ uri, ...publicKeyRetrievalDefault(uri, undefined, true) })
   try {
     await pool.query(`CREATE DATABASE IF NOT EXISTS \`${database}\``)
     // Empties caching_sha2_password's cache, so the factory's first connect takes the RSA key path again.
-    await pool.query('FLUSH PRIVILEGES')
+    // Best effort: an account without RELOAD still runs the suite, on a cached sign-in.
+    await pool.query('FLUSH PRIVILEGES').catch((error: unknown) => {
+      if ((error as { code?: unknown }).code !== 'ER_SPECIFIC_ACCESS_DENIED_ERROR') throw error
+    })
   } finally {
     await pool.end()
   }
