@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 
+import { reviewFileEntries } from '../src/add-review'
 import { installAgentHarness } from '../src/agent-harness'
 import { factoryStatus, formatFactoryStatus, type FactoryStage, type FactoryStageStatus, type FactoryStatusOptions, type GhResult } from '../src/factory-status'
 import { createTempRoot } from './helpers'
@@ -51,8 +52,9 @@ describe('factoryStatus (RFC 0040 §12)', () => {
     const report = await factoryStatus(dir, { reviewDoc: current, repositoryRoot: dir })
 
     expect(report.stages.map((stage) => stage.stage)).toEqual(LINE)
-    expect(byStage(report.stages)).toEqual({ intake: 'missing', plan: 'missing', implement: 'missing', verify: 'missing', review: 'missing', merge: 'unknown', release: 'unknown', operate: 'unknown', maintain: 'unknown', learn: 'missing' })
+    expect(byStage(report.stages)).toEqual({ intake: 'missing', plan: 'missing', implement: 'missing', verify: 'missing', review: 'missing', merge: 'unknown', release: 'unknown', operate: 'unknown', maintain: 'missing', learn: 'missing' })
     expect(stageOf(report.stages, 'verify')?.fix).toBe('bunx guren add review')
+    expect(stageOf(report.stages, 'maintain')?.fix).toBe('bunx guren add review')
     expect(formatFactoryStatus(report)).toContain('read: docs/lessons/')
   })
 
@@ -63,6 +65,7 @@ describe('factoryStatus (RFC 0040 §12)', () => {
       'docs/plans/checkout/plan.json': '{}\n',
       'docs/lessons/0001-load-a-comment-through-its-post.md': '---\nrule: Load a comment through its post\n---\n',
       '.github/workflows/change.yml': workflow('      - run: |\n          bunx guren change:evidence --base "$BASE" --head "$HEAD"\n'),
+      '.github/workflows/sweep.yml': workflow('      - name: Sweep\n        run: bunx guren sweep --file\n'),
       'REVIEW.md': '# Review\n',
       'guren.review.ts': POLICY,
     })
@@ -70,7 +73,14 @@ describe('factoryStatus (RFC 0040 §12)', () => {
     const gh = fakeGh({ rules: { ok: true, stdout: 'pull_request\nrequired_status_checks\n' } })
     const stages = (await factoryStatus(dir, { reviewDoc: current, remote: true, gh, repositoryRoot: dir })).stages
 
-    expect(byStage(stages)).toEqual({ intake: 'ready', plan: 'ready', implement: 'ready', verify: 'ready', review: 'ready', merge: 'ready', release: 'unknown', operate: 'unknown', maintain: 'unknown', learn: 'ready' })
+    expect(byStage(stages)).toEqual({ intake: 'ready', plan: 'ready', implement: 'ready', verify: 'ready', review: 'ready', merge: 'ready', release: 'unknown', operate: 'unknown', maintain: 'ready', learn: 'ready' })
+  })
+
+  test('should read the Sweep workflow guren add review ships as the maintain stage ready', async () => {
+    const shipped = reviewFileEntries().find((entry) => entry.path === '.github/workflows/sweep.yml')!.contents
+    const dir = await app({ '.github/workflows/sweep.yml': shipped })
+
+    expect(stageOf((await factoryStatus(dir, { reviewDoc: current, repositoryRoot: dir })).stages, 'maintain')).toMatchObject({ status: 'ready', detail: '.github/workflows/sweep.yml files the sweep\'s issues' })
   })
 
   test('should not read a commented, named or disabled change:evidence as a step that runs it', async () => {
@@ -101,12 +111,13 @@ describe('factoryStatus (RFC 0040 §12)', () => {
   test('should read a stage partial where it is half there', async () => {
     const dir = await app({
       '.github/workflows/ci.yml': workflow('      - run: bunx guren gate\n'),
+      '.github/workflows/sweep.yml': workflow('      - run: bunx guren sweep --json\n'),
       'REVIEW.md': '# Review\n',
     })
     const stale: FactoryStatusOptions['reviewDoc'] = async () => ({ state: 'read', files: [{ file: 'REVIEW.md', state: 'stale' }], gaps: [] })
     const stages = (await factoryStatus(dir, { reviewDoc: stale, remote: true, gh: fakeGh({ rules: { ok: true, stdout: 'required_linear_history\n' } }), repositoryRoot: dir })).stages
 
-    expect(byStage(stages)).toMatchObject({ verify: 'partial', review: 'partial', merge: 'partial' })
+    expect(byStage(stages)).toMatchObject({ verify: 'partial', review: 'partial', merge: 'partial', maintain: 'partial' })
   })
 
   test('should read branch protection that only blocks force pushes, or a review policy that does not read, as partial at merge', async () => {

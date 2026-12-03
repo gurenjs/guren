@@ -1,0 +1,32 @@
+name: Sweep
+
+# RFC 0040 §10: the commands that report without writing, once a week, kept as one issue per finding class
+# (labelled guren:sweep). The sweep files work and does none: each issue enters the line at intake.
+on:
+  schedule:
+    - cron: '23 4 * * 1'
+  workflow_dispatch:
+
+jobs:
+  sweep:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # To open, rewrite and close the guren:sweep issues, and create that label once.
+      issues: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: oven-sh/setup-bun@v2
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      # The dependency advisories need the npm registry; a scan that cannot reach it is written into its
+      # issue as not read, never as clean.
+      - name: Sweep
+        run: bunx guren sweep --file
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # The Bun advisory check asks api.github.com, which allows 60 unauthenticated requests an hour.
+          GITHUB_TOKEN: ${{ github.token }}
