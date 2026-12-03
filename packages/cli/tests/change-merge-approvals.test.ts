@@ -31,8 +31,11 @@ afterAll(async () => {
   await rm(ROOT, { recursive: true, force: true })
 })
 
+// A commit's SHA covers its dates, and the plan hash covers the stamped `rev`: two repositories committed a second apart would hash apart.
+const COMMIT_DATES = { GIT_AUTHOR_DATE: NOW().toISOString(), GIT_COMMITTER_DATE: NOW().toISOString() }
+
 function git(dir: string, ...args: string[]): string {
-  const result = Bun.spawnSync(['git', '-c', 'user.name=Proposer', '-c', 'user.email=proposer@example.com', ...args], { cwd: dir, stdout: 'pipe', stderr: 'pipe' })
+  const result = Bun.spawnSync(['git', '-c', 'user.name=Proposer', '-c', 'user.email=proposer@example.com', ...args], { cwd: dir, env: { ...process.env, ...COMMIT_DATES }, stdout: 'pipe', stderr: 'pipe' })
   if (result.exitCode !== 0) throw new Error(`git ${args.join(' ')} failed: ${result.stderr.toString()}`)
   return result.stdout.toString().trim()
 }
