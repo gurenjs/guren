@@ -34,6 +34,7 @@ const ENDPOINT_NEUTRAL_KEYS: Record<'postgres' | 'mysql', ReadonlySet<string>> =
     'keepAliveInitialDelay', 'ssl', 'timezone', 'charset', 'typeCast', 'connectTimeout', 'user', 'password',
     'database', 'port', 'dateStrings', 'decimalNumbers', 'supportBigNumbers', 'bigNumberStrings', 'jsonStrings',
     'multipleStatements', 'namedPlaceholders', 'rowsAsArray', 'nestTables', 'compress', 'debug', 'trace',
+    'allowPublicKeyRetrieval', 'serverPublicKey',
   ]),
 }
 

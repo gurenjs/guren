@@ -94,7 +94,7 @@
   "devDependencies": {
     "@aws-sdk/client-rds-data": "^3.0.0",
     "@types/node": "^20.14.10",
-    "mysql2": "^3.11.3",
+    "mysql2": "^3.26.0",
     "postgres": "^3.4.3",
     "tsdown": "^0.22.14",
     "typescript": "^7.0.2"

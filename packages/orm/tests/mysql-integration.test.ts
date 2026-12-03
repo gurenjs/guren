@@ -23,9 +23,12 @@ const TEST_DATABASE = 'guren_orm_test'
 
 async function ensureTestDatabase(url: string, database: string = TEST_DATABASE): Promise<void> {
   const { createPool } = await import('mysql2/promise')
-  const pool = createPool({ uri: databaseUrl(url, 'mysql') })
+  // A bare mysql2 pool, so it opts in itself where createMySqlDatabase() does for a loopback host.
+  const pool = createPool({ uri: databaseUrl(url, 'mysql'), allowPublicKeyRetrieval: true })
   try {
     await pool.query(`CREATE DATABASE IF NOT EXISTS \`${database}\``)
+    // Empties caching_sha2_password's cache, so the factory's first connect takes the RSA key path again.
+    await pool.query('FLUSH PRIVILEGES')
   } finally {
     await pool.end()
   }
