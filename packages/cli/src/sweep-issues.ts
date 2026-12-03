@@ -72,12 +72,13 @@ export function readSweepMarker(body: string): { class: string; app: string; ids
 }
 
 // `<` would open HTML or end a comment, `[` a link or an image, `@` a mention that notifies someone.
-const escapeText = (text: string): string =>
+export const escapeIssueText = (text: string): string =>
   printable(text).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('[', '\\[').replaceAll(']', '\\]').replaceAll('@', '&#64;')
 
-const shellWord = (word: string): string => (/^[\w./-]+$/u.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`)
+export const shellWord = (word: string): string => (/^[\w./-]+$/u.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`)
 
-function runLink(env: Record<string, string | undefined>): string | undefined {
+/** The workflow run to link from an issue body, from GitHub's own variables, when they read as GitHub sets them. */
+export function runLink(env: Record<string, string | undefined>): string | undefined {
   const server = env.GITHUB_SERVER_URL
   const repository = env.GITHUB_REPOSITORY
   const run = env.GITHUB_RUN_ID
@@ -110,7 +111,7 @@ export function renderSweepIssueBody(reading: SweepClassReading, options: { app:
     '',
   ]
   const tail = [
-    ...(reading.unread ? ['', `The command did not report whole, so this list may be short: ${escapeText(reading.unread)}`] : []),
+    ...(reading.unread ? ['', `The command did not report whole, so this list may be short: ${escapeIssueText(reading.unread)}`] : []),
     '',
     '`guren sweep` keeps this issue: it rewrites this body on each run and closes the issue once the command reports nothing. Fix the findings in a pull request; the sweep changes nothing itself.',
   ]
@@ -118,7 +119,7 @@ export function renderSweepIssueBody(reading: SweepClassReading, options: { app:
   let budget = BODY_LIMIT - [...head, ...tail].join('\n').length - 200
   const items: string[] = []
   for (const item of reading.items.slice(0, ITEM_LIMIT)) {
-    const entry = `- ${options.previous.has(sweepKeyId(item.key)) ? '' : '**new** '}${escapeText(item.text)}`
+    const entry = `- ${options.previous.has(sweepKeyId(item.key)) ? '' : '**new** '}${escapeIssueText(item.text)}`
     if (entry.length + 1 > budget) break
     budget -= entry.length + 1
     items.push(entry)

@@ -189,20 +189,24 @@ function sweepTarget(line: string): string {
   return posix.normalize(app ? posix.join(base, (app[1] ?? app[2] ?? app[3])!) : base).replace(/^\.$/u, '').replace(/\/$/u, '')
 }
 
-/** Ready once a workflow files this application's sweep issues; a sweep that only reads files nothing for intake. */
+/** Ready once a workflow files this application's sweep issues and its monthly numbers; a sweep that only reads files nothing for intake. */
 function maintain(layout: Layout, workflows: Workflows): FactoryStageStatus {
   const read = [`${layout.show(workflows.dir)}/`]
   let reads: string | undefined
+  let filesOnly: string | undefined
   const app = layout.nested ? toPosixRelative(layout.root, layout.cwd) : ''
   for (const { shown, scripts } of workflows.parsed) {
     const sweeps = scripts.flatMap((script) => script.split('\n')).map(withoutInlineComment).filter((line) => SWEEP_COMMAND.test(line) && !ECHO.test(line) && sweepTarget(line) === app)
-    if (sweeps.some((line) => /\s--file\b/u.test(line))) return { stage: 'maintain', status: 'ready', read, detail: `${shown} files the sweep's issues` }
+    const files = sweeps.filter((line) => /\s--file\b/u.test(line))
+    if (files.some((line) => /\s--numbers\b/u.test(line))) return { stage: 'maintain', status: 'ready', read, detail: `${shown} files the sweep's issues and the monthly numbers` }
+    if (filesOnly === undefined && files.length > 0) filesOnly = shown
     if (reads === undefined && sweeps.length > 0) reads = shown
   }
   const fix = layout.nested
-    ? `add a scheduled workflow under ${layout.show(workflows.dir)} running bunx guren sweep --file --app ${toPosixRelative(layout.root, layout.cwd)}`
+    ? `add a scheduled workflow under ${layout.show(workflows.dir)} running bunx guren sweep --file --numbers --app ${toPosixRelative(layout.root, layout.cwd)}`
     : 'bunx guren add review'
   const unread = workflows.unparsed.length > 0 ? `; ${workflows.unparsed.join(', ')} did not read as a workflow` : ''
+  if (filesOnly) return { stage: 'maintain', status: 'partial', read, detail: `${filesOnly} files the sweep's issues without --numbers, so no month's numbers are kept${unread}`, fix: `add --numbers to the sweep step of ${filesOnly}` }
   if (reads) return { stage: 'maintain', status: 'partial', read, detail: `${reads} runs guren sweep without --file, so it files no issue${unread}`, fix }
   return { stage: 'maintain', status: workflows.unparsed.length > 0 ? 'unknown' : 'missing', read, detail: `no enabled workflow step runs guren sweep${unread}`, fix }
 }
