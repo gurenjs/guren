@@ -209,7 +209,7 @@ bunx guren add ui button --force  # 手元のコピーを現在のテンプレ�
 | `deps:exposure` | インストールされている各パッケージについて、それを import しているアプリのファイル (それを持ち込む直接の依存を import しているファイルを含む)、そのファイルが動く場所 (server、client、SSR、build、test)、Application Graph をたどって届くルートを出力する。`@guren` のパッケージだけが持ち込むものは `framework` として 1 回だけ示す。`--package <name>` で絞り込み、`--json` で版付きの文書を出力する。出力の最後に、結果が確かめずに頼っているものを並べる (JSON では `trustBoundary`)。読み取りが 1 つでも不完全なら exit 1 | `bunx guren deps:exposure --package marked` |
 | `spec:generate` | `docs/spec/` にある導出スペックビュー(ER 図・ドメインモデル・画面一覧・モジュールマップ・イベントの流れ)を生成し直す。詳しくは[スペックアンカード開発](./spec-anchored.md)を参照 | `bunx guren spec:generate` |
 
-レビューのためのコマンド(`change:lane`、`change:evidence`、`change:records`、`change:policy`、`change:stats`)は[変更のレビュー](./change-review.md)で説明しています。
+レビューのためのコマンド(`change:lane`、`change:evidence`、`change:records`、`change:policy`、`change:stats`、`sweep`)は[変更のレビュー](./change-review.md)で説明しています。
 
 `audit` は、名前付きミドルウェアで保護したルート(例: `router.middleware('auth').group(...)`)を保護済みとして扱い、`/login` や `/register` などのゲスト向けのフローを認証チェックの対象から外します。
 

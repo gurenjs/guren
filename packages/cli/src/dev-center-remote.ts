@@ -12,7 +12,7 @@ import { changePagePath } from './dev-center-links'
 import { parseDocFrontmatter } from './docs-frontmatter'
 import { repositoryRoot } from './factory-status'
 import { readArtifactJson } from './github-artifact'
-import { defaultGh, ghRepository, type GhRepository, type GhRunner } from './github-cli'
+import { defaultGh, ghRepository, SWEEP_LABEL, type GhRepository, type GhRunner } from './github-cli'
 import { isPlanFileName } from './plan-check'
 import { planSiblingPath } from './plan/beside'
 
@@ -269,9 +269,12 @@ async function readIssues(context: Context, report: InboxRemoteReport): Promise<
     return
   }
   if (rows.length > ISSUE_LIMIT) report.unread.push(`Only the first ${ISSUE_LIMIT} open issues were read.`)
-  for (const issue of rows.slice(0, ISSUE_LIMIT).filter((row) => !row.assignees?.length && !row.labels?.length)) {
+  // A label is a triage, but the one the sweep files with (RFC 0040 §10) only says where the issue came from.
+  const untriaged = (row: IssueRow) => !row.assignees?.length && (row.labels ?? []).every((label) => (label as { name?: unknown } | null)?.name === SWEEP_LABEL)
+  for (const issue of rows.slice(0, ISSUE_LIMIT).filter(untriaged)) {
     const link = safeLink(issue.url, context.repository)
-    report.items.push({ kind: 'intake', title: `Intake #${issue.number}: ${issue.title}`, detail: 'An open issue with no assignee and no label. Plan it, assign it, or close it.', ...(link ? { link } : {}), ...(Number.isInteger(issue.number) && issue.number > 0 ? { issue: issue.number } : {}) })
+    const swept = (issue.labels ?? []).length > 0
+    report.items.push({ kind: 'intake', title: `Intake #${issue.number}: ${issue.title}`, detail: swept ? 'An issue the sweep filed, with no assignee. Plan it, assign it, or close it.' : 'An open issue with no assignee and no label. Plan it, assign it, or close it.', ...(link ? { link } : {}), ...(Number.isInteger(issue.number) && issue.number > 0 ? { issue: issue.number } : {}) })
   }
 }
 

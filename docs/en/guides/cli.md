@@ -227,7 +227,7 @@ Validate your app before shipping. These commands are also designed for AI codin
 | `deps:exposure` | For each installed package, the app files importing it or the direct dependency bringing it in, where those files run (server, client, SSR, build, test), and the routes that reach them through the Application Graph. A package only `@guren` packages bring in is reported once as `framework`. `--package <name>` narrows the output and `--json` prints the versioned document. The output ends with what the results rest on without checking (`trustBoundary` in the JSON); exits 1 while any reader is incomplete | `bunx guren deps:exposure --package marked` |
 | `spec:generate` | Regenerates the derived spec views in `docs/spec/` (ER diagram, domain model, screens, module map, event flow) — see [Spec-Anchored Development](./spec-anchored.md) | `bunx guren spec:generate` |
 
-The review commands, `change:lane`, `change:evidence`, `change:records`, `change:policy` and `change:stats`, are described in [Change Review](./change-review.md).
+The review commands, `change:lane`, `change:evidence`, `change:records`, `change:policy`, `change:stats` and `sweep`, are described in [Change Review](./change-review.md).
 
 `audit` recognizes routes wrapped in named middleware (for example `router.middleware('auth').group(...)`) as protected, and leaves guest flows such as `/login` and `/register` out of its authentication checks.
 

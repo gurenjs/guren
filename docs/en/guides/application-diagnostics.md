@@ -242,7 +242,7 @@ there is one, the command to copy:
 | Held change | An open pull request whose change record (`guren-record-<head>`, uploaded by the Change workflow) has a floor of medium or high, or a hold |
 | Plan to review (pull request) | An open pull request changes a plan and not its approvals |
 | Lesson proposed (pull request) | A lesson at an open pull request's head is still at `status: draft` |
-| Intake | An open issue with no assignee and no label |
+| Intake | An open issue with no assignee and no label, or none but `guren:sweep` ([`guren sweep --file`](./change-review.md#sweep)) |
 
 Plans an agent can continue are listed under **With the agent**, collapsed. The
 tab title carries the count. The line's stages arrive after the rest, since

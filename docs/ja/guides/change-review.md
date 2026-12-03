@@ -9,6 +9,7 @@
 | [`change:records`](#changerecords) | `change:lane` が比べる、ルートごとのセキュリティ記録を出力する |
 | [`change:policy`](#changepolicy) | `REVIEW.md` の生成ブロックを作り直す |
 | [`change:stats`](#changestats) | 期間内の revert、閉じた計画、免除(waiver)、教訓を数え、`--remote` では下限とレーンのラベルを比べる |
+| [`sweep`](#sweep) | 書き込みをしない確認をまとめて読み、`--file` では指摘の種類ごとに issue を 1 つずつ管理する |
 | [`make:lesson`](#教訓) | レビューする人とエージェントが読む教訓を記録する |
 
 ## ワークフローを導入する
@@ -17,7 +18,7 @@
 bunx guren add review
 ```
 
-`add review` は Change ワークフローを入れます。このワークフローは、すべてのプルリクエストと `main` への push で `bunx guren change:evidence` を実行します。GitHub はリポジトリの直下にあるワークフローしか読まないので、対象はリポジトリの直下にあるアプリケーションで、その下の階層にあるアプリケーションでは実行を断ります。書き出すファイルは 6 つで(ハーネスに Cursor が入っているアプリでは `APPROVAL_POLICY.md` と `.cursor/BUGBOT.md` を加えた 8 つ)、どれも 1 回だけ書き、すでにあるファイルは `--force` を付けない限り再実行しても変えません。`--force` を付けても `REVIEW.md` だけは置き換えません。
+`add review` は Change ワークフローを入れます。このワークフローは、すべてのプルリクエストと `main` への push で `bunx guren change:evidence` を実行します。GitHub はリポジトリの直下にあるワークフローしか読まないので、対象はリポジトリの直下にあるアプリケーションで、その下の階層にあるアプリケーションでは実行を断ります。書き出すファイルは 7 つで(ハーネスに Cursor が入っているアプリでは `APPROVAL_POLICY.md` と `.cursor/BUGBOT.md` を加えた 9 つ)、どれも 1 回だけ書き、すでにあるファイルは `--force` を付けない限り再実行しても変えません。`--force` を付けても `REVIEW.md` だけは置き換えません。
 
 - `guren.review.ts`(レビューのポリシー。後述)。
 - `REVIEW.md`。Claude Code Review が読むファイルで、レビューする人に向けたルールと、`bunx guren change:policy` がアプリケーションから生成するブロックが入ります。ブロックに並ぶのは、`change:lane` が常に `high` にするもの、機密の列を持つモデル、データを変えるルートと通るミドルウェアやアクションが名前を出す Policy(Policy が実際に確認されている保証ではなく、どこを読むかの手がかりです)、エージェントが呼べるルートと公開先です。一度できたら、書き換わるのは `change:policy` が生成するブロックだけです。アプリケーションを読み込めないときは書きません。何も読めていないブロックが、最新の内容のように見えてしまうためです。
@@ -36,6 +37,7 @@ bunx guren add review
 ```
 
 ジョブが失敗するのは gate が失敗したときだけです。失敗したときも要約と記録は残り、アップロードの失敗でジョブは失敗しません。ランナーから npm のレジストリに届かないときは、証拠のステップに `--no-deps` を足します。
+- `.github/workflows/sweep.yml` は、毎週月曜と手動の実行で `bunx guren sweep --file` を `issues: write` の権限で実行します([`sweep`](#sweep))。
 - `.github/pull_request_template.md` は、issue と計画を求め、プルリクエストに表示される文で、レビューする人に `lane:` ラベルを 1 つ付けてもらいます。付けるのは、レビューする人自身が必要だと考えたレビューの重さで、ワークフローが出した下限とは別に選びます。`gh pr create --body` で作ったプルリクエストはテンプレートを使わないので、ジョブの要約にも同じ依頼を出します。
 - `.github/ISSUE_TEMPLATE/feature.md` と `defect.md`。
 - エージェントのハーネスに Cursor が入っているアプリ(`bunx guren agent:init --target cursor`)では `APPROVAL_POLICY.md` も書きます。Cursor の PR Routing & Approval が読むファイルで、Change の証拠が `eligible for low` のプルリクエストだけを承認するように指示します。このとき `change:policy` は `.cursor/BUGBOT.md` も保ちます。Bugbot がレビューのたびに読み込むファイルで、中身は REVIEW.md と同じブロックです。書いたルールも含めたファイル全体が Bugbot の読む 30,000 文字を超えるときは、常に人が読むものだけに絞ります。それでも超えるときはどちらのファイルも書かずに止まります。
@@ -230,7 +232,8 @@ bunx guren factory:status
 | verify | リポジトリの `.github/workflows/` にあるすべてのワークフロー | 有効なステップの `run:` が `change:evidence` を呼んでいる。gate だけを呼ぶものは `partial` |
 | review | `REVIEW.md` と、`change:policy` がその横で管理するファイル | `change:policy --check` が、生成ブロックをすべて最新と判定する。アプリが読めないときは `unknown` |
 | merge | `guren.review.ts`。`--remote` では既定のブランチの ruleset とブランチ保護を `gh` で読む | ブランチへの変更に PR が要り、レビューのポリシーが読める。`--remote` が無いとき、`gh` やログインが無いとき、トークンでブランチ保護を読めないときは `unknown` |
-| release、operate、maintain | まだ読むものが無い | このバージョンでは常に `unknown` |
+| release、operate | まだ読むものが無い | このバージョンでは常に `unknown` |
+| maintain | リポジトリの `.github/workflows/` にあるすべてのワークフロー | 有効なステップの `run:` が、このアプリに対して `guren sweep --file` を呼んでいる(`--app` か、同じ行の `cd` で判断する)。`--file` なしの `guren sweep` は issue を作らないので `partial` |
 | learn | `docs/lessons/` | 教訓が 1 つ以上ある |
 
 merge の段階では、ruleset を迂回できる人と、エージェントがオーナーのログインで PR を開いているかは読みません。オーナーのログインで開いた PR は、GitHub のネイティブな下限では止まりません。リポジトリのルートより下にあるアプリでは、GitHub が `.github/` をルートでしか読まないので、ルートに足すファイルを案内します。
@@ -283,6 +286,31 @@ git は日付として読めない文字列も日時として扱ってしまう�
 - low レーンを強制する既定の基準。4 週間以上の期間に record のあるプルリクエストが 50 件以上あること、revert された low の変更も high のラベルが付いた low の変更もないこと、medium のラベルが付いた low の変更が 20 件に 1 件以下であることを、条件ごとの数字と一緒に出します。revert された low の変更か、high のラベルが付いた low の変更が 1 件でもあれば、その時点で基準は満たしません。そうでなければ、次のどれかに当たるあいだは判定しません。期間内に record を読めないプルリクエストか `lane:` ラベルのないプルリクエストがある、上限で一覧が切れた、手元の履歴に revert が抜けているおそれがある(shallow clone か、期間内にマージされたプルリクエストを今のブランチが含んでいない)。
 
 record が失効したもの、run が終わっていないもの、GitHub から取れなかったプルリクエストは、理由と一緒に読めなかったものとして数え、下限は付けません。GitHub で読めなかったものは、数字のあとに挙げます。record は一時ディレクトリにダウンロードしてから消すので、`--remote` を付けてもチェックアウトには何も書きません。`--remote` を付けなければ GitHub には問い合わせません。
+
+## `sweep`
+
+```bash
+bunx guren sweep
+```
+
+`sweep` は、書き込みをしない確認のコマンドを順に実行し、見つかったものを種類ごとにまとめます。種類はコマンドごとに 1 つです。
+
+| 種類 | 読むもの |
+| --- | --- |
+| dependencies | `guren audit` の依存の脆弱性情報(`deps:*` の指摘)。アプリが動く Bun のバージョンも含みます |
+| harness | `guren agent:sync --dry-run`。インストールされた `@guren/cli` のテンプレートと違う、管理対象のハーネスのファイル |
+| docs | `guren check --docs` |
+| spec | `guren check --spec` |
+| review | `guren change:policy --check` |
+| line | `guren factory:status`。`missing` か `partial` の段階と、進めるコマンドがある `unknown` の段階 |
+
+コマンドが例外で止まったときや、最後まで読めなかったときは、指摘なしとは扱わず、理由と一緒に読めなかったものとして挙げます。最後まで読めなかったときとは、依存のスキャンや Bun の版の確認が終わらなかった、`check --docs` がディレクトリを一覧できなかった、spec のビューを作り直せなかった、line の段階を読めなかった、といった場合です。`--file` を付けなければ何も書かず、終了コードは 0 です。`--json` を付けるとレポートを JSON で出します。
+
+`--file` を付けると、自分の `gh` を通して、種類ごとに GitHub の issue を 1 つずつ管理します。ラベルは `guren:sweep` です。指摘のある種類は issue を開くか、すでに開いている issue の本文を書き直します。前回の実行になかった指摘があれば、本文で **new** と印を付け、コメントも足します。コマンドが最後まで報告できなかった種類も、そのことを書いて issue にします。そのとき読めなかった指摘は記録済みのまま残すので、次に最後まで読めたときに同じ指摘を new として知らせ直すことはありません。指摘がなくなった種類は、コメントを付けて issue を閉じます。issue は本文の先頭にある目印で見分けるので、同じタイトルで人が書いた issue には触れず、1 つのリポジトリに 2 つのアプリがあってもそれぞれ別の issue になります。同じ種類の目印を持つ issue が 2 つ開いていれば、古いほうを残し、新しいほうを重複として閉じます。
+
+sweep 自身は何も直しません。issue は Dev Center の inbox に intake として届き、人が計画にするか、担当を決めるか、閉じます。ラベルが `guren:sweep` だけの issue は、まだ振り分けていないものとして数えます。`gh` で issue の一覧を取れなかったときや、書けなかった issue があったときは、終了コード 1 で終わります。
+
+`guren add review` が書くワークフローは、ジョブのトークンで毎週これを実行します。手動の実行をどのブランチから始めても既定のブランチで動き、同時には 1 つしか動きません。このファイルができる前に `add review` を実行したリポジトリでは、もう一度 `add review` を実行すると追加されます。すでにあるファイルはそのまま残ります。
 
 ## 教訓
 

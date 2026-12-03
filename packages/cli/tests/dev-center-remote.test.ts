@@ -130,11 +130,14 @@ describe('the inbox remote half (RFC 0040 §12)', () => {
         { number: 11, title: 'Assigned', url: 'https://github.com/acme/shop/issues/11', assignees: [{ login: 'a' }], labels: [] },
         { number: 12, title: 'Labelled', url: 'https://github.com/acme/shop/issues/12', assignees: [], labels: [{ name: 'bug' }] },
         { number: 13, title: 'Odd link', url: 'javascript:alert(1)', assignees: [], labels: [] },
+        { number: 14, title: 'Sweep: spec drift', url: 'https://github.com/acme/shop/issues/14', assignees: [], labels: [{ name: 'guren:sweep' }] },
+        { number: 15, title: 'Sweep: docs, triaged', url: 'https://github.com/acme/shop/issues/15', assignees: [], labels: [{ name: 'guren:sweep' }, { name: 'docs' }] },
       ],
       pulls: [pull(2, { url: 'https://evil.test/pull/2', isDraft: true })],
     }))
 
-    expect(report.items.map((item) => [item.title, item.link])).toEqual([['Intake #10: Checkout breaks', 'https://github.com/acme/shop/issues/10'], ['Intake #13: Odd link', undefined]])
+    expect(report.items.map((item) => [item.title, item.link])).toEqual([['Intake #10: Checkout breaks', 'https://github.com/acme/shop/issues/10'], ['Intake #13: Odd link', undefined], ['Intake #14: Sweep: spec drift', 'https://github.com/acme/shop/issues/14']])
+    expect(report.items[2]!.detail).toContain('the sweep filed')
     expect(report.withAgent[0]!.link).toBe('/_guren/changes/2')
   })
 

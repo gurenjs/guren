@@ -26,7 +26,7 @@ async function createApp(): Promise<string> {
   return app
 }
 
-const WRITTEN = ['guren.review.ts', '.github/workflows/change.yml', '.github/pull_request_template.md', '.github/ISSUE_TEMPLATE/feature.md', '.github/ISSUE_TEMPLATE/defect.md']
+const WRITTEN = ['guren.review.ts', '.github/workflows/change.yml', '.github/workflows/sweep.yml', '.github/pull_request_template.md', '.github/ISSUE_TEMPLATE/feature.md', '.github/ISSUE_TEMPLATE/defect.md']
 
 describe('guren add review', () => {
   test('should write the workflow and the templates as shipped', async () => {
@@ -80,9 +80,9 @@ describe('guren add review', () => {
     const overwritten: string[] = []
     const forced = await addReview({ cwd: app, force: true, overwritten })
 
-    expect(kept.created).toHaveLength(4)
+    expect(kept.created).toHaveLength(5)
     expect(before).toBe('Our own template.\n')
-    expect(forced.created).toHaveLength(5)
+    expect(forced.created).toHaveLength(6)
     expect(overwritten).toContain(join(app, '.github/pull_request_template.md'))
     expect(await readFile(join(app, '.github/pull_request_template.md'), 'utf8')).toContain('lane:low')
   })

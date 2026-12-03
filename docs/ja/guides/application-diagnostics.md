@@ -140,7 +140,7 @@ bunx guren dev-center
 | Held change | open な PR のうち、Change ワークフローがアップロードした変更の記録(`guren-record-<head>`)の下限が medium か high のもの、または hold を持つもの |
 | Plan to review(PR) | open な PR が計画を変えていて、承認のファイルは変えていないとき |
 | Lesson proposed(PR) | open な PR の head にある教訓が `status: draft` のままのとき |
-| Intake | 担当者もラベルもない open な issue |
+| Intake | 担当者もラベルもない open な issue。ラベルが `guren:sweep`([`guren sweep --file`](./change-review.md#sweep))だけのものも含みます |
 
 エージェントが進められる計画は、**With the agent** に折りたたんで出ます。件数はタブのタイトルにも出ます。line の段階は `factory:status` がアプリを読むので、ほかの項目より後から届きます。1 回読んだ結果は 30 秒のあいだ、どのタブにも使い回され、**Refresh inbox** を押すと読み直します。読めなかった段階は一覧の下に出ます。計画のコマンドには `--app` が付くので、どのディレクトリに貼っても動きます。一覧の下には読んでいないものを示すので、inbox が空でも、何も待っていないとは限りません。
 

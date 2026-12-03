@@ -9,6 +9,7 @@
 | [`change:records`](#changerecords) | Prints each route's security record, the input `change:lane` compares |
 | [`change:policy`](#changepolicy) | Regenerates the generated block of `REVIEW.md` |
 | [`change:stats`](#changestats) | Counts reverts, closed plans, waivers and lessons over a window, and with `--remote` the floor against the lane label |
+| [`sweep`](#sweep) | Reads the checks that report without writing, and with `--file` keeps one issue per finding class |
 | [`make:lesson`](#lessons) | Records a lesson that reviewers and agents read |
 
 ## Set Up the Workflow
@@ -17,7 +18,7 @@
 bunx guren add review
 ```
 
-`add review` installs the Change workflow, which runs `bunx guren change:evidence` on every pull request and every push to `main`. It is for an application at the root of its repository, since GitHub reads workflows from there alone, and it refuses one below it. The command writes six files once (eight for an app whose harness includes Cursor, with `APPROVAL_POLICY.md` and `.cursor/BUGBOT.md`), and a re-run leaves each one that exists alone unless you pass `--force`, which replaces every one but `REVIEW.md`:
+`add review` installs the Change workflow, which runs `bunx guren change:evidence` on every pull request and every push to `main`. It is for an application at the root of its repository, since GitHub reads workflows from there alone, and it refuses one below it. The command writes seven files once (nine for an app whose harness includes Cursor, with `APPROVAL_POLICY.md` and `.cursor/BUGBOT.md`), and a re-run leaves each one that exists alone unless you pass `--force`, which replaces every one but `REVIEW.md`:
 
 - `guren.review.ts`, the review policy (below).
 - `REVIEW.md`, which Claude Code Review reads: your rules for a reviewer, and a block `bunx guren change:policy` generates from the application (what `change:lane` always puts at `high`, the models with sensitive columns, the routes that change data with the middleware and the policies their action names, which says where to look rather than that a policy is enforced, and the routes agents can call on the surfaces they are exposed to). Once it exists, only its generated block is rewritten, by `change:policy`. It is not written when the application does not load, since a block describing nothing would read as current.
@@ -35,6 +36,7 @@ bunx guren add review
           overwrite: true
 ```
  The job fails only when the gate fails: the summary and the record are kept when it does, and a failed upload does not fail it. Add `--no-deps` to the evidence step if the runner cannot reach the npm registry.
+- `.github/workflows/sweep.yml` runs `bunx guren sweep --file` every Monday and on demand, with `issues: write` ([`sweep`](#sweep)).
 - `.github/pull_request_template.md` asks for the issue and the plan, and asks the reviewer, in text the pull request shows, for one `lane:` label: the review the change needed in their own judgement, whatever floor the workflow printed. The job summary repeats the request, since a pull request opened with `gh pr create --body` never uses the template.
 - `.github/ISSUE_TEMPLATE/feature.md` and `defect.md`.
 - For an app whose agent harness includes Cursor (`bunx guren agent:init --target cursor`), `APPROVAL_POLICY.md`, which Cursor's PR Routing & Approval reads: approve only a pull request whose Change evidence reads `eligible for low`. `change:policy` then also keeps `.cursor/BUGBOT.md`, which Bugbot includes on every review, with the same block, cut to what is always read by a person when the whole file, your rules included, would pass the 30,000 characters Bugbot reads; one that passes it even so is refused, and neither file is written.
@@ -229,7 +231,8 @@ bunx guren factory:status
 | verify | every workflow under the repository's `.github/workflows/` | an enabled step's `run:` calls `change:evidence`; one calling only the bare gate is `partial` |
 | review | `REVIEW.md` and the files `change:policy` keeps beside it | `change:policy --check` finds every generated block current; an application that does not read is `unknown` |
 | merge | `guren.review.ts`, and with `--remote` the default branch's rulesets and branch protection through `gh` | the branch needs a pull request and the review policy reads; without `--remote`, with no `gh` or login, or with branch protection the token cannot read, `unknown` |
-| release, operate, maintain | nothing yet | always `unknown` in this version |
+| release, operate | nothing yet | always `unknown` in this version |
+| maintain | every workflow under the repository's `.github/workflows/` | an enabled step's `run:` calls `guren sweep --file` for this application (its `--app`, or a `cd` into it on the same line); one running `guren sweep` without `--file` files nothing and is `partial` |
 | learn | `docs/lessons/` | a lesson is kept there |
 
 At merge, it does not read who may bypass a ruleset, or whether agents open pull requests under the owner's login, which the native floor does not hold. For an application below the repository root, the hints name the files to add at the root, since GitHub reads `.github/` there alone.
@@ -282,6 +285,29 @@ With `--remote`, it also reads the pull requests merged in the window through yo
 - the default bar for enforcing the low lane, each condition with its number: at least 50 pull requests with a record over at least four weeks, no low change reverted or labelled high, and at most one in twenty labelled medium. A low change reverted or labelled high fails it at once. Otherwise it is not judged while a pull request in the window has no readable record or no `lane:` label, the list was cut at the limit, or the checkout's history may lack a revert (a shallow clone, or a pull request merged in the window that the current branch does not contain).
 
 An expired record, a run that has not finished and a pull request GitHub did not return are counted as not read, with the reason, and never given a floor; what was not read on GitHub is listed after the numbers. Each record is downloaded to a temporary directory and removed, so the checkout is still not written. Without `--remote` the command does not call GitHub.
+
+## `sweep`
+
+```bash
+bunx guren sweep
+```
+
+`sweep` runs the checks that report without writing, one after another, and groups what they find by class, one class per command:
+
+| Class | What it reads |
+| --- | --- |
+| dependencies | the dependency advisories of `guren audit` (its `deps:*` findings), with the Bun versions the app runs on |
+| harness | `guren agent:sync --dry-run`: managed harness files that differ from the installed `@guren/cli`'s templates |
+| docs | `guren check --docs` |
+| spec | `guren check --spec` |
+| review | `guren change:policy --check` |
+| line | `guren factory:status`, each stage `missing` or `partial`, or `unknown` with a command that moves it |
+
+A command that throws or reads short (a dependency scan or Bun runtime check that did not complete, a directory `check --docs` could not list, a spec view that could not be regenerated, a line stage that did not read) is listed as not read with the reason, never as clean. Without `--file` the command writes nothing and exits 0; `--json` prints the report.
+
+With `--file`, it keeps one GitHub issue per class through your own `gh`, labelled `guren:sweep`. A class with findings opens its issue, or rewrites the body of the one already open and adds a comment when a finding is new since the last run (the body marks it **new**). A class whose command did not report whole is filed too, saying so, and keeps the findings it missed counted as filed, so they are not announced again once it reads whole. A class that comes back clean closes its issue with a comment. Each issue is found by a marker on the first lines of its body, so an issue written by hand with the same title is left alone, and two applications in one repository keep separate issues. Where two open issues carry the same class's marker, the older is kept and the newer closed as its duplicate. The sweep fixes nothing: each issue reaches the Dev Center's inbox as intake, where a person plans it, assigns it or closes it. An issue whose only label is `guren:sweep` still counts as untriaged. The command exits 1 when `gh` cannot list the issues or an issue could not be written.
+
+The workflow `guren add review` writes runs it weekly with the job's token, on the default branch whichever branch a manual run starts from, one run at a time. A repository that ran `add review` before this file existed gets it by running `add review` again, which leaves the files that exist alone.
 
 ## Lessons
 
