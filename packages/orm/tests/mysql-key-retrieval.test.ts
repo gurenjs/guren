@@ -1,8 +1,6 @@
 import { describe, expect, it } from 'bun:test'
-import { publicKeyRetrievalDefault } from '../src/mysql-key-retrieval'
+import { driverAcceptsKeyRetrievalOption, publicKeyRetrievalDefault } from '../src/mysql-key-retrieval'
 import { describeServerDatabase } from '../src/database-description'
-
-const CURRENT = '3.26.1'
 
 describe('publicKeyRetrievalDefault', () => {
   it.each([
@@ -10,35 +8,55 @@ describe('publicKeyRetrievalDefault', () => {
     'mysql://root:guren@localhost:33306/guren_smoke',
     'mysql://guren:guren@[::1]:3306/guren',
   ])('opts in for the loopback address in %s', (url) => {
-    expect(publicKeyRetrievalDefault(url, undefined, CURRENT)).toEqual({ allowPublicKeyRetrieval: true })
+    expect(publicKeyRetrievalDefault(url, undefined, true)).toEqual({ allowPublicKeyRetrieval: true })
   })
 
   it('leaves a remote host to fetch no key over plain TCP', () => {
-    expect(publicKeyRetrievalDefault('mysql://app:secret@db.example.com:3306/app', undefined, CURRENT)).toEqual({})
+    expect(publicKeyRetrievalDefault('mysql://app:secret@db.example.com:3306/app', undefined, true)).toEqual({})
   })
 
   it('leaves the choice to a connection string that states it', () => {
-    expect(publicKeyRetrievalDefault('mysql://guren:guren@127.0.0.1:33306/guren?allowPublicKeyRetrieval=false', undefined, CURRENT)).toEqual({})
+    expect(publicKeyRetrievalDefault('mysql://guren:guren@127.0.0.1:33306/guren?allowPublicKeyRetrieval=false', undefined, true)).toEqual({})
   })
 
   it('leaves the choice to client options that state it', () => {
-    expect(publicKeyRetrievalDefault('mysql://guren:guren@127.0.0.1:33306/guren', { allowPublicKeyRetrieval: false }, CURRENT)).toEqual({})
+    expect(publicKeyRetrievalDefault('mysql://guren:guren@127.0.0.1:33306/guren', { allowPublicKeyRetrieval: false }, true)).toEqual({})
   })
 
   it('does not opt in when a client option may move the endpoint off the loopback host', () => {
-    expect(publicKeyRetrievalDefault('mysql://guren:guren@127.0.0.1:33306/guren', { host: 'db.example.com' }, CURRENT)).toEqual({})
+    expect(publicKeyRetrievalDefault('mysql://guren:guren@127.0.0.1:33306/guren', { host: 'db.example.com' }, true)).toEqual({})
   })
 
-  it('passes nothing to a mysql2 older than 3.26, which does not know the option', () => {
-    expect(publicKeyRetrievalDefault('mysql://guren:guren@127.0.0.1:33306/guren', undefined, '3.23.2')).toEqual({})
-  })
-
-  it('opts in when the installed mysql2 version cannot be read', () => {
-    expect(publicKeyRetrievalDefault('mysql://guren:guren@127.0.0.1:33306/guren', undefined, undefined)).toEqual({ allowPublicKeyRetrieval: true })
+  it('passes nothing to a driver that does not know the option', () => {
+    expect(publicKeyRetrievalDefault('mysql://guren:guren@127.0.0.1:33306/guren', undefined, false)).toEqual({})
   })
 
   it('reads no endpoint from a string that is not a URL', () => {
-    expect(publicKeyRetrievalDefault('not a url', undefined, CURRENT)).toEqual({})
+    expect(publicKeyRetrievalDefault('not a url', undefined, true)).toEqual({})
+  })
+})
+
+describe('driverAcceptsKeyRetrievalOption', () => {
+  it('reads the option off the ConnectionConfig of mysql2 3.26 and later', () => {
+    class ConnectionConfig {
+      allowPublicKeyRetrieval = false
+    }
+    expect(driverAcceptsKeyRetrievalOption({ ConnectionConfig })).toBe(true)
+  })
+
+  it('reads an older ConnectionConfig, which has no such field, as not knowing it', () => {
+    class ConnectionConfig {
+      host = 'localhost'
+    }
+    expect(driverAcceptsKeyRetrievalOption({ ConnectionConfig })).toBe(false)
+  })
+
+  it('takes a module with no ConnectionConfig, such as a deploy build stub, as current', () => {
+    expect(driverAcceptsKeyRetrievalOption({ createPool: () => undefined })).toBe(true)
+  })
+
+  it('reads the mysql2 this repository installs', async () => {
+    expect(driverAcceptsKeyRetrievalOption(await import('mysql2'))).toBe(true)
   })
 })
 

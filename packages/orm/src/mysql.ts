@@ -9,7 +9,7 @@ import type { DestructiveMigrationMode } from './migration-guard'
 import { singleFlight } from './single-flight'
 import { connectionSettings, resolveFor, type ConnectionContext, type ConnectionResolver } from './connection-context'
 import { describeServerDatabase, type DatabaseDescription } from './database-description'
-import { publicKeyRetrievalDefault } from './mysql-key-retrieval'
+import { driverAcceptsKeyRetrievalOption, publicKeyRetrievalDefault } from './mysql-key-retrieval'
 
 type MySqlConnectionOptions = Record<string, unknown>
 type MySql2Drizzle = typeof import('drizzle-orm/mysql2')
@@ -26,31 +26,20 @@ async function loadMySqlModules(): Promise<{
   drizzle: MySql2Drizzle['drizzle']
   migrate: typeof import('drizzle-orm/mysql2/migrator')['migrate']
   createPool: CreatePool
-  driverVersion: string | undefined
+  acceptsKeyRetrieval: boolean
 }> {
   try {
-    const [{ drizzle }, { migrate }, { createPool }, driverVersion] = await Promise.all([
+    const [{ drizzle }, { migrate }, mysql2] = await Promise.all([
       import('drizzle-orm/mysql2'),
       import('drizzle-orm/mysql2/migrator'),
       import('mysql2'),
-      readDriverVersion(),
     ])
-    return { drizzle, migrate, createPool, driverVersion }
+    return { drizzle, migrate, createPool: mysql2.createPool, acceptsKeyRetrieval: driverAcceptsKeyRetrievalOption(mysql2) }
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error)
     throw new Error(
       `createMySqlDatabase() requires the "mysql2" package. Install it with \`bun add mysql2\`. (${reason})`,
     )
-  }
-}
-
-async function readDriverVersion(): Promise<string | undefined> {
-  try {
-    const manifest = (await import('mysql2/package.json', { with: { type: 'json' } })) as { default?: { version?: unknown } }
-    const version = manifest.default?.version
-    return typeof version === 'string' ? version : undefined
-  } catch {
-    return undefined
   }
 }
 
@@ -113,8 +102,8 @@ export function createMySqlDatabase(options: MySqlDatabaseOptions): MySqlDatabas
     return (value ?? process.env.DATABASE_URL) || undefined
   }
 
-  function poolOptions(url: string, driverVersion: string | undefined): Parameters<CreatePool>[0] {
-    return { uri: url, ...publicKeyRetrievalDefault(url, clientOptions, driverVersion), ...clientOptions }
+  function poolOptions(url: string, acceptsKeyRetrieval: boolean): Parameters<CreatePool>[0] {
+    return { uri: url, ...publicKeyRetrievalDefault(url, clientOptions, acceptsKeyRetrieval), ...clientOptions }
   }
 
   function resolveConnectionString(): string {
@@ -167,10 +156,10 @@ export function createMySqlDatabase(options: MySqlDatabaseOptions): MySqlDatabas
         return noMigrationsToRun(summary)
       }
 
-      const { drizzle, migrate, createPool, driverVersion } = await loadMySqlModules()
+      const { drizzle, migrate, createPool, acceptsKeyRetrieval } = await loadMySqlModules()
       const url = resolveConnectionString()
       endpoint = describeConnectionEndpoint(url)
-      const migrationClient = createPool(poolOptions(url, driverVersion))
+      const migrationClient = createPool(poolOptions(url, acceptsKeyRetrieval))
 
       try {
         const migrationDb = drizzle({
@@ -197,11 +186,11 @@ export function createMySqlDatabase(options: MySqlDatabaseOptions): MySqlDatabas
 
   const database = singleFlight(async (): Promise<MySql2Database> => {
     await migrations.get()
-    const { drizzle, createPool, driverVersion } = await loadMySqlModules()
+    const { drizzle, createPool, acceptsKeyRetrieval } = await loadMySqlModules()
     const url = resolveConnectionString()
     // Held locally as well as in closure state: a newer evaluation may close
     // this client while the await below is suspended, which clears `client`.
-    const activeClient = createPool(poolOptions(url, driverVersion))
+    const activeClient = createPool(poolOptions(url, acceptsKeyRetrieval))
     client = activeClient
 
     activeKey = hotReloadKey('mysql', callSite, url)
@@ -258,9 +247,9 @@ export function createMySqlDatabase(options: MySqlDatabaseOptions): MySqlDatabas
   }
 
   async function withAdminDb<T>(callback: (db: MySql2Database) => Promise<T>): Promise<T> {
-    const { drizzle, createPool, driverVersion } = await loadMySqlModules()
+    const { drizzle, createPool, acceptsKeyRetrieval } = await loadMySqlModules()
     const url = resolveConnectionString()
-    const adminClient = createPool(poolOptions(url, driverVersion))
+    const adminClient = createPool(poolOptions(url, acceptsKeyRetrieval))
     const adminDb = drizzle({ client: adminClient } as DrizzleConfig) as unknown as MySql2Database
 
     try {

@@ -10,9 +10,9 @@ import { describeServerDatabase } from './database-description'
 export function publicKeyRetrievalDefault(
   connectionString: string,
   clientOptions: object | undefined,
-  driverVersion: string | undefined,
+  driverAcceptsOption: boolean,
 ): { allowPublicKeyRetrieval?: true } {
-  if (!acceptsKeyRetrievalOption(driverVersion)) return {}
+  if (!driverAcceptsOption) return {}
   if (clientOptions && 'allowPublicKeyRetrieval' in clientOptions) return {}
   let url: URL
   try {
@@ -27,11 +27,18 @@ export function publicKeyRetrievalDefault(
     : {}
 }
 
-// mysql2 before 3.26 fetches the key unasked and prints "Ignoring invalid configuration option" for this one.
-// An unreadable version is taken as current: a wrong guess there costs a warning, the other way a refused connect.
-function acceptsKeyRetrievalOption(version: string | undefined): boolean {
-  const match = version === undefined ? null : /^(\d+)\.(\d+)/u.exec(version)
-  if (!match) return true
-  const major = Number(match[1])
-  return major > 3 || (major === 3 && Number(match[2]) >= 26)
+/**
+ * Whether the loaded `mysql2` knows the option: before 3.26 it fetches the key unasked and
+ * prints "Ignoring invalid configuration option" for it. Read from the module, never from
+ * `mysql2/package.json`, which the deploy builds' `mysql2` stubs do not cover. A module this
+ * cannot read is taken as current: a wrong guess costs a warning, the other way a refused connect.
+ */
+export function driverAcceptsKeyRetrievalOption(mysql2: unknown): boolean {
+  const ConnectionConfig = (mysql2 as { ConnectionConfig?: unknown } | undefined)?.ConnectionConfig
+  if (typeof ConnectionConfig !== 'function') return true
+  try {
+    return 'allowPublicKeyRetrieval' in (new (ConnectionConfig as new (options: object) => object)({}))
+  } catch {
+    return true
+  }
 }
