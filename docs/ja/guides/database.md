@@ -128,6 +128,10 @@ export default defineDatabaseConfig(database, {
 })
 ```
 
+MySQL 8.4 はユーザーを `caching_sha2_password` で認証するので、サーバーの起動後に各ユーザーが初めて接続するときは、サーバーの RSA 公開鍵が要ります。TLS を使わない接続でこの鍵を受け取ると、経路の途中にいる誰かが自分の鍵にすり替えてパスワードを取り出せるため、`mysql2` ドライバーは既定では鍵を取りに行きません。接続文字列のホストがループバック（`localhost`、`127.0.0.1`、`::1`）のときは、`createMySqlDatabase` がドライバーの `allowPublicKeyRetrieval` を有効にするので、手元の MySQL コンテナにはそのまま接続できます。リモートのサーバーでは有効にしないので、クライアントオプションの `ssl` で TLS 接続にするか、サーバーの公開鍵を `serverPublicKey` に渡してください。
+
+`drizzle-kit studio` のように自分で接続を開くツールには、この既定は効きません。手元のサーバーに接続するときは、ツールが読む URL に `?allowPublicKeyRetrieval=true` を付けます。
+
 ### Aurora Serverless（AWS Data API）
 
 AWS Lambda から、RDS Data API を有効にした Aurora Serverless v2 に接続する場合は、`createAwsDataApiDatabase` を使います。Data API は HTTP で通信するので、接続プールを管理する必要がなく、Lambda 関数を VPC 内に置く必要もありません。

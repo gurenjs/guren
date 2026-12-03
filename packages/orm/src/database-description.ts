@@ -34,6 +34,7 @@ const ENDPOINT_NEUTRAL_KEYS: Record<'postgres' | 'mysql', ReadonlySet<string>> =
     'keepAliveInitialDelay', 'ssl', 'timezone', 'charset', 'typeCast', 'connectTimeout', 'user', 'password',
     'database', 'port', 'dateStrings', 'decimalNumbers', 'supportBigNumbers', 'bigNumberStrings', 'jsonStrings',
     'multipleStatements', 'namedPlaceholders', 'rowsAsArray', 'nestTables', 'compress', 'debug', 'trace',
+    'allowPublicKeyRetrieval', 'serverPublicKey',
   ]),
 }
 
@@ -52,7 +53,8 @@ export function describeServerDatabase(
   if (connectionString.includes(REDACTED)) return { dialect, location: 'unknown', reason: 'The connection string is the placeholder the env reader writes for a missing or invalid value.' }
   const neutral = ENDPOINT_NEUTRAL_KEYS[dialect]
   const option = Object.keys(clientOptions ?? {}).find((key) => !neutral.has(key))
-  if (option) return { dialect, location: 'unknown', reason: `The client options set \`${option}\`, which may choose the endpoint.` }
+  // Against undefined, not truthiness: an empty key must not hide a `host` after it.
+  if (option !== undefined) return { dialect, location: 'unknown', reason: `The client options set \`${option}\`, which may choose the endpoint.` }
   let url: URL
   try {
     url = new URL(connectionString)
@@ -61,7 +63,7 @@ export function describeServerDatabase(
   }
   // mysql2 applies every query key as a client option; postgres.js reads host only from the authority.
   const query = [...url.searchParams.keys()].find((key) => dialect === 'mysql' ? !neutral.has(key) : key === 'host' || key === 'hostaddr')
-  if (query) return { dialect, location: 'unknown', reason: `The connection string's query sets \`${query}\`, which may choose the endpoint.` }
+  if (query !== undefined) return { dialect, location: 'unknown', reason: `The connection string's query sets \`${query}\`, which may choose the endpoint.` }
   const hostname = url.hostname.toLowerCase()
   if (hostname === '') return { dialect, location: 'unknown', reason: 'The connection string names no host.' }
   return isLoopbackHost(hostname)

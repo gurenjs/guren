@@ -124,6 +124,9 @@ export default defineDatabaseConfig(database, {
 })
 ```
 
+MySQL 8.4 signs users in with `caching_sha2_password`, which needs the server's RSA public key the first time a user connects after the server starts. The `mysql2` driver refuses to fetch that key over a connection without TLS, because anyone on the network path could swap in their own key and recover the password. When the connection string names a loopback host (`localhost`, `127.0.0.1` or `::1`), `createMySqlDatabase` sets the driver's `allowPublicKeyRetrieval` option for you, so a local MySQL container works as it is. For a remote server it does not: connect over TLS with the `ssl` client option, or pass the server's key as `serverPublicKey`.
+
+Tools that open their own connection, such as `drizzle-kit studio`, do not get that default. Against a local server, add `?allowPublicKeyRetrieval=true` to the URL they read.
 
 ### Aurora Serverless (AWS Data API)
 
