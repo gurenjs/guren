@@ -182,6 +182,7 @@ describe('factoryStatus (RFC 0040 §12)', () => {
     expect(await maintainOf('      - run: echo bunx guren sweep --file --app apps/shop\n')).toBe('missing')
     expect(await maintainOf('      - run: bunx guren sweep --app apps/shop # --file\n')).toBe('partial')
     expect(await maintainOf('      - run: bunx guren sweep --file --app apps/shop\n')).toBe('partial')
+    expect(await maintainOf('      - run: bunx guren sweep --file --app apps/shop && echo --numbers\n')).toBe('partial')
     expect(await maintainOf('      - run: bunx guren sweep --file --numbers --app ./apps/shop/\n')).toBe('ready')
     expect(await maintainOf('      - run: cd apps/shop && bunx guren sweep --numbers --file\n')).toBe('ready')
   })

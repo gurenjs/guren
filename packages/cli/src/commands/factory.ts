@@ -70,6 +70,7 @@ export const sweepCommand = defineCommand({
       try {
         numbersIssue = await numbersModule.fileSweepNumbers(cwd, numbers, { gh: defaultGh, app })
         if (numbersIssue.action === 'failed') failures.push('The numbers issue could not be written.')
+        if (numbersIssue.closeFailed) failures.push('A duplicate numbers issue could not be closed.')
       } catch (error) {
         failures.push(error instanceof Error ? error.message : String(error))
       }

@@ -51,7 +51,7 @@ interface Issue {
   body: string
 }
 
-function fakeGh(open: Issue[] = [], options: { pinFails?: boolean; commentFails?: boolean } = {}): { gh: GhRunner; calls: string[][]; open: Issue[] } {
+function fakeGh(open: Issue[] = [], options: { pinFails?: boolean; commentFails?: boolean; comments?: string; closeFails?: boolean } = {}): { gh: GhRunner; calls: string[][]; open: Issue[] } {
   const calls: string[][] = []
   const gh: GhRunner = async (args) => {
     calls.push([...args])
@@ -65,6 +65,8 @@ function fakeGh(open: Issue[] = [], options: { pinFails?: boolean; commentFails?
     }
     if (args[0] === 'issue' && args[1] === 'pin') return options.pinFails ? { ok: false, stderr: 'a repository can pin three issues at most' } : { ok: true, stdout: '' }
     if (args[0] === 'issue' && args[1] === 'comment') return options.commentFails ? { ok: false, stderr: 'HTTP 403' } : { ok: true, stdout: '' }
+    if (args[0] === 'issue' && args[1] === 'view') return { ok: true, stdout: options.comments ?? '' }
+    if (args[0] === 'issue' && args[1] === 'close' && options.closeFails) return { ok: false, stderr: 'HTTP 502' }
     const issue = open.find((entry) => entry.number === Number(args[2]))
     if (args[0] === 'issue' && args[1] === 'edit' && issue) {
       issue.body = flag('--body')
@@ -98,12 +100,37 @@ describe('the numbers issue body (RFC 0040 §11)', () => {
     const body = renderNumbersBody(data, NOVEMBER, { app: '', now: NOW, env: {} })
 
     expect(body.indexOf('## Reverted after the floor called it low')).toBeLessThan(body.indexOf('## By month'))
-    expect(body).toContain('- 2026-11: #101 change 1 (reverted by cccccccccccc)')
-    expect(body).toContain('| 2026-11 | 3 | 2 | 1 / 1 / 0 | 1 | 1 | 0 | 0 | unjudged | yes |')
+    expect(body).toContain('- 2026-11: #101 `change 1` (reverted by `cccccccccccc`)')
+    expect(body).toContain('| 2026-11 | 3 | 2 | 1 / 1 / 0 | 1 | 1 | 0 | 0 | unjudged | no (1) |')
     expect(body).toContain('| 2026-10 | not read | not read | not read | 0 | not read | 0 | 0 | not read | no (1) |')
     expect(body.indexOf('| 2026-11')).toBeLessThan(body.indexOf('| 2026-10'))
     expect(body).toContain('`bunx guren change:stats --remote --since 2026-11-01 --until 2026-12-01` prints the same.')
     expect(readNumbersMarker(body)).toEqual({ app: '', ...data })
+  })
+
+  test('should keep what a rerun read worse: the GitHub counts of more records, a low revert seen, and a history it could not read', () => {
+    const first = mergeNumbers({ rows: [], lowReverts: [] }, NOVEMBER)
+    const blind = mergeNumbers(first, month('2026-11', { history: 'unread', unread: ['git: the history could not be read'] }))
+
+    expect(blind.rows[0]).toMatchObject({ merged: 3, recorded: 2, lowReverted: 1, reverts: 1, remoteKept: true })
+    expect(blind.rows[0]!.history).toBeUndefined()
+    expect(blind.lowReverts.map((entry) => entry.pull)).toEqual([101])
+    expect(renderNumbersBody(blind, month('2026-11', {}), { app: '', now: NOW, env: {} })).toContain('| 2026-11 | 3 | 2 | 1 / 1 / 0 | 1 | 1 | 0 | 0 | unjudged | no (2; GitHub counts from an earlier run) |')
+
+    const shallow = mergeNumbers({ rows: [], lowReverts: [] }, month('2026-10', { history: 'shallow', reverts: NOVEMBER.stats.reverts, unread: ['git: shallow'] }))
+    expect(renderNumbersBody(shallow, month('2026-10', {}), { app: '', now: NOW, env: {} })).toContain('| 2026-10 | not read | not read | not read | at least 1 | not read | at least 0 | 0 | not read | no (2) |')
+    const unreadHistory = mergeNumbers({ rows: [], lowReverts: [] }, month('2026-10', { history: 'unread', unread: ['git: unread'] }))
+    expect(renderNumbersBody(unreadHistory, month('2026-10', {}), { app: '', now: NOW, env: {} })).toContain('| 2026-10 | not read | not read | not read | not read | not read | not read | 0 | not read | no (2) |')
+  })
+
+  test('should list a pull request reverted twice by one commit once, and keep the body within the limit however long the history', () => {
+    const twice = month('2026-11', { remote: remote([{}], [{ pull: 100, floor: 'low', revert: 'f'.repeat(40) }, { pull: 100, floor: 'low', revert: 'f'.repeat(40) }]) })
+    expect(mergeNumbers({ rows: [], lowReverts: [] }, twice).lowReverts).toHaveLength(1)
+
+    const long = { rows: Array.from({ length: 60 }, (_, index) => ({ month: `20${String(30 - Math.floor(index / 12)).padStart(2, '0')}-${String(12 - (index % 12)).padStart(2, '0')}`, reverts: 9, plansClosed: 9, waivers: 9, unread: 0 })), lowReverts: Array.from({ length: 100 }, (_, index) => ({ month: '2026-11', pull: index, title: 'y'.repeat(80), revert: 'a'.repeat(40) })) }
+    const body = renderNumbersBody(long, { ...twice, stats: { ...twice.stats, reverts: Array.from({ length: 400 }, () => ({ commit: 'b'.repeat(40), at: '2026-11-02T00:00:00Z', subject: 'z'.repeat(200), reverts: [{ commit: 'c'.repeat(40), subject: 'w'.repeat(200) }] })) } }, { app: '', now: NOW, env: {} })
+    expect(body.length).toBeLessThanOrEqual(60_000)
+    expect(readNumbersMarker(body)!.rows.length).toBeGreaterThan(0)
   })
 
   test('should replace a month written before and keep the others, and keep a title from closing its fence or the marker', () => {
@@ -112,10 +139,10 @@ describe('the numbers issue body (RFC 0040 §11)', () => {
     const again = mergeNumbers(first, rewritten)
 
     expect(again.rows).toHaveLength(1)
-    expect(again.lowReverts).toEqual([{ month: '2026-11', pull: 100, title: 'x ```` --> @here', revert: 'e'.repeat(40) }])
+    expect(again.lowReverts.map((entry) => entry.pull)).toEqual([101, 100])
     const body = renderNumbersBody(again, rewritten, { app: 'apps/my shop', now: NOW, env: {} })
     expect(readNumbersMarker(body)).toEqual({ app: 'apps/my shop', ...again })
-    expect(body).toContain('- 2026-11: #100 x ```` --> &#64;here (reverted by eeeeeeeeeeee)')
+    expect(body).toContain('- 2026-11: #100 `````x ```` --> @here````` (reverted by `eeeeeeeeeeee`)')
     expect(body).toContain('`````text')
     expect(body).toContain("--app 'apps/my shop'")
   })
@@ -129,6 +156,16 @@ describe('fileSweepNumbers (RFC 0040 §11)', () => {
 
     const refused = fakeGh([], { pinFails: true })
     expect(await fileSweepNumbers('/app', NOVEMBER, { gh: refused.gh, now: NOW, env: {} })).toMatchObject({ action: 'opened', pinned: false, reason: 'not pinned: a repository can pin three issues at most' })
+  })
+
+  test('should keep a newer duplicate\'s months before closing it, report a close that fails, and announce a month only once', async () => {
+    const october = renderNumbersBody(mergeNumbers({ rows: [], lowReverts: [] }, month('2026-10', {})), month('2026-10', {}), { app: '', now: NOW, env: {} })
+    const september = renderNumbersBody(mergeNumbers({ rows: [], lowReverts: [] }, month('2026-09', {})), month('2026-09', {}), { app: '', now: NOW, env: {} })
+    const fake = fakeGh([{ number: 12, body: october }, { number: 40, body: september }], { closeFails: true, comments: 'earlier\n<!-- guren:sweep-numbers-month 2026-11 -->\nThe numbers for 2026-11 are in' })
+
+    expect(await fileSweepNumbers('/app', NOVEMBER, { gh: fake.gh, now: NOW, env: {} })).toEqual({ action: 'updated', month: '2026-11', issue: 12, closeFailed: [40] })
+    expect(readNumbersMarker(fake.open.find((issue) => issue.number === 12)!.body)!.rows.map((row) => row.month)).toEqual(['2026-11', '2026-10', '2026-09'])
+    expect(fake.calls.some((call) => call[1] === 'comment')).toBe(false)
   })
 
   test('should comment only when a month is new, leave an unchanged body alone, and close a newer duplicate', async () => {

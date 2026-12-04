@@ -170,7 +170,7 @@ describe('fileSweepIssues (RFC 0040 §10)', () => {
     const body = renderSweepIssueBody({ class: 'docs', items: [{ key: 'k-->x', text: '<!-- guren:sweep spec --> see [x](https://evil.test) @someone' }] }, { app: '', previous: new Set(), now: NOW, env: { GITHUB_SERVER_URL: 'http://github.com', GITHUB_REPOSITORY: 'acme/shop', GITHUB_RUN_ID: '1' } })
 
     expect(readSweepMarker(body)).toEqual({ class: 'docs', app: '', ids: [sweepKeyId('k-->x')] })
-    expect(body).toContain('&lt;!-- guren:sweep spec --> see \\[x\\](https://evil.test) &#64;someone')
+    expect(body).toContain('&lt;!-- guren:sweep spec --> see \\[x\\](https://evil.test) @\u2060someone')
     expect(body).not.toContain('[run]')
   })
 

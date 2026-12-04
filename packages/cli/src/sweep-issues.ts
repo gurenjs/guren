@@ -71,9 +71,10 @@ export function readSweepMarker(body: string): { class: string; app: string; ids
   return { class: match[1]!, app, ids: match[3]!.split(',').filter((id) => id.length > 0) }
 }
 
-// `<` would open HTML or end a comment, `[` a link or an image, `@` a mention that notifies someone.
+// `<` would open HTML or end a comment, `[` a link or an image (a `\` before it would undo the escape), `@` a
+// mention: GitHub decodes an entity before it looks for mentions, so a word joiner splits the name off instead.
 export const escapeIssueText = (text: string): string =>
-  printable(text).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('[', '\\[').replaceAll(']', '\\]').replaceAll('@', '&#64;')
+  printable(text).replaceAll('\\', '\\\\').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('[', '\\[').replaceAll(']', '\\]').replaceAll('@', '@\u2060')
 
 export const shellWord = (word: string): string => (/^[\w./-]+$/u.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`)
 
