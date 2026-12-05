@@ -1,5 +1,7 @@
 import type { Authenticatable } from '@guren/server'
 
+import { assertObjectsOrdered, unreadableOrder } from './order'
+import type { OrderExpectation, OrderObjectRows } from './order'
 import { testingHeaderValue } from './testing-header'
 
 /**
@@ -239,6 +241,32 @@ export class TestResponse {
 
     if (!body.includes(text)) {
       throw new Error(`Expected body to contain "${text}"`)
+    }
+
+    return this
+  }
+
+  /**
+   * Assert the rows of an Inertia prop or of the JSON body are in the given order,
+   * and that the rows could have shown a violation (RFC 0046 §2).
+   */
+  async assertOrdered(expectation: OrderExpectation<OrderObjectRows>): Promise<this> {
+    const { rows, by } = expectation
+    let body: unknown
+    try {
+      body = await this.json()
+    } catch {
+      throw unreadableOrder('the response body is not JSON', by)
+    }
+
+    if ('prop' in rows) {
+      const props = getNestedValue(body, 'props')
+      assertObjectsOrdered(getNestedValue(props, rows.prop), `the Inertia prop "${rows.prop}"`, by)
+    } else if ('json' in rows) {
+      const value = rows.json === '' ? body : getNestedValue(body, rows.json)
+      assertObjectsOrdered(value, rows.json === '' ? 'the JSON body' : `the JSON body at "${rows.json}"`, by)
+    } else {
+      throw new Error('assertOrdered(): a response is read with `rows: { prop: … }` or `rows: { json: … }`')
     }
 
     return this

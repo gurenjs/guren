@@ -101,7 +101,9 @@ result.stderr // string[]
   `@guren/server` changes, and the `@guren/testing` peer floor (2.36.0)
   already has the constructor and both accessors.
 - **It rejects a name the kernel has not registered**, and `help` and `list`,
-  which the kernel answers itself. `ConsoleKernel.handle()` returns exit 1
+  which the kernel answers itself (**amended in implementation:** `--help`,
+  `-h` and the empty name as well, which `handle()` answers the same way
+  whatever is registered under them). `ConsoleKernel.handle()` returns exit 1
   for an unknown name, so without this a behaviour that expects exit 1 would
   pass against a command that does not exist. A result therefore always
   comes from the command.
@@ -154,6 +156,17 @@ the earlier one under `by`, compared key by key.
   written by `toISOString()` compare in time order.
 - A field of a line is a string. `as: 'number'` parses it first, and a value
   that is not a finite number fails the assertion.
+  **Amended in implementation:** `as: 'number'` parses a string of a `prop`
+  or `json` row the same way (a decimal column a resource serializes as
+  `"9.50"`), and a number passes as it is. The grammar is a plain decimal
+  with an optional exponent, surrounding whitespace ignored, so `Infinity`
+  and a hexadecimal literal fail. An integer past 2^53, parsed or already a
+  number, is `unreadable` as well: two such ids can round to one number and
+  read as a tie. So is a decimal string of more than 15 significant digits,
+  or one too small for a number to hold, for the same reason; a JSON number
+  is read as the parser gave it. Two values are of different types as the
+  rows hold them, so `1` beside `"2"` is `unreadable` under `as: 'number'`
+  too. A key of `by` that is not one of `fields` is `unreadable` as well.
 - Every key of `by` is read on every row, whether or not an earlier key
   decided the pair. A missing key, a `null`, two values of different types,
   a line whose field count is not `fields.length`, and a `rows` path that
@@ -188,6 +201,12 @@ Order violated: publishedAt asc, at rows 1 and 2
   2: 14\tThursday, later\t2026-12-10T09:00:00.000Z
 guren:order {"outcome":"violated","key":"publishedAt","at":1,"rows":["12\tFriday\t2026-12-11T09:00:00.000Z","14\tThursday, later\t2026-12-10T09:00:00.000Z"]}
 ```
+
+**Amended in implementation:** the payload of an `unexercised` or
+`unreadable` failure also carries `reason`, the sentence its first line
+shows, since neither can be rebuilt from `key` and `at` (a body that is not
+JSON has neither). `at` is the 1-based number of the earlier row of a
+violated pair, and of the row an `unreadable` failure names.
 
 `outcome` is `violated`, `unexercised` or `unreadable`. A row from `lines` is
 the line; a row from `prop` or `json` is the values of the `by` keys, since

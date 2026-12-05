@@ -217,6 +217,8 @@ test('send-digest reports how many digests went out', async () => {
 })
 ```
 
+In a test that already has a `TestApp`, `http.console(kernel, 'send-digest')` runs the command and returns its exit code, keeps what it printed apart from its errors, and puts the kernel's output back afterwards. See [Testing](./testing.md#console-commands).
+
 ## Calling One Command From Another
 
 `this.call()` runs another registered command and returns its exit code:

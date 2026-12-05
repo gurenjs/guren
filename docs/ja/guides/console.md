@@ -214,6 +214,8 @@ test('send-digest reports how many digests went out', async () => {
 })
 ```
 
+`TestApp` を使っているテストでは、`http.console(kernel, 'send-digest')` でコマンドを実行して終了コードを受け取れます。通常の出力とエラーが分けて返され、カーネルの出力は呼び出しのあとで元に戻ります。詳しくは[テストガイド](./testing.md#コンソールコマンド)を参照してください。
+
 ## コマンドから別のコマンドを呼ぶ
 
 `this.call()` を使うと、登録済みの別のコマンドを実行して、その終了コードを受け取れます。
