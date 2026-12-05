@@ -450,6 +450,88 @@ test('placing an order queues the processing job', async () => {
 
 5 つとも `clear()` を持っているので、複数のテストで同じフェイクを使い回すときは記録を消せます。
 
+## コンソールコマンド
+
+`http.console()` は、コンソールコマンドをテストのプロセス内で実行し、終了コードと出力を返します。`src/console.ts` がエクスポートしているカーネルとコマンド名を渡し、続けて引数をターミナルで打つときと同じ形で並べます。
+
+```ts
+import { kernel } from '../src/console'
+
+test('posts:scheduled lists the posts waiting to publish', async () => {
+  const result = await http.console(kernel, 'posts:scheduled', '--days=7')
+
+  result.assertExitCode(0)
+  expect(result.stdout).toContain('2 posts scheduled')
+})
+```
+
+`result.stdout` と `result.stderr` は、色のない出力を 1 行ずつ入れた配列です。`stdout` には、コマンドの出力（`this.line()`、`this.info()`、`this.table()`）に書いた内容がすべて入ります。`stderr` には `this.error()` の内容が入り、コマンドが投げたエラーのメッセージもここに含まれます。`assertExitCode()` が失敗したときは、`stderr` の末尾の数行がメッセージに表示されます。
+
+次の点に注意してください。
+
+- カーネルには、テスト対象のアプリケーションの上に作ったものを渡します。別のカーネルで実行すると、コマンドはテストがフェイクをバインドしていないコンテナからサービスを解決します。
+- カーネルに登録されていない名前は拒否されます。カーネル自身が応答する `help` と `list` も同じです。そのため、終了コード `1` を期待するテストが、存在しないコマンドを相手に通ることはありません。
+- `console.log` で出した行は取り込まれません。コマンドの出力を通して書いてください。
+- 入力を求めるコマンド（`ask()`、`confirm()`、`choice()`、`secret()`）はターミナルからの入力を待つので、テストでは実行できません。
+- 同じカーネルへの呼び出しは、テストが同時に始めても 1 つずつ順番に実行されます。
+
+## 並び順のアサーション
+
+`assertOrdered()` は、行が指定した順に並んでいることを確かめます。失敗したときは、順序に反している 2 行がメッセージに表示されます。コンソールコマンドの結果とレスポンスのどちらでも使えます。
+
+コマンドの場合は、出力の 1 行をどうフィールドに分けるかと、並び替えに使うキーを指定します。
+
+```ts
+const result = await http.console(kernel, 'posts:scheduled')
+
+result.assertOrdered({
+  rows: { lines: { separator: 'tab', fields: ['id', 'title', 'publishedAt'] } },
+  by: [
+    { key: 'publishedAt', direction: 'asc' },
+    { key: 'id', direction: 'asc', as: 'number' },
+  ],
+})
+```
+
+レスポンスの場合は、配列のある場所を指定します。
+
+```ts
+await http.json().get('/posts/1')
+  .assertInertia('posts/Show')
+  .assertOrdered({ rows: { prop: 'comments' }, by: [{ key: 'id', direction: 'asc' }] })
+
+await http.json().get('/api/posts')
+  .assertOrdered({ rows: { json: 'data' }, by: [{ key: 'publishedAt', direction: 'desc' }] })
+```
+
+| `rows` | 読み取る場所 | 1 行の中身 |
+|--------|-----------|----------|
+| `{ lines: { separator, fields } }` | `stdout` の各行。空行は除き、`tab`、`comma`、連続する `space` のいずれかで分ける | 名前を付けたフィールド |
+| `{ prop: 'comments' }` | Inertia ページの props の中の、ドット区切りのパス | オブジェクト |
+| `{ json: 'data' }` | JSON ボディの中の、ドット区切りのパス。`''` はボディそのもの | オブジェクト |
+
+数値は数値として、文字列は文字の順で比べるので、`toISOString()` で書いた日時は時刻の順に並びます。出力の行のフィールドは文字列なので、そのままでは `10` が `9` より前になります。数値として比べたいキーには `as: 'number'` を付けてください。レスポンスの行でも、`"9.50"` のように文字列で返る decimal 列には同じ指定が使えます。これ以外の変換は行いません。2^53 を超える整数のように数値で正確に表せない値は、丸めずに読み取れないものとして扱います。キーがない行、`null`、行によって数値と文字列が混ざるキー、フィールドの数が合わない行があると、読み取れなかったものとして失敗し、該当する行がメッセージに表示されます。
+
+### 失敗しようのない行
+
+順序の誤りを示せない行に対しても、アサーションは失敗します。`by` のどのキーも、隣り合う 2 行の順序を少なくとも 1 組は決めている必要があります。つまり、それより前のキーがすべて等しく、そのキーの値が異なる 2 行です。行が 1 つしかない場合や、上のコマンドの例で `publishedAt` が同じ投稿が 1 組もない場合は、そのキーを無視する実装でも通ってしまうので、キーがどの組の順序も決めていないこと（`unexercised`）を理由に失敗します。上の例を通すには投稿が 3 件要ります。公開日時が 2 通りあり、その一方に 2 件の投稿がある状態です。
+
+次の 2 点は、このアサーションでは確かめられません。
+
+- 期待する順に挿入した行は、並び替えをまったくしていないクエリでも通ります。行は別の順で挿入してください。
+- どの行が含まれているかは確かめません。別のアサーションで確かめてください。
+
+### 失敗の読み方
+
+```text
+Order violated: publishedAt asc, at rows 1 and 2
+  1: 12\tFriday\t2026-12-11T09:00:00.000Z
+  2: 14\tThursday, later\t2026-12-10T09:00:00.000Z
+guren:order {"outcome":"violated","key":"publishedAt","at":1,"rows":["12\tFriday\t2026-12-11T09:00:00.000Z","14\tThursday, later\t2026-12-10T09:00:00.000Z"]}
+```
+
+1 行目にキーと行の番号が、続く 2 行にその行の内容が表示されます。タブなどの制御文字はエスケープされます。レスポンスの場合、行として表示されるのは `by` のキーの値だけです。最後の行は、同じ内容をツール向けに JSON で書いたものです。`outcome` は `violated`（順序に反している）、`unexercised`（順序を決める組がない）、`unreadable`（読み取れない）のいずれかです。
+
 ## テストの実行
 
 ```bash

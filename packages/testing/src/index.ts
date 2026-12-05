@@ -11,6 +11,18 @@ export * from './notifications'
 export * from './broadcast'
 export { TestApp, PendingTestResponse, factory } from './test-app'
 export type { TestAppOptions, WorkersTestContext, WorkersTestAppOptions } from './test-app'
+export { ConsoleResult } from './console'
+export type { TestConsoleKernel } from './console'
+export { ORDER_PAYLOAD_PREFIX } from './order'
+export type {
+  OrderExpectation,
+  OrderFailure,
+  OrderKey,
+  OrderLineRows,
+  OrderObjectRows,
+  OrderOutcome,
+  OrderRows,
+} from './order'
 export { TestAgent, AgentToolResult, PendingAgentToolResult } from './agent'
 export { FakeAi } from './ai'
 export type {

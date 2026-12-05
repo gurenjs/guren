@@ -448,6 +448,88 @@ Each method takes an event class or the broadcast name a client listens for.
 
 All five also have `clear()`, for a fake kept across tests.
 
+## Console Commands
+
+`http.console()` runs one of your console commands in the test process and returns its exit code and what it printed. Pass the kernel `src/console.ts` exports, the command's name, then its arguments as you would type them:
+
+```ts
+import { kernel } from '../src/console'
+
+test('posts:scheduled lists the posts waiting to publish', async () => {
+  const result = await http.console(kernel, 'posts:scheduled', '--days=7')
+
+  result.assertExitCode(0)
+  expect(result.stdout).toContain('2 posts scheduled')
+})
+```
+
+`result.stdout` and `result.stderr` hold one entry per line, without colours. `stdout` has everything the command wrote through its output (`this.line()`, `this.info()`, `this.table()`). `stderr` has what it reported with `this.error()`, including the message of an error the command threw. A failed `assertExitCode()` prints the last lines of `stderr`.
+
+A few limits:
+
+- Pass the kernel built over the application under test. A command run through another kernel resolves its services from a container the test's fakes are not bound on.
+- A name the kernel has not registered is rejected, and so are `help` and `list`, which the kernel answers itself. A test that expects exit code `1` therefore cannot pass against a command that does not exist.
+- A line printed with `console.log` is not captured. Write through the command's output.
+- A command that prompts (`ask()`, `confirm()`, `choice()`, `secret()`) waits on the terminal, which a test does not have.
+- Calls on one kernel run one after another, even when a test starts them together.
+
+## Asserting an Order
+
+`assertOrdered()` checks that rows come back in the order you state, and a failure names the two rows that break it. A console result and a response both have it.
+
+For a command, say how a printed line splits into fields, then the keys the rows are sorted by:
+
+```ts
+const result = await http.console(kernel, 'posts:scheduled')
+
+result.assertOrdered({
+  rows: { lines: { separator: 'tab', fields: ['id', 'title', 'publishedAt'] } },
+  by: [
+    { key: 'publishedAt', direction: 'asc' },
+    { key: 'id', direction: 'asc', as: 'number' },
+  ],
+})
+```
+
+For a response, say where the array is:
+
+```ts
+await http.json().get('/posts/1')
+  .assertInertia('posts/Show')
+  .assertOrdered({ rows: { prop: 'comments' }, by: [{ key: 'id', direction: 'asc' }] })
+
+await http.json().get('/api/posts')
+  .assertOrdered({ rows: { json: 'data' }, by: [{ key: 'publishedAt', direction: 'desc' }] })
+```
+
+| `rows` | Read from | A row is |
+|--------|-----------|----------|
+| `{ lines: { separator, fields } }` | The lines of `stdout`, blank lines dropped, each split on `tab`, `comma` or runs of `space` | The fields by name |
+| `{ prop: 'comments' }` | A dot path into the props of the Inertia page | An object |
+| `{ json: 'data' }` | A dot path into the JSON body; `''` is the body itself | An object |
+
+Numbers compare as numbers and strings character by character, so timestamps written by `toISOString()` sort in time order. A field of a printed line is a string, and `10` sorts before `9` as a string: add `as: 'number'` to compare it as a number. The same option parses a string in a response row, such as a decimal column serialized as `"9.50"`. Nothing else is converted, and a value a number cannot hold exactly (an integer past 2^53) is refused instead of rounded. A missing key, a `null`, a key that is a number on one row and a string on another, and a line with the wrong number of fields all fail the assertion as unreadable, naming the row.
+
+### Rows that could not have failed
+
+The assertion also fails when the rows could not have shown a wrong order. Every key in `by` has to decide at least one pair of neighbouring rows: the two rows are equal on every earlier key and differ on this one. With a single row, or with no two posts sharing a `publishedAt` in the command example above, code that ignores the key would pass, so the assertion fails and reports the key as unexercised. That example needs three posts: two publish times, and two posts on one of them.
+
+Two things stay outside what it can check:
+
+- Rows inserted in the expected order pass against a query with no ordering at all. Insert them in another order.
+- It says nothing about which rows are present. Assert that separately.
+
+### Reading a failure
+
+```text
+Order violated: publishedAt asc, at rows 1 and 2
+  1: 12\tFriday\t2026-12-11T09:00:00.000Z
+  2: 14\tThursday, later\t2026-12-10T09:00:00.000Z
+guren:order {"outcome":"violated","key":"publishedAt","at":1,"rows":["12\tFriday\t2026-12-11T09:00:00.000Z","14\tThursday, later\t2026-12-10T09:00:00.000Z"]}
+```
+
+The first line names the key and the pair, and the next two show the rows, with tabs and other control characters escaped. For a response, a row shows only the values of the `by` keys. The last line repeats the same facts as JSON for tools to read; its `outcome` is `violated`, `unexercised` or `unreadable`.
+
 ## Running Tests
 
 ```bash

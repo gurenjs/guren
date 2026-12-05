@@ -9,6 +9,8 @@ import type {
   ServiceProviderConstructor,
 } from '@guren/server'
 import { TestResponse } from './http'
+import { runConsoleCommand, type ConsoleResult, type TestConsoleKernel } from './console'
+import type { OrderExpectation, OrderObjectRows } from './order'
 import { testingHeaderValue } from './testing-header'
 import { TestAgent, type AgentTestBridge } from './agent'
 import { createFakeAi, preloadFakeAiRuntime, type FakeAi } from './ai'
@@ -323,6 +325,14 @@ export class PendingTestResponse implements PromiseLike<TestResponse> {
   }
 
   /**
+   * Assert the rows of an Inertia prop or of the JSON body are in the given order,
+   * and that the rows could have shown a violation (RFC 0046 §2).
+   */
+  assertOrdered(expectation: OrderExpectation<OrderObjectRows>): PendingTestResponse {
+    return new PendingTestResponse(this.promise.then((r) => r.assertOrdered(expectation)))
+  }
+
+  /**
    * Assert the response has a specific cookie.
    */
   assertCookie(name: string, value?: string): PendingTestResponse {
@@ -595,6 +605,17 @@ export class TestApp {
    */
   agent(): TestAgent {
     return new TestAgent(this.agentBridge())
+  }
+
+  /**
+   * Run a registered console command in process and capture what it writes to its
+   * output (RFC 0046 §1). `kernel` is the application's own, as `src/console.ts` exports
+   * it: any other kernel resolves from a container the test's fakes are not bound on.
+   * @example
+   * const result = await app.console(kernel, 'posts:scheduled', '--days=7')
+   */
+  console(kernel: TestConsoleKernel, name: string, ...args: string[]): Promise<ConsoleResult> {
+    return runConsoleCommand(kernel, name, args)
   }
 
   // oxlint-disable-next-line guren/comment-length -- public API whose @example is the documented entry point
