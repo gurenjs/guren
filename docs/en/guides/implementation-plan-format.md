@@ -289,9 +289,10 @@ A plan with an open question cannot be approved. Answer it by editing the plan: 
 The task derivation then puts one `task/screens` task after Foundation and ahead of every other task, which all wait for it:
 
 - Its `pages` step writes each added page and registers each added route whose action renders a page or redirects, on the `prototype` handler and without its `bind` and `.agent()`. These are listed under `creates`: the step is done with them once they exist, and the `http` step of their own task completes them, at `wired`. A route that returns JSON is not created there.
-- The same step completes the added validators a created route's action or a created page's form names, and the added navigation entries with no `can`. An entry with `can` goes to the `http` step of the task that adds its policy, since the screens are built before any policy.
+- The same step completes the added validators a created route's action names, or a created page's form that submits to a created route, and the added navigation entries with no `can`. An entry with `can` goes to the `http` step of the task that adds its policy, since the screens are built before any policy.
 - A behaviour on a created route that its middleware or contract answers with no action behind it, an `unauthenticated` one on a route with the `auth` middleware or a `validation` one expecting `errors` from the request's own schema (`body` for a method that sends one, `query` otherwise) and no `expect.database` or `expect.sideEffects`, moves to the screens task's `tests` step. The other behaviours stay in their task.
-- The other tasks complete an added page in their `http` step, with the action that renders it, and have no `pages` step for it.
+- The other tasks complete an added page in their `http` step, in the task of the action that renders it, and have no `pages` step for it.
+- Foundation comes before the screens task, so a route or page Foundation completes is built there as without screens first, with its validator and behaviours.
 
 `plan:status` reads an added route on the `prototype` handler as `present`, waiting for promotion to its planned action, and not as drifted. The bindings and agent tool its promotion adds are held the same way.
 

@@ -53,19 +53,22 @@ export function stepInProgress(active: { step: string } | undefined): string | u
 /** Keyed by step id, for the steps that depend on a non-fresh element, in task order. */
 export function judgeStepContext(plan: PlanDraft, freshness: PlanFreshness, derivation: PlanTaskDerivation, options: JudgeStepContextOptions = {}): Map<string, PlanStepContext> {
   const parents = planElementParents(plan)
-  const working = new Set(options.inProgress === undefined ? [] : (findPlanStep(derivation, options.inProgress)?.step.elementIds ?? []))
+  const inProgress = options.inProgress === undefined ? undefined : findPlanStep(derivation, options.inProgress)?.step
+  // What a step creates (RFC 0040 §5) is its work as much as what it completes.
+  const working = new Set(inProgress ? [...inProgress.elementIds, ...(inProgress.creates ?? [])] : [])
   const judged = freshness.elements.filter(
     (element): element is PlanElementFreshness & { verdict: PlanStepContextElement['verdict'] } =>
       element.verdict !== 'fresh' && !(element.verdict === 'stale' && working.has(element.id)),
   )
   const contexts = new Map<string, PlanStepContext>()
   for (const { task, step } of listPlanSteps(derivation)) {
-    const own = new Set([...step.elementIds, ...step.acceptanceIds])
+    const built = [...step.elementIds, ...(step.creates ?? [])]
+    const own = new Set([...built, ...step.acceptanceIds])
     const context: PlanStepContext = { stepId: step.id, taskId: task.id, stale: [], unconfirmed: [] }
     for (const element of judged) {
-      const owned = step.elementIds.includes(element.id)
+      const owned = built.includes(element.id)
       const through = (element.affects ?? []).filter((id) => own.has(id))
-      const within = step.elementIds.filter((id) => parents.get(id) === element.id)
+      const within = built.filter((id) => parents.get(id) === element.id)
       if (!owned && through.length === 0 && within.length === 0) continue
       const entry: PlanStepContextElement = {
         id: element.id,

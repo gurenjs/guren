@@ -57,7 +57,7 @@ function stepsOwning(derivation: PlanTaskDerivation, id: string): PlanDerivedSte
 const ENTITY = 'task/entity/model.comment'
 
 describe('screens first in the task derivation (RFC 0040 §5)', () => {
-  test('should derive a plan without screens exactly as before, at any version', () => {
+  test('should derive a plan without screens the same at version 5 as at version 1', () => {
     const before = parse({ ...loadCommentsPlan(), planVersion: 1 })
 
     expect(derivePlanTasks(parse({ ...loadCommentsPlan(), planVersion: 5 }))).toEqual(derivePlanTasks(before))
@@ -135,6 +135,79 @@ describe('screens first in the task derivation (RFC 0040 §5)', () => {
     expect(task(derivation, SCREENS_TASK_ID).steps[0]!.acceptanceIds).toEqual(['AC-comments-2', 'AC-comments-3'])
     expect(task(derivation, ENTITY).steps.find((step) => step.kind === 'tests')?.acceptanceIds).toEqual(expect.arrayContaining(['AC-comments-5', 'AC-comments-6', 'AC-comments-7']))
   })
+
+  test('should leave to Foundation a route it owns, with its validator and behaviours, since Foundation comes first', () => {
+    const document = screensPlan(true)
+    document.validators.push({ id: 'validator.contact', change: { kind: 'add' }, name: 'ContactPayloadSchema', fields: [] })
+    document.controllers.push({
+      id: 'controller.contact',
+      change: { kind: 'add' },
+      className: 'ContactController',
+      actions: [{ id: 'action.contact.send', change: { kind: 'add' }, name: 'send', body: 'validator.contact', authorization: { middleware: [] }, response: { kind: 'redirect', to: '/' }, rules: [] }],
+    })
+    document.routes.push({ id: 'route.contact.send', change: { kind: 'add' }, method: 'POST', path: '/contact', name: 'contact.send', action: 'action.contact.send', middleware: [], bind: [] })
+    document.tasks.push({
+      id: 'task.contact',
+      entity: 'Contact',
+      summary: 'Send a message.',
+      covers: [],
+      acceptance: [{ id: 'AC-contact-1', description: 'An empty message is refused.', kind: 'validation', actor: 'a guest', route: 'route.contact.send', given: [], expect: { status: 422, errors: ['body'] } }],
+    })
+
+    const derivation = derivePlanTasks(parse(document))
+    const screens = task(derivation, SCREENS_TASK_ID)
+
+    expect(stepsOwning(derivation, 'route.contact.send')[0]!.id.startsWith('task/foundation')).toBe(true)
+    expect(screens.steps.flatMap((step) => step.creates ?? [])).not.toContain('route.contact.send')
+    expect(stepsOwning(derivation, 'validator.contact')[0]!.id.startsWith('task/foundation')).toBe(true)
+    expect(screens.steps.flatMap((step) => step.acceptanceIds)).not.toContain('AC-contact-1')
+  })
+
+  test('should complete in the screens task no validator of a form that posts to a JSON route', () => {
+    const document = screensPlan(true)
+    document.validators.push({ id: 'validator.count', change: { kind: 'add' }, name: 'CountQuerySchema', fields: [] })
+    document.views.find((view: Loose) => view.id === 'view.comments.index').form = { validator: 'validator.count', submitsTo: 'route.comments.count', fields: [] }
+
+    const derivation = derivePlanTasks(parse(document))
+
+    expect(stepsOwning(derivation, 'validator.count').map((step) => step.id)).not.toContain(`${SCREENS_TASK_ID}/pages`)
+  })
+
+  test('should give an added page to the task of the action rendering it, whatever its props show', () => {
+    const document = screensPlan(true)
+    document.views.find((view: Loose) => view.id === 'view.comments.index').props = [{ name: 'comments', type: 'CommentData[]', resource: 'resource.comment' }]
+    document.controllers.push({
+      id: 'controller.dashboard',
+      change: { kind: 'add' },
+      className: 'DashboardController',
+      actions: [{ id: 'action.dashboard.show', change: { kind: 'add' }, name: 'show', authorization: { middleware: [] }, response: { kind: 'inertia', view: 'view.dashboard' }, rules: [] }],
+    })
+    document.routes.push({ id: 'route.dashboard', change: { kind: 'add' }, method: 'GET', path: '/dashboard', name: 'dashboard', action: 'action.dashboard.show', middleware: [], bind: [] })
+    document.views.push({ id: 'view.dashboard', change: { kind: 'add' }, page: 'dashboard/Show', purpose: 'The latest comments.', props: [{ name: 'comments', type: 'CommentData[]', resource: 'resource.comment' }], actions: [], states: {} })
+    document.tasks.push({ id: 'task.dashboard', entity: 'Dashboard', summary: 'A dashboard.', covers: ['action.dashboard.show', 'route.dashboard'], acceptance: [] })
+
+    const derivation = derivePlanTasks(parse(document))
+
+    expect(stepsOwning(derivation, 'view.dashboard')[0]!.id).toBe(stepsOwning(derivation, 'action.dashboard.show')[0]!.id)
+  })
+
+  test('should not keep a task waiting on the route of a behaviour it gave to the screens task', () => {
+    const document = screensPlan(true)
+    document.tasks.push({
+      id: 'task.audit',
+      entity: 'Audit',
+      summary: 'Who may comment.',
+      covers: [],
+      acceptance: [
+        { id: 'AC-audit-1', description: 'A guest is sent to sign in.', kind: 'unauthenticated', actor: 'a guest', route: 'route.comments.store', given: [], expect: { redirect: '/login' } },
+        { id: 'AC-audit-2', description: 'The home page answers.', kind: 'success', actor: 'a guest', route: 'home', given: [], expect: { status: 200 } },
+      ],
+    })
+
+    const derivation = derivePlanTasks(parse(document))
+
+    expect(task(derivation, 'task/story/task.audit').dependsOn).not.toContain(ENTITY)
+  })
 })
 
 describe('screens first in a revision', () => {
@@ -182,8 +255,9 @@ describe('plan:verify on a step that creates', () => {
   }
   const DERIVATION: PlanTaskDerivation = { tasks: [{ id: SCREENS_TASK_ID, title: { kind: 'screens' }, intentIds: [], dependsOn: [], steps: [STEP] }], notes: [] }
 
+  // `present` completes neither here: a created element lifted by this step would read `verified`.
   function element(id: string, section: PlanElementStatus['section'], state: PlanElementStatus['state'], file: string): PlanElementStatus {
-    return { id, section, change: 'add', label: id, state, properties: [], notes: [], completesAt: 'wired', files: [file] }
+    return { id, section, change: 'add', label: id, state, properties: [{ property: 'method', verdict: 'match', planned: 'GET', actual: 'GET' }], notes: [], completesAt: 'present', files: [file] }
   }
 
   function status(routeState: PlanElementStatus['state']): PlanStatus {
@@ -196,8 +270,8 @@ describe('plan:verify on a step that creates', () => {
 
   const passing: CapturedExec = async () => ({ exitCode: 0, stdout: '', stderr: '' })
 
-  function verifier(judged: PlanStatus): PlanVerifier {
-    return new PlanVerifier(parse(screensPlan(true)), DERIVATION, {
+  function optionsOf(judged: PlanStatus): ConstructorParameters<typeof PlanVerifier>[2] {
+    return {
       root,
       planDigest: 'digest',
       status: async () => judged,
@@ -207,15 +281,29 @@ describe('plan:verify on a step that creates', () => {
       check: async () => ({ cwd: root, checks: [], passCount: 0, warnCount: 0, failCount: 0 }),
       drizzleKit: async () => ({ bin: 'drizzle-kit', config: 'drizzle.config.ts' }),
       now: () => new Date('2026-12-05T00:00:00Z'),
-    })
+    }
   }
 
-  test('should verify once what it creates is present, short of the wired state that completes it', async () => {
+  function verifier(judged: PlanStatus): PlanVerifier {
+    return new PlanVerifier(parse(screensPlan(true)), DERIVATION, optionsOf(judged))
+  }
+
+  test('should verify once what it creates is present', async () => {
     const step = await verifier(status('present')).verify(STEP.id)
 
     expect(step.record.outcome).toBe('verified')
     expect(step.record.incomplete).toEqual([])
     expect(Object.keys(step.record.fingerprint.files).sort()).toEqual(['resources/js/pages/comments/Index.tsx', 'routes/comments.ts'])
+  })
+
+  test('should record a waived creation, so withdrawing the waiver expires the record', async () => {
+    const judged = status('planned')
+    const verifying = new PlanVerifier(parse(screensPlan(true)), DERIVATION, { ...optionsOf(judged), waived: new Set(['route.comments.index']) })
+
+    const step = await verifying.verify(STEP.id)
+
+    expect(step.record.outcome).toBe('verified')
+    expect(step.record.waived).toEqual(['route.comments.index'])
   })
 
   test('should not verify while what it creates is missing', async () => {

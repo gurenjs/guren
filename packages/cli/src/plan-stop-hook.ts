@@ -191,7 +191,7 @@ async function verifyActiveStep(appRoot: string, slug: string, records: Readonly
   }
   const verification = report.steps.find((candidate) => candidate.stepId === active.step)
   if (!verification) return withNotice({ block: false, message: `${heading}: the run did not cover the step.` })
-  const owned = new Set(step.elementIds)
+  const owned = new Set([...step.elementIds, ...(step.creates ?? [])])
   const blockedElements = report.elements.filter((element) => owned.has(element.id) && element.state === 'blocked')
   const stale = report.staleContext?.find((context) => context.stepId === active.step)?.stale ?? []
   const unobservable = await unobservableRedRuns(appRoot, records, derivation, alreadyHoldingIds(plan), active.step, verification.record)

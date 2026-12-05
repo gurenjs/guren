@@ -581,8 +581,9 @@ export function derivePlanTasks(plan: PlanDraft, options: DerivePlanTasksOptions
 
   for (const view of plan.views) {
     const group = view.page.split('/')[0]
-    const task = decide(view, { models: viewModels.get(view.id), users: renderedBy.get(view.id), collection: group, wiredThroughUsers: true })
-    // The screens task writes the page; the action that renders it completes it, at `wired`.
+    // The screens task writes the page; the action that renders it completes it, at `wired`, so its task owns it.
+    const renderer = created?.views.has(view.id) ? renderedBy.get(view.id)?.[0] : undefined
+    const task = renderer ?? decide(view, { models: viewModels.get(view.id), users: renderedBy.get(view.id), collection: group, wiredThroughUsers: true })
     if (created?.views.has(view.id)) place(task, 'views', view, { step: 'http' })
     else place(task, 'views', view, { group })
     uses(view.form?.validator, task)
@@ -639,7 +640,6 @@ export function derivePlanTasks(plan: PlanDraft, options: DerivePlanTasksOptions
       place(coveredOnce(entry.id) ?? owner.get(entry.can.policy) ?? linked ?? foundation, 'navigation', entry, { ...file, step: 'http' })
     } else place(coveredOnce(entry.id) ?? linked ?? foundation, 'navigation', entry, file)
   }
-  if (screens && created) for (const id of [...created.views, ...created.routes]) screens.creates.push(id)
 
   /** Element id → the elements whose work it needs done first. An `existing` target is already there. */
   const needs = new Map<string, string[]>()
@@ -742,6 +742,10 @@ export function derivePlanTasks(plan: PlanDraft, options: DerivePlanTasksOptions
     }
   }
   foundation.elements = foundation.elements.filter((element) => owner.get(element.id) === foundation)
+  if (screens && created) {
+    uncreateFoundationWork(plan, created, { screens, foundation, owner, intentTask, actionsById })
+    for (const id of [...created.views, ...created.routes]) screens.creates.push(id)
+  }
 
   for (const [head, unit] of units) {
     if ((slices.get(head) as Set<string>).size > 0) continue
@@ -815,6 +819,7 @@ export function derivePlanTasks(plan: PlanDraft, options: DerivePlanTasksOptions
   for (const intent of plan.tasks) {
     for (const behaviour of intent.acceptance) {
       const { route } = behaviour
+      if (created?.guarded.has(behaviour.id)) continue
       if (route !== undefined && routeIds.has(route) && hasWork.has(route)) depend(intentTask.get(intent.id), owner.get(route))
     }
   }
@@ -1129,12 +1134,14 @@ function screenElements(plan: PlanDraft, actionsById: ReadonlyMap<string, PlanDr
     routes.add(route.id)
     named.add(action.body).add(action.params).add(action.query)
   }
-  for (const view of plan.views) if (views.has(view.id)) named.add(view.form?.validator)
+  for (const view of plan.views) if (views.has(view.id) && view.form && routes.has(view.form.submitsTo)) named.add(view.form.validator)
   const validators = new Set(plan.validators.filter((validator) => validator.change.kind === 'add' && named.has(validator.id)).map((validator) => validator.id))
-  const planRoutes = new Set(plan.routes.map((route) => route.id))
+  // A route the plan does not touch is live already, whether the entry names it or gives its `existing` element.
+  const planRoutes = new Map(plan.routes.map((route) => [route.id, route.change.kind]))
+  const linkable = (route: string): boolean => routes.has(route) || (planRoutes.get(route) ?? 'existing') === 'existing'
   const navigation = new Set(
     (plan.navigation ?? [])
-      .filter((entry) => entry.change.kind === 'add' && !entry.can && (routes.has(entry.route) || !planRoutes.has(entry.route)))
+      .filter((entry) => entry.change.kind === 'add' && !entry.can && linkable(entry.route))
       .map((entry) => entry.id),
   )
   const guarded = new Set<string>()
@@ -1165,4 +1172,59 @@ function screensSteps(task: TaskDraft, step: (kind: PlanStepKind, fields?: Parti
   }
   steps.push(pages)
   return steps
+}
+
+/**
+ * Foundation comes before the screens task, so it completes nothing the screens task creates: a route Foundation
+ * owns, and a page an action of Foundation renders, are built there as without screens first, with the behaviours
+ * moved for them and the validators only they name.
+ */
+function uncreateFoundationWork(
+  plan: PlanDraft,
+  created: ScreenElements,
+  tasks: {
+    screens: TaskDraft
+    foundation: TaskDraft
+    owner: Map<string, TaskDraft>
+    intentTask: ReadonlyMap<string, TaskDraft>
+    actionsById: ReadonlyMap<string, PlanDraft['controllers'][number]['actions'][number]>
+  },
+): void {
+  const { screens, foundation, owner, intentTask, actionsById } = tasks
+  const inFoundation = (id: string): boolean => owner.get(id) === foundation
+  const routes = plan.routes.filter((route) => created.routes.has(route.id) && inFoundation(route.id))
+  if (routes.length === 0 && ![...created.views].some(inFoundation)) return
+  for (const route of routes) created.routes.delete(route.id)
+  for (const view of created.views) {
+    const rendered = plan.controllers.some((controller) =>
+      controller.actions.some((action) => action.response.kind === 'inertia' && action.response.view === view && inFoundation(action.id)),
+    )
+    if (rendered || inFoundation(view)) created.views.delete(view)
+  }
+
+  const kept = new Set<string | undefined>()
+  for (const route of plan.routes) {
+    const action = created.routes.has(route.id) ? actionsById.get(route.action) : undefined
+    if (action) kept.add(action.body).add(action.params).add(action.query)
+  }
+  for (const view of plan.views) if (created.views.has(view.id) && view.form && created.routes.has(view.form.submitsTo)) kept.add(view.form.validator)
+  for (const element of screens.elements) {
+    if (element.section !== 'validators' || kept.has(element.id)) continue
+    created.validators.delete(element.id)
+    foundation.elements.push(element)
+    owner.set(element.id, foundation)
+  }
+  screens.elements = screens.elements.filter((element) => owner.get(element.id) === screens)
+
+  const order = new Map(plan.tasks.flatMap((intent) => intent.acceptance).map((behaviour, index) => [behaviour.id, index]))
+  for (const intent of plan.tasks) {
+    for (const behaviour of intent.acceptance) {
+      if (!created.guarded.has(behaviour.id) || (behaviour.route !== undefined && created.routes.has(behaviour.route))) continue
+      created.guarded.delete(behaviour.id)
+      const task = intentTask.get(intent.id) as TaskDraft
+      task.acceptanceIds.push(behaviour.id)
+      task.acceptanceIds.sort((a, b) => (order.get(a) as number) - (order.get(b) as number))
+    }
+  }
+  screens.acceptanceIds = screens.acceptanceIds.filter((id) => created.guarded.has(id))
 }

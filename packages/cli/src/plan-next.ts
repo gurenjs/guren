@@ -440,7 +440,7 @@ export async function planNextFile(planPath: string, options: PlanNextFileOption
       taskId: task.id,
       task: task.title,
       elements: elementsOf(plan, step.elementIds, log.waivers),
-      ...(step.creates && step.creates.length > 0 ? { creates: elementsOf(plan, step.creates, new Map()) } : {}),
+      ...(step.creates && step.creates.length > 0 ? { creates: elementsOf(plan, step.creates, log.waivers) } : {}),
       ...relationshipsOf(plan, derivation, step.id),
       acceptance: plan.tasks.flatMap((intent) => intent.acceptance).filter((behaviour) => behaviours.has(behaviour.id)),
       ...stallOf(step.id),
@@ -640,7 +640,7 @@ export function formatPlanNext(report: PlanNextReport, planArgument: string): st
     }
     if (step.creates) {
       lines.push('', 'Pages to write and routes to register on their prototype fixtures, which later steps complete:')
-      for (const element of step.creates) lines.push(`  ${element.id} (${element.section})`)
+      for (const element of step.creates) lines.push(`  ${element.id} (${element.section})${element.waived ? ', waived' : ''}`)
     }
     if (step.relationships) {
       lines.push('', 'Relationships of earlier models the step completes, declared in those models\u2019 files:')
