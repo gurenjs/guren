@@ -192,7 +192,8 @@ The console name comes from the call: the name in `--command`, else the class na
 
 - is not a `make:command` call, or writes into a module (`--module`);
 - is spelled another way than the name followed by its flags, as in the example above (`-c` for `--command` and `--force` are read too);
-- registers a name the kernel answers itself (`help`, `list`, `--help`, `-h`), or one a second command of the plan also writes.
+- registers a name the kernel answers itself (`help`, `list`, `--help`, `-h`), or one a second command of the plan also writes;
+- writes the same class as a second `make:command` call of the plan, or stands beside one whose name cannot be read.
 
 A command behaviour is `success` or `state`, and cannot be marked `alreadyHolds`, since the plan generates the command it runs. It takes no `input` and expects `exitCode`, `order`, `database` and `sideEffects`; `status`, `redirect`, `inertia` and `errors` belong to a request, and `exitCode` to a command.
 

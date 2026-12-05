@@ -329,12 +329,15 @@ the application (a command class that already has the name, an app with no
 `plan:behaviour-command-task` with the placement below. Until `plan:verify`
 reads a `console()` and an `assertOrdered()` call (§4), it fails a behaviour
 that names a command or expects an order without a run, so no step holding
-one verifies on a test nothing checked, and the planning prompt asks for
-neither until then. Two refusals join `plan:behaviour-command`: a call
-spelled another way than the name followed by its flags, the one form the
-reader and the registry's parser read alike (`canonicalCall()`), with the
-signature flag given once; and `alreadyHolds` on a command behaviour, since
-the plan generates the command it runs. The allowlist's character set has no
+one verifies on a test nothing checked, and the planning prompt tells a
+producer to leave both out until then. Four refusals join
+`plan:behaviour-command`: a call spelled another way than the name followed
+by its flags, the one form the reader and the registry's parser read alike
+(`canonicalCall()`), with no flag given twice; a second `make:command` call
+of the plan that writes the same class, whose file would replace the first's;
+a second one the reader cannot read, which may write the same name; and
+`alreadyHolds` on a command behaviour, since the plan generates the command
+it runs. The allowlist's character set has no
 braces, so `--command` carries a name and never a whole signature.
 
 **Where the work lands.** A command is placed in Foundation today

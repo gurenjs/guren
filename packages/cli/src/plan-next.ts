@@ -533,8 +533,8 @@ function indent(text: string, pad: string): string {
 }
 
 function describeOrder(order: PlanOrder): string {
-  const rows = 'lines' in order.rows ? `the printed lines (${order.rows.lines.fields.join(', ')})` : 'prop' in order.rows ? `the prop ${order.rows.prop}` : order.rows.json === '' ? 'the JSON body' : `the JSON body at ${order.rows.json}`
-  return `rows of ${rows} ordered by ${order.by.map((entry) => `${entry.key} ${entry.direction}`).join(', then ')}`
+  const rows = 'lines' in order.rows ? `the printed lines (${order.rows.lines.fields.join(', ')}, split on ${order.rows.lines.separator})` : 'prop' in order.rows ? `the prop ${order.rows.prop}` : order.rows.json === '' ? 'the JSON body' : `the JSON body at ${order.rows.json}`
+  return `rows of ${rows} ordered by ${order.by.map((entry) => `${entry.key} ${entry.direction}${entry.as === undefined ? '' : ` as a ${entry.as}`}`).join(', then ')}`
 }
 
 function describeExpectation(behaviour: PlanAcceptance): string {

@@ -671,27 +671,40 @@ function checkCommandBehaviours(plan: PlanDraft, results: PlanCheckResult[]): vo
     // An id no command declares is `plan:reference`'s, and a command the allowlist refuses `plan:command`'s.
     if (call === undefined || ('unread' in call && call.unread === 'refused') || judged.has(behaviour.command)) continue
     judged.add(behaviour.command)
-    if ('unread' in call) {
-      const why = UNREAD_COMMAND[call.unread as keyof typeof UNREAD_COMMAND]
+    const unread = 'unread' in call ? call.unread : call.module === undefined ? undefined : 'module'
+    if (unread !== undefined) {
+      const why = UNREAD_COMMAND[unread as keyof typeof UNREAD_COMMAND]
       fail('plan:behaviour-command', behaviour, `Behaviour "${behaviour.id}" runs "${behaviour.command}", which ${why.en}.`, {
         message: `振る舞い「${behaviour.id}」が実行する「${behaviour.command}」${why.ja}。`,
         suggestion: '`guren make:command <Name> --command <name>` を、プロジェクト直下に生成する形で commands に書いてください。',
       }, 'State it in `commands` as `guren make:command <Name> --command <name>`, written into the project root.')
       continue
     }
+    if ('unread' in call) continue
     if (KERNEL_ANSWERED_NAMES.has(call.name)) {
       fail('plan:behaviour-command', behaviour, `Behaviour "${behaviour.id}" runs the console command "${call.name}", which the kernel answers itself, so no generated command runs under that name.`, {
         message: `振る舞い「${behaviour.id}」が実行するコンソールコマンド「${call.name}」は、カーネル自身が応答する名前です。生成したコマンドがその名前で実行されることはありません。`,
       })
     }
-    const twin = plan.commands.find((command) => {
-      const other = calls.get(command.id)
-      return command.id !== behaviour.command && other !== undefined && 'name' in other && other.name === call.name
-    })
-    if (twin) {
-      fail('plan:behaviour-command', behaviour, `Behaviour "${behaviour.id}" runs the console command "${call.name}", which "${twin.id}" also writes; a kernel registers one command under a name.`, {
-        message: `振る舞い「${behaviour.id}」が実行するコンソールコマンド「${call.name}」は、「${twin.id}」も生成します。カーネルが 1 つの名前で登録できるコマンドは 1 つです。`,
-      })
+    for (const other of plan.commands) {
+      const competitor = other.id === behaviour.command ? undefined : calls.get(other.id)
+      if (competitor === undefined) continue
+      if ('unread' in competitor) {
+        // A call the reader cannot place still runs, and may register this name or write this class.
+        if (competitor.unread === 'words') {
+          fail('plan:behaviour-command', behaviour, `Behaviour "${behaviour.id}" runs the console command "${call.name}", and "${other.id}" is a \`make:command\` call whose console name cannot be read, so nothing says it writes another one.`, {
+            message: `振る舞い「${behaviour.id}」はコンソールコマンド「${call.name}」を実行しますが、「${other.id}」は名前を読み取れない \`make:command\` の呼び出しです。別のコマンドを生成するとは言い切れません。`,
+          })
+        }
+      } else if (competitor.name === call.name) {
+        fail('plan:behaviour-command', behaviour, `Behaviour "${behaviour.id}" runs the console command "${call.name}", which "${other.id}" also writes; a kernel registers one command under a name.`, {
+          message: `振る舞い「${behaviour.id}」が実行するコンソールコマンド「${call.name}」は、「${other.id}」も生成します。カーネルが 1 つの名前で登録できるコマンドは 1 つです。`,
+        })
+      } else if (competitor.className === call.className && competitor.module === undefined) {
+        fail('plan:behaviour-command', behaviour, `Behaviour "${behaviour.id}" runs "${behaviour.command}", and "${other.id}" writes the same class, ${call.className}, into the same file, so one call replaces the other's command or is refused.`, {
+          message: `振る舞い「${behaviour.id}」が実行する「${behaviour.command}」と「${other.id}」は、同じクラス ${call.className} を同じファイルに生成します。片方がもう片方のコマンドを上書きするか、生成を断られます。`,
+        })
+      }
     }
   }
 }

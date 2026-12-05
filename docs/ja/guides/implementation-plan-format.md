@@ -195,6 +195,7 @@ id では書けない条件があるので、`trigger` は引き続き必須で�
 - `make:command` の呼び出しではないもの、モジュールに生成するもの（`--module`）
 - 上の例のように名前を先に書き、続けてフラグを書く形になっていないもの（`--command` の代わりの `-c` と、`--force` は読み取れます）
 - カーネル自身が応答する名前（`help`、`list`、`--help`、`-h`）で登録されるもの、計画のほかのコマンドと同じ名前になるもの
+- 計画のほかの `make:command` の呼び出しと同じクラスを生成するもの、名前を読み取れない `make:command` の呼び出しが計画にほかにあるもの
 
 コマンドの振る舞いの `kind` は `success` か `state` です。実行するコマンドは計画が生成するので、`alreadyHolds` は付けられません。`input` は書けず、`expect` には `exitCode`、`order`、`database`、`sideEffects` を書きます。`status`、`redirect`、`inertia`、`errors` はリクエストの振る舞いにだけ、`exitCode` はコマンドの振る舞いにだけ書けます。
 

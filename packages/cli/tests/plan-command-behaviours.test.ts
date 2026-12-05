@@ -106,12 +106,13 @@ describe('the console command a commands element writes', () => {
   })
 
   test.each<[string, PlanConsoleCommand]>([
-    ['guren make:command PostsScheduled --command posts:scheduled', { name: 'posts:scheduled' }],
-    ['bunx guren make:command PostsScheduled -c=posts:scheduled', { name: 'posts:scheduled' }],
-    ['guren make:command PostsScheduled', { name: 'posts-scheduled' }],
-    ['guren make:command PostsScheduled --force -c posts:scheduled', { name: 'posts:scheduled' }],
-    ['guren make:command PostsScheduled --module billing', { unread: 'module' }],
-    ['guren make:command PostsScheduled -M billing', { unread: 'module' }],
+    ['guren make:command PostsScheduled --command posts:scheduled', { name: 'posts:scheduled', className: 'PostsScheduledCommand', module: undefined }],
+    ['bunx guren make:command PostsScheduled -c=posts:scheduled', { name: 'posts:scheduled', className: 'PostsScheduledCommand', module: undefined }],
+    ['guren make:command PostsScheduled', { name: 'posts-scheduled', className: 'PostsScheduledCommand', module: undefined }],
+    ['guren make:command PostsScheduledCommand --force -c posts:scheduled', { name: 'posts:scheduled', className: 'PostsScheduledCommand', module: undefined }],
+    ['guren make:command PostsScheduled --c posts:scheduled', { name: 'posts:scheduled', className: 'PostsScheduledCommand', module: undefined }],
+    ['guren make:command PostsScheduled --module Billing', { name: 'posts-scheduled', className: 'PostsScheduledCommand', module: 'billing' }],
+    ['guren make:command PostsScheduled -M billing -c posts:scheduled', { name: 'posts:scheduled', className: 'PostsScheduledCommand', module: 'billing' }],
     ['guren make:command --command posts:scheduled', { unread: 'words' }],
     // Spellings the registry's parser reads another way than a word-by-word reader would.
     ['guren make:command PostsScheduled -fc posts:scheduled', { unread: 'words' }],
@@ -120,6 +121,10 @@ describe('the console command a commands element writes', () => {
     ['guren make:command PostsScheduled --no-command', { unread: 'words' }],
     ['guren make:command PostsScheduled --command a:b --command c:d', { unread: 'words' }],
     ['guren make:command PostsScheduled -c a:b --command=c:d', { unread: 'words' }],
+    ['guren make:command PostsScheduled --c list --command posts:scheduled', { unread: 'words' }],
+    ['guren make:command PostsScheduled --force --f', { unread: 'words' }],
+    ['guren make:command PostsScheduled --force=true', { unread: 'words' }],
+    ['guren make:command PostsScheduled --M billing', { unread: 'words' }],
     ['guren make:command PostsScheduled --command -h', { unread: 'words' }],
     ['guren make:command PostsScheduled --command=--help', { unread: 'words' }],
     ['guren make:command PostsScheduled --force posts:scheduled', { unread: 'words' }],
@@ -182,6 +187,20 @@ describe('plan:behaviour-command and plan:command-expect', () => {
     const plan = parse(document(4, (draft) => { draft.commands.push(command('command.twin', 'guren make:command Other -c posts:scheduled')) }))
     expect(findings(plan)).toEqual([
       ['plan:behaviour-command', 'fail', 'AC-scheduled-1', 'Behaviour "AC-scheduled-1" runs the console command "posts:scheduled", which "command.twin" also writes; a kernel registers one command under a name.'],
+    ])
+  })
+
+  test('should fail a second make:command call that writes the same class, or whose name cannot be read', () => {
+    const plan = parse(document(4, (draft) => {
+      draft.commands.push(
+        command('command.sameClass', 'guren make:command PostsScheduledCommand --command posts:other --force'),
+        command('command.unread', 'guren make:command Other --command posts:scheduled --force=true'),
+        command('command.inModule', 'guren make:command PostsScheduled --module billing --command billing:scheduled'),
+      )
+    }))
+    expect(findings(plan)).toEqual([
+      ['plan:behaviour-command', 'fail', 'AC-scheduled-1', 'Behaviour "AC-scheduled-1" runs "command.postsScheduled", and "command.sameClass" writes the same class, PostsScheduledCommand, into the same file, so one call replaces the other\'s command or is refused.'],
+      ['plan:behaviour-command', 'fail', 'AC-scheduled-1', 'Behaviour "AC-scheduled-1" runs the console command "posts:scheduled", and "command.unread" is a `make:command` call whose console name cannot be read, so nothing says it writes another one.'],
     ])
   })
 
