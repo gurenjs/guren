@@ -85,7 +85,7 @@ describe('screens first in the task derivation (RFC 0040 §5)', () => {
 
     expect(pages.kind).toBe('pages')
     expect([...(pages.creates ?? [])].sort()).toEqual(['route.comments.destroy', 'route.comments.index', 'route.comments.store', 'view.comments.index'])
-    expect(pages.verify).toEqual(['codegen', 'typecheck', 'check', 'tests'])
+    expect(pages.verify).toEqual(['codegen', 'typecheck', 'check', 'build:prototype', 'tests'])
     // Created there, completed by the http step of the task the action belongs to.
     expect(stepsOwning(derivation, 'route.comments.store').map((step) => step.kind)).toEqual(['http'])
     expect(stepsOwning(derivation, 'route.comments.store')[0]!.id.startsWith(ENTITY)).toBe(true)
@@ -293,7 +293,7 @@ describe('plan:verify on a step that creates', () => {
 
     expect(step.record.outcome).toBe('verified')
     expect(step.record.incomplete).toEqual([])
-    expect(Object.keys(step.record.fingerprint.files).sort()).toEqual(['resources/js/pages/comments/Index.tsx', 'routes/comments.ts'])
+    expect(Object.keys(step.record.fingerprint.files).sort()).toEqual(['resources/js/pages/comments/Index.tsx', 'resources/js/prototype/index.ts', 'routes/comments.ts'])
   })
 
   test('should record a waived creation, so withdrawing the waiver expires the record', async () => {

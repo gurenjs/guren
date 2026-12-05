@@ -18,6 +18,7 @@ import { discoverTestFiles } from '../discovery'
 import { readBracketedTokenFiles } from '../docs-acceptance'
 import { resolveAppDrizzleKit, type AppDrizzleKit } from '../make-migration'
 import { advisoryCheckResults } from '../manifest-section'
+import { PROTOTYPE_FIXTURE_FILE } from '../prototype-check'
 import { bunExecutable, type CapturedExec, type CapturedRun } from '../subprocess'
 import {
   acceptanceStatus,
@@ -398,7 +399,9 @@ export class PlanVerifier {
     }
 
     const selection = await this.selection(step)
-    const files = [...new Set([...owned.flatMap((element) => element.files), ...selection.files])].sort()
+    // The screens a person walks are served from the fixture, so editing it expires what this step verified.
+    const fixture = step.creates === undefined ? [] : [PROTOTYPE_FIXTURE_FILE]
+    const files = [...new Set([...owned.flatMap((element) => element.files), ...selection.files, ...fixture])].sort()
     const fingerprint: PlanFingerprint = {
       files: Object.fromEntries(await hashFiles(this.options.root, files)),
       environment: currentEnvironment(),
@@ -480,6 +483,8 @@ export class PlanVerifier {
         return this.migrate()
       case 'check':
         return this.runCheck()
+      case 'build:prototype':
+        return this.script('build:prototype', null, OUTPUT_ERROR_PATTERN)
       case 'tests':
       case 'tests:fail':
         if (!step) throw new Error(`${command} runs for a step`)
