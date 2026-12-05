@@ -298,7 +298,10 @@ The names and defaults follow `BuildLambdaOutputOptions` in
    records, so the bundle sits one directory below the migrations root. Lambda
    pins the value to `file:///var/task/config/lambda.js` because it knows its
    path; Amplify's is not documented, so this build defines nothing and lets the
-   runtime value stand.
+   runtime value stand. **Amended in implementation:** the staging directory is
+   a `mkdtemp()` under `os.tmpdir()`, outside the app tree altogether, so the
+   `bun install` of step 6 cannot be read as part of the app's workspace. The
+   adapter copies it to `compute/web/app/`, where the layout above holds.
 5. Bundles the wrapper with `Bun.build({ target: 'node', format: 'esm', metafile: true })`:
    `minify: BUN_DEPLOY_MINIFY`, `process.env.NODE_ENV` defined as
    `"production"`, `vite` and `@guren/cli` replaced by `DEV_ONLY_MODULES` stubs
@@ -320,6 +323,10 @@ The names and defaults follow `BuildLambdaOutputOptions` in
    having no static root.
 8. Calls `contributeServer()` from `@aws-amplifygen3/adapter-nodejs` for the
    staging directory with `trace: false` and entrypoint `config/server.js`.
+   (**Amended in implementation:** the adapter writes its own launcher as the
+   compute's `index.js`, which becomes the manifest's `entrypoint`, and copies
+   the staging directory to `compute/web/app/`; the launcher starts
+   `app/config/server.js`.)
    Tracing would drop the SSR chunks and migrations, which are read through
    computed paths, without a warning; the staging directory is already exactly
    what the server needs. `packageServer()` is not used: it owns the whole
@@ -339,7 +346,14 @@ The names and defaults follow `BuildLambdaOutputOptions` in
     `.amplify.prev-*` directories from a killed build are removed before the
     next one starts. A plain rename cannot replace a non-empty directory, so
     the single rename this section first proposed would fail on every build
-    after the first.
+    after the first. **Amended in implementation:** every transient file lives
+    in one self-ignoring directory beside the output, `.amplify.build/`: the
+    lock (`publish.lock`, holding the builder's process id, waited on while that
+    process lives and cleared once it is gone, as `packages/cli/src/file-lock.ts`
+    does), and `work-<pid>-<id>` and `prev-<pid>-<id>` directories, the random
+    part letting two builds in one process run at once. Only a dead process's
+    directories are removed, since a live build owns its work directory before it
+    takes the lock.
 
 The manifest is derived from the staged `static/` tree, never from `public/`:
 staging moves `public/assets/` to `public/public/assets/` and removes the root
@@ -355,8 +369,7 @@ file behind them. Routes are first-match-wins:
     {
       "source": "^/public/assets/.*$",
       "methods": ["GET", "HEAD"],
-      "target": { "kind": "static" },
-      "headers": { "Cache-Control": "public, max-age=31536000, immutable" }
+      "target": { "kind": "static", "cacheControl": "public, max-age=31536000, immutable" }
     },
     // Every staged file whose extension renders as a document (judged
     // case-insensitively), matched exactly, with the headers the other deploy
@@ -380,7 +393,7 @@ file behind them. Routes are first-match-wins:
     { "source": "^/.*$", "target": { "kind": "compute", "computeName": "web" } }
   ],
   "compute": {
-    "web": { "runtime": "NodeJs-24.x", "directory": "compute/web", "entrypoint": "config/server.js" }
+    "web": { "runtime": "NodeJs-24.x", "directory": "compute/web", "entrypoint": "index.js" }
   },
   "staticAssets": "static"
 }
@@ -405,7 +418,11 @@ without a route header; whether a route's `headers` also land on its target's
 404 was not tested. If they do, a deploy that has not finished propagating could
 leave a year-long cached 404 for a new chunk, so PR 2's preview checks request a
 missing chunk under the header, and the header moves to a narrower mechanism if
-the 404 carries it.
+the 404 carries it. **Amended in implementation:** the value is the static
+target's own `cacheControl`, which the manifest schema allows and AWS's emulator
+applies only to a file it serves, never to the 404 of a miss. On the CDN, a
+present chunk carried `public, max-age=31536000, immutable` and a missing one a
+404 without it, on a prebuilt upload and on a build Amplify ran.
 
 What the sources say about these routes, and what is still unconfirmed:
 
@@ -667,7 +684,7 @@ checks. The guide says nothing about combining the two until the spike answers.
 |---|---|---|
 | 0 | This RFC | Accepted |
 | 1 | Spike: a Postgres app generated with `create-guren-app` (`--db postgres`), bundled by hand in the layout of section 3, packaged with `contributeServer({ trace: false })`, deployed to a disposable environment both with `aws amplifygen3 deploy --prebuilt <path> --env preview` and from a connected Git branch. Results recorded in Appendix A of this RFC. | A response produced by Guren comes back through both paths, and Open Questions 1 to 7 have answers. If only the prebuilt path works, Appendix A records it and this RFC's scope and announcement are revised before PR 2 |
-| 2 | `packages/plugin-amplify/`: `serveAmplify()`, `buildAmplifyOutput()`, `amplify:build`. Tests for the manifest and route order (against AWS's emulator), document headers, regex validation, SSR staging, the SQLite refusal, stub selection, the SDK install, the publish sequence (second build, failed rename, concurrent builds), the wrapper's env, and the `serveAmplify()` contract of section 2. Cold start measured on the bundle under Node 24, with Guren resolved from published-style `dist` as `.claude/rules/common-pitfalls.md` describes. A changeset for the new package, and `gurenPlugin.compatibility` in its manifest, which `audit:plugin-compat` requires | Fixtures generated with `create-guren-app --db postgres` in `--mode spa`, in `--mode ssr --auth`, and with `--blueprint api` build and pass the preview checks below |
+| 2 | `packages/plugin-amplify/`: `serveAmplify()`, `buildAmplifyOutput()`, `amplify:build`. Tests for the manifest and route order (against AWS's emulator), document headers, regex validation, SSR staging, the SQLite refusal, stub selection, the SDK install, the publish sequence (second build, failed rename, concurrent builds), the wrapper's env, and the `serveAmplify()` contract of section 2. Cold start measured on the bundle under Node 24, with Guren resolved from published-style `dist` as `.claude/rules/common-pitfalls.md` describes. A changeset for the new package, and `gurenPlugin.compatibility` in its manifest, which `audit:plugin-compat` requires (**amended in implementation:** the package stays `private` with no changeset until PR 4, since its first publish needs the npm trusted publisher that PR 4 sets up, and a release cut in between would fail on it) | Fixtures generated with `create-guren-app --db postgres` in `--mode spa`, in `--mode ssr --auth`, and with `--blueprint api` build and pass the preview checks below |
 | 3 | `plugin-amplify.ts` installer, the CLI and server diagnostics of section 5, the WebSocket verdict, the auth scaffold and blog `clientIp()` change, `TRUST_PROXY_HOPS`, their tests. Changesets for `@guren/cli`, `@guren/server` and `@guren/core` | `guren plugin @guren/plugin-amplify` on a fresh app produces a deployable app |
 | 4 | `packages/plugin-amplify/README.md`, `docs/{en,ja}/guides/deployment.md` and `docs/{en,ja}/guides/serverless.md`, the npm trusted publisher for the package (bound to the repository's `npm` environment) | A packed, out-of-workspace install of `@guren/cli`, `@guren/plugin-amplify` and its `/server` entry builds and serves a fixture; release |
 
