@@ -63,6 +63,16 @@ http = TestApp.fromFetch((request) => app.fetch(request))
 
 Keep the arrow function if you write it this way. `fetch` reads instance state, so passing the unbound `app.fetch` to `fromFetch` throws on the first request.
 
+### Turning the prototype fixture off
+
+A route still on the [prototype fixture](./prototype-first.md) answers from fixture data, so a test that only checks the page would pass before any controller exists. A plan's tests take their `TestApp` with the fixture off:
+
+```ts
+http = await TestApp.fromApp(app, { prototypeFixtures: false })
+```
+
+Every request of that `TestApp` is marked, and a route on the `prototype` handler runs its middleware and its contract (a guest is redirected, an invalid body gets 422) and then answers 501. So a test that needs the action fails until a controller replaces the handler. The app loads the fixture on its first unmarked request instead of at boot. Other `TestApp`s of the same app keep the fixture, whichever is taken first, and the mark is honoured only in test mode, as the testing user's header is. An app on an older `@guren/core` cannot turn its fixture off, so `fromApp()` refuses the option there rather than let the fixture answer. `fromApp(app, 'http://example.test')` still takes a base URL; the object form names it `baseUrl`.
+
 ### Assembling an app from parts
 
 `TestApp.create()` takes the same options as `createApp`. A subset can drift from what the server actually runs, so pass what the code under test needs: `auth` to mount the session and CSRF middleware, and `i18n` when controllers call `this.t()` / `this.tc()`:
