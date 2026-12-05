@@ -10,7 +10,8 @@
 | [`change:policy`](#changepolicy) | Regenerates the generated block of `REVIEW.md` |
 | [`change:stats`](#changestats) | Counts reverts, closed plans, waivers and lessons over a window, and with `--remote` the floor against the lane label |
 | [`sweep`](#sweep) | Reads the checks that report without writing, and with `--file` keeps one issue per finding class; `--numbers` adds the previous month's numbers, which `--file` keeps in one pinned issue |
-| [`release:record`](#releaserecord) | Writes the record a deploy keeps: the commit, the pull requests since the previous release, the migrations added since then and the landmark check after it |
+| [`release:check`](#releasecheck) | Runs before a deploy: holds it while routes on the prototype fixture would make the production boot refuse to start |
+| [`release:record`](#releaserecord) | Writes the record a deploy keeps: the commit, the pull requests since the previous release, the migrations added since then, the routes left on the prototype fixture and the landmark check after it |
 | [`make:lesson`](#lessons) | Records a lesson that reviewers and agents read |
 
 ## Set Up the Workflow
@@ -38,7 +39,7 @@ bunx guren add review
 ```
  The job fails only when the gate fails: the summary and the record are kept when it does, and a failed upload does not fail it. Add `--no-deps` to the evidence step if the runner cannot reach the npm registry.
 - `.github/workflows/sweep.yml` runs `bunx guren sweep --file --numbers` every Monday and on demand, with `issues: write` and read access to pull requests and workflow artifacts, on the whole history ([`sweep`](#sweep)).
-- `.github/workflows/deploy.yml` runs on demand for an environment you name (`production` by default) and keeps a release record of each deploy ([`release:record`](#releaserecord)). Its Deploy step is a placeholder that fails until you replace it with your own deploy command.
+- `.github/workflows/deploy.yml` runs on demand for an environment you name (`production` by default) checks the release before deploying ([`release:check`](#releasecheck)) and keeps a release record of each deploy ([`release:record`](#releaserecord)). Its Deploy step is a placeholder that fails until you replace it with your own deploy command.
 - `.github/pull_request_template.md` asks for the issue and the plan, and asks the reviewer, in text the pull request shows, for one `lane:` label: the review the change needed in their own judgement, whatever floor the workflow printed. The job summary repeats the request, since a pull request opened with `gh pr create --body` never uses the template.
 - `.github/ISSUE_TEMPLATE/feature.md` and `defect.md`.
 - For an app whose agent harness includes Cursor (`bunx guren agent:init --target cursor`), `APPROVAL_POLICY.md`, which Cursor's PR Routing & Approval reads: approve only a pull request whose Change evidence reads `eligible for low`. `change:policy` then also keeps `.cursor/BUGBOT.md`, which Bugbot includes on every review, with the same block, cut to what is always read by a person when the whole file, your rules included, would pass the 30,000 characters Bugbot reads; one that passes it even so is refused, and neither file is written.
@@ -314,6 +315,21 @@ With `--file`, it keeps one GitHub issue per class through your own `gh`, labell
 
 The workflow `guren add review` writes runs it weekly with the job's token, on the default branch whichever branch a manual run starts from, one run at a time. A repository that ran `add review` before this file existed gets it by running `add review` again, which leaves the files that exist alone. A `sweep.yml` written before `--numbers` existed needs the flag added, with `pull-requests: read` and `actions: read` on the job and `fetch-depth: 0` on the checkout; `factory:status` reads it as `partial` until then.
 
+## `release:check`
+
+```bash
+bunx guren release:check --json > release-check.json
+```
+
+`release:check` is what a deploy workflow runs before it deploys. Today it checks one thing: routes still answered from the prototype fixture, which a production boot refuses to start with. It reads them from the introspected app, the one reading that sees `prototype: { inProduction: 'skip' }`, and prints one of four results:
+
+- `none`: no route is on the fixture. An app whose source never passes the `prototype` handler is not introspected at all, so a deploy environment that lacks what the app reads at import does not hold its release;
+- `dark`: every such route has a name and is left dark by `skip`, so a production boot answers each with 404 ([prototype-first](./prototype-first.md));
+- `refused`: a production boot would refuse them, the release holds, and the routes are listed;
+- `unread`: the source passes the handler and the app could not be introspected, which holds the release too.
+
+It exits 1 on `refused` and `unread`, and writes nothing. `GUREN_PROTOTYPE_ROUTES=1` on the deployed process is not visible from the checkout, so a server that sets it on purpose is still held. The Deploy workflow `guren add review` writes runs it before its Deploy step, so a hold skips the deploy and the record says why.
+
 ## `release:record`
 
 ```bash
@@ -326,11 +342,12 @@ bunx guren release:record --environment production --previous-from deploy.yml --
 - the previous release: with `--previous-from <workflow file>`, the newest earlier run of that workflow for the environment whose own record says its deploy succeeded, read through your `gh`; with `--since <sha>`, the commit you name;
 - the first-parent commits since the previous release that touch the application, up to 100, and through your `gh` the merged pull request each one came from with the floor and holds of the record its Change run uploaded (`--no-remote` skips GitHub). A pull request with no readable record is listed as not read, never with a floor;
 - the migrations added since the previous release, judged statically by the destructive-migration rule `db:migrate` applies (with foreign keys taken as enforced, and no exemption for a table an earlier migration of the range creates, since a deploy recorded as failed may have migrated), and an applied migration that was edited or deleted, which counts as destructive. The migrations are read from the checkout, so one that differs from the commit is not judged. The impact is `none`, `additive` or `destructive`. The database is not read, so this is what the release had to apply if the previous release applied everything before it;
+- the routes on the prototype fixture, read from the JSON `release:check --json` wrote before the deploy (`--check`): the routes left dark, or the ones that held the release;
 - the landmark check, read from the JSON `browser:doctor --landmarks-only --json` wrote (`--doctor`), counted per feature.
 
-With an empty `--since`, or a workflow with no earlier run for the environment, the record is a first release: it lists no commit and every migration of the commit. A previous release that could not be read (no `gh`, a run list that failed, an earlier run whose record expired after 90 days or was never uploaded) is not a first release: the record lists no change and no migration and says why. So does a previous release the checkout's history does not hold. The command exits 1 when the landmark check failed, was inconclusive or did not read, after writing the record.
+With an empty `--since`, or a workflow with no earlier run for the environment, the record is a first release: it lists no commit and every migration of the commit. A previous release that could not be read (no `gh`, a run list that failed, an earlier run whose record expired after 90 days or was never uploaded) is not a first release: the record lists no change and no migration and says why. So does a previous release the checkout's history does not hold. The command exits 1 when the prototype routes held the release or did not read, or the landmark check failed, was inconclusive or did not read, after writing the record.
 
-The Deploy workflow `guren add review` writes runs it after the deploy, whatever the deploy did, with `--previous-from deploy.yml`, and uploads `release.json` as `guren-release-<environment>-<sha>-<attempt>` for 90 days, with `release.md` in the job summary. A failed upload fails the job, since the next deploy reads that record. A run is found by its title, `Deploy <environment>` (the workflow's `run-name`), and its record by the last attempt's artifact; a run whose deploy failed or was cancelled is passed over, so the next record lists its changes and migrations again. Set the variable `GUREN_RELEASE_URL` to the deployed origin (for the environment or for the repository) to run the landmark check; without it the record says no check ran. To deploy every merge, uncomment the `push` trigger. A repository that ran `add review` before this file existed gets it by running `add review` again.
+The Deploy workflow `guren add review` writes runs it after the deploy, whatever the deploy did, with `--previous-from deploy.yml` and the release check's output, and uploads `release.json` as `guren-release-<environment>-<sha>-<attempt>` for 90 days, with `release.md` in the job summary. A failed upload fails the job, since the next deploy reads that record. A run is found by its title, `Deploy <environment>` (the workflow's `run-name`), and its record by the last attempt's artifact; a run whose deploy failed or was cancelled is passed over, so the next record lists its changes and migrations again. Set the variable `GUREN_RELEASE_URL` to the deployed origin (for the environment or for the repository) to run the landmark check; without it the record says no check ran. To deploy every merge, uncomment the `push` trigger. A repository that ran `add review` before this file existed gets it by running `add review` again.
 
 ## Lessons
 

@@ -3,9 +3,10 @@ name: Deploy
 run-name: Deploy ${{ inputs.environment || 'production' }}
 
 # RFC 0040 §9: each deploy keeps a release record (the commit, the pull requests and change records since the
-# previous release, the migrations added since then, the post-deploy landmark check) as an artifact and in the
-# job summary. Replace the Deploy step with this application's own deploy command; set the variable
-# GUREN_RELEASE_URL (per environment, or for the repository) to the deployed origin to check its landmarks.
+# previous release, the migrations added since then, the routes left on the prototype fixture, the post-deploy
+# landmark check) as an artifact and in the job summary. Replace the Deploy step with this application's own
+# deploy command; set the variable GUREN_RELEASE_URL (per environment, or for the repository) to the deployed
+# origin to check its landmarks.
 on:
   workflow_dispatch:
     inputs:
@@ -46,6 +47,13 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
+      # RFC 0040 §5: a production boot refuses routes still on the prototype fixture, unless
+      # prototype: { inProduction: 'skip' } leaves them dark. A refusal holds the deploy here,
+      # before the new version is live, rather than at its first start.
+      - name: Check the release
+        id: check
+        run: bunx guren release:check --json > "$RUNNER_TEMP/release-check.json"
+
       - name: Deploy
         id: deploy
         run: |
@@ -58,9 +66,10 @@ jobs:
         continue-on-error: true
         run: bunx guren browser:doctor --landmarks-only --url "$RELEASE_URL" --json > "$RUNNER_TEMP/release-doctor.json"
 
-      # Written whatever the deploy did, so a failed or cancelled deploy is recorded too. The previous release is
-      # the newest earlier run of this workflow for the environment whose record says its deploy succeeded. The
-      # step fails when the landmark check failed, was inconclusive or did not read.
+      # Written whatever the deploy did, so a held, failed or cancelled deploy is recorded too. The previous release
+      # is the newest earlier run of this workflow for the environment whose record says its deploy succeeded. The
+      # step fails when the prototype routes held the release or did not read, or the landmark check failed, was
+      # inconclusive or did not read.
       - name: Record the release
         if: ${{ always() }}
         env:
@@ -70,8 +79,10 @@ jobs:
         run: |
           doctor=()
           if [ -n "$DOCTOR_OUTCOME" ] && [ "$DOCTOR_OUTCOME" != skipped ]; then doctor=(--doctor "$RUNNER_TEMP/release-doctor.json"); fi
+          check=()
+          if [ -s "$RUNNER_TEMP/release-check.json" ]; then check=(--check "$RUNNER_TEMP/release-check.json"); fi
           status=0
-          bunx guren release:record --environment "$RELEASE_ENVIRONMENT" --previous-from deploy.yml --deploy-outcome "$DEPLOY_OUTCOME" "${doctor[@]}" || status=$?
+          bunx guren release:record --environment "$RELEASE_ENVIRONMENT" --previous-from deploy.yml --deploy-outcome "$DEPLOY_OUTCOME" "${check[@]}" "${doctor[@]}" || status=$?
           cat .guren/releases/release.md >> "$GITHUB_STEP_SUMMARY" || true
           exit "$status"
 

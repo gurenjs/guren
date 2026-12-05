@@ -66,6 +66,8 @@ export interface ContextRoute {
   agent?: AgentRouteMetadata
   /** Still on its prototype fixture (RFC 0021): registered with the `prototype` handler, no controller yet. */
   prototype?: true
+  /** On a prototype route of the introspected app: what a production boot does with it (RFC 0040 §5). */
+  prototypeInProduction?: 'refuse' | 'skip'
   authorization?: ContextRouteAuthorization
   summary?: string
   description?: string
@@ -125,7 +127,13 @@ export async function loadContextRoutes(
     if (introspect && source.evidence === 'static') {
       fallbackReasons?.push(routesFileFallbackMessage(source, 'Routes are listed from the routes file.'))
     }
-    return definitions.map(routeDefinitionToContextRoute)
+    // The manifest's routes and the definitions share one order; only the manifest carries the production choice.
+    const entries = source.evidence === 'manifest' ? source.manifest.routes : []
+    return definitions.map((definition, index) => {
+      const route = routeDefinitionToContextRoute(definition)
+      const choice = entries[index]?.prototypeInProduction
+      return route.prototype && choice ? { ...route, prototypeInProduction: choice } : route
+    })
   } catch (error) {
     loadErrors?.push(error instanceof Error ? error.message : String(error))
     return []

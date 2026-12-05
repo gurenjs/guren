@@ -3,7 +3,7 @@ import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 
 import type { GhRunner } from '../src/github-cli'
-import { findPreviousRelease, readReleaseDoctor, recordRelease, releaseFailed, renderReleaseMarkdown, RELEASE_DIR, writeReleaseRecord, type ReleaseRecord } from '../src/release-record'
+import { findPreviousRelease, readReleaseCheck, readReleaseDoctor, recordRelease, releaseFailed, renderReleaseMarkdown, RELEASE_DIR, writeReleaseRecord, type ReleaseRecord } from '../src/release-record'
 import { createTempRoot } from './helpers'
 
 let root: string
@@ -317,6 +317,47 @@ describe('readReleaseDoctor', () => {
     expect((await readReleaseDoctor(foreign)).status).toBe('unread')
     expect(await readReleaseDoctor(undefined)).toEqual({ status: 'not-run', reason: 'No landmark check ran after the deploy.' })
     expect(releaseFailed({ postDeploy: { status: 'unread' } } as ReleaseRecord)).toBeDefined()
+  })
+})
+
+describe('readReleaseCheck', () => {
+  const write = async (name: string, report: unknown) => {
+    const path = join(root, name)
+    await writeFile(path, JSON.stringify(report))
+    return path
+  }
+
+  test('should carry the routes left dark into the record and its Markdown', async () => {
+    const path = await write('check-dark.json', { checkVersion: 1, prototype: { status: 'dark', routes: [{ method: 'GET', path: '/posts/new', name: 'posts.create' }] } })
+    const { dir, commit } = await repo()
+    await commit('feat: posts', {})
+
+    const record = await recordRelease(dir, { environment: 'production', remote: false, checkFile: path })
+
+    expect(record.prototype).toEqual({ status: 'dark', routes: [{ method: 'GET', path: '/posts/new', name: 'posts.create' }] })
+    expect(releaseFailed(record)).toBeUndefined()
+    const markdown = renderReleaseMarkdown(record)
+    expect(markdown).toContain('### Prototype routes')
+    expect(markdown).toContain('- GET /posts/new (posts.create)')
+  })
+
+  test('should fail the record on routes that held the release, or a check that did not read', async () => {
+    const refused = await readReleaseCheck(await write('check-refused.json', { checkVersion: 1, prototype: { status: 'refused', routes: [{ method: 'GET', path: '/posts/new', name: 'posts.create' }] } }))
+    const unread = await readReleaseCheck(await write('check-unread.json', { checkVersion: 1, prototype: { status: 'unread', reason: 'introspection failed', routes: [] } }))
+    const passed = { postDeploy: { status: 'not-run' } }
+
+    expect(refused.status).toBe('refused')
+    expect(releaseFailed({ ...passed, prototype: refused } as ReleaseRecord)).toContain('held the release')
+    expect(unread).toEqual({ status: 'unread', reason: 'introspection failed', routes: [] })
+    expect(releaseFailed({ ...passed, prototype: unread } as ReleaseRecord)).toBeDefined()
+  })
+
+  test('should read a foreign or inconsistent report as unread, and no report as a check that did not run', async () => {
+    expect((await readReleaseCheck(await write('check-version.json', { checkVersion: 2, prototype: { status: 'none', routes: [] } }))).status).toBe('unread')
+    expect((await readReleaseCheck(await write('check-empty-dark.json', { checkVersion: 1, prototype: { status: 'dark', routes: [] } }))).status).toBe('unread')
+    expect((await readReleaseCheck(await write('check-route.json', { checkVersion: 1, prototype: { status: 'refused', routes: [{ method: 'GET' }] } }))).status).toBe('unread')
+    expect((await readReleaseCheck(join(root, 'check-absent.json'))).status).toBe('unread')
+    expect(await readReleaseCheck(undefined)).toEqual({ status: 'not-run', reason: 'No release check ran before the deploy.', routes: [] })
   })
 })
 

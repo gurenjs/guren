@@ -107,6 +107,20 @@ describe('guren add prototype', () => {
     expect(await read('resources/js/vite-env.d.ts')).toContain('GUREN_PROTOTYPE')
   })
 
+  it("--remove also takes out the loader given with inProduction: 'skip'", async () => {
+    await seed(workspace.dir)
+    await runBlueprint('prototype', {})
+    const app = await read('src/app.ts')
+    const loader = "prototype: () => import('../resources/js/prototype/index.js'),"
+    await writeWorkspaceFiles(workspace.dir, {
+      'src/app.ts': app.replace(loader, "prototype: { load: () => import('../resources/js/prototype/index.js'), inProduction: 'skip' },"),
+    })
+
+    await addPrototype({ remove: true })
+
+    expect(await read('src/app.ts')).not.toContain('prototype:')
+  })
+
   it('--remove leaves an edited script alone', async () => {
     await seed(workspace.dir)
     await runBlueprint('prototype', {})

@@ -102,6 +102,7 @@ export const PLAN_COMMAND_CLASSES: Readonly<Record<string, 'generator' | PlanCom
   'change:lane': 'reads-only',
   'factory:status': 'process',
   sweep: 'process',
+  'release:check': 'process',
   'release:record': 'process',
   'change:evidence': 'process',
   'change:policy': 'process',
