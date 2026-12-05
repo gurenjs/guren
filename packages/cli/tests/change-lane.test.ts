@@ -1104,9 +1104,9 @@ export class CommentPolicy extends Policy {
       ['route-changed', 'low', ['routes/comments.ts'], 'docs/plans/comments/plan.json#route.comments.destroy'],
     ])
 
-    // A promoted route without its planned `auth` keeps it and the routes file edit with a person.
+    // A promoted route that loses the `auth` its fixture had is weaker than the fixture, and keeps the routes file edit.
     const open = await laneRecorded(repo, base, head, { base: fixtureRecords, head: { recordVersion: SECURITY_RECORD_VERSION, routes: [store, { ...destroy, middleware: [] }, home] } })
-    expect(open.facts.map((fact) => [fact.code, fact.lane])).toEqual([['source-edited', 'medium'], ['route-changed', 'low'], ['route-changed', 'medium']])
+    expect(open.facts.map((fact) => [fact.code, fact.lane])).toEqual([['source-edited', 'medium'], ['authorization-removed', 'high'], ['route-changed', 'low'], ['route-changed', 'medium']])
   })
 
   const NOTE = "import { defineModel } from '@guren/core'\nimport { notes } from '@/db/schema'\n\nexport class Note extends defineModel(notes) {}\n"
