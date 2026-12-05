@@ -272,7 +272,7 @@ describe("prototype: { inProduction: 'skip' } (RFC 0040 §5)", () => {
     router.get('/real', [RealController, 'index']).name('real')
   }
 
-  function skipApp(extra: { config?: ConstructorParameters<typeof Application>[0]['config'] } = {}) {
+  function skipApp(extra: { config?: NonNullable<ConstructorParameters<typeof Application>[0]>['config'] } = {}) {
     const loads: string[] = []
     const app = new Application({
       routes: skipRoutes,
