@@ -33,8 +33,10 @@ function onFixture({ action: _action, bindings: _bindings, ...route }: RouteSecu
 
 const records = (...routes: RouteSecurityRecord[]) => ({ recordVersion: SECURITY_RECORD_VERSION, routes })
 
-function commentsPlan(): PlanDraft {
-  return PlanSchema.parse(loadApprovedCommentsPlan())
+function commentsPlan(edit?: (document: Record<string, any>) => void): PlanDraft {
+  const document = loadApprovedCommentsPlan() as Record<string, any>
+  edit?.(document)
+  return PlanSchema.parse(document)
 }
 
 describe('routePromotions', () => {
@@ -160,7 +162,9 @@ describe('applyPlanDeclarations on a promotion', () => {
     const { facts, subjects } = promotionFacts([STORE, changed, HOME])
     const result = await applyPlanDeclarations(facts, subjects, only(), heads(), bases())
 
-    expect(result.find((fact) => fact.code === 'route-changed' && fact.message.includes('DELETE'))?.lane ?? 'medium').toBe('medium')
+    const destroy = result.find((fact) => fact.code === 'route-changed' && fact.message.includes('DELETE'))
+    expect(destroy).toBeDefined()
+    expect(destroy!.lane).toBe('medium')
     expect(result.filter((fact) => fact.code === 'source-edited')).toHaveLength(1)
   })
 
@@ -178,5 +182,26 @@ describe('applyPlanDeclarations on a promotion', () => {
     const result = await applyPlanDeclarations(facts, subjects, only(), heads(), bases())
 
     expect(result.map((fact) => [fact.code, fact.lane])).toEqual([['source-edited', 'medium'], ['route-changed', 'medium']])
+  })
+
+  test('should lower the agent tool a promoted route gains with it, where the plan states that tool', async () => {
+    const plan = commentsPlan((document) => {
+      document.routes.find((route: { id: string }) => route.id === 'route.comments.destroy').agent = { toolName: 'comments_destroy', readOnly: false }
+    })
+    const exposed: RouteSecurityRecord = { ...DESTROY, agent: { toolName: 'comments_destroy', readOnlyHint: false } }
+    const { facts, subjects } = promotionFacts([STORE, exposed, HOME])
+    const fixture = [...subjects.values()].find((subject) => subject.kind === 'route' && subject.route === exposed)
+    const agent: ChangeFact = { code: 'agent-tool', lane: 'medium', files: [ROUTES_PATH], evidence: 'registered', message: 'DELETE /comments/:id is exposed as an agent tool' }
+    subjects.set(agent, { kind: 'agent', route: exposed, base: fixture?.kind === 'route' ? fixture.base : undefined })
+    const result = await applyPlanDeclarations([...facts, agent], subjects, only(plan), heads(), bases())
+
+    expect(result.map((fact) => [fact.code, fact.lane, fact.declaredBy])).toEqual([
+      ['route-changed', 'low', `${PLAN_FILE}#route.comments.store`],
+      ['route-changed', 'low', `${PLAN_FILE}#route.comments.destroy`],
+      ['agent-tool', 'low', `${PLAN_FILE}#route.comments.destroy`],
+    ])
+    // Without the tool in the plan, the route and its tool stay with a person.
+    const unplanned = await applyPlanDeclarations([...facts, agent], subjects, only(), heads(), bases())
+    expect(unplanned.filter((fact) => fact.lane === 'medium').map((fact) => fact.code)).toEqual(['source-edited', 'route-changed', 'agent-tool'])
   })
 })

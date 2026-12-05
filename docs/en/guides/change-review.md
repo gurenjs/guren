@@ -115,7 +115,6 @@ An added route is `low` when the plan adds it in the project root with the same 
 A route the `screens` task registered on the prototype fixture ([Screens first](./implementation-plan-format.md#screens-first)) and the change gives its action is a `route-changed`. It is `low` when its record holds the plan's added route as above, at the name, method and path it had on the fixture, and the base registers no second route of that name. The overlap rule does not apply, since the route answered the same requests on its fixture. A route on the fixture is recorded as an action that checks nothing, so the promotion compares as checks added, and moving a route back onto the fixture reads as `authorization-removed` and `validation-removed`.
 
 - The edit to the routes file no longer keeps the change at `medium` when it only promotes routes: each `prototype` handler replaced by `[Controller, 'action']`, with a `bind` option and an `.agent()` call, the imports of those controllers and bound models from `app/Http/Controllers/` or `app/Models/`, and the `prototype` import gone once no route uses it. Each promotion must be one declared `route-changed` at its method and path.
-- A route inside a group whose prefix the file does not spell in the path keeps the edit at `medium`.
 
 A file or table a second open plan also claims stays where it was.
 

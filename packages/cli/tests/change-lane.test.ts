@@ -1074,6 +1074,41 @@ export class CommentPolicy extends Policy {
     expect(open.facts.map((fact) => [fact.code, fact.lane])).toEqual([['source-edited', 'medium'], ['route-added', 'low'], ['route-added', 'medium']])
   })
 
+  test('should lower the routes a commit promotes off their prototype fixture and drop the routes file edit, once the records show each as planned', async () => {
+    const fixture = join(import.meta.dir, 'fixtures/change-routes')
+    const records = JSON.parse(readFileSync(join(fixture, 'records.json'), 'utf8')) as Record<'scaffold' | 'mount', { recordVersion: number; routes: RouteSecurityRecord[] }>
+    const scaffolded = readFileSync(join(fixture, 'comments.ts.txt'), 'utf8')
+    // The routes file as the screens task left it: both routes on the fixture, no binding, no controller import.
+    const onFixtureFile = scaffolded
+      .replace("import { Router, requireAuthenticated } from '@guren/core'", "import { Router, prototype, requireAuthenticated } from '@guren/core'")
+      .replace("import CommentController from '../app/Http/Controllers/CommentController.js'\n", '')
+      .replace("import { Post } from '../app/Models/Post.js'\nimport { Comment } from '../app/Models/Comment.js'\n", '')
+      .replace(", bind: { postId: Post } }, [CommentController, 'store'])", ' }, prototype)')
+      .replace(", bind: { id: Comment } }, [CommentController, 'destroy'])", ' }, prototype)')
+    expect(onFixtureFile).not.toContain('CommentController')
+    const { repo } = await planRepo()
+    const base = await commit(repo, {
+      'routes/web.ts': readFileSync(join(fixture, 'web.head.ts.txt'), 'utf8'),
+      'routes/comments.ts': onFixtureFile,
+      'app/Http/Controllers/CommentController.ts': readFileSync(join(fixture, 'CommentController.ts.txt'), 'utf8'),
+      'app/Models/Post.ts': "import { defineModel } from '@guren/core'\nimport { posts } from '@/db/schema'\n\nexport class Post extends defineModel(posts) {}\n",
+    })
+    const head = await commit(repo, { 'routes/comments.ts': scaffolded })
+    const onFixture = ({ action: _action, bindings: _bindings, ...route }: RouteSecurityRecord): RouteSecurityRecord => ({ ...route, prototype: true, handler: { authenticates: false, authorizes: [], validates: [] } })
+    const [store, destroy, home] = records.mount.routes as [RouteSecurityRecord, RouteSecurityRecord, RouteSecurityRecord]
+    const fixtureRecords = { recordVersion: SECURITY_RECORD_VERSION, routes: [onFixture(store), onFixture(destroy), home] }
+
+    const promoted = await laneRecorded(repo, base, head, { base: fixtureRecords, head: { ...records.mount, recordVersion: SECURITY_RECORD_VERSION } })
+    expect(promoted.facts.map((fact) => [fact.code, fact.lane, fact.files, fact.declaredBy])).toEqual([
+      ['route-changed', 'low', ['routes/comments.ts'], 'docs/plans/comments/plan.json#route.comments.store'],
+      ['route-changed', 'low', ['routes/comments.ts'], 'docs/plans/comments/plan.json#route.comments.destroy'],
+    ])
+
+    // A promoted route without its planned `auth` keeps it and the routes file edit with a person.
+    const open = await laneRecorded(repo, base, head, { base: fixtureRecords, head: { recordVersion: SECURITY_RECORD_VERSION, routes: [store, { ...destroy, middleware: [] }, home] } })
+    expect(open.facts.map((fact) => [fact.code, fact.lane])).toEqual([['source-edited', 'medium'], ['route-changed', 'low'], ['route-changed', 'medium']])
+  })
+
   const NOTE = "import { defineModel } from '@guren/core'\nimport { notes } from '@/db/schema'\n\nexport class Note extends defineModel(notes) {}\n"
 
   /** The comments plan, approved, also dropping a `Note` model and the `NoteController` that served it. */
