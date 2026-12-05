@@ -10,6 +10,7 @@
 | [`change:policy`](#changepolicy) | `REVIEW.md` の生成ブロックを作り直す |
 | [`change:stats`](#changestats) | 期間内の revert、閉じた計画、免除(waiver)、教訓を数え、`--remote` では下限とレーンのラベルを比べる |
 | [`sweep`](#sweep) | 書き込みをしない確認をまとめて読み、`--file` では指摘の種類ごとに issue を 1 つずつ管理する。`--numbers` では前月の数字も読み、`--file` と一緒なら固定 issue 1 つに残す |
+| [`release:record`](#releaserecord) | デプロイごとの記録を書く。コミット、前回のリリースからのプルリクエストとマイグレーション、デプロイ後のランドマークの確認を残す |
 | [`make:lesson`](#教訓) | レビューする人とエージェントが読む教訓を記録する |
 
 ## ワークフローを導入する
@@ -18,7 +19,7 @@
 bunx guren add review
 ```
 
-`add review` は Change ワークフローを入れます。このワークフローは、すべてのプルリクエストと `main` への push で `bunx guren change:evidence` を実行します。GitHub はリポジトリの直下にあるワークフローしか読まないので、対象はリポジトリの直下にあるアプリケーションで、その下の階層にあるアプリケーションでは実行を断ります。書き出すファイルは 7 つで(ハーネスに Cursor が入っているアプリでは `APPROVAL_POLICY.md` と `.cursor/BUGBOT.md` を加えた 9 つ)、どれも 1 回だけ書き、すでにあるファイルは `--force` を付けない限り再実行しても変えません。`--force` を付けても `REVIEW.md` だけは置き換えません。
+`add review` は Change ワークフローを入れます。このワークフローは、すべてのプルリクエストと `main` への push で `bunx guren change:evidence` を実行します。GitHub はリポジトリの直下にあるワークフローしか読まないので、対象はリポジトリの直下にあるアプリケーションで、その下の階層にあるアプリケーションでは実行を断ります。書き出すファイルは 8 つで(ハーネスに Cursor が入っているアプリでは `APPROVAL_POLICY.md` と `.cursor/BUGBOT.md` を加えた 10 個)、どれも 1 回だけ書き、すでにあるファイルは `--force` を付けない限り再実行しても変えません。`--force` を付けても `REVIEW.md` だけは置き換えません。
 
 - `guren.review.ts`(レビューのポリシー。後述)。
 - `REVIEW.md`。Claude Code Review が読むファイルで、レビューする人に向けたルールと、`bunx guren change:policy` がアプリケーションから生成するブロックが入ります。ブロックに並ぶのは、`change:lane` が常に `high` にするもの、機密の列を持つモデル、データを変えるルートと通るミドルウェアやアクションが名前を出す Policy(Policy が実際に確認されている保証ではなく、どこを読むかの手がかりです)、エージェントが呼べるルートと公開先です。一度できたら、書き換わるのは `change:policy` が生成するブロックだけです。アプリケーションを読み込めないときは書きません。何も読めていないブロックが、最新の内容のように見えてしまうためです。
@@ -38,6 +39,7 @@ bunx guren add review
 
 ジョブが失敗するのは gate が失敗したときだけです。失敗したときも要約と記録は残り、アップロードの失敗でジョブは失敗しません。ランナーから npm のレジストリに届かないときは、証拠のステップに `--no-deps` を足します。
 - `.github/workflows/sweep.yml` は、毎週月曜と手動の実行で `bunx guren sweep --file --numbers` を実行します。権限は `issues: write` と、プルリクエストとワークフローの artifact の読み取りで、履歴はすべて取得します([`sweep`](#sweep))。
+- `.github/workflows/deploy.yml` は、指定した環境(既定は `production`)へ手動の実行でデプロイし、そのたびにリリースの記録を残します([`release:record`](#releaserecord))。Deploy のステップは仮のもので、自分のデプロイのコマンドに置き換えるまでは失敗します。
 - `.github/pull_request_template.md` は、issue と計画を求め、プルリクエストに表示される文で、レビューする人に `lane:` ラベルを 1 つ付けてもらいます。付けるのは、レビューする人自身が必要だと考えたレビューの重さで、ワークフローが出した下限とは別に選びます。`gh pr create --body` で作ったプルリクエストはテンプレートを使わないので、ジョブの要約にも同じ依頼を出します。
 - `.github/ISSUE_TEMPLATE/feature.md` と `defect.md`。
 - エージェントのハーネスに Cursor が入っているアプリ(`bunx guren agent:init --target cursor`)では `APPROVAL_POLICY.md` も書きます。Cursor の PR Routing & Approval が読むファイルで、Change の証拠が `eligible for low` のプルリクエストだけを承認するように指示します。このとき `change:policy` は `.cursor/BUGBOT.md` も保ちます。Bugbot がレビューのたびに読み込むファイルで、中身は REVIEW.md と同じブロックです。書いたルールも含めたファイル全体が Bugbot の読む 30,000 文字を超えるときは、常に人が読むものだけに絞ります。それでも超えるときはどちらのファイルも書かずに止まります。
@@ -232,8 +234,9 @@ bunx guren factory:status
 | verify | リポジトリの `.github/workflows/` にあるすべてのワークフロー | 有効なステップの `run:` が `change:evidence` を呼んでいる。gate だけを呼ぶものは `partial` |
 | review | `REVIEW.md` と、`change:policy` がその横で管理するファイル | `change:policy --check` が、生成ブロックをすべて最新と判定する。アプリが読めないときは `unknown` |
 | merge | `guren.review.ts`。`--remote` では既定のブランチの ruleset とブランチ保護を `gh` で読む | ブランチへの変更に PR が要り、レビューのポリシーが読める。`--remote` が無いとき、`gh` やログインが無いとき、トークンでブランチ保護を読めないときは `unknown` |
-| release、operate | まだ読むものが無い | このバージョンでは常に `unknown` |
-| maintain | リポジトリの `.github/workflows/` にあるすべてのワークフロー | 有効なステップの `run:` が、このアプリに対して `guren sweep --file --numbers` を呼んでいる(`--app` か、同じ行の `cd` で判断する)。`--numbers` なしの `--file` は月の数字を残さないので `partial`、`--file` なしの `guren sweep` は issue を作らないので、これも `partial` |
+| release | リポジトリの `.github/workflows/` にあるすべてのワークフロー | 有効なステップの `run:` が、このアプリケーションに対して `guren release:record --environment` を実行していること。対象のアプリケーションは sweep の行と同じように読みます。Deploy のステップがテンプレートの仮のままなら `partial` |
+| operate | まだ読むものが無い | このバージョンでは常に `unknown` |
+| maintain | リポジトリの `.github/workflows/` にあるすべてのワークフロー | 有効なステップの `run:` が、このアプリに対して `guren sweep --file --numbers` を呼んでいる(`--app`、同じ行の `cd`、ステップの `working-directory`、ジョブかワークフローの既定の作業ディレクトリで判断する)。`--numbers` なしの `--file` は月の数字を残さないので `partial`、`--file` なしの `guren sweep` は issue を作らないので、これも `partial` |
 | learn | `docs/lessons/` | 教訓が 1 つ以上ある |
 
 merge の段階では、ruleset を迂回できる人と、エージェントがオーナーのログインで PR を開いているかは読みません。オーナーのログインで開いた PR は、GitHub のネイティブな下限では止まりません。リポジトリのルートより下にあるアプリでは、GitHub が `.github/` をルートでしか読まないので、ルートに足すファイルを案内します。
@@ -315,6 +318,24 @@ sweep 自身は何も直しません。issue は Dev Center の inbox に intake
 issue の先頭には、floor が `low` と判定したのに revert された変更を、残っているすべての月の分まとめて並べます。その下は月ごとの表で、マージされたプルリクエストの数、記録を読めた数、floor ごとの数、revert の数、そのうち low だったものの数、閉じた計画、免除、RFC 0040 §8 の low レーンの基準の判定、その月を最後まで読めたかを並べます。読めなかった数は 0 とは書かず、読めなかったと書きます。表の後には、前月の `change:stats` の出力をそのまま載せます。毎回の実行では前月の行だけを書き直し、それより前の行はそのまま残します。失敗した実行は同じ月の後の実行で埋まりますが、翌月の実行がどれも書けなかった月は抜けたままになります。書き直しで前より読めなかったものは、前の値を残します。具体的には、より多くの記録を読めた以前の実行の GitHub 側の数字(行に印を付けます)、一度並べた low の revert、履歴を読めなかったときの revert の数です。新しい月の行を足したときは、コメントで 1 回だけ知らせます。issue に残すのは 60 か月分と low の revert 100 件までで、本文が GitHub の上限を超えるときは、前月の全文、古い low の revert、古い月の順に削ります。レーンを自動で厳しくすることはありません。low の revert を見た人が `guren.review.ts` を編集します。この issue は作業を持たないので、専用のラベルにして inbox の intake には数えません。閉じると、次の実行で月の行がない新しい issue が作られます。
 
 `guren add review` が書くワークフローは、ジョブのトークンで毎週これを実行します。手動の実行をどのブランチから始めても既定のブランチで動き、同時には 1 つしか動きません。このファイルができる前に `add review` を実行したリポジトリでは、もう一度 `add review` を実行すると追加されます。すでにあるファイルはそのまま残ります。`--numbers` ができる前に書いた `sweep.yml` には、このフラグに加えて、ジョブに `pull-requests: read` と `actions: read`、checkout に `fetch-depth: 0` を足す必要があります。足すまでは `factory:status` が `partial` と読みます。
+
+## `release:record`
+
+```bash
+bunx guren release:record --environment production --previous-from deploy.yml --deploy-outcome success --doctor doctor.json
+```
+
+`release:record` は、デプロイのワークフローが残す記録を `.guren/releases/` に `release.json` と `release.md` として書き、Markdown を表示します。このディレクトリは自分自身を git から外します。書き出し先は `-o` で変えられ、`--json` を付けると記録を JSON で表示します。記録には次のものが入ります。
+
+- チェックアウトしているコミット、環境、デプロイのステップの終わり方。終わり方は `--deploy-outcome` で渡し、`success`、`failure`、`cancelled`、`skipped` のどれかで、渡さなければ `unknown` です。
+- 前回のリリース。`--previous-from <ワークフローのファイル>` を渡すと、そのワークフローの同じ環境への以前の実行のうち、自分の記録でデプロイが成功したと書いている最新のものを `gh` で読みます。`--since <sha>` を渡すと、そのコミットを前回のリリースとします。
+- 前回のリリースからのコミットのうち、アプリケーションに触れる first-parent のコミット(最大 100 件)。`gh` が使えれば、各コミットのもとになったマージ済みのプルリクエストと、その Change の実行が上げた記録の下限と保留も読みます(`--no-remote` で GitHub を読まなくなります)。記録を読めなかったプルリクエストは、下限を付けずに読めなかったと書きます。
+- 前回のリリースから追加されたマイグレーション。`db:migrate` と同じ破壊的なマイグレーションの規則で、ファイルから静的に判定します。外部キーは有効なものとして扱い、範囲内の前のマイグレーションが作ったテーブルでも損失を免除しません。失敗と記録されたデプロイでも、マイグレーションまでは済んでいることがあるためです。適用済みのマイグレーションの編集や削除は破壊的と数えます。マイグレーションはチェックアウトから読むので、コミットと違っていれば判定しません。影響は `none`、`additive`、`destructive` のどれかです。データベースは読まないので、前回のリリースがそれまでのマイグレーションをすべて適用していた場合に、このリリースで適用するはずのものを並べています。
+- `browser:doctor --landmarks-only --json` が書いた JSON(`--doctor`)から読んだ、デプロイ後のランドマークの確認。機能ごとの結果を数えます。
+
+`--since` を空にしたときと、ワークフローにその環境への以前の実行が無いときは、最初のリリースとして扱います。コミットは並べず、そのコミットのマイグレーションをすべて並べます。前回のリリースを読めなかったとき(`gh` が無い、実行の一覧を読めなかった、以前の実行の記録が 90 日を過ぎて消えたか上がっていない)は、最初のリリースとは扱いません。変更もマイグレーションも並べずに、その理由を書きます。前回のリリースのコミットがチェックアウトの履歴に無いときも同じです。ランドマークの確認が失敗したとき、判定できなかったとき、レポートを読めなかったときは、記録を書いたあとに終了コード 1 で終わります。
+
+`guren add review` が書く Deploy ワークフローは、デプロイの結果にかかわらず、デプロイのあとで `--previous-from deploy.yml` を付けてこれを実行します。`release.json` は `guren-release-<環境>-<sha>-<試行>` という artifact として 90 日残り、`release.md` はジョブの要約に入ります。次のデプロイがこの記録を読むので、アップロードに失敗するとジョブも失敗します。以前の実行はタイトル `Deploy <環境>`(ワークフローの `run-name`)で探し、記録は最後の試行の artifact から読みます。デプロイが失敗した実行や取り消された実行は飛ばすので、次の記録ではその変更とマイグレーションをもう一度並べます。ランドマークを確かめるには、変数 `GUREN_RELEASE_URL` にデプロイ先のオリジンを設定します(環境ごとにもリポジトリ全体にも置けます)。設定しなければ、記録には確認をしなかったと書きます。マージのたびにデプロイするなら、`push` のトリガーのコメントを外します。このファイルができる前に `add review` を実行したリポジトリでは、もう一度 `add review` を実行すると追加されます。
 
 ## 教訓
 

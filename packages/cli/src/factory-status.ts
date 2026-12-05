@@ -56,6 +56,9 @@ const TEMPLATE_EXTENSIONS = ['.md', '.yml', '.yaml']
 const EVIDENCE_COMMAND = /\bguren\s+change:evidence\b/u
 const BARE_GATE = /\bguren\s+gate\b/u
 const SWEEP_COMMAND = /\bguren\s+sweep\b/u
+const RELEASE_COMMAND = /\bguren\s+release:record\b/u
+// The Deploy step `guren add review` writes, until the application's own command replaces it.
+const DEPLOY_PLACEHOLDER = /replace this step with the application's deploy command/u
 
 interface Layout {
   cwd: string
@@ -112,8 +115,22 @@ async function implement(cwd: string): Promise<FactoryStageStatus> {
 
 const disabled = (condition: unknown): boolean => condition === false || /^(?:\$\{\{\s*false\s*\}\}|false)$/u.test(String(condition ?? '').trim())
 
+/** A `working-directory` written in place; one an expression computes is `null`, since no line under it can be attributed. */
+function workingDirectory(value: unknown): string | null | undefined {
+  if (value === undefined) return undefined
+  return typeof value === 'string' && !value.includes('${{') ? value : null
+}
+
+const defaultDirectory = (holder: unknown): string | null | undefined => workingDirectory((holder as { defaults?: { run?: { 'working-directory'?: unknown } } } | null)?.defaults?.run?.['working-directory'])
+
+interface WorkflowScript {
+  run: string
+  /** Where it runs, from the repository root (GitHub's own default); `null` when an expression decides. */
+  dir: string | null
+}
+
 /** The `run:` scripts of a workflow's enabled steps, their comment lines dropped; `undefined` when it does not parse as one. */
-function workflowScripts(text: string): string[] | undefined {
+function workflowScripts(text: string): WorkflowScript[] | undefined {
   let parsed: unknown
   try {
     parsed = Bun.YAML.parse(text)
@@ -126,15 +143,19 @@ function workflowScripts(text: string): string[] | undefined {
   if (!('on' in workflow) && !('true' in workflow)) return undefined
   const jobs = workflow.jobs
   if (typeof jobs !== 'object' || jobs === null) return undefined
-  const scripts: string[] = []
+  const scripts: WorkflowScript[] = []
+  const workflowDir = defaultDirectory(workflow)
   for (const job of Object.values(jobs as Record<string, unknown>)) {
     if (typeof job !== 'object' || job === null || disabled((job as { if?: unknown }).if)) continue
+    const jobDir = defaultDirectory(job)
     const steps = (job as { steps?: unknown }).steps
     if (!Array.isArray(steps)) continue
     for (const step of steps) {
       if (typeof step !== 'object' || step === null || disabled((step as { if?: unknown }).if)) continue
       const run = (step as { run?: unknown }).run
-      if (typeof run === 'string') scripts.push(run.split('\n').filter((line) => !line.trim().startsWith('#')).join('\n'))
+      const stepDir = workingDirectory((step as { 'working-directory'?: unknown })['working-directory'])
+      const dir = stepDir !== undefined ? stepDir : jobDir !== undefined ? jobDir : workflowDir !== undefined ? workflowDir : '.'
+      if (typeof run === 'string') scripts.push({ run: run.split('\n').filter((line) => !line.trim().startsWith('#')).join('\n'), dir })
     }
   }
   return scripts
@@ -144,7 +165,7 @@ interface Workflows {
   dir: string
   names: string[]
   /** Each workflow that parsed, with its enabled steps' scripts, in name order. */
-  parsed: Array<{ shown: string; scripts: string[] }>
+  parsed: Array<{ shown: string; scripts: WorkflowScript[] }>
   unparsed: string[]
 }
 
@@ -167,8 +188,8 @@ async function verify(layout: Layout, workflows: Workflows): Promise<FactoryStag
   const read = [`${layout.show(dir)}/`]
   let gate: string | undefined
   for (const { shown, scripts } of workflows.parsed) {
-    if (scripts.some((script) => EVIDENCE_COMMAND.test(script))) return { stage: 'verify', status: 'ready', read, detail: `${shown} runs change:evidence` }
-    if (gate === undefined && scripts.some((script) => BARE_GATE.test(script))) gate = shown
+    if (scripts.some((script) => EVIDENCE_COMMAND.test(script.run))) return { stage: 'verify', status: 'ready', read, detail: `${shown} runs change:evidence` }
+    if (gate === undefined && scripts.some((script) => BARE_GATE.test(script.run))) gate = shown
   }
   const fix = layout.nested
     ? `add a workflow under ${layout.show(dir)} running bunx guren change:evidence --app ${toPosixRelative(layout.root, layout.cwd)}`
@@ -181,12 +202,21 @@ async function verify(layout: Layout, workflows: Workflows): Promise<FactoryStag
 const ECHO = /^\s*(?:echo|printf)\b/u
 const withoutInlineComment = (line: string): string => line.replace(/\s#.*$/u, '')
 
-/** The application a sweep line reads, from the repository root: its `--app`, else the directory a `cd` on the line enters. */
-function sweepTarget(line: string): string {
+/**
+ * The application a command line reads, from the repository root: the step's working directory, then a `cd` on the
+ * line, then its `--app`; `undefined` where an expression decides the directory.
+ */
+function commandTarget(line: string, workingDir: string | null): string | undefined {
+  if (workingDir === null) return undefined
   const dir = /(?:^|[;&|]\s*)cd\s+(?:"([^"]+)"|'([^']+)'|(\S+))/u.exec(line)
   const app = /\s--app(?:\s+|=)(?:"([^"]+)"|'([^']+)'|(\S+))/u.exec(line)
-  const base = dir ? (dir[1] ?? dir[2] ?? dir[3])! : '.'
+  const base = posix.join(workingDir, dir ? (dir[1] ?? dir[2] ?? dir[3])! : '.')
   return posix.normalize(app ? posix.join(base, (app[1] ?? app[2] ?? app[3])!) : base).replace(/^\.$/u, '').replace(/\/$/u, '')
+}
+
+/** Each command line of the workflow's scripts that runs `command` for `app`, its comment dropped, never one an `echo` prints. */
+function commandLines(scripts: WorkflowScript[], command: RegExp, app: string): string[] {
+  return scripts.flatMap((script) => script.run.split('\n').map(withoutInlineComment).filter((line) => command.test(line) && !ECHO.test(line) && commandTarget(line, script.dir) === app))
 }
 
 /** Ready once a workflow files this application's sweep issues and its monthly numbers; a sweep that only reads files nothing for intake. */
@@ -196,7 +226,7 @@ function maintain(layout: Layout, workflows: Workflows): FactoryStageStatus {
   let filesOnly: string | undefined
   const app = layout.nested ? toPosixRelative(layout.root, layout.cwd) : ''
   for (const { shown, scripts } of workflows.parsed) {
-    const sweeps = scripts.flatMap((script) => script.split('\n')).map(withoutInlineComment).filter((line) => SWEEP_COMMAND.test(line) && !ECHO.test(line) && sweepTarget(line) === app)
+    const sweeps = commandLines(scripts, SWEEP_COMMAND, app)
     // The flags are read from the sweep's own command, not from what else the line runs after `&&` or `;`.
     const own = sweeps.map((line) => line.split(/&&|\|\||[;|]/u).find((part) => SWEEP_COMMAND.test(part)) ?? '')
     const files = own.filter((part) => /\s--file\b/u.test(part))
@@ -211,6 +241,26 @@ function maintain(layout: Layout, workflows: Workflows): FactoryStageStatus {
   if (filesOnly) return { stage: 'maintain', status: 'partial', read, detail: `${filesOnly} files the sweep's issues without --numbers, so no month's numbers are kept${unread}`, fix: `add --numbers to the sweep step of ${filesOnly}, with pull-requests: read and actions: read on its job and fetch-depth: 0 on its checkout` }
   if (reads) return { stage: 'maintain', status: 'partial', read, detail: `${reads} runs guren sweep without --file, so it files no issue${unread}`, fix }
   return { stage: 'maintain', status: workflows.unparsed.length > 0 ? 'unknown' : 'missing', read, detail: `no enabled workflow step runs guren sweep${unread}`, fix }
+}
+
+/** Ready once a workflow records this application's releases with a deploy command of its own (RFC 0040 §9). */
+function release(layout: Layout, workflows: Workflows): FactoryStageStatus {
+  const read = [`${layout.show(workflows.dir)}/`]
+  const app = layout.nested ? toPosixRelative(layout.root, layout.cwd) : ''
+  let placeholder: string | undefined
+  for (const { shown, scripts } of workflows.parsed) {
+    // The flags are read from the command itself, not from what else the line runs; the environment is required.
+    const own = commandLines(scripts, RELEASE_COMMAND, app).map((line) => line.split(/&&|\|\||[;|]/u).find((part) => RELEASE_COMMAND.test(part)) ?? '')
+    if (!own.some((part) => /\s--environment(?:\s|=)/u.test(part))) continue
+    if (!scripts.some((script) => DEPLOY_PLACEHOLDER.test(script.run))) return { stage: 'release', status: 'ready', read, detail: `${shown} records each release` }
+    placeholder ??= shown
+  }
+  const unread = workflows.unparsed.length > 0 ? `; ${workflows.unparsed.join(', ')} did not read as a workflow` : ''
+  if (placeholder) return { stage: 'release', status: 'partial', read, detail: `${placeholder} records releases, but its Deploy step is still the template's placeholder${unread}`, fix: `replace the Deploy step of ${placeholder} with the application's deploy command` }
+  const fix = layout.nested
+    ? `add a deploy workflow under ${layout.show(workflows.dir)} running bunx guren release:record --app ${toPosixRelative(layout.root, layout.cwd)} after the deploy`
+    : 'bunx guren add review'
+  return { stage: 'release', status: workflows.unparsed.length > 0 ? 'unknown' : 'missing', read, detail: `no enabled workflow step runs guren release:record${unread}`, fix }
 }
 
 async function review(cwd: string, check: (cwd: string) => Promise<ReviewDocResult>): Promise<FactoryStageStatus> {
@@ -296,8 +346,8 @@ export async function factoryStatus(cwd: string, options: FactoryStatusOptions =
       await verify(layout, workflows),
       await review(cwd, options.reviewDoc ?? ((dir) => syncReviewDoc(dir, { check: true }))),
       await merge(cwd, options),
-      { stage: 'release', status: 'unknown', read: [], detail: 'release records are not written by this version (RFC 0040 deliverable 7)' },
-      { stage: 'operate', status: 'unknown', read: [], detail: 'escaped-defect records are not written by this version (RFC 0040 deliverable 7)' },
+      release(layout, workflows),
+      { stage: 'operate', status: 'unknown', read: [], detail: 'escaped-defect records are not read by this version (RFC 0040 §9)' },
       maintain(layout, workflows),
       await learn(cwd),
     ],

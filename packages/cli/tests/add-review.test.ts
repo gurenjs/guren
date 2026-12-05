@@ -26,7 +26,7 @@ async function createApp(): Promise<string> {
   return app
 }
 
-const WRITTEN = ['guren.review.ts', '.github/workflows/change.yml', '.github/workflows/sweep.yml', '.github/pull_request_template.md', '.github/ISSUE_TEMPLATE/feature.md', '.github/ISSUE_TEMPLATE/defect.md']
+const WRITTEN = ['guren.review.ts', '.github/workflows/change.yml', '.github/workflows/sweep.yml', '.github/workflows/deploy.yml', '.github/pull_request_template.md', '.github/ISSUE_TEMPLATE/feature.md', '.github/ISSUE_TEMPLATE/defect.md']
 
 describe('guren add review', () => {
   test('should write the workflow and the templates as shipped', async () => {
@@ -80,9 +80,10 @@ describe('guren add review', () => {
     const overwritten: string[] = []
     const forced = await addReview({ cwd: app, force: true, overwritten })
 
-    expect(kept.created).toHaveLength(5)
+    // Every file but the template that was already there, then every file.
+    expect(kept.created).toHaveLength(WRITTEN.length - 1)
     expect(before).toBe('Our own template.\n')
-    expect(forced.created).toHaveLength(6)
+    expect(forced.created).toHaveLength(WRITTEN.length)
     expect(overwritten).toContain(join(app, '.github/pull_request_template.md'))
     expect(await readFile(join(app, '.github/pull_request_template.md'), 'utf8')).toContain('lane:low')
   })
@@ -153,6 +154,26 @@ describe('guren add review', () => {
     expect(workflow).toContain('gh run list --workflow change.yml --event push --branch "$DEFAULT_BRANCH" --commit "$merge_base"')
     expect(workflow).toContain('gh run download "$run_id" --name "guren-record-$merge_base"')
     expect(workflow).toContain('args+=(--base-record "$RUNNER_TEMP/base-record/record.json")')
+    expect(workflow).not.toMatch(/run: [^\n]*\$\{\{/)
+  })
+
+  test('should record every deploy, read the previous release from the runs\' records, and put no expression inside a script', () => {
+    const workflow = reviewFileEntries().find((entry) => entry.path === '.github/workflows/deploy.yml')!.contents
+
+    expect(workflow).toContain("run-name: Deploy ${{ inputs.environment || 'production' }}")
+    expect(workflow).not.toContain('- name: Previous release')
+    expect(workflow).toContain('fetch-depth: 0')
+    expect(workflow).toContain('actions: read')
+    expect(workflow).toContain('pull-requests: read')
+    expect(workflow).toContain('bunx guren browser:doctor --landmarks-only --url "$RELEASE_URL" --json')
+    const record = workflow.slice(workflow.indexOf('- name: Record the release'), workflow.indexOf('- name: Upload the release record'))
+    expect(record).toContain('if: ${{ always() }}')
+    expect(record).toContain('bunx guren release:record --environment "$RELEASE_ENVIRONMENT" --previous-from deploy.yml --deploy-outcome "$DEPLOY_OUTCOME" "${doctor[@]}" || status=$?')
+    expect(record).toContain('cat .guren/releases/release.md >> "$GITHUB_STEP_SUMMARY"')
+    expect(workflow).toContain('name: guren-release-${{ env.RELEASE_ENVIRONMENT }}-${{ github.sha }}-${{ github.run_attempt }}')
+    // The next deploy reads this record, so a failed upload is not passed over.
+    expect(workflow.slice(workflow.indexOf('- name: Upload the release record'))).not.toContain('continue-on-error')
+    expect(workflow).toContain("guren: replace this step with the application's deploy command")
     expect(workflow).not.toMatch(/run: [^\n]*\$\{\{/)
   })
 
