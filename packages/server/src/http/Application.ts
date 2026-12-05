@@ -610,7 +610,8 @@ export class Application {
     const option = this.options.prototype
     const load = async () => {
       const fixture = await loadPrototypeFixture(prototypeLoader(option))
-      const missing = routes.filter((route) => typeof fixture.routes[route.name!] !== 'function')
+      // Read again: a deferred load runs after a retried mount may have registered other routes.
+      const missing = this.router.definitions().filter((route) => route.prototype && typeof fixture.routes[route.name!] !== 'function')
       if (missing.length > 0) {
         throw new Error(
           `The prototype fixture has no entry for ${missing.map(describe).join(', ')}. `

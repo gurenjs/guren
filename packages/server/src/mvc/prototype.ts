@@ -239,8 +239,10 @@ async function resolveFixture(container: ContainerLike | undefined): Promise<Pro
     }
   }
   let fixture = make(PROTOTYPE_FIXTURE_BINDING)
-  const load = make(PROTOTYPE_FIXTURE_LOADER_BINDING)
-  if (!isFixture(fixture) && typeof load === 'function') fixture = await (load as () => Promise<PrototypeFixture>)()
+  if (!isFixture(fixture)) {
+    const load = make(PROTOTYPE_FIXTURE_LOADER_BINDING)
+    if (typeof load === 'function') fixture = await (load as () => Promise<PrototypeFixture>)()
+  }
   if (!isFixture(fixture)) {
     throw new Error(
       'A prototype route was dispatched before its fixture was loaded. Pass `prototype: () => import(...)` to '

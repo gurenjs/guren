@@ -433,6 +433,8 @@ export class TestApp {
   private baseUrl: string
   private fetchFn: (request: Request) => Promise<Response>
   private defaultHeaders: Record<string, string> = {}
+  /** Set by `fromApp(app, { prototypeFixtures: false })`; the mark is written last, so no header a test adds replaces it. */
+  private prototypeFixturesOff = false
   private authenticatedUser: unknown = null
   /**
    * The app's route definitions when built from an Application. Undefined — never an
@@ -532,19 +534,17 @@ export class TestApp {
    */
   static async fromApp(app: ApplicationLike, options: string | FromAppOptions = {}): Promise<TestApp> {
     const { baseUrl = 'http://localhost', prototypeFixtures = true } = typeof options === 'string' ? { baseUrl: options } : options
+    // An older server ignores the mark and answers from the fixture, which is what the option exists to prevent.
+    if (!prototypeFixtures && typeof app.deferPrototypeFixture !== 'function') {
+      throw new Error('TestApp.fromApp(app, { prototypeFixtures: false }) needs a @guren/core whose Application has deferPrototypeFixture(); upgrade @guren/core.')
+    }
     // Set before boot() so boot-time code sees test mode; fromFetch repeats it.
     process.env.GUREN_TESTING = '1'
-    if (!prototypeFixtures) {
-      // An older server ignores the mark and answers from the fixture, which is what the option exists to prevent.
-      if (typeof app.deferPrototypeFixture !== 'function') {
-        throw new Error('TestApp.fromApp(app, { prototypeFixtures: false }) needs a @guren/core whose Application has deferPrototypeFixture(); upgrade @guren/core.')
-      }
-      app.deferPrototypeFixture()
-    }
+    if (!prototypeFixtures) app.deferPrototypeFixture?.()
     await app.boot()
 
     const testApp = TestApp.fromFetch((request) => app.fetch(request), baseUrl)
-    if (!prototypeFixtures) testApp.defaultHeaders[PROTOTYPE_FIXTURES_OFF_HEADER] = 'off'
+    testApp.prototypeFixturesOff = !prototypeFixtures
     // The one thing `fromFetch` cannot recover from a bare function: the route
     // graph `agent()` derives tools from.
     testApp.routeDefinitions = app.router?.definitions()
@@ -614,6 +614,7 @@ export class TestApp {
   private clone(): TestApp {
     const copy = new TestApp(this.fetchFn, this.baseUrl)
     copy.defaultHeaders = { ...this.defaultHeaders }
+    copy.prototypeFixturesOff = this.prototypeFixturesOff
     copy.authenticatedUser = this.authenticatedUser
     copy.routeDefinitions = this.routeDefinitions
     copy.container = this.container
@@ -895,6 +896,14 @@ export class TestApp {
           ? (user as { getAuthIdentifier(): unknown }).getAuthIdentifier()
           : user.id ?? null
       headers['X-Testing-User'] = testingHeaderValue({ ...user, __authId: authId })
+    }
+
+    if (this.prototypeFixturesOff) {
+      // Header names are case-insensitive: a second spelling would be joined into "off, off" and read as no mark.
+      for (const name of Object.keys(headers)) {
+        if (name.toLowerCase() === PROTOTYPE_FIXTURES_OFF_HEADER.toLowerCase()) delete headers[name]
+      }
+      headers[PROTOTYPE_FIXTURES_OFF_HEADER] = 'off'
     }
 
     return headers

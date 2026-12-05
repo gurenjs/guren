@@ -48,6 +48,9 @@ describe('TestApp.fromApp(app, { prototypeFixtures: false }) (RFC 0040 §5)', ()
     await http.withHeaders({ 'X-Block': '1' }).get('/posts/new').assertStatus(403)
     await http.post('/posts', { title: '' }).assertStatus(422)
     await http.post('/posts', { title: 'Hello' }).assertStatus(501)
+    // A second spelling of the mark would be joined into "off, off"; the TestApp writes its own last.
+    await http.withHeaders({ 'x-guren-prototype-fixtures': 'off' }).get('/posts/new').assertStatus(501)
+    await http.withHeaders({ 'x-guren-prototype-fixtures': 'on' }).get('/posts/new').assertStatus(501)
     expect(loads).toHaveLength(0)
   })
 
@@ -79,7 +82,9 @@ describe('TestApp.fromApp(app, { prototypeFixtures: false }) (RFC 0040 §5)', ()
 
   it('refuses an app that cannot turn its fixture off, rather than let the fixture answer', async () => {
     const app = { async boot() {}, fetch: () => new Response('fixture') }
+    delete process.env.GUREN_TESTING
 
     await expect(TestApp.fromApp(app, { prototypeFixtures: false })).rejects.toThrow('deferPrototypeFixture()')
+    expect(process.env.GUREN_TESTING).toBeUndefined()
   })
 })

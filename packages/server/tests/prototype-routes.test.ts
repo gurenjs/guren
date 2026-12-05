@@ -425,6 +425,24 @@ describe('deferPrototypeFixture() and the fixtures-off mark (RFC 0040 §5)', () 
     expect(loads).toEqual(['loaded'])
   })
 
+  it('loads a deferred fixture again on the next request after a failed load', async () => {
+    let attempts = 0
+    const app = new Application({
+      routes: registerRoutes,
+      prototype: async () => {
+        attempts += 1
+        if (attempts === 1) throw new Error('fixture module failed to evaluate')
+        return { default: fixture() }
+      },
+    })
+    app.deferPrototypeFixture()
+    await app.boot()
+
+    expect((await app.fetch(inertiaGet('http://example.com/posts'))).status).toBe(500)
+    expect((await app.fetch(inertiaGet('http://example.com/posts'))).status).toBe(200)
+    expect(attempts).toBe(2)
+  })
+
   it('fails the request, not the boot, on an entry the deferred fixture lacks', async () => {
     const { app } = deferredApp(fixture({ routes: {} }))
     await app.boot()
