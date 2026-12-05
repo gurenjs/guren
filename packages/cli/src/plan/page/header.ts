@@ -52,6 +52,7 @@ export function renderHeader({ plan, planHash }: PlanPagePayload): void {
   } else {
     meta.appendChild(tel('span', null, 'header.draft'))
   }
+  if (plan.screens === 'first') meta.appendChild(tel('span', null, 'header.screensFirst'))
 
   const scope = byId('plan-scope')
   scope.appendChild(scopeBlock('scope.goals', plan.scope.goals))

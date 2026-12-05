@@ -6,7 +6,7 @@ This page describes the plan file itself: its sections, element ids and changes,
 
 | Field | Holds |
 |---|---|
-| `planVersion` | `4`; a plan with no behaviour `command`, `expect.exitCode` or `expect.order` may keep `3`, one with no `triggeredBy`, `event` flow node or `expect.sideEffects` either may keep `2`, and one with no `providers`, `config`, `env` or `navigation` either may keep `1` |
+| `planVersion` | `5`; a plan with no `screens` may keep `4`, one with no behaviour `command`, `expect.exitCode` or `expect.order` either may keep `3`, one with no `triggeredBy`, `event` flow node or `expect.sideEffects` either may keep `2`, and one with no `providers`, `config`, `env` or `navigation` either may keep `1` |
 | `title`, `summary`, `locale` | What the plan is about, and the language its prose is written in (`en`, `ja`), view labels excepted |
 | `scope` | `goals` and `nonGoals` |
 | `assumptions`, `questions` | What the plan decided without being told, and what it could not decide |
@@ -15,6 +15,7 @@ This page describes the plan file itself: its sections, element ids and changes,
 | `env` | The environment keys the change declares (see [Environment keys](#environment-keys)) |
 | `navigation` | The layout links the change adds, alters or drops (see [Navigation entries](#navigation-entries)) |
 | `flows` | How a request moves through what the plan adds, as nodes and edges |
+| `screens` | `first` builds the screens the plan adds before their backend (see [Screens first](#screens-first)) |
 | `commands` | Commands such as `guren add attachments` the change needs first |
 | `tasks` | What each slice must achieve, and its acceptance behaviours |
 | `hints` | Ordering advice, such as `task/entity/model.tag before task/entity/model.comment` |
@@ -280,6 +281,22 @@ A plan with an open question cannot be approved. Answer it by editing the plan: 
 - An entry belongs to the task of the page its route renders, in that task's pages step; an entry for an application's route belongs to Foundation. No scaffold writes it: `guren nav:add` and `nav:remove` do. Once the plan is approved, `plan:next` names the command for each entry its step owns that the file does not show yet, the route written by its name, and says what to write by hand where the commands cannot: an `alter`, a `where`, a `can` on a module's model, or an entry that is there and shows otherwise. A waived entry is left out. With no `config/navigation.ts`, or one the writer cannot read, it names no command and says why.
 - `guren change:lane` reads an edit to `config/navigation.ts` that only adds, alters or removes entries, with the import of each `can` model, as `nav-added`, `nav-changed` and `nav-removed`, one per route. Each is `low` when one open plan has an element of that route and that change: an added entry showing what the element states and nothing more, an altered one showing what it states and keeping the rest as it was, a removed one by its route. A `can` model is declared only when the class is imported by name from `app/Models/<Name>`, or `modules/<module>/app/Models/<Name>` for a module's, and the head's file exports it. Entries kept in another order or changed as other code, a key the reader passes over or names twice, any other import or statement, and a comment keep the file `source-edited`.
 - `navigation` needs `planVersion` `2` too.
+
+## Screens first
+
+`"screens": "first"` orders the screens the plan adds ahead of their backend, so a person can walk them on prototype fixtures ([Prototype First](./prototype-first.md)) before any action exists. It reaches only what the plan adds. An altered page, route or validator stays in its task, since putting a live route on a fixture would take it out of production.
+
+The task derivation then puts one `task/screens` task after Foundation and ahead of every other task, which all wait for it:
+
+- Its `pages` step writes each added page and registers each added route whose action renders a page or redirects, on the `prototype` handler and without its `bind` and `.agent()`. These are listed under `creates`: the step is done with them once they exist, and the `http` step of their own task completes them, at `wired`. A route that returns JSON is not created there.
+- The same step completes the added validators a created route's action names, or a created page's form that submits to a created route, and the added navigation entries with no `can`. An entry with `can` goes to the `http` step of the task that adds its policy, since the screens are built before any policy.
+- A behaviour on a created route that its middleware or contract answers with no action behind it, an `unauthenticated` one on a route with the `auth` middleware or a `validation` one expecting `errors` from the request's own schema (`body` for a method that sends one, `query` otherwise) and no `expect.database` or `expect.sideEffects`, moves to the screens task's `tests` step. The other behaviours stay in their task.
+- The other tasks complete an added page in their `http` step, in the task of the action that renders it, and have no `pages` step for it.
+- Foundation comes before the screens task, so a route or page Foundation completes is built there as without screens first, with its validator and behaviours.
+
+`plan:status` reads an added route on the `prototype` handler as `present`, waiting for promotion to its planned action, and not as drifted. The bindings and agent tool its promotion adds are held the same way.
+
+`screens` needs `planVersion` `5`, and `plan:revise` moves a plan to `5` when it turns it on. This release derives the tasks and judges them. `plan:scaffold` writes nothing of the screens task yet, and the commands that build the screens of a proposed plan and walk them before approval are not available yet, so `guren plan --print-prompt` tells the producer to leave `screens` out.
 
 ## Commands
 

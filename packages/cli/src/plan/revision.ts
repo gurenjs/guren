@@ -133,6 +133,7 @@ export const PlanHeadSchema = z.strictObject({
   assumptions: shape.assumptions.unwrap(),
   hints: shape.hints.unwrap(),
   locale: shape.locale,
+  screens: shape.screens,
 })
 
 const ModifyOpSchema = z.discriminatedUnion('section', [
@@ -272,8 +273,9 @@ function ownFields(section: string, element: Holder): Holder {
   return own
 }
 
+// An optional field the plan leaves out stays out, so a head without `screens` reads as it did before the field.
 function planHead(plan: Holder): Holder {
-  return Object.fromEntries(Object.keys(PlanHeadSchema.shape).map((key) => [key, plan[key]]))
+  return Object.fromEntries(Object.keys(PlanHeadSchema.shape).filter((key) => plan[key] !== undefined).map((key) => [key, plan[key]]))
 }
 
 /** Who names whom, read once: target id to the ids of the elements naming it. */
@@ -380,6 +382,8 @@ function applyOps<P extends PlanDraft>(
           return reject('unchanged', 'plan', 'the plan head already reads this way.')
         }
         Object.assign(plan, op.element)
+        // A head that leaves `screens` out takes it out, as a MODIFY replaces.
+        if (op.element.screens === undefined) delete plan.screens
         return
       }
       const found = locate(plan, op.id)

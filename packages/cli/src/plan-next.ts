@@ -66,6 +66,8 @@ export interface PlanNextStep extends Pick<PlanDerivedStep, 'id' | 'kind' | 'ver
   task: PlanTaskTitle
   /** The elements the step completes. */
   elements: PlanNextElement[]
+  /** The screens task's (RFC 0040 §5): the pages it writes and the routes it registers on their prototype fixtures, which later steps complete. */
+  creates?: PlanNextElement[]
   /**
    * Relationships an earlier task's model declares that wait on this step's work (RFC 0030 §5,
    * Order): written in the declaring model's file, judged here.
@@ -438,6 +440,7 @@ export async function planNextFile(planPath: string, options: PlanNextFileOption
       taskId: task.id,
       task: task.title,
       elements: elementsOf(plan, step.elementIds, log.waivers),
+      ...(step.creates && step.creates.length > 0 ? { creates: elementsOf(plan, step.creates, log.waivers) } : {}),
       ...relationshipsOf(plan, derivation, step.id),
       acceptance: plan.tasks.flatMap((intent) => intent.acceptance).filter((behaviour) => behaviours.has(behaviour.id)),
       ...stallOf(step.id),
@@ -448,14 +451,16 @@ export async function planNextFile(planPath: string, options: PlanNextFileOption
       ...mountable,
       ...(entries ? { entries } : {}),
       ...(navigation ? { navigation } : {}),
-      ...pageStubsOf(plan, step),
+      ...pageStubsOf(plan, derivation, step),
     },
   }
 }
 
-function pageStubsOf(plan: PlanDraft, step: PlanDerivedStep): Pick<PlanNextStep, 'pageStubs'> {
+function pageStubsOf(plan: PlanDraft, derivation: PlanTaskDerivation, step: PlanDerivedStep): Pick<PlanNextStep, 'pageStubs'> {
   if (step.kind !== 'http') return {}
   const owned = new Set(step.elementIds)
+  // A page the screens task wrote is no stub to write.
+  const written = new Set(listPlanSteps(derivation).flatMap(({ step: other }) => other.creates ?? []))
   const views = new Set<string>()
   for (const controller of plan.controllers) {
     for (const action of controller.actions) {
@@ -463,7 +468,7 @@ function pageStubsOf(plan: PlanDraft, step: PlanDerivedStep): Pick<PlanNextStep,
     }
   }
   const pageStubs = plan.views
-    .filter((view) => views.has(view.id) && (view.change.kind === 'add' || view.change.kind === 'rename'))
+    .filter((view) => views.has(view.id) && !written.has(view.id) && (view.change.kind === 'add' || view.change.kind === 'rename'))
     .map((view) => ({ view: view.id, page: view.page }))
   return pageStubs.length > 0 ? { pageStubs } : {}
 }
@@ -632,6 +637,10 @@ export function formatPlanNext(report: PlanNextReport, planArgument: string): st
     if (toImplement.length > 0) {
       lines.push('', 'Elements the step completes:')
       for (const element of toImplement) lines.push(`  ${element.id} (${element.section})`)
+    }
+    if (step.creates) {
+      lines.push('', 'Pages to write and routes to register on their prototype fixtures, which later steps complete:')
+      for (const element of step.creates) lines.push(`  ${element.id} (${element.section})${element.waived ? ', waived' : ''}`)
     }
     if (step.relationships) {
       lines.push('', 'Relationships of earlier models the step completes, declared in those models\u2019 files:')

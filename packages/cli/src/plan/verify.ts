@@ -33,7 +33,7 @@ import { assertedSideEffectIds } from './expected-side-effects'
 import { discoverSectionFiles } from './discovery'
 import type { Plan, PlanDraft } from './schema'
 import type { PlanCommandRecord, PlanFingerprint, PlanRedRun, PlanStepRecord } from './state'
-import { awaitsVerification, type PlanElementStatus, type PlanStatus } from './status'
+import { awaitsVerification, createdByStep, type PlanElementStatus, type PlanStatus } from './status'
 import { findPlanStep, type PlanDerivedStep, type PlanTaskDerivation, type PlanVerifyCommand } from './tasks'
 import { isUnreadable, type PlanAppUnreadable } from './unreadable'
 import { behaviourShape, carriedRedRuns, hashFiles } from './verification'
@@ -386,6 +386,14 @@ export class PlanVerifier {
       if (this.options.waived?.has(id)) waived.push(id)
       else if (!element) incomplete.push(`${id}: not judged by plan:status`)
       else if (!awaitsVerification(element)) incomplete.push(`${id}: ${element.state}`)
+      else owned.push(element)
+    }
+    // Created here and completed later: fingerprinted, so a change to the page or route expires this record, and never lifted by it.
+    for (const id of step.creates ?? []) {
+      const element = elements.get(id)
+      if (this.options.waived?.has(id)) waived.push(id)
+      else if (!element) incomplete.push(`${id}: not judged by plan:status`)
+      else if (!createdByStep(element)) incomplete.push(`${id}: ${element.state}`)
       else owned.push(element)
     }
 

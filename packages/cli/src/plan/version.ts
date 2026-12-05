@@ -1,13 +1,13 @@
 /** Apart from `schema.ts` so the rendered page can name it without bundling the validator. */
-export const PLAN_VERSION = 4
+export const PLAN_VERSION = 5
 
 /**
  * Every version this CLI reads. A version 1 plan holds no `providers`, `config`, `env` or
  * `navigation` section (RFC 0040 §5); a version 2 plan no `triggeredBy`, flow `event` node or
  * `expect.sideEffects` (RFC 0044 §4); a version 3 plan no behaviour with `command`,
- * `expect.exitCode` or `expect.order` (RFC 0046 §3).
+ * `expect.exitCode` or `expect.order` (RFC 0046 §3); a version 4 plan no `screens` (RFC 0040 §5).
  */
-export const SUPPORTED_PLAN_VERSIONS: readonly number[] = [1, 2, 3, 4]
+export const SUPPORTED_PLAN_VERSIONS: readonly number[] = [1, 2, 3, 4, 5]
 
 /** The version that reads `providers`, `config`, `env` and `navigation`: what a revision adding the first entry moves a version 1 plan to. */
 export const ENTRY_SECTIONS_VERSION = 2
@@ -18,12 +18,16 @@ export const EVENT_FLOW_VERSION = 3
 /** The version that reads a behaviour's `command`, `expect.exitCode` and `expect.order`. */
 export const COMMAND_BEHAVIOUR_VERSION = 4
 
+/** The version that reads `screens`, the order that builds a plan's added screens first. */
+export const SCREENS_FIRST_VERSION = 5
+
 /** The shape {@link VERSIONED_CONTENT} reads, kept free of the schema so the page and the revision can use it. */
 export interface VersionedPlanContent {
   providers?: unknown
   config?: unknown
   env?: unknown
   navigation?: unknown
+  screens?: unknown
   sideEffects?: ReadonlyArray<{ triggeredBy?: unknown }>
   flows?: ReadonlyArray<{ nodes: ReadonlyArray<{ kind: string }> }>
   tasks?: ReadonlyArray<{ acceptance: ReadonlyArray<{ command?: unknown; expect: { sideEffects?: unknown; exitCode?: unknown; order?: unknown } }> }>
@@ -56,6 +60,10 @@ export const VERSIONED_CONTENT: ReadonlyArray<{ version: number; holds: (plan: V
         ...(behaviours.some((behaviour) => behaviour.expect.order !== undefined) ? ['tasks.acceptance.expect.order'] : []),
       ]
     },
+  },
+  {
+    version: SCREENS_FIRST_VERSION,
+    holds: (plan) => (plan.screens === undefined ? [] : ['screens']),
   },
 ]
 
