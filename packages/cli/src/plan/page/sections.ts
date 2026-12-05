@@ -403,9 +403,14 @@ function orderRows(rows: PlanOrder['rows']): string {
   return rows.json === '' ? t('acceptance.orderJsonBody') : t('acceptance.orderJson', { path: rows.json })
 }
 
+// Spelled whole: `tests/plan-locales.test.ts` finds a dictionary key in this source by its literal.
+const ORDER_KEY_WORDS = {
+  asc: ['acceptance.orderAsc', 'acceptance.orderAscNumber'],
+  desc: ['acceptance.orderDesc', 'acceptance.orderDescNumber'],
+} as const
+
 function orderKey(entry: PlanOrder['by'][number]): string {
-  const direction = entry.direction === 'asc' ? 'Asc' : 'Desc'
-  return t(`acceptance.order${direction}${entry.as === 'number' ? 'Number' : ''}`, { key: entry.key })
+  return t(ORDER_KEY_WORDS[entry.direction][entry.as === 'number' ? 1 : 0], { key: entry.key })
 }
 
 function renderAcceptance(acceptance: PlanAcceptance): HTMLDivElement {
