@@ -1,6 +1,7 @@
 import { realpath } from 'node:fs/promises'
 import { resolve } from 'node:path'
 
+import { CliError } from '../cli-error'
 import { markCommandFailed } from '../command-status'
 import { defineCommand } from '../define-command'
 import { toPosixRelative } from '../discovery'
@@ -83,5 +84,50 @@ export const sweepCommand = defineCommand({
     console.log(args.json ? JSON.stringify({ ...report, ...(issues ? { issues } : {}), ...(numbers ? { numbers } : {}), ...(numbersIssue ? { numbersIssue } : {}) }, null, 2) : text)
     for (const failure of failures) console.error(failure)
     if (failures.length > 0) markCommandFailed()
+  },
+})
+
+export const releaseRecordCommand = defineCommand({
+  meta: {
+    name: 'release:record',
+    description: 'Write the release record a deploy workflow keeps (RFC 0040 §9): the commit checked out, the pull requests and change records since the previous release (--since, or --previous-from a deploy workflow\'s records), the environment, the migrations added since then with their destructive-migration judgement, the deploy outcome and the post-deploy landmark check. Writes release.json and release.md into .guren/releases/ (or -o); reads no database; exits 1 when the landmark check failed, was inconclusive or did not read.',
+  },
+  args: {
+    environment: { type: 'string', description: 'The environment deployed to: letters, digits, ".", "_" or "-", at most 64.', required: true },
+    since: { type: 'string', description: 'The previous release\'s full commit SHA; empty for a first release.' },
+    'previous-from': { type: 'string', description: 'The deploy workflow\'s file (deploy.yml): the previous release is its newest run for this environment whose record says the deploy succeeded, read through gh.' },
+    'deploy-outcome': { type: 'string', description: 'How the deploy step ended: success, failure, cancelled, skipped or unknown (the default).' },
+    doctor: { type: 'string', description: 'The JSON browser:doctor --landmarks-only --json wrote after the deploy; absent when no check ran.' },
+    output: { type: 'string', alias: 'o', description: 'Where to write the record, from the invocation directory; defaults to the app\'s .guren/releases/.' },
+    remote: { type: 'boolean', default: true, description: 'Look the pull requests and their change records up through gh (--no-remote skips it).' },
+    json: { type: 'boolean', description: 'Print the record as JSON instead of Markdown.' },
+    app: { type: 'string', description: 'The application root, when not the current directory.' },
+  },
+  async run({ args }) {
+    const cwd = resolve(args.app ?? process.cwd())
+    const { DEPLOY_OUTCOMES, RELEASE_DIR, recordRelease, releaseFailed, renderReleaseMarkdown, writeReleaseRecord } = await import('../release-record')
+    const outcome = args['deploy-outcome'] ?? 'unknown'
+    if (!(DEPLOY_OUTCOMES as readonly string[]).includes(outcome)) throw new CliError(`--deploy-outcome must be one of ${DEPLOY_OUTCOMES.join(', ')}: ${JSON.stringify(outcome)}`)
+    let record: Awaited<ReturnType<typeof recordRelease>>
+    try {
+      record = await recordRelease(cwd, {
+        environment: args.environment,
+        ...(args.since !== undefined ? { since: args.since } : {}),
+        ...(args['previous-from'] !== undefined ? { previousFrom: args['previous-from'] } : {}),
+        deploy: outcome as (typeof DEPLOY_OUTCOMES)[number],
+        ...(args.doctor !== undefined ? { doctorFile: resolve(args.doctor) } : {}),
+        remote: args.remote !== false,
+      })
+    } catch (error) {
+      throw new CliError(error instanceof Error ? error.message : String(error))
+    }
+    const dir = await writeReleaseRecord(cwd, args.output !== undefined ? resolve(args.output) : RELEASE_DIR, record)
+    console.log(args.json ? JSON.stringify(record, null, 2) : renderReleaseMarkdown(record))
+    console.error(`Release record written to ${dir}.`)
+    const failed = releaseFailed(record)
+    if (failed) {
+      console.error(failed)
+      markCommandFailed()
+    }
   },
 })

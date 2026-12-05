@@ -10,6 +10,7 @@
 | [`change:policy`](#changepolicy) | Regenerates the generated block of `REVIEW.md` |
 | [`change:stats`](#changestats) | Counts reverts, closed plans, waivers and lessons over a window, and with `--remote` the floor against the lane label |
 | [`sweep`](#sweep) | Reads the checks that report without writing, and with `--file` keeps one issue per finding class; `--numbers` adds the previous month's numbers, which `--file` keeps in one pinned issue |
+| [`release:record`](#releaserecord) | Writes the record a deploy keeps: the commit, the pull requests since the previous release, the migrations added since then and the landmark check after it |
 | [`make:lesson`](#lessons) | Records a lesson that reviewers and agents read |
 
 ## Set Up the Workflow
@@ -18,7 +19,7 @@
 bunx guren add review
 ```
 
-`add review` installs the Change workflow, which runs `bunx guren change:evidence` on every pull request and every push to `main`. It is for an application at the root of its repository, since GitHub reads workflows from there alone, and it refuses one below it. The command writes seven files once (nine for an app whose harness includes Cursor, with `APPROVAL_POLICY.md` and `.cursor/BUGBOT.md`), and a re-run leaves each one that exists alone unless you pass `--force`, which replaces every one but `REVIEW.md`:
+`add review` installs the Change workflow, which runs `bunx guren change:evidence` on every pull request and every push to `main`. It is for an application at the root of its repository, since GitHub reads workflows from there alone, and it refuses one below it. The command writes eight files once (ten for an app whose harness includes Cursor, with `APPROVAL_POLICY.md` and `.cursor/BUGBOT.md`), and a re-run leaves each one that exists alone unless you pass `--force`, which replaces every one but `REVIEW.md`:
 
 - `guren.review.ts`, the review policy (below).
 - `REVIEW.md`, which Claude Code Review reads: your rules for a reviewer, and a block `bunx guren change:policy` generates from the application (what `change:lane` always puts at `high`, the models with sensitive columns, the routes that change data with the middleware and the policies their action names, which says where to look rather than that a policy is enforced, and the routes agents can call on the surfaces they are exposed to). Once it exists, only its generated block is rewritten, by `change:policy`. It is not written when the application does not load, since a block describing nothing would read as current.
@@ -37,6 +38,7 @@ bunx guren add review
 ```
  The job fails only when the gate fails: the summary and the record are kept when it does, and a failed upload does not fail it. Add `--no-deps` to the evidence step if the runner cannot reach the npm registry.
 - `.github/workflows/sweep.yml` runs `bunx guren sweep --file --numbers` every Monday and on demand, with `issues: write` and read access to pull requests and workflow artifacts, on the whole history ([`sweep`](#sweep)).
+- `.github/workflows/deploy.yml` runs on demand for an environment you name (`production` by default) and keeps a release record of each deploy ([`release:record`](#releaserecord)). Its Deploy step is a placeholder that fails until you replace it with your own deploy command.
 - `.github/pull_request_template.md` asks for the issue and the plan, and asks the reviewer, in text the pull request shows, for one `lane:` label: the review the change needed in their own judgement, whatever floor the workflow printed. The job summary repeats the request, since a pull request opened with `gh pr create --body` never uses the template.
 - `.github/ISSUE_TEMPLATE/feature.md` and `defect.md`.
 - For an app whose agent harness includes Cursor (`bunx guren agent:init --target cursor`), `APPROVAL_POLICY.md`, which Cursor's PR Routing & Approval reads: approve only a pull request whose Change evidence reads `eligible for low`. `change:policy` then also keeps `.cursor/BUGBOT.md`, which Bugbot includes on every review, with the same block, cut to what is always read by a person when the whole file, your rules included, would pass the 30,000 characters Bugbot reads; one that passes it even so is refused, and neither file is written.
@@ -231,8 +233,9 @@ bunx guren factory:status
 | verify | every workflow under the repository's `.github/workflows/` | an enabled step's `run:` calls `change:evidence`; one calling only the bare gate is `partial` |
 | review | `REVIEW.md` and the files `change:policy` keeps beside it | `change:policy --check` finds every generated block current; an application that does not read is `unknown` |
 | merge | `guren.review.ts`, and with `--remote` the default branch's rulesets and branch protection through `gh` | the branch needs a pull request and the review policy reads; without `--remote`, with no `gh` or login, or with branch protection the token cannot read, `unknown` |
-| release, operate | nothing yet | always `unknown` in this version |
-| maintain | every workflow under the repository's `.github/workflows/` | an enabled step's `run:` calls `guren sweep --file --numbers` for this application (its `--app`, or a `cd` into it on the same line); `--file` without `--numbers` keeps no month's numbers and is `partial`, and `guren sweep` without `--file` files nothing and is `partial` too |
+| release | every workflow under the repository's `.github/workflows/` | an enabled step's `run:` calls `guren release:record --environment` for this application, read as the sweep line is; a workflow whose Deploy step is still the template's placeholder is `partial` |
+| operate | nothing yet | always `unknown` in this version |
+| maintain | every workflow under the repository's `.github/workflows/` | an enabled step's `run:` calls `guren sweep --file --numbers` for this application (its `--app`, a `cd` into it on the same line, or the step's `working-directory` or the job's or workflow's default one); `--file` without `--numbers` keeps no month's numbers and is `partial`, and `guren sweep` without `--file` files nothing and is `partial` too |
 | learn | `docs/lessons/` | a lesson is kept there |
 
 At merge, it does not read who may bypass a ruleset, or whether agents open pull requests under the owner's login, which the native floor does not hold. For an application below the repository root, the hints name the files to add at the root, since GitHub reads `.github/` there alone.
@@ -310,6 +313,24 @@ With `--file`, it keeps one GitHub issue per class through your own `gh`, labell
 `--numbers` adds the previous calendar month (in UTC) as [`change:stats --remote`](#changestats) counts it. With `--file` it keeps those numbers in one issue, labelled `guren:sweep-numbers` and pinned when it is opened (GitHub pins three issues at most; a refused pin is reported and the issue kept). The issue lists first every change the floor called `low` that was then reverted, across all the months it holds, then a table with a row per month: pull requests merged and with a readable record, the floor counts, reverts, low reverts, plans closed, waivers, RFC 0040 §8's low-lane bar, and whether the month read whole. A count that could not be read says so, never zero. The previous month's full `change:stats` output follows. Each run rewrites the previous month's row and keeps the others, so a run that failed is made up by a later run in the same month; a month that no run of the following month wrote stays absent. A rerun keeps what it read worse: the GitHub counts of an earlier run that read more change records (marked in the row), a low revert once listed, and the reverts of a history it could not read. A month's first row also adds a comment, once. The issue keeps 60 months and 100 low reverts; past GitHub's body limit the month in full gives way first, then the oldest low reverts, then the oldest months. Nothing here tightens a lane: the person who sees a low revert edits `guren.review.ts`. The issue holds no work, and its own label keeps it out of the inbox's intake. Closing it starts a new one on the next run, with no months.
 
 The workflow `guren add review` writes runs it weekly with the job's token, on the default branch whichever branch a manual run starts from, one run at a time. A repository that ran `add review` before this file existed gets it by running `add review` again, which leaves the files that exist alone. A `sweep.yml` written before `--numbers` existed needs the flag added, with `pull-requests: read` and `actions: read` on the job and `fetch-depth: 0` on the checkout; `factory:status` reads it as `partial` until then.
+
+## `release:record`
+
+```bash
+bunx guren release:record --environment production --previous-from deploy.yml --deploy-outcome success --doctor doctor.json
+```
+
+`release:record` writes the record a deploy workflow keeps, as `release.json` and `release.md` in `.guren/releases/` (which ignores itself; `-o` names another directory), and prints the Markdown (`--json` prints the record). It holds:
+
+- the commit checked out, the environment and how the deploy step ended (`--deploy-outcome`: `success`, `failure`, `cancelled`, `skipped`, or `unknown` when it is not given);
+- the previous release: with `--previous-from <workflow file>`, the newest earlier run of that workflow for the environment whose own record says its deploy succeeded, read through your `gh`; with `--since <sha>`, the commit you name;
+- the first-parent commits since the previous release that touch the application, up to 100, and through your `gh` the merged pull request each one came from with the floor and holds of the record its Change run uploaded (`--no-remote` skips GitHub). A pull request with no readable record is listed as not read, never with a floor;
+- the migrations added since the previous release, judged statically by the destructive-migration rule `db:migrate` applies (with foreign keys taken as enforced, and no exemption for a table an earlier migration of the range creates, since a deploy recorded as failed may have migrated), and an applied migration that was edited or deleted, which counts as destructive. The migrations are read from the checkout, so one that differs from the commit is not judged. The impact is `none`, `additive` or `destructive`. The database is not read, so this is what the release had to apply if the previous release applied everything before it;
+- the landmark check, read from the JSON `browser:doctor --landmarks-only --json` wrote (`--doctor`), counted per feature.
+
+With an empty `--since`, or a workflow with no earlier run for the environment, the record is a first release: it lists no commit and every migration of the commit. A previous release that could not be read (no `gh`, a run list that failed, an earlier run whose record expired after 90 days or was never uploaded) is not a first release: the record lists no change and no migration and says why. So does a previous release the checkout's history does not hold. The command exits 1 when the landmark check failed, was inconclusive or did not read, after writing the record.
+
+The Deploy workflow `guren add review` writes runs it after the deploy, whatever the deploy did, with `--previous-from deploy.yml`, and uploads `release.json` as `guren-release-<environment>-<sha>-<attempt>` for 90 days, with `release.md` in the job summary. A failed upload fails the job, since the next deploy reads that record. A run is found by its title, `Deploy <environment>` (the workflow's `run-name`), and its record by the last attempt's artifact; a run whose deploy failed or was cancelled is passed over, so the next record lists its changes and migrations again. Set the variable `GUREN_RELEASE_URL` to the deployed origin (for the environment or for the repository) to run the landmark check; without it the record says no check ran. To deploy every merge, uncomment the `push` trigger. A repository that ran `add review` before this file existed gets it by running `add review` again.
 
 ## Lessons
 

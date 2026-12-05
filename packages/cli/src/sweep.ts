@@ -107,12 +107,12 @@ const review: SweepReader = async (cwd) => {
   }
 }
 
-const UNJUDGED_STAGES = new Set(['release', 'operate', 'merge'])
+const UNJUDGED_STAGES = new Set(['operate', 'merge'])
 
 const lineStages: SweepReader = async (cwd) => {
   const { factoryStatus } = await import('./factory-status')
   const report = await factoryStatus(cwd)
-  // Release and operate are not judged by this version, and merge is read only with `--remote`, which the sweep does
+  // Operate is not judged by this version, and merge is read only with `--remote`, which the sweep does
   // not ask for; any other `unknown` with no fix is a stage that did not read.
   const unread = report.stages.filter((stage) => stage.status === 'unknown' && stage.fix === undefined && !UNJUDGED_STAGES.has(stage.stage))
   return {

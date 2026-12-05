@@ -52,8 +52,9 @@ describe('factoryStatus (RFC 0040 §12)', () => {
     const report = await factoryStatus(dir, { reviewDoc: current, repositoryRoot: dir })
 
     expect(report.stages.map((stage) => stage.stage)).toEqual(LINE)
-    expect(byStage(report.stages)).toEqual({ intake: 'missing', plan: 'missing', implement: 'missing', verify: 'missing', review: 'missing', merge: 'unknown', release: 'unknown', operate: 'unknown', maintain: 'missing', learn: 'missing' })
+    expect(byStage(report.stages)).toEqual({ intake: 'missing', plan: 'missing', implement: 'missing', verify: 'missing', review: 'missing', merge: 'unknown', release: 'missing', operate: 'unknown', maintain: 'missing', learn: 'missing' })
     expect(stageOf(report.stages, 'verify')?.fix).toBe('bunx guren add review')
+    expect(stageOf(report.stages, 'release')?.fix).toBe('bunx guren add review')
     expect(stageOf(report.stages, 'maintain')?.fix).toBe('bunx guren add review')
     expect(formatFactoryStatus(report)).toContain('read: docs/lessons/')
   })
@@ -66,6 +67,7 @@ describe('factoryStatus (RFC 0040 §12)', () => {
       'docs/lessons/0001-load-a-comment-through-its-post.md': '---\nrule: Load a comment through its post\n---\n',
       '.github/workflows/change.yml': workflow('      - run: |\n          bunx guren change:evidence --base "$BASE" --head "$HEAD"\n'),
       '.github/workflows/sweep.yml': workflow('      - name: Sweep\n        run: bunx guren sweep --file --numbers\n'),
+      '.github/workflows/deploy.yml': workflow('      - run: fly deploy\n      - run: bunx guren release:record --environment production --since "$SINCE"\n'),
       'REVIEW.md': '# Review\n',
       'guren.review.ts': POLICY,
     })
@@ -73,7 +75,7 @@ describe('factoryStatus (RFC 0040 §12)', () => {
     const gh = fakeGh({ rules: { ok: true, stdout: 'pull_request\nrequired_status_checks\n' } })
     const stages = (await factoryStatus(dir, { reviewDoc: current, remote: true, gh, repositoryRoot: dir })).stages
 
-    expect(byStage(stages)).toEqual({ intake: 'ready', plan: 'ready', implement: 'ready', verify: 'ready', review: 'ready', merge: 'ready', release: 'unknown', operate: 'unknown', maintain: 'ready', learn: 'ready' })
+    expect(byStage(stages)).toEqual({ intake: 'ready', plan: 'ready', implement: 'ready', verify: 'ready', review: 'ready', merge: 'ready', release: 'ready', operate: 'unknown', maintain: 'ready', learn: 'ready' })
   })
 
   test('should read the Sweep workflow guren add review ships as the maintain stage ready', async () => {
@@ -81,6 +83,15 @@ describe('factoryStatus (RFC 0040 §12)', () => {
     const dir = await app({ '.github/workflows/sweep.yml': shipped })
 
     expect(stageOf((await factoryStatus(dir, { reviewDoc: current, repositoryRoot: dir })).stages, 'maintain')).toMatchObject({ status: 'ready', detail: '.github/workflows/sweep.yml files the sweep\'s issues and the monthly numbers' })
+  })
+
+  test('should read the Deploy workflow guren add review ships as the release stage partial until its Deploy step is replaced', async () => {
+    const shipped = reviewFileEntries().find((entry) => entry.path === '.github/workflows/deploy.yml')!.contents
+    const dir = await app({ '.github/workflows/deploy.yml': shipped })
+    expect(stageOf((await factoryStatus(dir, { reviewDoc: current, repositoryRoot: dir })).stages, 'release')).toMatchObject({ status: 'partial', fix: "replace the Deploy step of .github/workflows/deploy.yml with the application's deploy command" })
+
+    const replaced = await app({ '.github/workflows/deploy.yml': shipped.replace(/echo "guren: replace this step[^\n]*\n\s*exit 1/u, 'fly deploy') })
+    expect(stageOf((await factoryStatus(replaced, { reviewDoc: current, repositoryRoot: replaced })).stages, 'release')).toMatchObject({ status: 'ready', detail: '.github/workflows/deploy.yml records each release' })
   })
 
   test('should not read a commented, named or disabled change:evidence as a step that runs it', async () => {
@@ -185,5 +196,31 @@ describe('factoryStatus (RFC 0040 §12)', () => {
     expect(await maintainOf('      - run: bunx guren sweep --file --app apps/shop && echo --numbers\n')).toBe('partial')
     expect(await maintainOf('      - run: bunx guren sweep --file --numbers --app ./apps/shop/\n')).toBe('ready')
     expect(await maintainOf('      - run: cd apps/shop && bunx guren sweep --numbers --file\n')).toBe('ready')
+  })
+
+  test('should read the release stage ready for the application a release:record line names, never for another or for one it only prints', async () => {
+    const releaseOf = async (run: string) => {
+      const repository = await app({ '.github/workflows/deploy.yml': workflow(run) })
+      const nested = join(repository, 'apps/shop')
+      await mkdir(nested, { recursive: true })
+      return stageOf((await factoryStatus(nested, { reviewDoc: current, repositoryRoot: repository })).stages, 'release')?.status
+    }
+
+    expect(await releaseOf('      - run: bunx guren release:record --environment production\n')).toBe('missing')
+    expect(await releaseOf('      - run: echo bunx guren release:record --app apps/shop\n')).toBe('missing')
+    expect(await releaseOf('      - run: bunx guren release:record --environment production --app apps/shop\n')).toBe('ready')
+    expect(await releaseOf('      - run: cd apps/shop && bunx guren release:record --environment production\n')).toBe('ready')
+    expect(await releaseOf('      - run: bunx guren release:record --app apps/shop && echo --environment\n')).toBe('missing')
+    expect(await releaseOf('      - working-directory: apps/shop\n        run: bunx guren release:record --environment production\n')).toBe('ready')
+    expect(await releaseOf('      - working-directory: ${{ inputs.app }}\n        run: bunx guren release:record --environment production\n')).toBe('missing')
+  })
+
+  test('should read a job\'s and a workflow\'s default working directory as where a command runs', async () => {
+    const repository = await app({ '.github/workflows/deploy.yml': `name: Deploy\non:\n  workflow_dispatch:\ndefaults:\n  run:\n    working-directory: apps\njobs:\n  deploy:\n    runs-on: ubuntu-latest\n    defaults:\n      run:\n        working-directory: apps/shop\n    steps:\n      - run: bunx guren release:record --environment production\n` })
+    const nested = join(repository, 'apps/shop')
+    await mkdir(nested, { recursive: true })
+
+    expect(stageOf((await factoryStatus(nested, { reviewDoc: current, repositoryRoot: repository })).stages, 'release')?.status).toBe('ready')
+    expect(stageOf((await factoryStatus(repository, { reviewDoc: current, repositoryRoot: repository })).stages, 'release')?.status).toBe('missing')
   })
 })

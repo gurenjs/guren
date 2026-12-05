@@ -177,7 +177,7 @@ function searchRange(window: { since: Date; until: Date }): string {
 }
 
 /** The merged pull requests GitHub associates with a commit, which is how a revert's target is tied to its change. */
-async function pullsOfCommit(context: RecordContext, sha: string): Promise<number[] | undefined> {
+export async function pullsOfCommit(context: RecordContext, sha: string): Promise<number[] | undefined> {
   const result = await context.gh(['api', '--hostname', context.repository.host, `${context.repository.apiPath}/commits/${encodeURIComponent(sha)}/pulls`, '--jq', '[.[] | select(.merged_at != null) | .number]'], context.cwd)
   const numbers = result.ok ? parseJson<unknown>(result.stdout) : undefined
   return Array.isArray(numbers) && numbers.every((number) => Number.isInteger(number)) ? numbers as number[] : undefined
