@@ -73,6 +73,20 @@ export interface PrototypeFixture {
 export type PrototypeFixtureModule = { default: PrototypeFixture } | PrototypeFixture
 export type PrototypeFixtureLoader = () => Promise<PrototypeFixtureModule>
 
+/**
+ * `createApp({ prototype })`: the loader alone refuses a production boot while a route is on its fixture; with
+ * `inProduction: 'skip'` a production boot never evaluates the fixture and answers each such route 404 (RFC 0040 §5).
+ */
+export type PrototypeOption = PrototypeFixtureLoader | { load: PrototypeFixtureLoader; inProduction?: 'refuse' | 'skip' }
+
+export function prototypeLoader(option: PrototypeOption): PrototypeFixtureLoader {
+  return typeof option === 'function' ? option : option.load
+}
+
+export function prototypeInProduction(option: PrototypeOption): 'refuse' | 'skip' {
+  return typeof option === 'function' ? 'refuse' : option.inProduction ?? 'refuse'
+}
+
 /** Container key the loaded fixture is bound under once `Application` has validated the prototype routes. */
 export const PROTOTYPE_FIXTURE_BINDING = 'prototype.fixture'
 

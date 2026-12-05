@@ -486,6 +486,21 @@ describe('guren doctor prototype-routes against the introspected app', () => {
     expect(rule(introspected)!.message).toContain('GET /hooks/draft (hooks.draft)')
     expect(rule(fromSource)!.message).toContain('1 route(s)')
   })
+
+  test('warns where the manifest shows inProduction: skip, and still fails where only the routes file is read', async () => {
+    const dir = await scaffoldApp('prototype-skip', {
+      'src/app.ts': APP().replace("prototype: () => import('../resources/js/prototype/index.js'),", "prototype: { load: () => import('../resources/js/prototype/index.js'), inProduction: 'skip' },"),
+    })
+    const [introspected, fromSource] = await Promise.all([
+      getDoctorRuleEvaluations({ cwd: dir, introspect: true }),
+      getDoctorRuleEvaluations({ cwd: dir, introspect: false }),
+    ])
+    const rule = (report: typeof introspected) => report.evaluations.find(({ check }) => check.key === 'prototype-routes')?.check
+
+    expect(rule(introspected)).toMatchObject({ status: 'warn', evidence: 'manifest' })
+    expect(rule(introspected)!.message).toContain("inProduction: 'skip'")
+    expect(rule(fromSource)).toMatchObject({ status: 'fail', evidence: 'static' })
+  })
 })
 
 describe('guren context against the introspected app', () => {

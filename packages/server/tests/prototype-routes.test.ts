@@ -1,9 +1,10 @@
-import { afterEach, describe, expect, it } from 'bun:test'
+import { afterEach, describe, expect, it, spyOn } from 'bun:test'
 import { z } from 'zod'
 import {
   Application,
   Controller,
   Router,
+  defineNavigation,
   prototype,
   setInertiaSharedProps,
   type PrototypeFixture,
@@ -250,5 +251,119 @@ describe('prototype routes (RFC 0021 Part 2)', () => {
     await app.boot()
 
     expect(loaded).toBe(false)
+  })
+})
+
+describe("prototype: { inProduction: 'skip' } (RFC 0040 §5)", () => {
+  class PostController extends Controller {
+    async show() {
+      return this.json({ shown: this.ctx.req.param('id') })
+    }
+  }
+
+  const routeMiddlewareCalls: string[] = []
+
+  function skipRoutes(router: Router): void {
+    router.get('/posts/new', prototype).name('posts.create').middleware(async (_c, next) => {
+      routeMiddlewareCalls.push('posts.create')
+      await next()
+    })
+    router.get('/posts/:id', [PostController, 'show']).name('posts.show')
+    router.get('/real', [RealController, 'index']).name('real')
+  }
+
+  function skipApp(extra: { config?: ConstructorParameters<typeof Application>[0]['config'] } = {}) {
+    const loads: string[] = []
+    const app = new Application({
+      routes: skipRoutes,
+      prototype: {
+        load: async () => {
+          loads.push('loaded')
+          return { default: fixture({ routes: { 'posts.create': ({ page }: PrototypeServerContext) => page({ id: 'posts/Create' }, {}) } }) }
+        },
+        inProduction: 'skip',
+      },
+      ...extra,
+    })
+    return { app, loads }
+  }
+
+  it('boots in production, answers each prototype route 404 before its route middleware, and lets no later route take it', async () => {
+    process.env.NODE_ENV = 'production'
+    delete process.env.GUREN_PROTOTYPE_ROUTES
+    routeMiddlewareCalls.length = 0
+    const warn = spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const { app, loads } = skipApp()
+      await app.boot()
+
+      expect(loads).toEqual([])
+      expect(app.darkPrototypeRoutes()).toEqual([{ method: 'GET', path: '/posts/new', name: 'posts.create' }])
+      const messages = (warn.mock.calls as unknown[][]).map((call) => String(call[0]))
+      expect(messages.some((message) => message.includes('GET /posts/new (posts.create)') && message.includes('answer 404'))).toBe(true)
+
+      const dark = await app.fetch(inertiaGet('http://example.com/posts/new'))
+      expect(dark.status).toBe(404)
+      expect(await dark.text()).not.toContain('shown')
+      expect(routeMiddlewareCalls).toEqual([])
+
+      expect(await (await app.fetch(new Request('http://example.com/posts/7'))).json()).toEqual({ shown: '7' })
+      expect((await app.fetch(new Request('http://example.com/real'))).status).toBe(200)
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
+  it('still serves the fixture outside production and under GUREN_PROTOTYPE_ROUTES=1', async () => {
+    delete process.env.NODE_ENV
+    const dev = skipApp()
+    await dev.app.boot()
+    expect(dev.loads).toEqual(['loaded'])
+    expect(dev.app.darkPrototypeRoutes()).toEqual([])
+    expect((await dev.app.fetch(inertiaGet('http://example.com/posts/new'))).status).toBe(200)
+
+    process.env.NODE_ENV = 'production'
+    process.env.GUREN_PROTOTYPE_ROUTES = '1'
+    const forced = skipApp()
+    await forced.app.boot()
+    expect(forced.app.darkPrototypeRoutes()).toEqual([])
+    expect((await forced.app.fetch(inertiaGet('http://example.com/posts/new'))).status).toBe(200)
+  })
+
+  it("keeps refusing in production when the option is the loader alone or says 'refuse'", async () => {
+    process.env.NODE_ENV = 'production'
+    delete process.env.GUREN_PROTOTYPE_ROUTES
+    const refuse = new Application({
+      routes: skipRoutes,
+      prototype: { load: async () => ({ default: fixture() }), inProduction: 'refuse' },
+    })
+    await expect(refuse.boot()).rejects.toThrow("inProduction: 'skip'")
+  })
+
+  it('states the choice on each prototype route of the manifest and on no other route', async () => {
+    const { app } = skipApp()
+    const manifest = await app.introspect()
+    const byName = (name: string) => manifest.routes.find((route) => route.name === name)
+
+    expect(byName('posts.create')?.prototypeInProduction).toBe('skip')
+    expect(byName('posts.show')).not.toHaveProperty('prototypeInProduction')
+
+    const plain = await new Application({ routes: skipRoutes, prototype: async () => ({ default: fixture() }) }).introspect()
+    expect(plain.routes.find((route) => route.name === 'posts.create')?.prototypeInProduction).toBe('refuse')
+  })
+
+  it('hides a navigation entry whose route this process does not serve', async () => {
+    process.env.NODE_ENV = 'production'
+    delete process.env.GUREN_PROTOTYPE_ROUTES
+    const warn = spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const { app } = skipApp({ config: [defineNavigation([{ label: 'New post', route: 'posts.create' }, { label: 'Real', route: 'real' }])] })
+      await app.boot()
+
+      const messages = (warn.mock.calls as unknown[][]).map((call) => String(call[0]))
+      expect(messages.some((message) => message.includes('"New post" is hidden') && message.includes('prototype fixture'))).toBe(true)
+    } finally {
+      warn.mockRestore()
+    }
   })
 })

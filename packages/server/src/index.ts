@@ -64,6 +64,7 @@ export { prototype } from './mvc/prototype'
 export type {
   PrototypeFixture,
   PrototypeFixtureLoader,
+  PrototypeOption,
   PrototypeResult,
   PrototypeRouteHandler,
   PrototypeServerContext,
