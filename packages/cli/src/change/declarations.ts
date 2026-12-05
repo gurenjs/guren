@@ -43,6 +43,7 @@ import { navigationRouteName } from '../plan/app-targets'
 import { envBuilderSignature, planEnvEntry, plannedEnvSignature } from '../env-declarations'
 import { FACT_CLASSES } from './fact-classes'
 import type { ChangeFact } from './lane'
+import { routePromotions } from './route-promotion'
 import { sameRecordPart, type RouteSecurityRecord } from './security-records'
 
 /**
@@ -392,7 +393,7 @@ export async function applyPlanDeclarations(
       : subject?.kind === 'navigation' ? await declaredNavigationEntry(subject, plans, readHead)
       : subject?.kind === 'removed-file' ? await declaredRemovedFile(subject.path, owned, readHead, readBase, presentWhenAdded, headContaining)
       : subject?.kind === 'migration' ? await declaredMigration(subject, plans, readHead)
-      : subject?.kind === 'route' ? (subject.change === 'add' ? await declaredRoute(subject.route, subject, plans, readHead) : subject.change === 'alter' ? declaredRouteChange(subject, plans) : declaredRouteRemoval(subject, plans))
+      : subject?.kind === 'route' ? (subject.change === 'add' ? await declaredRoute(subject.route, subject, plans, readHead) : subject.change === 'alter' ? await declaredAlteration(subject, plans, readHead) : declaredRouteRemoval(subject, plans))
       : subject?.kind === 'agent' ? await declaredAgentOf(subject.route, subject.base, facts, subjects, plans, readHead)
       // An edit outside the security surface weakens no route only where every route's record was compared.
       : subject?.kind === 'file' && subject.edited && !recordsCoverRoutes ? undefined
@@ -405,9 +406,11 @@ export async function applyPlanDeclarations(
     if (subject) resultSubjects.set(judged, subject)
   }
   const mounted = await declaredMount(result, resultSubjects, plans, readHead, readBase)
+  const promoted = await declaredPromotionEdits(result, resultSubjects, readHead, readBase)
   // The statement a declared table matched is the scaffold's whole, its `sql` defaults and index callback included.
   return result.filter((fact) => {
     const subject = resultSubjects.get(fact)
+    if (fact.code === 'source-edited' && (subject?.kind === 'routes-entry' || subject?.kind === 'file') && promoted.has(subject.path)) return false
     if (subject?.kind === 'routes-entry') return !mounted.has(subject.path)
     return subject?.kind !== 'table-residue' || !declaredTables.has(`${subject.file}\u0000${subject.identifier}`)
   })
@@ -426,7 +429,13 @@ function claimsRoute(plan: PlanDraft, route: RouteSecurityRecord): boolean {
  * A route registered before another that a request could match too takes that request without either record
  * changing, so it declares nothing. A binding is held to its model and lookup column as the record reads them.
  */
-export async function declaredRoute(route: RouteSecurityRecord, head: HeadRoutes, plans: readonly OpenPlan[], readHead: (path: string) => Promise<string | null>): Promise<string | undefined> {
+export async function declaredRoute(
+  route: RouteSecurityRecord,
+  head: HeadRoutes,
+  plans: readonly OpenPlan[],
+  readHead: (path: string) => Promise<string | null>,
+  options: { promotion?: boolean } = {},
+): Promise<string | undefined> {
   const claims = plans.filter((open) => claimsRoute(open.plan, route))
   if (claims.length !== 1 || route.module !== null || route.name === undefined) return undefined
   const { file, plan } = claims[0]!
@@ -471,6 +480,8 @@ export async function declaredRoute(route: RouteSecurityRecord, head: HeadRoutes
 
   const self = { module: route.module, index: head.routes.indexOf(route) }
   if (self.index === -1) return undefined
+  // A promoted route answered the same requests on its fixture; a route the change adds is judged against it by its own fact.
+  if (options.promotion) return `${file}#${planned.id}`
   const added = new Set(head.added)
   for (const [index, other] of head.routes.entries()) {
     // A plan route is never `ALL`; an `ALL` route registered after it answers its method too. A route the change adds loses no request.
@@ -557,6 +568,24 @@ function declaredRouteRemoval(subject: Extract<DeclarationSubject, { kind: 'rout
   if (index === -1 || shadowsLater(route.method, route.path, { module: route.module, index }, baseRoutes, new Set([route]))) return undefined
   if (headTakesOver(route, baseRoutes, subject.routes, new Set())) return undefined
   return `${found.file}#${found.planned.id}`
+}
+
+/** A changed route: a promotion from the `prototype` handler (RFC 0040 §5) or an `alter` element's change. */
+async function declaredAlteration(subject: Extract<DeclarationSubject, { kind: 'route' }>, plans: readonly OpenPlan[], readHead: (path: string) => Promise<string | null>): Promise<string | undefined> {
+  return subject.base?.prototype === true && subject.route.prototype !== true ? declaredPromotion(subject, plans, readHead) : declaredRouteChange(subject, plans)
+}
+
+/**
+ * A route the screens task registered on its fixture and the change gives its planned action (RFC 0040 §5): the plan's
+ * `add` route, completed. The same name, module, method and path on both sides, no second route of the name at either,
+ * and the head as {@link declaredRoute} holds an added one, but for the overlap it already had on its fixture.
+ */
+async function declaredPromotion(subject: Extract<DeclarationSubject, { kind: 'route' }>, plans: readonly OpenPlan[], readHead: (path: string) => Promise<string | null>): Promise<string | undefined> {
+  const { route, base, baseRoutes } = subject
+  if (!base || !baseRoutes || base.name === undefined || base.name !== route.name || base.module !== route.module) return undefined
+  if (base.method !== route.method || base.path !== route.path) return undefined
+  if (baseRoutes.some((other) => other !== base && other.name === base.name)) return undefined
+  return declaredRoute(route, subject, plans, readHead, { promotion: true })
 }
 
 /**
@@ -670,7 +699,7 @@ async function declaredAgentOf(route: RouteSecurityRecord, base: RouteSecurityRe
   })
   const subject = routed && subjects.get(routed)
   if (subject?.kind !== 'route') return undefined
-  if (change === 'alter') return declaredRouteChange(subject, plans)
+  if (change === 'alter') return declaredAlteration(subject, plans, readHead)
   return route.agent !== undefined ? declaredRoute(route, subject, plans, readHead) : undefined
 }
 
@@ -1297,4 +1326,38 @@ function takeForeignKey(planned: CreationForeignKey[], key: CreationForeignKey):
   if (at === -1) return false
   planned.splice(at, 1)
   return true
+}
+
+/**
+ * The routes files whose edit is only promotions the change declares (RFC 0040 §5): `routePromotions()` reads the file
+ * as its base with `prototype` handlers given `[Controller, 'action']`, a `bind` and an `.agent()`, and the imports
+ * those name, and each promotion is one declared `route-changed` from the fixture at its method and path, to that action.
+ */
+async function declaredPromotionEdits(
+  facts: readonly ChangeFact[],
+  subjects: ReadonlyMap<ChangeFact, DeclarationSubject>,
+  readHead: (path: string) => Promise<string | null>,
+  readBase: (path: string) => Promise<string | null>,
+): Promise<Set<string>> {
+  const promoted = new Set<string>()
+  const declared = facts.flatMap((fact) => {
+    const subject = subjects.get(fact)
+    return fact.code === 'route-changed' && fact.declaredBy !== undefined && subject?.kind === 'route' && subject.base?.prototype === true ? [subject.route] : []
+  })
+  if (declared.length === 0) return promoted
+  const claims = new Map<string, RouteSecurityRecord[]>()
+  for (const fact of facts) {
+    const subject = subjects.get(fact)
+    if (fact.code !== 'source-edited' || (subject?.kind !== 'routes-entry' && subject?.kind !== 'file') || !SOURCE_EXTENSION.test(subject.path)) continue
+    const [base, head] = [await readBase(subject.path), await readHead(subject.path)]
+    const promotions = base === null || head === null ? undefined : routePromotions(base, head, subject.path)
+    if (!promotions || promotions.length === 0) continue
+    const matched = promotions.map((promotion) => declared.filter((route) => route.method === promotion.method && route.path === promotion.path && route.action?.endsWith(`.${promotion.action}`)))
+    if (matched.every((routes) => routes.length === 1)) claims.set(subject.path, matched.map((routes) => routes[0]!))
+  }
+  // A route answers for one registration: two files, or two promotions of one file, naming it are both kept.
+  const counts = new Map<RouteSecurityRecord, number>()
+  for (const routes of claims.values()) for (const route of routes) counts.set(route, (counts.get(route) ?? 0) + 1)
+  for (const [path, routes] of claims) if (routes.every((route) => counts.get(route) === 1)) promoted.add(path)
+  return promoted
 }
