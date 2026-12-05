@@ -168,13 +168,29 @@ describe('guren add review', () => {
     expect(workflow).toContain('bunx guren browser:doctor --landmarks-only --url "$RELEASE_URL" --json')
     const record = workflow.slice(workflow.indexOf('- name: Record the release'), workflow.indexOf('- name: Upload the release record'))
     expect(record).toContain('if: ${{ always() }}')
-    expect(record).toContain('bunx guren release:record --environment "$RELEASE_ENVIRONMENT" --previous-from deploy.yml --deploy-outcome "$DEPLOY_OUTCOME" "${doctor[@]}" || status=$?')
+    expect(record).toContain('bunx guren release:record --environment "$RELEASE_ENVIRONMENT" --previous-from deploy.yml --deploy-outcome "$DEPLOY_OUTCOME" "${check[@]}" "${doctor[@]}" || status=$?')
+    // A check that ran and wrote nothing reads unread in the record, never as a check that did not run.
+    expect(record).toContain('if [ -n "$CHECK_OUTCOME" ] && [ "$CHECK_OUTCOME" != skipped ]; then check=(--check "$RUNNER_TEMP/release-check.json"); fi')
     expect(record).toContain('cat .guren/releases/release.md >> "$GITHUB_STEP_SUMMARY"')
     expect(workflow).toContain('name: guren-release-${{ env.RELEASE_ENVIRONMENT }}-${{ github.sha }}-${{ github.run_attempt }}')
     // The next deploy reads this record, so a failed upload is not passed over.
     expect(workflow.slice(workflow.indexOf('- name: Upload the release record'))).not.toContain('continue-on-error')
     expect(workflow).toContain("guren: replace this step with the application's deploy command")
     expect(workflow).not.toMatch(/run: [^\n]*\$\{\{/)
+  })
+
+  test('should run the release check before the deploy, so a refusal skips the deploy step', () => {
+    const workflow = reviewFileEntries().find((entry) => entry.path === '.github/workflows/deploy.yml')!.contents
+    const check = workflow.indexOf('- name: Check the release')
+    const deploy = workflow.indexOf('- name: Deploy')
+
+    expect(check).toBeGreaterThan(-1)
+    expect(check).toBeLessThan(deploy)
+    const step = workflow.slice(check, deploy)
+    expect(step).toContain('run: bunx guren release:check --json > "$RUNNER_TEMP/release-check.json"')
+    // A step that fails skips every later step without an `if`, the deploy among them; the record runs under always().
+    expect(step).not.toContain('continue-on-error')
+    expect(workflow.slice(deploy, workflow.indexOf('- name: Check the landmarks'))).not.toContain('if:')
   })
 
   test('should ask for each lane label the command offers to create', async () => {

@@ -1,7 +1,8 @@
 /**
  * `guren release:record` (RFC 0040 §9): the one small record a deploy workflow writes, naming the commit released, the
  * pull requests and change records since the previous release, the environment, the migrations added since then
- * with their RFC 0034 judgement, how the deploy ended and what the post-deploy landmark check found. The previous
+ * with their RFC 0034 judgement, the routes `release:check` found on the prototype fixture, how the deploy ended and
+ * what the post-deploy landmark check found. The previous
  * release is `--since`, or the newest record of `--previous-from`'s runs whose deploy succeeded; the database is
  * never read, so "applied" means added since then.
  */
@@ -17,6 +18,7 @@ import { inBatches, readPullRecord, recordContext, type RemoteOptions } from './
 import { readArtifactJson } from './github-artifact'
 import { defaultGh, ghRepository, type GhRepository, type GhRunner } from './github-cli'
 import { writeFileAtomic } from './plan/beside'
+import { describePrototypeRoute, RELEASE_CHECK_VERSION, type PrototypeRoute } from './release-check'
 import { escapeIssueText } from './sweep-issues'
 
 export const RELEASE_RECORD_VERSION = 1
@@ -82,6 +84,14 @@ export interface ReleasePostDeploy {
   features?: { pass: number; fail: number; authRequired: number; skipped: number }
 }
 
+/** What `release:check` found on the prototype fixture before the deploy; `not-run` with no check file. */
+export interface ReleasePrototype {
+  status: 'none' | 'dark' | 'refused' | 'unread' | 'not-run'
+  reason?: string
+  /** The routes left dark (`dark`) or that held the release (`refused`). */
+  routes: PrototypeRoute[]
+}
+
 /** How the previous release was found: named by `--since`, read from a run's record, or neither. */
 export type ReleasePrevious =
   | { state: 'named'; sha: string }
@@ -99,6 +109,7 @@ export interface ReleaseRecord {
   deploy: DeployOutcome
   changes: ReleaseChanges
   migrations: ReleaseMigrations
+  prototype: ReleasePrototype
   postDeploy: ReleasePostDeploy
 }
 
@@ -111,6 +122,8 @@ export interface ReleaseRecordOptions extends Pick<RemoteOptions, 'downloadRecor
   deploy?: DeployOutcome
   /** `browser:doctor --json` output; `undefined` when the check did not run. */
   doctorFile?: string
+  /** `release:check --json` output; `undefined` when the check did not run. */
+  checkFile?: string
   /** Look the pull requests and their change records up through gh. Defaults to true. */
   remote?: boolean
   gh?: GhRunner
@@ -339,6 +352,36 @@ export async function readReleaseDoctor(path: string | undefined): Promise<Relea
   }
 }
 
+const PROTOTYPE_STATUSES = new Set(['none', 'dark', 'refused', 'unread'])
+const ROUTE_TEXT_LIMIT = 500
+const ROUTES_LIMIT = 100_000
+
+/** The prototype routes from `release:check --json`, or why they did not read. */
+export async function readReleaseCheck(path: string | undefined): Promise<ReleasePrototype> {
+  if (path === undefined) return { status: 'not-run', reason: 'No release check ran before the deploy.', routes: [] }
+  let report: { checkVersion?: unknown; prototype?: { status?: unknown; reason?: unknown; routes?: unknown } }
+  try {
+    report = JSON.parse(await readFile(path, 'utf8'))
+  } catch (error) {
+    return { status: 'unread', reason: `${path} did not read as release:check --json output: ${firstLine(error)}`, routes: [] }
+  }
+  const foreign: ReleasePrototype = { status: 'unread', reason: `${path} is not release:check --json output.`, routes: [] }
+  if (typeof report !== 'object' || report === null || report.checkVersion !== RELEASE_CHECK_VERSION) return foreign
+  const { prototype } = report
+  if (typeof prototype !== 'object' || prototype === null || !PROTOTYPE_STATUSES.has(prototype.status as string) || !Array.isArray(prototype.routes) || prototype.routes.length > ROUTES_LIMIT) return foreign
+  const text = (value: unknown): value is string => typeof value === 'string' && value.length > 0 && value.length <= ROUTE_TEXT_LIMIT
+  const routes: PrototypeRoute[] = []
+  for (const route of prototype.routes as Array<{ method?: unknown; path?: unknown; name?: unknown }>) {
+    if (typeof route !== 'object' || route === null || !text(route.method) || !text(route.path) || (route.name !== undefined && !text(route.name))) return foreign
+    routes.push({ method: printable(route.method), path: printable(route.path), ...(route.name !== undefined ? { name: printable(route.name as string) } : {}) })
+  }
+  const status = prototype.status as ReleasePrototype['status']
+  // `none` lists nothing, the two that list routes list at least one, and a dark route has the name every boot needs.
+  if ((status === 'none') !== (routes.length === 0) && status !== 'unread') return foreign
+  if (status === 'dark' && routes.some((route) => route.name === undefined)) return foreign
+  return { status, ...(typeof prototype.reason === 'string' ? { reason: printable(prototype.reason) } : {}), routes }
+}
+
 export async function recordRelease(cwd: string, options: ReleaseRecordOptions): Promise<ReleaseRecord> {
   if (!validEnvironment(options.environment)) throw new Error(`--environment must be 1 to 64 letters, digits, '.', '_' or '-', starting with a letter or digit: ${JSON.stringify(options.environment)}`)
   if (options.since !== undefined && options.previousFrom !== undefined) throw new Error('--since and --previous-from both name the previous release; pass one.')
@@ -350,9 +393,10 @@ export async function recordRelease(cwd: string, options: ReleaseRecordOptions):
   const previous: ReleasePrevious = options.previousFrom !== undefined
     ? await findPreviousRelease(cwd, options.previousFrom, options.environment, options)
     : since !== null ? { state: 'named', sha: since } : { state: 'first', reason: 'No previous release was named.' }
-  const [changes, migrations, postDeploy] = await Promise.all([
+  const [changes, migrations, prototype, postDeploy] = await Promise.all([
     readReleaseChanges(cwd, commit, previous, options),
     readReleaseMigrations(cwd, commit, previous),
+    readReleaseCheck(options.checkFile),
     readReleaseDoctor(options.doctorFile),
   ])
   return {
@@ -365,6 +409,7 @@ export async function recordRelease(cwd: string, options: ReleaseRecordOptions):
     deploy: options.deploy ?? 'unknown',
     changes,
     migrations,
+    prototype,
     postDeploy,
   }
 }
@@ -373,6 +418,8 @@ export async function recordRelease(cwd: string, options: ReleaseRecordOptions):
 export function releaseFailed(record: ReleaseRecord): string | undefined {
   if (record.postDeploy.status === 'fail' || record.postDeploy.status === 'inconclusive') return `The landmark check after the deploy is ${record.postDeploy.status}.`
   if (record.postDeploy.status === 'unread') return 'The landmark check ran, and its report did not read.'
+  if (record.prototype.status === 'refused') return 'Routes on the prototype fixture held the release: a production boot refuses them.'
+  if (record.prototype.status === 'unread') return 'The release check ran, and the prototype routes did not read.'
   return undefined
 }
 
@@ -381,7 +428,7 @@ const literal = (text: string): string => escapeIssueText(text).replace(/\|/gu, 
 
 export function renderReleaseMarkdown(record: ReleaseRecord): string {
   const short = (sha: string) => `\`${sha.slice(0, 12)}\``
-  const { changes, migrations, postDeploy } = record
+  const { changes, migrations, prototype, postDeploy } = record
   const lines = [
     `## Release ${short(record.commit)} to ${record.environment}`,
     '',
@@ -414,6 +461,15 @@ export function renderReleaseMarkdown(record: ReleaseRecord): string {
       lines.push(`- \`${entry.dir}\` ${entry.state}${destructive}`)
     }
   }
+  lines.push('', '### Prototype routes', '')
+  if (prototype.status === 'none') lines.push('No route answers from the prototype fixture.')
+  else if (prototype.status === 'dark' || prototype.status === 'refused') {
+    lines.push(prototype.status === 'dark'
+      ? 'Left dark by `prototype: { inProduction: \'skip\' }`: these answer 404 in production until each is promoted.'
+      : 'Still on the prototype fixture, which a production boot refuses: the deploy was held.', '')
+    // A code span keeps route text from rendering as Markdown or a link; a backtick would close it.
+    for (const route of prototype.routes) lines.push(`- \`${describePrototypeRoute(route).replace(/`/gu, "'")}\``)
+  } else lines.push(`Not read: ${literal(prototype.reason ?? '')}`)
   lines.push('', '### After the deploy', '')
   if (postDeploy.features) {
     const { pass, fail, authRequired, skipped } = postDeploy.features

@@ -200,7 +200,9 @@ export function renderContextMarkdown(ctx: ProjectContext): string {
     if (backlog.length > 0) {
       lines.push('')
       lines.push(`### Prototype backlog (${backlog.length})`)
-      lines.push('Routes still answered from resources/js/prototype/index.ts; each needs a controller before the app can boot in production (RFC 0021).')
+      lines.push(backlog.every((route) => route.prototypeInProduction === 'skip' && route.name)
+        ? "Routes still answered from resources/js/prototype/index.ts; under prototype: { inProduction: 'skip' } a production boot answers each 404 until it has a controller (RFC 0040 §5)."
+        : 'Routes still answered from resources/js/prototype/index.ts; each needs a controller before the app can boot in production (RFC 0021).')
       for (const route of backlog) {
         lines.push(`- ${route.method} ${route.path}${route.name ? ` (${route.name})` : ''}`)
       }

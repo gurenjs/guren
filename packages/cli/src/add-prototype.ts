@@ -30,6 +30,9 @@ export const PROTOTYPE_SCRIPTS: Readonly<Record<string, string>> = {
 /** The `createApp()` option, as `addCreateAppOption` inserts it and `--remove` finds it. */
 export const APP_OPTION_SOURCE = "() => import('../resources/js/prototype/index.js')"
 
+/** The same loader under `inProduction: 'skip'` (RFC 0040 §5), in the form the guide writes, which `--remove` also finds. */
+export const APP_OPTION_SKIP_SOURCE = `{ load: ${APP_OPTION_SOURCE}, inProduction: 'skip' }`
+
 /** The client wiring, inserted after `startInertiaClient({`. Comment included: it names why the branch is dead in production. */
 const CLIENT_WIRING = `
     // \`vite --mode prototype\` defines GUREN_PROTOTYPE as true; a literal false
@@ -163,8 +166,8 @@ async function removePrototype(cwd: string): Promise<string[]> {
   }
 
   const app = await readIfExists(cwd, APP_ENTRY)
-  const optionLine = `\n  prototype: ${APP_OPTION_SOURCE},`
-  if (app !== null && app.includes(optionLine)) {
+  const optionLine = [APP_OPTION_SOURCE, APP_OPTION_SKIP_SOURCE].map((source) => `\n  prototype: ${source},`).find((line) => app?.includes(line))
+  if (app !== null && optionLine !== undefined) {
     await writeFile(resolve(cwd, APP_ENTRY), app.replace(optionLine, ''), 'utf8')
     consola.success(`Removed the prototype loader from ${APP_ENTRY}`)
   } else if (app !== null && PROTOTYPE_OPTION_PATTERN.test(app)) {
