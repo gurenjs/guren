@@ -2,6 +2,13 @@ import { parseSignature } from '@guren/server'
 
 import { ensureSuffix, kebabCase, resourceName } from './utils'
 
+export const CONSOLE_COMMANDS_DIR = 'app/Console/Commands'
+
+/** The file `make:command` writes a class into, app-relative. */
+export function commandClassFile(className: string): string {
+  return `${CONSOLE_COMMANDS_DIR}/${className}.ts`
+}
+
 /** The class `make:command <name>` writes. */
 export function commandClassName(name: string): string {
   return ensureSuffix(resourceName(name).className, 'Command')

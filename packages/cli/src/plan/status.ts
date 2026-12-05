@@ -53,7 +53,10 @@ import {
   type PlanView,
 } from './schema'
 import { NAVIGATION_CONFIG_FILE, type NavigationFileEntry } from '../navigation-file'
-import { navigationRouteName } from './app-targets'
+import { CONSOLE_ENTRY, unnamedCommandReason } from '../console-commands'
+import { commandClassFile } from '../console-name'
+import { consoleCommandTargets, navigationRouteName } from './app-targets'
+import { readPlanConsoleCommand } from './console-command'
 import { derivePlanTasks, planLaterRelationships, type PlanLaterRelationship, type PlanTaskDerivation } from './tasks'
 
 /**
@@ -617,6 +620,8 @@ class StatusContext {
   private readonly viewsById: Map<string, PlanView>
   private readonly namesById: Map<string, string>
   private readonly reachable: ReadonlySet<string>
+  /** The commands a behaviour runs whose call reads, in the project root: the ones a reader can find. */
+  private readonly runByBehaviour: ReadonlySet<string>
   /** Relationships a later task completes, by the relationship, then by the id of the model they are judged with. */
   private readonly deferred: Map<PlanModel['relationships'][number], PlanLaterRelationship>
   private readonly inbound = new Map<string, PlanLaterRelationship[]>()
@@ -628,6 +633,7 @@ class StatusContext {
     later: readonly PlanLaterRelationship[],
   ) {
     this.reachable = behaviourCanReach(plan)
+    this.runByBehaviour = new Set(consoleCommandTargets(plan).map((target) => target.id))
     this.detail = app.detail
     this.modelsById = new Map(plan.models.map((model) => [model.id, model]))
     this.actionKeys = new Map(
@@ -647,8 +653,36 @@ class StatusContext {
     return conclude(judgement, this.credit, this.reachable)
   }
 
+  /**
+   * A command a behaviour runs is found by the class its `make:command` call writes (RFC 0046 §3):
+   * present once that class registers the planned name, wired once `src/console.ts` registers the
+   * class. Both files are fingerprinted, or a record would outlive the command's deletion.
+   */
   command(command: PlanCommand): PlanElementStatus {
-    return this.conclude({ id: command.id, section: 'commands', change: { kind: 'add' }, label: command.command, exists: 'no', unjudged: 'Nothing reads whether a command has been run.' })
+    const base = { id: command.id, section: 'commands' as const, change: { kind: 'add' as const }, label: command.command }
+    const call = this.runByBehaviour.has(command.id) ? readPlanConsoleCommand(command.command) : undefined
+    if (call === undefined || 'unread' in call) return this.conclude({ ...base, exists: 'no', unjudged: 'Nothing reads whether a command has been run.' })
+
+    const reading = this.detail ? (this.detail.consoleCommands ?? { unreadable: 'the console commands were not read' }) : NO_DETAIL
+    if ('unreadable' in reading) return this.conclude({ ...base, exists: { unknown: reading.unreadable } })
+    const file = commandClassFile(call.className)
+    if (reading.unparsed.includes(file)) return this.conclude({ ...base, exists: { unknown: `${file} does not parse` } })
+    const found = reading.commands.find((candidate) => candidate.module === null && candidate.file === file && candidate.className === call.className)
+    const unregistered = (): string => {
+      if (reading.entry === 'absent') return `the application has no ${CONSOLE_ENTRY}`
+      return reading.entry === 'unparsed' ? `${CONSOLE_ENTRY} does not parse` : `${CONSOLE_ENTRY} does not import ${call.className} from ${file} and use it`
+    }
+    // A signature that is no literal may register any name, the planned one included.
+    if (found && found.name === undefined) return this.conclude({ ...base, exists: { unknown: unnamedCommandReason(found) } })
+    const registers = found?.name ?? call.name
+    return this.conclude({
+      ...base,
+      exists: found ? 'yes' : 'no',
+      // The generator writes the name, so it shows the call was run and nothing of what the command does.
+      properties: () => [registers === call.name ? existenceMatch('signature', call.name) : differ('signature', call.name, registers)],
+      mount: { verdict: () => (found?.registered === true ? 'mounted' : { unconfirmed: unregistered() }), files: () => (reading.entry === 'absent' ? [] : [CONSOLE_ENTRY]) },
+      files: () => [file],
+    })
   }
 
   private section<K extends 'routes' | 'tables' | 'models' | 'actions' | 'controllers' | 'pages' | 'validators'>(key: K): PlanAppDetail[K] | PlanAppUnreadable {

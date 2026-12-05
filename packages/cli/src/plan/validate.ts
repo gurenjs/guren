@@ -25,13 +25,14 @@ import {
   type PlanAppUnreadable,
   VALIDATORS_ARE_A_LOWER_BOUND,
 } from './app-state'
-import { actionTargets, columnTargets, endpointKey, NAMED_APP_SECTIONS, namedTargets, navigationRouteName, routeTarget, tableTarget, type PlanAppTarget } from './app-targets'
+import { actionTargets, appSectionWords, columnTargets, consoleCommandTargets, endpointKey, NAMED_APP_SECTIONS, namedTargets, navigationRouteName, routeTarget, tableTarget, type PlanAppTarget } from './app-targets'
 import { isParameterless } from '../utils'
 import { VALIDATORS_DIR } from '../discovery'
 import type { PlanLocale } from './locales'
 import { PLAN_COMMAND_FORM, refusedPlanCommands } from './command-allowlist'
 import { planCommandTargets, type PlanCommandTargetHit } from './command-targets'
 import { readPlanConsoleCommand } from './console-command'
+import { CONSOLE_ENTRY } from '../console-commands'
 import { elementsAtPlannedEnd, judgeFreshness } from './freshness'
 import { EXPECTABLE_SIDE_EFFECTS, fakedKinds, fakedUpstream } from './expected-side-effects'
 import { listPlanReferences } from './references'
@@ -124,21 +125,22 @@ const APP_FACT_FINDINGS: ReadonlySet<string> = new Set(['plan:app-collision', 'p
 /**
  * The findings with the plan's own finished work settled: on a plan with a baseline, an
  * app-fact finding on an element freshness calls `built` (stamped at the state the plan
- * starts it from, read now as the plan leaves it) becomes a `pass`, and one on a validator
- * {@link unstampedValidatorsAtEnd} names becomes a warning. A draft has no stamp.
+ * starts it from, read now as the plan leaves it) becomes a `pass`, and one on an element
+ * {@link unstampedAtEnd} names becomes a warning. A draft has no stamp.
  */
 export function settleBuiltFindings(plan: PlanDraft | Plan, app: PlanAppState, checks: PlanCheckResult[]): { checks: PlanCheckResult[]; built: string[] } {
   if (!hasBaseline(plan)) return { checks, built: [] }
   const builtIds = new Set(judgeFreshness(plan, app).elements.filter((element) => element.basis === 'built').map((element) => element.id))
-  const unstampedValidators = unstampedValidatorsAtEnd(plan, app)
+  const unstamped = unstampedAtEnd(plan, app)
   const built = new Set<string>()
   const settled = checks.map((result) => {
     if (result.status !== 'fail' || !APP_FACT_FINDINGS.has(result.key) || result.elementId === undefined) return result
-    if (unstampedValidators.has(result.elementId)) {
+    const note = unstamped.get(result.elementId)
+    if (note) {
       const ja = result.translations?.ja
       return withJapanese(
-        { ...result, key: 'plan:app-unjudged', status: 'warn' as const, message: `${result.message} ${UNSTAMPED_VALIDATOR_NOTE.en}` },
-        ja && { message: `${ja.message}${UNSTAMPED_VALIDATOR_NOTE.ja}` },
+        { ...result, key: 'plan:app-unjudged', status: 'warn' as const, message: `${result.message} ${note.en}` },
+        ja && { message: `${ja.message}${note.ja}` },
       )
     }
     if (!builtIds.has(result.elementId)) return result
@@ -165,11 +167,36 @@ const UNSTAMPED_VALIDATOR_NOTE: Bilingual = {
  * a warning rather than a pass, since the plan's own work and someone else's same-named export
  * look alike there; `plan:scaffold` still refuses to write over an export.
  */
-function unstampedValidatorsAtEnd(plan: Plan, app: PlanAppState): Set<string> {
+function unstampedValidatorsAtEnd(plan: Plan, atEnd: ReadonlySet<string>): string[] {
   const stamped = plan.baseline.contextHash
-  if (plan.validators.length === 0 || plan.validators.some((validator) => Object.hasOwn(stamped, validator.id))) return new Set()
+  if (plan.validators.length === 0 || plan.validators.some((validator) => Object.hasOwn(stamped, validator.id))) return []
+  return plan.validators.filter((validator) => atEnd.has(validator.id)).map((validator) => validator.id)
+}
+
+const UNSTAMPED_COMMAND_NOTE: Bilingual = {
+  en: 'The baseline holds no hash for this command, which no behaviour ran when the plan was stamped, so whether this plan generated it cannot be told; the application reads as the plan leaves it.',
+  ja: 'ベースラインを記録した時点ではどの振る舞いもこのコマンドを実行していなかったため、ベースラインはこのコマンドのハッシュを持ちません。そのため、このプランが生成したコマンドかどうかは判断できません。アプリケーションは、プランが残す状態のとおりに読めます。',
+}
+
+/**
+ * The elements no stamp covers that the application reads as the plan leaves them, each with why
+ * its finding is a warning: the validators above, and a command a revision's behaviour came to run
+ * after the baseline (RFC 0046 §3), whose name only the file its own call writes declares. A
+ * baseline is never restamped, so a failure there would refuse every later approval of the plan.
+ */
+function unstampedAtEnd(plan: Plan, app: PlanAppState): Map<string, Bilingual> {
   const atEnd = elementsAtPlannedEnd(plan, app)
-  return new Set(plan.validators.filter((validator) => atEnd.has(validator.id)).map((validator) => validator.id))
+  const declared = isUnreadable(app.consoleCommands) ? app.knownConsoleCommands : app.consoleCommands
+  // Read off the declarations, since the section stays unreadable beside one signature that is no literal.
+  const ownAlone = (target: PlanAppTarget): boolean => {
+    const holders = declared.filter((entry) => entry.name === target.current)
+    return holders.length === 1 && holders[0]!.file === target.file
+  }
+  const commands = consoleCommandTargets(plan).filter((target) => !Object.hasOwn(plan.baseline.contextHash, target.id) && ownAlone(target))
+  return new Map<string, Bilingual>([
+    ...unstampedValidatorsAtEnd(plan, atEnd).map((id) => [id, UNSTAMPED_VALIDATOR_NOTE] as const),
+    ...commands.map((target) => [target.id, UNSTAMPED_COMMAND_NOTE] as const),
+  ])
 }
 
 export function validatePlan(plan: PlanDraft, app: PlanAppState): PlanCheckResult[] {
@@ -181,7 +208,7 @@ export function validatePlan(plan: PlanDraft, app: PlanAppState): PlanCheckResul
   checkCommandTargets(plan, app, results)
   checkInternalReferences(plan, index, results)
   checkTriggers(plan, index, results)
-  checkCommandBehaviours(plan, results)
+  checkCommandBehaviours(plan, app, results)
   checkOrders(plan, results)
   checkChangeConsistency(plan, results)
   checkEntryNames(plan, results)
@@ -625,9 +652,10 @@ const UNREAD_COMMAND: Record<'generator' | 'words' | 'module', Bilingual> = {
 /**
  * A behaviour that runs a console command (RFC 0046 §3): the element it names is a `make:command`
  * call whose console name reads, in the project root, under a name of its own, and the behaviour
- * states only what a command run can show. What the application already holds is not read here.
+ * states only what a command run can show. Of the application it reads only whether `src/console.ts`
+ * exists; a name the application already holds is `checkAgainstApp()`'s, as for every other target.
  */
-function checkCommandBehaviours(plan: PlanDraft, results: PlanCheckResult[]): void {
+function checkCommandBehaviours(plan: PlanDraft, app: PlanAppState, results: PlanCheckResult[]): void {
   const calls = new Map(plan.commands.map((command) => [command.id, readPlanConsoleCommand(command.command)] as const))
   // What is wrong with a command is said once, on the first behaviour that runs it.
   const judged = new Set<string>()
@@ -681,6 +709,13 @@ function checkCommandBehaviours(plan: PlanDraft, results: PlanCheckResult[]): vo
       continue
     }
     if ('unread' in call) continue
+    // `make:command` registers the class there and only warns when it cannot, so the command would never run.
+    if (app.consoleEntry === 'absent') {
+      fail('plan:behaviour-command', behaviour, `Behaviour "${behaviour.id}" runs "${behaviour.command}", and the application has no ${CONSOLE_ENTRY}, where a generated command is registered.`, {
+        message: `振る舞い「${behaviour.id}」は「${behaviour.command}」を実行しますが、生成したコマンドを登録する ${CONSOLE_ENTRY} がアプリケーションにありません。`,
+        suggestion: `${CONSOLE_ENTRY} で ConsoleKernel を作ってエクスポートしてください。`,
+      }, `Create ${CONSOLE_ENTRY} exporting a ConsoleKernel.`)
+    }
     if (KERNEL_ANSWERED_NAMES.has(call.name)) {
       fail('plan:behaviour-command', behaviour, `Behaviour "${behaviour.id}" runs the console command "${call.name}", which the kernel answers itself, so no generated command runs under that name.`, {
         message: `振る舞い「${behaviour.id}」が実行するコンソールコマンド「${call.name}」は、カーネル自身が応答する名前です。生成したコマンドがその名前で実行されることはありません。`,
@@ -1121,6 +1156,7 @@ const NOUN_JA: Record<string, string> = {
   'environment key': '環境変数',
   'navigation entry for route': 'ナビゲーションエントリ',
   page: 'ページ',
+  'console command': 'コンソールコマンド',
   table: 'テーブル',
   column: 'カラム',
   action: 'アクション',
@@ -1220,6 +1256,7 @@ const APP_SECTION_JA: Record<string, string> = {
   env: '環境変数',
   navigation: 'ナビゲーション',
   pages: 'ページ',
+  'console commands': 'コンソールコマンド',
   tables: 'テーブル',
   actions: 'アクション',
   routes: 'ルート',
@@ -1276,9 +1313,9 @@ function withSection<T>(
 function checkAgainstApp(plan: PlanDraft, app: PlanAppState, results: PlanCheckResult[]): void {
   const targets = namedTargets(plan)
   for (const appSection of NAMED_APP_SECTIONS) {
-    // A `defineEnv()` or navigation file the reader cannot read whole is a legitimate shape, so it warns only a plan stating one.
-    if ((appSection === 'env' || appSection === 'navigation') && !targets.some((target) => target.appSection === appSection)) continue
-    withSection(appSection, app[appSection], results, (entries) => {
+    // A `defineEnv()` or navigation file, or a command's signature, the reader cannot read whole is a legitimate shape, so it warns only a plan stating one.
+    if ((appSection === 'env' || appSection === 'navigation' || appSection === 'consoleCommands') && !targets.some((target) => target.appSection === appSection)) continue
+    withSection(appSectionWords(appSection), app[appSection], results, (entries) => {
       for (const target of targets) {
         if (target.appSection !== appSection) continue
         const { names, ...placement } = target.perRoot
@@ -1287,6 +1324,10 @@ function checkAgainstApp(plan: PlanDraft, app: PlanAppState, results: PlanCheckR
         const unconfirmedBecause = appSection === 'validators' ? VALIDATORS_LOWER_BOUND : undefined
         checkTarget({ ...target, ...placement, unconfirmedBecause }, names, results)
       }
+    }, () => {
+      if (appSection !== 'consoleCommands') return
+      // A name a signature that did read registers is a collision whatever the unread ones hold.
+      for (const target of targets) if (target.appSection === appSection) checkTarget(target, appNames(app.knownConsoleCommands), results)
     })
   }
 
