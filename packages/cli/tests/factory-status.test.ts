@@ -210,5 +210,17 @@ describe('factoryStatus (RFC 0040 §12)', () => {
     expect(await releaseOf('      - run: echo bunx guren release:record --app apps/shop\n')).toBe('missing')
     expect(await releaseOf('      - run: bunx guren release:record --environment production --app apps/shop\n')).toBe('ready')
     expect(await releaseOf('      - run: cd apps/shop && bunx guren release:record --environment production\n')).toBe('ready')
+    expect(await releaseOf('      - run: bunx guren release:record --app apps/shop && echo --environment\n')).toBe('missing')
+    expect(await releaseOf('      - working-directory: apps/shop\n        run: bunx guren release:record --environment production\n')).toBe('ready')
+    expect(await releaseOf('      - working-directory: ${{ inputs.app }}\n        run: bunx guren release:record --environment production\n')).toBe('missing')
+  })
+
+  test('should read a job\'s and a workflow\'s default working directory as where a command runs', async () => {
+    const repository = await app({ '.github/workflows/deploy.yml': `name: Deploy\non:\n  workflow_dispatch:\ndefaults:\n  run:\n    working-directory: apps\njobs:\n  deploy:\n    runs-on: ubuntu-latest\n    defaults:\n      run:\n        working-directory: apps/shop\n    steps:\n      - run: bunx guren release:record --environment production\n` })
+    const nested = join(repository, 'apps/shop')
+    await mkdir(nested, { recursive: true })
+
+    expect(stageOf((await factoryStatus(nested, { reviewDoc: current, repositoryRoot: repository })).stages, 'release')?.status).toBe('ready')
+    expect(stageOf((await factoryStatus(repository, { reviewDoc: current, repositoryRoot: repository })).stages, 'release')?.status).toBe('missing')
   })
 })

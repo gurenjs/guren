@@ -1,5 +1,5 @@
 name: Deploy
-# The run's title names the environment, which is how the next run finds this one as the previous release.
+# The run's title names the environment, which is how a later run finds this one's record.
 run-name: Deploy ${{ inputs.environment || 'production' }}
 
 # RFC 0040 §9: each deploy keeps a release record (the commit, the pull requests and change records since the
@@ -29,7 +29,7 @@ jobs:
     environment: ${{ inputs.environment || 'production' }}
     permissions:
       contents: read
-      # To find the previous release among this workflow's runs, and each change record a pull request's run uploaded.
+      # To read the previous release from this workflow's runs, and each change record a pull request's run uploaded.
       actions: read
       pull-requests: read
     env:
@@ -46,17 +46,6 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      # The newest successful run of this workflow for the environment. A run whose landmark check failed is not
-      # one, so the next record lists its changes and migrations again.
-      - name: Previous release
-        id: previous
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          sha=$(gh run list --workflow deploy.yml --status success --limit 100 --json headSha,displayTitle \
-            --jq "[.[] | select(.displayTitle == \"Deploy $RELEASE_ENVIRONMENT\")][0].headSha // empty") || sha=''
-          echo "sha=$sha" >> "$GITHUB_OUTPUT"
-
       - name: Deploy
         id: deploy
         run: |
@@ -69,28 +58,29 @@ jobs:
         continue-on-error: true
         run: bunx guren browser:doctor --landmarks-only --url "$RELEASE_URL" --json > "$RUNNER_TEMP/release-doctor.json"
 
-      # Written whatever the deploy did, so a failed or cancelled deploy is recorded too. The step fails when the
-      # landmark check failed, was inconclusive or did not read.
+      # Written whatever the deploy did, so a failed or cancelled deploy is recorded too. The previous release is
+      # the newest earlier run of this workflow for the environment whose record says its deploy succeeded. The
+      # step fails when the landmark check failed, was inconclusive or did not read.
       - name: Record the release
         if: ${{ always() }}
         env:
           GH_TOKEN: ${{ github.token }}
-          SINCE: ${{ steps.previous.outputs.sha }}
           DEPLOY_OUTCOME: ${{ steps.deploy.outcome || 'unknown' }}
           DOCTOR_OUTCOME: ${{ steps.doctor.outcome }}
         run: |
           doctor=()
           if [ -n "$DOCTOR_OUTCOME" ] && [ "$DOCTOR_OUTCOME" != skipped ]; then doctor=(--doctor "$RUNNER_TEMP/release-doctor.json"); fi
           status=0
-          bunx guren release:record --environment "$RELEASE_ENVIRONMENT" --since "$SINCE" --deploy-outcome "$DEPLOY_OUTCOME" "${doctor[@]}" || status=$?
+          bunx guren release:record --environment "$RELEASE_ENVIRONMENT" --previous-from deploy.yml --deploy-outcome "$DEPLOY_OUTCOME" "${doctor[@]}" || status=$?
           cat .guren/releases/release.md >> "$GITHUB_STEP_SUMMARY" || true
           exit "$status"
 
       - name: Upload the release record
+        # A failed upload fails the job: the next deploy reads this record to find its previous release.
         if: ${{ always() && hashFiles('.guren/releases/release.json') != '' }}
-        continue-on-error: true
         uses: actions/upload-artifact@v7
         with:
-          name: guren-release-${{ env.RELEASE_ENVIRONMENT }}-${{ github.sha }}
+          # One per attempt, so a rerun's record does not collide with the failed attempt's.
+          name: guren-release-${{ env.RELEASE_ENVIRONMENT }}-${{ github.sha }}-${{ github.run_attempt }}
           path: .guren/releases/release.json
           retention-days: 90

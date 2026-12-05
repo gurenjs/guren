@@ -90,11 +90,12 @@ export const sweepCommand = defineCommand({
 export const releaseRecordCommand = defineCommand({
   meta: {
     name: 'release:record',
-    description: 'Write the release record a deploy workflow keeps (RFC 0040 §9): the commit checked out, the pull requests and change records since --since, the environment, the migrations added since then with their destructive-migration judgement, the deploy outcome and the post-deploy landmark check. Writes release.json and release.md into .guren/releases/ (or -o); reads no database; exits 1 when the landmark check failed, was inconclusive or did not read.',
+    description: 'Write the release record a deploy workflow keeps (RFC 0040 §9): the commit checked out, the pull requests and change records since the previous release (--since, or --previous-from a deploy workflow\'s records), the environment, the migrations added since then with their destructive-migration judgement, the deploy outcome and the post-deploy landmark check. Writes release.json and release.md into .guren/releases/ (or -o); reads no database; exits 1 when the landmark check failed, was inconclusive or did not read.',
   },
   args: {
     environment: { type: 'string', description: 'The environment deployed to: letters, digits, ".", "_" or "-", at most 64.', required: true },
-    since: { type: 'string', description: 'The previous release\'s full commit SHA; empty or absent for a first release.' },
+    since: { type: 'string', description: 'The previous release\'s full commit SHA; empty for a first release.' },
+    'previous-from': { type: 'string', description: 'The deploy workflow\'s file (deploy.yml): the previous release is its newest run for this environment whose record says the deploy succeeded, read through gh.' },
     'deploy-outcome': { type: 'string', description: 'How the deploy step ended: success, failure, cancelled, skipped or unknown (the default).' },
     doctor: { type: 'string', description: 'The JSON browser:doctor --landmarks-only --json wrote after the deploy; absent when no check ran.' },
     output: { type: 'string', alias: 'o', description: 'Where to write the record, from the invocation directory; defaults to the app\'s .guren/releases/.' },
@@ -112,6 +113,7 @@ export const releaseRecordCommand = defineCommand({
       record = await recordRelease(cwd, {
         environment: args.environment,
         ...(args.since !== undefined ? { since: args.since } : {}),
+        ...(args['previous-from'] !== undefined ? { previousFrom: args['previous-from'] } : {}),
         deploy: outcome as (typeof DEPLOY_OUTCOMES)[number],
         ...(args.doctor !== undefined ? { doctorFile: resolve(args.doctor) } : {}),
         remote: args.remote !== false,

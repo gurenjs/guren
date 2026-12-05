@@ -156,20 +156,22 @@ describe('guren add review', () => {
     expect(workflow).not.toMatch(/run: [^\n]*\$\{\{/)
   })
 
-  test('should record every deploy, the previous release found by its run title, and no expression inside a script', () => {
+  test('should record every deploy, read the previous release from the runs\' records, and put no expression inside a script', () => {
     const workflow = reviewFileEntries().find((entry) => entry.path === '.github/workflows/deploy.yml')!.contents
 
     expect(workflow).toContain("run-name: Deploy ${{ inputs.environment || 'production' }}")
-    expect(workflow).toContain('select(.displayTitle == \\"Deploy $RELEASE_ENVIRONMENT\\")')
+    expect(workflow).not.toContain('- name: Previous release')
     expect(workflow).toContain('fetch-depth: 0')
     expect(workflow).toContain('actions: read')
     expect(workflow).toContain('pull-requests: read')
     expect(workflow).toContain('bunx guren browser:doctor --landmarks-only --url "$RELEASE_URL" --json')
     const record = workflow.slice(workflow.indexOf('- name: Record the release'), workflow.indexOf('- name: Upload the release record'))
     expect(record).toContain('if: ${{ always() }}')
-    expect(record).toContain('bunx guren release:record --environment "$RELEASE_ENVIRONMENT" --since "$SINCE" --deploy-outcome "$DEPLOY_OUTCOME" "${doctor[@]}" || status=$?')
+    expect(record).toContain('bunx guren release:record --environment "$RELEASE_ENVIRONMENT" --previous-from deploy.yml --deploy-outcome "$DEPLOY_OUTCOME" "${doctor[@]}" || status=$?')
     expect(record).toContain('cat .guren/releases/release.md >> "$GITHUB_STEP_SUMMARY"')
-    expect(workflow).toContain('name: guren-release-${{ env.RELEASE_ENVIRONMENT }}-${{ github.sha }}')
+    expect(workflow).toContain('name: guren-release-${{ env.RELEASE_ENVIRONMENT }}-${{ github.sha }}-${{ github.run_attempt }}')
+    // The next deploy reads this record, so a failed upload is not passed over.
+    expect(workflow.slice(workflow.indexOf('- name: Upload the release record'))).not.toContain('continue-on-error')
     expect(workflow).toContain("guren: replace this step with the application's deploy command")
     expect(workflow).not.toMatch(/run: [^\n]*\$\{\{/)
   })
