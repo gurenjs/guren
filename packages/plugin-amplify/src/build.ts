@@ -20,6 +20,7 @@ import {
   stageStaticAssets,
   stubbedSqlClientHints,
   unusedSqlClients,
+  type ClientAssetEnv,
   type DatabaseDialect,
   type PathLike,
   type UnusedSqlClient,
@@ -92,7 +93,10 @@ export async function buildAmplifyOutput(options: BuildAmplifyOutputOptions = {}
   }
 
   const ssrFile = resolveSsrEntry(ssrDir, options.ssrEntryKey ?? 'resources/js/ssr.tsx')
-  const assetEnv = resolveClientAssetEnv(publicDir, options.clientEntryKey ?? 'resources/js/app.tsx', LABEL)
+  // An API-only app has no public/, and no client entry to warn about.
+  const assetEnv: ClientAssetEnv = existsSync(publicDir)
+    ? resolveClientAssetEnv(publicDir, options.clientEntryKey ?? 'resources/js/app.tsx', LABEL)
+    : {}
   const sdk = awsSdkDependencies(root, LABEL)
 
   const work = await prepareWorkDir(out)

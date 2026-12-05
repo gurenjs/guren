@@ -67,7 +67,7 @@ function scaffoldApp(root: string, options: ScaffoldOptions = {}): void {
 // Out of process: the bundle ends in a top-level await, and runs as the launcher would run it.
 function runBundle(root: string): Record<string, unknown> {
   const result = Bun.spawnSync({
-    cmd: [process.execPath, join(root, '.amplify/compute/web/config/server.js')],
+    cmd: [process.execPath, join(root, '.amplify/compute/web/app/config/server.js')],
     cwd: tmpdir(),
     stdout: 'pipe',
     stderr: 'pipe',
@@ -97,9 +97,9 @@ describe('buildAmplifyOutput', () => {
     await buildAmplifyOutput({ rootDir: root, skipAppBuild: true })
 
     const manifest = readManifest(root)
-    expect(manifest.compute).toEqual({
-      web: { runtime: 'NodeJs-24.x', directory: 'compute/web', entrypoint: 'config/server.js' },
-    })
+    // The adapter's launcher is the compute entrypoint; it starts the bundle under app/.
+    expect(manifest.compute.web).toMatchObject({ runtime: 'NodeJs-24.x', directory: 'compute/web' })
+    expect(existsSync(join(root, '.amplify/compute/web/app/config/server.js'))).toBe(true)
     expect(manifest.routes.at(-1)).toEqual({ source: '^/.*$', target: { kind: 'compute', computeName: 'web' } })
     expect(manifest.routes[0]?.target).toEqual({ kind: 'static', cacheControl: HASHED_ASSET_CACHE_CONTROL })
     expect(manifest.staticAssets).toBe('static')
@@ -118,7 +118,7 @@ describe('buildAmplifyOutput', () => {
       ssrManifestExists: true,
       migrations: true,
     })
-    expect(readFileSync(join(root, '.amplify/compute/web/package.json'), 'utf8')).toContain('"type": "module"')
+    expect(readFileSync(join(root, '.amplify/compute/web/app/package.json'), 'utf8')).toContain('"type": "module"')
   })
 
   test('should stage public/ without the dev shell and with hashed chunks under /public/assets', async () => {
