@@ -1,5 +1,6 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test'
-import { mkdir, rm, stat, writeFile } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { lockFs, withFileLock } from '../src/file-lock'
@@ -84,5 +85,35 @@ describe('withFileLock', () => {
     expect(takenIno).toBeDefined()
     expect(thirdTook).toBe(false)
     expect((await stat(path)).ino).toBe(takenIno as number)
+  })
+
+  test('should clear a lock whose process has exited, leaving no clear token behind', async () => {
+    const dir = await lockDir()
+    await writeFile(join(dir, 'x.lock'), `${await deadPid()}\n`)
+
+    const held = await withFileLock(dir, 'x.lock', 100, async () => readFile(join(dir, 'x.lock'), 'utf8'), locked)
+
+    expect(held).toBe(`${process.pid}\n`)
+    expect(existsSync(join(dir, 'x.lock'))).toBe(false)
+    expect(existsSync(join(dir, 'x.lock.clear'))).toBe(false)
+  })
+
+  test('should wait on a dead lock while a live waiter holds the clear token', async () => {
+    const dir = await lockDir()
+    const dead = await deadPid()
+    await writeFile(join(dir, 'x.lock'), `${dead}\n`)
+    await writeFile(join(dir, 'x.lock.clear'), `${process.pid}\n`)
+
+    await expect(withFileLock(dir, 'x.lock', 100, async () => undefined, locked)).rejects.toThrow(`process ${dead}`)
+    expect(await readFile(join(dir, 'x.lock'), 'utf8')).toBe(`${dead}\n`)
+  })
+
+  test('should remove a clear token a dead waiter left once it holds the lock', async () => {
+    const dir = await lockDir()
+    await writeFile(join(dir, 'x.lock.clear'), `${await deadPid()}\n`)
+
+    await withFileLock(dir, 'x.lock', 100, async () => undefined, locked)
+
+    expect(existsSync(join(dir, 'x.lock.clear'))).toBe(false)
   })
 })
