@@ -169,7 +169,8 @@ describe('guren add review', () => {
     const record = workflow.slice(workflow.indexOf('- name: Record the release'), workflow.indexOf('- name: Upload the release record'))
     expect(record).toContain('if: ${{ always() }}')
     expect(record).toContain('bunx guren release:record --environment "$RELEASE_ENVIRONMENT" --previous-from deploy.yml --deploy-outcome "$DEPLOY_OUTCOME" "${check[@]}" "${doctor[@]}" || status=$?')
-    expect(record).toContain('if [ -s "$RUNNER_TEMP/release-check.json" ]; then check=(--check "$RUNNER_TEMP/release-check.json"); fi')
+    // A check that ran and wrote nothing reads unread in the record, never as a check that did not run.
+    expect(record).toContain('if [ -n "$CHECK_OUTCOME" ] && [ "$CHECK_OUTCOME" != skipped ]; then check=(--check "$RUNNER_TEMP/release-check.json"); fi')
     expect(record).toContain('cat .guren/releases/release.md >> "$GITHUB_STEP_SUMMARY"')
     expect(workflow).toContain('name: guren-release-${{ env.RELEASE_ENVIRONMENT }}-${{ github.sha }}-${{ github.run_attempt }}')
     // The next deploy reads this record, so a failed upload is not passed over.

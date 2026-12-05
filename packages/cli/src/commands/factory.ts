@@ -1,6 +1,7 @@
 import { realpath } from 'node:fs/promises'
 import { resolve } from 'node:path'
 
+import { redactSecrets } from '../change/evidence'
 import { CliError } from '../cli-error'
 import { markCommandFailed } from '../command-status'
 import { defineCommand } from '../define-command'
@@ -90,7 +91,7 @@ export const sweepCommand = defineCommand({
 export const releaseCheckCommand = defineCommand({
   meta: {
     name: 'release:check',
-    description: 'What a deploy workflow runs before it deploys (RFC 0040 §5, §9): routes on the prototype fixture, read from the introspected app. `none` and `dark` (every one left dark by prototype: { inProduction: \'skip\' }) pass; `refused` (a production boot refuses them) and `unread` exit 1. An app whose source never passes the prototype handler is not introspected. Writes nothing; --json prints what release:record --check reads.',
+    description: 'What a deploy workflow runs before it deploys (RFC 0040 §5, §9): routes on the prototype fixture, read from the introspected app. `none` and `dark` (every one left dark by prototype: { inProduction: \'skip\' }) pass; `refused` (a production boot refuses them) and `unread` (not read, where a routes file passes the handler) exit 1. Writes nothing; --json prints what release:record --check reads.',
   },
   args: {
     json: { type: 'boolean', description: 'Print the result as JSON.' },
@@ -110,7 +111,7 @@ export const releaseCheckCommand = defineCommand({
         refused: `Prototype routes: ${prototype.routes.length} still on the fixture (${routes}); a production boot refuses them, so the release holds.`,
         unread: `Prototype routes: not read. ${prototype.reason ?? ''}`.trim(),
       }[prototype.status]
-      console.log(text)
+      console.log(prototype.status !== 'unread' && prototype.reason ? `${text} ${prototype.reason}` : text)
     }
     if (prototype.status === 'refused' || prototype.status === 'unread') markCommandFailed()
   },
@@ -153,7 +154,8 @@ export const releaseRecordCommand = defineCommand({
       throw new CliError(error instanceof Error ? error.message : String(error))
     }
     const dir = await writeReleaseRecord(cwd, args.output !== undefined ? resolve(args.output) : RELEASE_DIR, record)
-    console.log(args.json ? JSON.stringify(record, null, 2) : renderReleaseMarkdown(record))
+    // Redacted as the files are: a reason can quote an import error carrying a connection string.
+    console.log(redactSecrets(args.json ? JSON.stringify(record, null, 2) : renderReleaseMarkdown(record)))
     console.error(`Release record written to ${dir}.`)
     const failed = releaseFailed(record)
     if (failed) {

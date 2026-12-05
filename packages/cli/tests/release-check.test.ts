@@ -56,19 +56,36 @@ describe('judgePrototypeRoutes (RFC 0040 §5)', () => {
 })
 
 describe('runReleaseCheck', () => {
-  test('should not introspect an app whose source never passes the prototype handler', async () => {
+  test('should not hold an app whose routes files never pass the handler when the app cannot be introspected', async () => {
     const dir = await app(WITHOUT_PROTOTYPE)
-    let introspected = false
 
     const check = await runReleaseCheck(dir, {
-      introspect: async () => {
-        introspected = true
-        throw new Error('introspected')
-      },
+      introspect: async () => ({ status: 'failed', reason: 'import', message: 'DATABASE_URL is not set' }),
     })
 
-    expect(introspected).toBe(false)
-    expect(check).toEqual({ checkVersion: 1, prototype: { status: 'none', reason: 'No source file passes the prototype handler.', routes: [] } })
+    expect(check.prototype.status).toBe('none')
+    expect(check.prototype.reason).toContain('DATABASE_URL is not set')
+  })
+
+  test('should hold on a prototype route a provider registers, which no routes file names', async () => {
+    const dir = await app(WITHOUT_PROTOTYPE)
+
+    const check = await runReleaseCheck(dir, {
+      introspect: described([{ method: 'GET', path: '/hooks/draft', name: 'hooks.draft', prototype: true, prototypeInProduction: 'refuse' }]),
+    })
+
+    expect(check.prototype).toEqual({ status: 'refused', routes: [{ method: 'GET', path: '/hooks/draft', name: 'hooks.draft' }] })
+  })
+
+  test('should name what introspection did not run beside its verdict', async () => {
+    const dir = await app(WITHOUT_PROTOTYPE)
+
+    const check = await runReleaseCheck(dir, {
+      introspect: async () => ({ status: 'ok', manifest: { routes: [], providers: [], warnings: [{ code: 'boot-callback-skipped', message: '' }] } as unknown as AppManifest }),
+    })
+
+    expect(check.prototype.status).toBe('none')
+    expect(check.prototype.reason).toContain('createApp({ boot })')
   })
 
   test('should read the routes the introspected app leaves dark', async () => {

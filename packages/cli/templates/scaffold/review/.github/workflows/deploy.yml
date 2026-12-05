@@ -76,11 +76,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           DEPLOY_OUTCOME: ${{ steps.deploy.outcome || 'unknown' }}
           DOCTOR_OUTCOME: ${{ steps.doctor.outcome }}
+          CHECK_OUTCOME: ${{ steps.check.outcome }}
         run: |
           doctor=()
           if [ -n "$DOCTOR_OUTCOME" ] && [ "$DOCTOR_OUTCOME" != skipped ]; then doctor=(--doctor "$RUNNER_TEMP/release-doctor.json"); fi
           check=()
-          if [ -s "$RUNNER_TEMP/release-check.json" ]; then check=(--check "$RUNNER_TEMP/release-check.json"); fi
+          if [ -n "$CHECK_OUTCOME" ] && [ "$CHECK_OUTCOME" != skipped ]; then check=(--check "$RUNNER_TEMP/release-check.json"); fi
           status=0
           bunx guren release:record --environment "$RELEASE_ENVIRONMENT" --previous-from deploy.yml --deploy-outcome "$DEPLOY_OUTCOME" "${check[@]}" "${doctor[@]}" || status=$?
           cat .guren/releases/release.md >> "$GITHUB_STEP_SUMMARY" || true

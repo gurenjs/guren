@@ -328,12 +328,12 @@ bunx guren release:check --json > release-check.json
 
 `release:check` は、デプロイのワークフローがデプロイの前に実行するコマンドです。今確かめるのは 1 つだけで、本番の起動を拒否させる、prototype の fixture でまだ答えているルートです。`prototype: { inProduction: 'skip' }` の指定が見えるのは introspect したアプリだけなので、そこから読み、次の 4 つのどれかを返します。
 
-- `none`: fixture に残ったルートはありません。ソースが `prototype` ハンドラーを一度も渡していないアプリは introspect しないので、アプリが import 時に読む値がデプロイの環境に無くても、リリースは止まりません。
+- `none`: fixture に残ったルートはありません。provider やモジュールはルートファイルに書かれていないルートも登録できるので、ルートファイルの中身にかかわらずアプリを introspect します。introspect できなくても、`prototype` ハンドラーを渡しているルートファイルが無ければ結果は `none` のままです。そのため、アプリが import 時に読む値がデプロイの環境に無くても、prototype のルートが無いアプリのリリースは止まりません。
 - `dark`: 残ったルートはどれも名前があり、`skip` で止められているので、本番の起動ではそれぞれ 404 を返します([prototype-first](./prototype-first.md))。
 - `refused`: 本番の起動がこれらのルートを拒否するので、リリースを止め、ルートを並べます。
 - `unread`: ソースはハンドラーを渡していて、アプリを introspect できませんでした。この場合もリリースを止めます。
 
-`refused` と `unread` のときは終了コード 1 で終わり、ファイルは書きません。デプロイ先のプロセスの `GUREN_PROTOTYPE_ROUTES=1` はチェックアウトからは見えないので、あえてそれを設定したサーバーでも止まります。`guren add review` が書く Deploy ワークフローは Deploy のステップの前にこれを実行するので、止まったときはデプロイが飛ばされ、その理由が記録に残ります。
+本番の起動では走り、introspect では走らない登録(`createApp({ boot })` のコールバック、provider の `introspect()` フック)は、結果と一緒に名前を出すだけで、リリースは止めません。アプリは CI のランナーが登録するとおりに読むので、デプロイ先の設定でだけ登録されるルートは見えません。`refused` と `unread` のときは終了コード 1 で終わり、ファイルは書きません。デプロイ先のプロセスの `GUREN_PROTOTYPE_ROUTES=1` はチェックアウトからは見えないので、あえてそれを設定したサーバーでも止まります。`guren add review` が書く Deploy ワークフローは Deploy のステップの前にこれを実行するので、止まったときはデプロイが飛ばされ、その理由が記録に残ります。
 
 ## `release:record`
 

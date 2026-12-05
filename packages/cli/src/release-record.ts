@@ -354,7 +354,7 @@ export async function readReleaseDoctor(path: string | undefined): Promise<Relea
 
 const PROTOTYPE_STATUSES = new Set(['none', 'dark', 'refused', 'unread'])
 const ROUTE_TEXT_LIMIT = 500
-const ROUTES_LIMIT = 1000
+const ROUTES_LIMIT = 100_000
 
 /** The prototype routes from `release:check --json`, or why they did not read. */
 export async function readReleaseCheck(path: string | undefined): Promise<ReleasePrototype> {
@@ -376,8 +376,9 @@ export async function readReleaseCheck(path: string | undefined): Promise<Releas
     routes.push({ method: printable(route.method), path: printable(route.path), ...(route.name !== undefined ? { name: printable(route.name as string) } : {}) })
   }
   const status = prototype.status as ReleasePrototype['status']
-  // `none` lists nothing, and the two that list routes list at least one.
+  // `none` lists nothing, the two that list routes list at least one, and a dark route has the name every boot needs.
   if ((status === 'none') !== (routes.length === 0) && status !== 'unread') return foreign
+  if (status === 'dark' && routes.some((route) => route.name === undefined)) return foreign
   return { status, ...(typeof prototype.reason === 'string' ? { reason: printable(prototype.reason) } : {}), routes }
 }
 
@@ -466,7 +467,8 @@ export function renderReleaseMarkdown(record: ReleaseRecord): string {
     lines.push(prototype.status === 'dark'
       ? 'Left dark by `prototype: { inProduction: \'skip\' }`: these answer 404 in production until each is promoted.'
       : 'Still on the prototype fixture, which a production boot refuses: the deploy was held.', '')
-    for (const route of prototype.routes) lines.push(`- ${literal(describePrototypeRoute(route))}`)
+    // A code span keeps route text from rendering as Markdown or a link; a backtick would close it.
+    for (const route of prototype.routes) lines.push(`- \`${describePrototypeRoute(route).replace(/`/gu, "'")}\``)
   } else lines.push(`Not read: ${literal(prototype.reason ?? '')}`)
   lines.push('', '### After the deploy', '')
   if (postDeploy.features) {

@@ -338,7 +338,7 @@ describe('readReleaseCheck', () => {
     expect(releaseFailed(record)).toBeUndefined()
     const markdown = renderReleaseMarkdown(record)
     expect(markdown).toContain('### Prototype routes')
-    expect(markdown).toContain('- GET /posts/new (posts.create)')
+    expect(markdown).toContain('- `GET /posts/new (posts.create)`')
   })
 
   test('should fail the record on routes that held the release, or a check that did not read', async () => {
@@ -355,6 +355,7 @@ describe('readReleaseCheck', () => {
   test('should read a foreign or inconsistent report as unread, and no report as a check that did not run', async () => {
     expect((await readReleaseCheck(await write('check-version.json', { checkVersion: 2, prototype: { status: 'none', routes: [] } }))).status).toBe('unread')
     expect((await readReleaseCheck(await write('check-empty-dark.json', { checkVersion: 1, prototype: { status: 'dark', routes: [] } }))).status).toBe('unread')
+    expect((await readReleaseCheck(await write('check-dark-unnamed.json', { checkVersion: 1, prototype: { status: 'dark', routes: [{ method: 'GET', path: '/draft' }] } }))).status).toBe('unread')
     expect((await readReleaseCheck(await write('check-route.json', { checkVersion: 1, prototype: { status: 'refused', routes: [{ method: 'GET' }] } }))).status).toBe('unread')
     expect((await readReleaseCheck(join(root, 'check-absent.json'))).status).toBe('unread')
     expect(await readReleaseCheck(undefined)).toEqual({ status: 'not-run', reason: 'No release check ran before the deploy.', routes: [] })

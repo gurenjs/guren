@@ -2,10 +2,11 @@
  * `guren release:check` (RFC 0040 §5, §9): what a deploy workflow runs before it deploys. Today one check: routes on
  * the prototype fixture, which a production boot refuses unless `prototype: { inProduction: 'skip' }` leaves them dark.
  * Judged from the introspected app, the one reading that sees the option; `GUREN_PROTOTYPE_ROUTES` on the deployed
- * process is not visible here. `refused` and `unread` hold the release.
+ * process is not visible here, nor a route only the deployed environment's settings register. `refused` and `unread`
+ * hold the release.
  */
 import { DEFAULT_INTROSPECT_TIMEOUT_MS, introspectApp, type Introspection } from './introspect'
-import { describeIntrospectionFailure, introspectedRoutes } from './manifest-section'
+import { describeIntrospectionFailure, introspectedRoutes, skippedRegistrars } from './manifest-section'
 import { appDeclaresPrototypeRoutes } from './prototype-check'
 
 export const RELEASE_CHECK_VERSION = 1
@@ -62,14 +63,18 @@ export async function runReleaseCheck(cwd: string, options: ReleaseCheckOptions 
 }
 
 async function checkPrototypeRoutes(cwd: string, options: ReleaseCheckOptions): Promise<ReleaseCheckPrototype> {
-  // The source scan doctor uses: an app that never passes the handler is not introspected, so a deploy
-  // environment missing what the app reads at import does not hold its release.
-  if (!(await appDeclaresPrototypeRoutes(cwd))) return { status: 'none', reason: 'No source file passes the prototype handler.', routes: [] }
+  // Introspected whatever the source says, since a provider or a module registrar can add a route the routes
+  // files never name. A failure holds only where the source passes the handler, so a deploy environment missing
+  // what the app reads at import does not hold an app with no prototype route.
   const introspect = options.introspect ?? (() => introspectApp(cwd, { timeoutMs: DEFAULT_INTROSPECT_TIMEOUT_MS, fresh: true }))
   const read = await introspectedRoutes(introspect)
   if (read.status !== 'described') {
     const why = read.failure ? `introspection failed with ${describeIntrospectionFailure(read.failure)}` : read.reason ?? 'the app was not introspected'
+    if (!(await appDeclaresPrototypeRoutes(cwd))) return { status: 'none', reason: `No routes file passes the prototype handler; the app was not read, so a provider's routes were not seen: ${why}.`, routes: [] }
     return { status: 'unread', reason: `The source passes the prototype handler, and the routes were not read: ${why}.`, routes: [] }
   }
-  return judgePrototypeRoutes(read.manifest.routes, true)
+  const verdict = judgePrototypeRoutes(read.manifest.routes, true)
+  // Registration a production boot runs and introspection does not; named, not held, since most apps have one.
+  const skipped = skippedRegistrars(read.manifest)
+  return skipped.length > 0 ? { ...verdict, reason: `Not run by introspection, so a route it registers was not seen: ${skipped.join('; ')}.` } : verdict
 }

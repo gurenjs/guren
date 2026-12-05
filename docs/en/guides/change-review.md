@@ -323,12 +323,12 @@ bunx guren release:check --json > release-check.json
 
 `release:check` is what a deploy workflow runs before it deploys. Today it checks one thing: routes still answered from the prototype fixture, which a production boot refuses to start with. It reads them from the introspected app, the one reading that sees `prototype: { inProduction: 'skip' }`, and prints one of four results:
 
-- `none`: no route is on the fixture. An app whose source never passes the `prototype` handler is not introspected at all, so a deploy environment that lacks what the app reads at import does not hold its release;
+- `none`: no route is on the fixture. The app is introspected whatever its routes files say, since a provider or a module can register a route they never name. If the app cannot be introspected and no routes file passes the `prototype` handler, the result is still `none`, so a deploy environment that lacks what the app reads at import does not hold an app with no prototype route;
 - `dark`: every such route has a name and is left dark by `skip`, so a production boot answers each with 404 ([prototype-first](./prototype-first.md));
 - `refused`: a production boot would refuse them, the release holds, and the routes are listed;
 - `unread`: the source passes the handler and the app could not be introspected, which holds the release too.
 
-It exits 1 on `refused` and `unread`, and writes nothing. `GUREN_PROTOTYPE_ROUTES=1` on the deployed process is not visible from the checkout, so a server that sets it on purpose is still held. The Deploy workflow `guren add review` writes runs it before its Deploy step, so a hold skips the deploy and the record says why.
+Registration a production boot runs and introspection does not (a `createApp({ boot })` callback, a provider's `introspect()` hook) is named beside the result, not held. The app is read as the runner registers it, so a route registered only under the deployed environment's settings is not seen. It exits 1 on `refused` and `unread`, and writes nothing. `GUREN_PROTOTYPE_ROUTES=1` on the deployed process is not visible from the checkout, so a server that sets it on purpose is still held. The Deploy workflow `guren add review` writes runs it before its Deploy step, so a hold skips the deploy and the record says why.
 
 ## `release:record`
 
