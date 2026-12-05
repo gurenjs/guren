@@ -189,6 +189,12 @@ export function awaitsVerification(element: PlanElementStatus<PlanElementState>)
   return element.state === 'unjudged' || element.state === element.completesAt
 }
 
+/** An element a step creates for a later one to complete (RFC 0040 §5, a step's `creates`) is done there once it exists. */
+export function createdByStep(element: PlanElementStatus<PlanElementState>): boolean {
+  if (element.change === 'existing') return false
+  return element.state === 'unjudged' || element.state === 'present' || element.state === 'wired'
+}
+
 /** The column `findOrFail()` looks a record up by when a binding names none (orm `Model.findOrFail`). */
 const DEFAULT_LOOKUP_KEY = 'id'
 
@@ -1240,11 +1246,18 @@ class StatusContext {
 
   private routeProperties(route: PlanRoute, actual: PlanAppRouteDetail): PlanPropertyStatus[] {
     const action = this.actionKeys.get(route.action) ?? route.action
+    // RFC 0040 §5: an added route on its fixture awaits promotion by its http step, which also adds what the
+    // fixture's registration leaves out (bindings, `.agent()`), so those differences hold it at `present`.
+    const awaitsPromotion = actual.prototype === true && route.change.kind === 'add'
+    const promoted = (property: PlanPropertyStatus): PlanPropertyStatus =>
+      awaitsPromotion && property.verdict === 'differ' ? withholding(property, `${property.property} is added when the route is promoted from its prototype fixture`) : property
     const properties = [
       compare('method', route.method, actual.method.toUpperCase(), ''),
       compare('path', route.path, actual.path, ''),
       actual.prototype
-        ? differ('action', action, 'the prototype handler')
+        ? awaitsPromotion
+          ? withholding(differ('action', action, 'the prototype handler'), `the route is on its prototype fixture and awaits promotion to ${action}`)
+          : differ('action', action, 'the prototype handler')
         : compare('action', action, actual.action, 'the route is served by an inline handler'),
     ]
     for (const name of route.middleware) {
@@ -1255,12 +1268,12 @@ class StatusContext {
     }
     for (const binding of route.bind) {
       const model = this.modelsById.get(binding.model)?.name ?? binding.model
-      properties.push(compare(`bind ${binding.param}`, model, actual.bindings[binding.param] ?? 'not bound', ''))
+      properties.push(promoted(compare(`bind ${binding.param}`, model, actual.bindings[binding.param] ?? 'not bound', '')))
       const key = this.bindingKey(binding.key, actual, binding.param)
-      if (key) properties.push(key)
+      if (key) properties.push(promoted(key))
     }
     if (route.agent) {
-      if (!actual.agent) properties.push(differ('agent', route.agent.toolName, 'not an agent tool'))
+      if (!actual.agent) properties.push(promoted(differ('agent', route.agent.toolName, 'not an agent tool')))
       else {
         properties.push(compare('agent toolName', route.agent.toolName, actual.agent.toolName ?? actual.name, ''))
         properties.push(compare('agent readOnly', String(route.agent.readOnly), actual.agent.readOnly === undefined ? undefined : String(actual.agent.readOnly), 'the route states no readOnlyHint, and the default is derived at runtime'))

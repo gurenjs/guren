@@ -90,6 +90,8 @@ function taskFileName(task: PlanDerivedTask): string {
   switch (task.title.kind) {
     case 'foundation':
       return 'foundation'
+    case 'screens':
+      return 'screens'
     case 'entity':
       return collectionSlug(task.title.name)
     case 'story':
@@ -494,6 +496,8 @@ function describeTask(plan: PlanDraft, task: PlanDerivedTask): string {
   switch (task.title.kind) {
     case 'foundation':
       return `${plan.title}: foundation`
+    case 'screens':
+      return `${plan.title}: screens`
     case 'entity':
     case 'story':
       return task.title.name

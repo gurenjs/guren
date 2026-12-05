@@ -56,6 +56,21 @@ type ApplicationLike = {
   readonly router?: { definitions(): RouteDefinition[] }
   /** What `fakeAi()` swaps the `ai` binding in. Optional for the same reason as `router`. */
   readonly container?: Container
+  /** RFC 0040 §5: present on a `@guren/server` that can turn the prototype fixture off for a test. */
+  deferPrototypeFixture?(): void
+}
+
+/** The mark `@guren/server` spells as `PROTOTYPE_FIXTURES_OFF_HEADER`; `test-app.prototype.test.ts` sends it to a real app. */
+export const PROTOTYPE_FIXTURES_OFF_HEADER = 'X-Guren-Prototype-Fixtures'
+
+export interface FromAppOptions {
+  baseUrl?: string
+  /**
+   * `false` turns the prototype fixture off for this TestApp (RFC 0040 §5): the app loads it on first use rather than
+   * at boot, and each request is marked so a route still on its fixture answers 501 after its middleware and contract.
+   * A test then cannot pass on fixture data. Other TestApps of the same app keep the fixture.
+   */
+  prototypeFixtures?: boolean
 }
 /**
  * The `Application` constructor as this file calls it — structural for the same
@@ -418,6 +433,8 @@ export class TestApp {
   private baseUrl: string
   private fetchFn: (request: Request) => Promise<Response>
   private defaultHeaders: Record<string, string> = {}
+  /** Set by `fromApp(app, { prototypeFixtures: false })`; the mark is written last, so no header a test adds replaces it. */
+  private prototypeFixturesOff = false
   private authenticatedUser: unknown = null
   /**
    * The app's route definitions when built from an Application. Undefined — never an
@@ -515,12 +532,19 @@ export class TestApp {
    * const http = await TestApp.fromApp(app)
    * await http.get('/').assertOk()
    */
-  static async fromApp(app: ApplicationLike, baseUrl = 'http://localhost'): Promise<TestApp> {
+  static async fromApp(app: ApplicationLike, options: string | FromAppOptions = {}): Promise<TestApp> {
+    const { baseUrl = 'http://localhost', prototypeFixtures = true } = typeof options === 'string' ? { baseUrl: options } : options
+    // An older server ignores the mark and answers from the fixture, which is what the option exists to prevent.
+    if (!prototypeFixtures && typeof app.deferPrototypeFixture !== 'function') {
+      throw new Error('TestApp.fromApp(app, { prototypeFixtures: false }) needs a @guren/core whose Application has deferPrototypeFixture(); upgrade @guren/core.')
+    }
     // Set before boot() so boot-time code sees test mode; fromFetch repeats it.
     process.env.GUREN_TESTING = '1'
+    if (!prototypeFixtures) app.deferPrototypeFixture?.()
     await app.boot()
 
     const testApp = TestApp.fromFetch((request) => app.fetch(request), baseUrl)
+    testApp.prototypeFixturesOff = !prototypeFixtures
     // The one thing `fromFetch` cannot recover from a bare function: the route
     // graph `agent()` derives tools from.
     testApp.routeDefinitions = app.router?.definitions()
@@ -590,6 +614,7 @@ export class TestApp {
   private clone(): TestApp {
     const copy = new TestApp(this.fetchFn, this.baseUrl)
     copy.defaultHeaders = { ...this.defaultHeaders }
+    copy.prototypeFixturesOff = this.prototypeFixturesOff
     copy.authenticatedUser = this.authenticatedUser
     copy.routeDefinitions = this.routeDefinitions
     copy.container = this.container
@@ -871,6 +896,14 @@ export class TestApp {
           ? (user as { getAuthIdentifier(): unknown }).getAuthIdentifier()
           : user.id ?? null
       headers['X-Testing-User'] = testingHeaderValue({ ...user, __authId: authId })
+    }
+
+    if (this.prototypeFixturesOff) {
+      // Header names are case-insensitive: a second spelling would be joined into "off, off" and read as no mark.
+      for (const name of Object.keys(headers)) {
+        if (name.toLowerCase() === PROTOTYPE_FIXTURES_OFF_HEADER.toLowerCase()) delete headers[name]
+      }
+      headers[PROTOTYPE_FIXTURES_OFF_HEADER] = 'off'
     }
 
     return headers

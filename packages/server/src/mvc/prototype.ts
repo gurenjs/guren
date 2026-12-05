@@ -90,6 +90,20 @@ export function prototypeInProduction(option: PrototypeOption): 'refuse' | 'skip
 /** Container key the loaded fixture is bound under once `Application` has validated the prototype routes. */
 export const PROTOTYPE_FIXTURE_BINDING = 'prototype.fixture'
 
+/** Container key of the loader `Application.deferPrototypeFixture()` binds in place of the fixture: one load, on first use. */
+export const PROTOTYPE_FIXTURE_LOADER_BINDING = 'prototype.fixture.loader'
+
+/**
+ * The mark a `TestApp.fromApp(app, { prototypeFixtures: false })` puts on each request (RFC 0040 §5): a prototype route
+ * answers it 501 after its middleware and contract, so a test cannot pass on fixture data. Read only under
+ * `GUREN_TESTING`, as the testing user's header is. `@guren/testing` spells the same name; its tests pin the two.
+ */
+export const PROTOTYPE_FIXTURES_OFF_HEADER = 'X-Guren-Prototype-Fixtures'
+
+function fixturesOff(c: Context): boolean {
+  return typeof process !== 'undefined' && Boolean(process.env.GUREN_TESTING) && c.req.header(PROTOTYPE_FIXTURES_OFF_HEADER) === 'off'
+}
+
 function isFixture(value: unknown): value is PrototypeFixture {
   return (
     typeof value === 'object'
@@ -158,13 +172,6 @@ export function createPrototypeRouteHandler(
   deps: PrototypeRouteDependencies,
 ): (c: Context) => Promise<Response> {
   return async (c) => {
-    const fixture = resolveFixture(deps.container)
-    const name = route.name
-    const handler = name ? (fixture.routes[name] as PrototypeServerHandler | undefined) : undefined
-    if (!name || !handler) {
-      throw new Error(`Prototype route ${route.method} ${route.path} has no fixture entry${name ? ` for "${name}"` : ''}.`)
-    }
-
     const params = c.req.param() as Record<string, string>
     const query = flattenRequestQueries(c)
     enforce(route.schemas?.params, params)
@@ -172,6 +179,17 @@ export function createPrototypeRouteHandler(
     const method = c.req.method.toUpperCase()
     const body = BODYLESS_METHODS.has(method) ? undefined : await parseRequestBody(c)
     enforce(route.schemas?.body, body)
+    if (fixturesOff(c)) {
+      // Answered, not thrown: an exception at 501 is reported as unhandled on every marked request of a test run.
+      return c.json({ message: `${route.method} ${route.path} is still on its prototype fixture, which this test turned off.` }, 501)
+    }
+
+    const fixture = await resolveFixture(deps.container)
+    const name = route.name
+    const handler = name ? (fixture.routes[name] as PrototypeServerHandler | undefined) : undefined
+    if (!name || !handler) {
+      throw new Error(`Prototype route ${route.method} ${route.path} has no fixture entry${name ? ` for "${name}"` : ''}.`)
+    }
 
     const session = getSessionFromContext(c)
     // The real resolvers win over the fixture's demo values: a signed-in user
@@ -212,12 +230,18 @@ function isResult(value: unknown): value is PrototypeResult {
   return typeof value === 'object' && value !== null && RESULT_KINDS.has(String((value as { kind?: unknown }).kind))
 }
 
-function resolveFixture(container: ContainerLike | undefined): PrototypeFixture {
-  let fixture: unknown
-  try {
-    fixture = container?.make(PROTOTYPE_FIXTURE_BINDING)
-  } catch {
-    fixture = undefined
+async function resolveFixture(container: ContainerLike | undefined): Promise<PrototypeFixture> {
+  const make = (key: string): unknown => {
+    try {
+      return container?.make(key)
+    } catch {
+      return undefined
+    }
+  }
+  let fixture = make(PROTOTYPE_FIXTURE_BINDING)
+  if (!isFixture(fixture)) {
+    const load = make(PROTOTYPE_FIXTURE_LOADER_BINDING)
+    if (typeof load === 'function') fixture = await (load as () => Promise<PrototypeFixture>)()
   }
   if (!isFixture(fixture)) {
     throw new Error(
