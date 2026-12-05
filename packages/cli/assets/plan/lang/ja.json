@@ -75,6 +75,7 @@
   "version.unsupported": "プランの planVersion は {found} ですが、このページは planVersion {supported} 用に作られています。プランを書き出したバージョンの guren で、もう一度レンダリングしてください。",
 
   "header.draft": "ドラフトです。ベースラインがないため、プランのハッシュはまだありません。",
+  "header.screensFirst": "画面先行: 計画が追加する画面を、バックエンドより先にプロトタイプのフィクスチャで作ります。",
   "scope.goals": "ゴール",
   "scope.nonGoals": "対象外",
   "scope.assumptions": "前提",

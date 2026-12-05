@@ -465,6 +465,8 @@ const draftShape = {
   env: z.array(PlanEnvSchema).optional().transform(absentWhenEmpty),
   navigation: z.array(PlanNavigationSchema).optional().transform(absentWhenEmpty),
   flows: z.array(PlanFlowSchema).default([]),
+  /** RFC 0040 §5: the screens the plan adds are built on prototype fixtures in one task ahead of every entity's. */
+  screens: z.literal('first').optional(),
   locale: LocaleSchema,
   commands: z.array(PlanCommandSchema).default([]),
   tasks: z.array(PlanTaskIntentSchema).default([]),
