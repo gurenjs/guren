@@ -23,6 +23,8 @@ export const HASHED_ASSET_CACHE_CONTROL = 'public, max-age=31536000, immutable'
 const GET_HEAD: NonNullable<RouteConfiguration['methods']> = ['GET', 'HEAD']
 const DOCUMENT_EXTENSIONS: ReadonlySet<string> = new Set(DOCUMENT_ASSET_EXTENSIONS)
 const HASHED_ASSETS_DIR = CLIENT_ASSETS_URL_PREFIX.slice(1, -1).split('/')
+// Vite's build metadata (`.vite/manifest.json`) keeps its name across builds.
+const UNHASHED_ASSETS_DIR = [...HASHED_ASSETS_DIR, '.vite']
 
 /**
  * Escape `value` for a route `source`, which the platform compiles with
@@ -50,6 +52,11 @@ function exactSource(segments: readonly string[]): string {
   return `^${escapeRouteSource(browserPath(segments))}$`
 }
 
+// The static origin answers a directory request with its index.html.
+function directorySource(segments: readonly string[]): string {
+  return `^${escapeRouteSource(browserPath(segments))}/$`
+}
+
 function prefixSource(segments: readonly string[]): string {
   return `^${escapeRouteSource(browserPath(segments))}/.*$`
 }
@@ -60,6 +67,10 @@ function isDocument(name: string): boolean {
 
 function sameSegments(a: readonly string[], b: readonly string[]): boolean {
   return a.length === b.length && a.every((segment, index) => segment === b[index])
+}
+
+function under(dir: readonly string[]): (file: readonly string[]) => boolean {
+  return (file) => sameSegments(file.slice(0, dir.length), dir)
 }
 
 function listFiles(dir: string): string[][] {
@@ -79,18 +90,22 @@ function listFiles(dir: string): string[][] {
 }
 
 /**
- * The routes for a staged static tree, first match wins (RFC 0045 §3): the
- * hashed chunks, every document file with the document headers, every other
- * entry at the root (and beside the hashed chunks under `public/`), then the app.
- * Each staged file is claimed by one route of its own at most.
+ * The routes for a staged static tree, first match wins (RFC 0045 §3): Vite's
+ * metadata, the hashed chunks, every document file with the document headers
+ * (a nested index.html also under its directory's URL), every other entry at the
+ * root (and beside the hashed chunks under `public/`), then the app.
  */
 export function buildRoutes(staticDir: string, computeName: string = COMPUTE_NAME): RouteConfiguration[] {
   const compute = { kind: 'compute' as const, computeName }
   const files = existsSync(staticDir) ? listFiles(staticDir) : []
-  const underHashedAssets = (file: readonly string[]) =>
-    sameSegments(file.slice(0, HASHED_ASSETS_DIR.length), HASHED_ASSETS_DIR)
+  const underHashedAssets = under(HASHED_ASSETS_DIR)
+  const underUnhashedAssets = under(UNHASHED_ASSETS_DIR)
+  const documentHeaders = (name: string) => (isDocument(name) ? { headers: { ...DOCUMENT_ASSET_HEADERS } } : {})
 
   const routes: RouteConfiguration[] = []
+  for (const file of files.filter(underUnhashedAssets)) {
+    routes.push({ source: exactSource(file), methods: GET_HEAD, target: { kind: 'static' }, ...documentHeaders(file[file.length - 1]!) })
+  }
   if (files.some(underHashedAssets)) {
     routes.push({
       source: prefixSource(HASHED_ASSETS_DIR),
@@ -100,13 +115,13 @@ export function buildRoutes(staticDir: string, computeName: string = COMPUTE_NAM
   }
 
   for (const file of files) {
-    if (!underHashedAssets(file) && isDocument(file[file.length - 1]!)) {
-      routes.push({
-        source: exactSource(file),
-        methods: GET_HEAD,
-        target: { kind: 'static' },
-        headers: { ...DOCUMENT_ASSET_HEADERS },
-      })
+    const name = file[file.length - 1]!
+    if (underHashedAssets(file) || !isDocument(name)) {
+      continue
+    }
+    routes.push({ source: exactSource(file), methods: GET_HEAD, target: { kind: 'static' }, ...documentHeaders(name) })
+    if (name === 'index.html' && file.length > 1) {
+      routes.push({ source: directorySource(file.slice(0, -1)), methods: GET_HEAD, target: { kind: 'static' }, ...documentHeaders(name) })
     }
   }
 

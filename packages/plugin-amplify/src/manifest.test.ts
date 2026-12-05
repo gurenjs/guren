@@ -69,6 +69,31 @@ describe('buildRoutes', () => {
     }
   })
 
+  test("should give a nested index.html the document headers under its directory's URL too", () => {
+    touch('docs/index.html')
+    const routes = buildRoutes(staticDir)
+
+    // The static origin answers `/docs/` with docs/index.html.
+    for (const path of ['/docs/index.html', '/docs/']) {
+      expect(routeFor(routes, path)?.headers).toEqual({
+        'Content-Disposition': 'attachment',
+        'X-Content-Type-Options': 'nosniff',
+      })
+    }
+  })
+
+  test("should not mark Vite's manifest immutable, since its name stays the same across builds", () => {
+    touch('public/assets/app-Abc123.js')
+    touch('public/assets/.vite/manifest.json')
+    const routes = buildRoutes(staticDir)
+
+    expect(routeFor(routes, '/public/assets/.vite/manifest.json')?.target).toEqual({ kind: 'static' })
+    expect(routeFor(routes, '/public/assets/app-Abc123.js')?.target).toEqual({
+      kind: 'static',
+      cacheControl: HASHED_ASSET_CACHE_CONTROL,
+    })
+  })
+
   test('should claim each staged file with one route of its own at most', () => {
     touch('favicon.svg')
     touch('robots.txt')

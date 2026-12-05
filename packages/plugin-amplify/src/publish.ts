@@ -9,7 +9,7 @@ const LOCK_WAIT_MS = 30_000
 /** A lock with no id in it for this long was left by a build that died before writing one. */
 const ABANDONED_MS = 5000
 // `<kind>-<pid>-<id>`: two builds in one process each get their own directories.
-const PID_ENTRY = /^(?:work|prev)-(\d+)-[0-9a-f]+$/
+const PID_ENTRY = /^(work|prev)-(\d+)-[0-9a-f]+$/
 
 /**
  * The self-ignoring directory beside the output that holds every transient file
@@ -26,7 +26,7 @@ export async function prepareWorkDir(out: string): Promise<string> {
   await writeFile(join(buildDir, '.gitignore'), '*\n', { flag: 'wx' }).catch((error: NodeJS.ErrnoException) => {
     if (error.code !== 'EEXIST') throw error
   })
-  await removeDeadEntries(buildDir)
+  await removeDeadEntries(buildDir, 'work')
 
   const work = join(buildDir, `work-${process.pid}-${randomBytes(4).toString('hex')}`)
   await mkdir(work)
@@ -41,7 +41,9 @@ export async function prepareWorkDir(out: string): Promise<string> {
 export async function publishArtifact(out: string, artifact: string, label: string): Promise<void> {
   const buildDir = buildDirFor(out)
   await withLock(buildDir, label, async () => {
-    await removeDeadEntries(buildDir)
+    await restoreInterruptedOutput(buildDir, out)
+    await removeDeadEntries(buildDir, 'prev')
+    await removeDeadEntries(buildDir, 'work')
 
     const previous = join(buildDir, `prev-${process.pid}-${randomBytes(4).toString('hex')}`)
     const hadOutput = existsSync(out)
@@ -60,14 +62,33 @@ export async function publishArtifact(out: string, artifact: string, label: stri
   })
 }
 
+function deadEntries(buildDir: string, kind: 'work' | 'prev'): string[] {
+  return readdirSync(buildDir)
+    .filter((name) => {
+      const match = PID_ENTRY.exec(name)
+      const pid = Number(match?.[2])
+      return match?.[1] === kind && Number.isInteger(pid) && pid !== process.pid && !isAlive(pid)
+    })
+    .sort()
+}
+
 // A concurrent build owns its work directory until it exits, lock or not; only
-// a dead process's entries are leftovers.
-async function removeDeadEntries(buildDir: string): Promise<void> {
-  for (const name of readdirSync(buildDir)) {
-    const pid = Number(PID_ENTRY.exec(name)?.[1])
-    if (Number.isInteger(pid) && pid !== process.pid && !isAlive(pid)) {
-      await rm(join(buildDir, name), { recursive: true, force: true })
-    }
+// a dead process's entries are leftovers. A `prev-*` entry is read under the lock alone.
+async function removeDeadEntries(buildDir: string, kind: 'work' | 'prev'): Promise<void> {
+  for (const name of deadEntries(buildDir, kind)) {
+    await rm(join(buildDir, name), { recursive: true, force: true })
+  }
+}
+
+// A build killed between its two renames left the last good output aside: put it
+// back before anything else, so a failing build after it still leaves one.
+async function restoreInterruptedOutput(buildDir: string, out: string): Promise<void> {
+  if (existsSync(out)) {
+    return
+  }
+  const [interrupted] = deadEntries(buildDir, 'prev')
+  if (interrupted) {
+    await rename(join(buildDir, interrupted), out)
   }
 }
 

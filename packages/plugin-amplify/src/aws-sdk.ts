@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 /** What the bundle leaves external: Guren loads the SDK through a computed specifier no bundler follows. */
 export const AWS_SDK_EXTERNAL = '@aws-sdk/*'
@@ -16,6 +16,16 @@ function readManifest(path: string): PackageManifest | undefined {
   return JSON.parse(readFileSync(path, 'utf8')) as PackageManifest
 }
 
+// Node's lookup: the app's own node_modules, then each ancestor's (a workspace hoists there).
+function installedVersion(root: string, name: string): string | undefined {
+  for (let dir = root; ; dir = dirname(dir)) {
+    const version = readManifest(join(dir, 'node_modules', name, 'package.json'))?.version
+    if (version || dirname(dir) === dir) {
+      return version
+    }
+  }
+}
+
 /**
  * The `@aws-sdk/*` packages the app's `dependencies` declare, pinned to the
  * version installed in the app, which the compute directory installs again
@@ -28,7 +38,7 @@ export function awsSdkDependencies(root: string, label: string): Record<string, 
 
   const pinned: Record<string, string> = {}
   for (const name of declared) {
-    const version = readManifest(join(root, 'node_modules', name, 'package.json'))?.version
+    const version = installedVersion(root, name)
     if (!version) {
       throw new Error(`${label}: ${name} is declared in package.json but not installed. Run \`bun install\` first.`)
     }

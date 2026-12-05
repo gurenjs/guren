@@ -57,12 +57,21 @@ export function createAmplifyServer(app: AmplifyAppLike): Server {
 export function createAmplifyRequestHandler(
   app: AmplifyAppLike,
 ): (incoming: IncomingMessage, outgoing: ServerResponse) => void {
-  const listener = getRequestListener(async (request) => withDefaultCacheControl(await app.fetch(request)))
+  // Hono's own 500 would carry no Cache-Control, so a failure is answered here.
+  const listener = getRequestListener(async (request) => {
+    try {
+      return withDefaultCacheControl(await app.fetch(request))
+    } catch (error) {
+      console.error('serveAmplify: the app threw while handling a request.', error)
+      return plainResponse(500, 'Internal Server Error')
+    }
+  })
 
   return (incoming, outgoing) => {
     const host = incoming.headers.host
     const target = incoming.url ?? ''
-    if (!host || !HOST_HEADER.test(host) || !target.startsWith('/')) {
+    // The regex keeps the authority to a host and port; URL.canParse() also refuses a port past 65535.
+    if (!host || !HOST_HEADER.test(host) || !URL.canParse(`https://${host}/`) || !target.startsWith('/')) {
       outgoing.writeHead(400, { 'Content-Type': 'text/plain; charset=UTF-8', 'Cache-Control': DEFAULT_CACHE_CONTROL })
       outgoing.end('Bad Request')
       return
@@ -77,6 +86,10 @@ export function createAmplifyRequestHandler(
 
 /** Add `DEFAULT_CACHE_CONTROL` unless the app chose a policy itself. */
 export function withDefaultCacheControl(response: Response): Response {
+  // `Response.error()` is a network error, status 0: copied, it would read as an empty 200.
+  if (response.type === 'error') {
+    return plainResponse(502, 'Bad Gateway')
+  }
   if (response.headers.has('cache-control')) {
     return response
   }
@@ -85,11 +98,18 @@ export function withDefaultCacheControl(response: Response): Response {
     response.headers.set('Cache-Control', DEFAULT_CACHE_CONTROL)
     return response
   } catch {
-    // `Response.redirect()` and `Response.error()` carry immutable headers.
+    // `Response.redirect()` carries immutable headers.
     const copy = new Response(response.body, response)
     copy.headers.set('Cache-Control', DEFAULT_CACHE_CONTROL)
     return copy
   }
+}
+
+function plainResponse(status: number, body: string): Response {
+  return new Response(body, {
+    status,
+    headers: { 'Content-Type': 'text/plain; charset=UTF-8', 'Cache-Control': DEFAULT_CACHE_CONTROL },
+  })
 }
 
 function resolvePort(explicit: number | undefined): number {

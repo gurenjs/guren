@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { validateHostingManifest } from '@aws-amplifygen3/deployment-manifest'
@@ -101,7 +101,13 @@ describe('buildAmplifyOutput', () => {
     expect(manifest.compute.web).toMatchObject({ runtime: 'NodeJs-24.x', directory: 'compute/web' })
     expect(existsSync(join(root, '.amplify/compute/web/app/config/server.js'))).toBe(true)
     expect(manifest.routes.at(-1)).toEqual({ source: '^/.*$', target: { kind: 'compute', computeName: 'web' } })
-    expect(manifest.routes[0]?.target).toEqual({ kind: 'static', cacheControl: HASHED_ASSET_CACHE_CONTROL })
+    const hashed = manifest.routes.find((route) => route.source === '^/public/assets/.*$')
+    expect(hashed?.target).toEqual({ kind: 'static', cacheControl: HASHED_ASSET_CACHE_CONTROL })
+    // Vite's manifest keeps its name across builds, so it is matched first and never immutable.
+    const viteManifest = manifest.routes.findIndex((route) => route.source === '^/public/assets/\\.vite/manifest\\.json$')
+    expect(viteManifest).toBeGreaterThanOrEqual(0)
+    expect(viteManifest).toBeLessThan(manifest.routes.indexOf(hashed!))
+    expect(manifest.routes[viteManifest]?.target).toEqual({ kind: 'static' })
     expect(manifest.staticAssets).toBe('static')
   })
 
@@ -167,6 +173,23 @@ describe('buildAmplifyOutput', () => {
       buildAmplifyOutput({ rootDir: root, outputDir: join(root, 'db'), skipAppBuild: true }),
     ).rejects.toThrow(/apart from migrationsDir/)
     expect(existsSync(join(root, 'src/amplify.ts'))).toBe(true)
+  })
+
+  test('should refuse an outputDir that reaches an input directory through a link', async () => {
+    scaffoldApp(root)
+    symlinkSync(join(root, 'db'), join(root, 'linked-db'))
+
+    await expect(
+      buildAmplifyOutput({ rootDir: root, outputDir: join(root, 'db'), migrationsDir: join(root, 'linked-db/migrations'), skipAppBuild: true }),
+    ).rejects.toThrow(/apart from migrationsDir/)
+    expect(existsSync(join(root, 'db/migrations/20260101000000_init/migration.sql'))).toBe(true)
+  })
+
+  test('should refuse an SSR chunk whose render is exported under another name', async () => {
+    scaffoldApp(root)
+    write(join(root, '.guren/ssr/ssr-Xyz789.js'), 'const render = () => ({ body: "", head: [] })\nexport { render as hydrate }\n')
+
+    await expect(buildAmplifyOutput({ rootDir: root, skipAppBuild: true })).rejects.toThrow(/does not export a renderer/)
   })
 
   test('should keep the previous output when the build fails', async () => {
@@ -237,6 +260,17 @@ describe('publishArtifact', () => {
     expect(readFileSync(join(out, 'deployment-manifest.json'), 'utf8')).toBe('{}\n')
     expect(existsSync(join(buildDirFor(out), 'publish.lock'))).toBe(false)
   })
+
+  test('should restore the output a killed publish left aside before publishing over it', async () => {
+    const out = join(root, '.amplify')
+    await prepareWorkDir(out)
+    const dead = 2 ** 22 + 23456
+    write(join(buildDirFor(out), `prev-${dead}-ab12/deployment-manifest.json`), '{"last":"good"}\n')
+
+    await expect(publishArtifact(out, join(root, 'missing-artifact'), 'Amplify build')).rejects.toThrow()
+    expect(readFileSync(join(out, 'deployment-manifest.json'), 'utf8')).toBe('{"last":"good"}\n')
+    expect(existsSync(join(buildDirFor(out), `prev-${dead}-ab12`))).toBe(false)
+  })
 })
 
 describe('buildAmplifyOutput stubs', () => {
@@ -280,6 +314,14 @@ describe('awsSdkDependencies', () => {
     writeJson(join(root, 'node_modules/@aws-sdk/client-s3/package.json'), { version: '3.700.1' })
 
     expect(awsSdkDependencies(root, 'Amplify build')).toEqual({ '@aws-sdk/client-s3': '3.700.1' })
+  })
+
+  test("should find a package a workspace hoisted to an ancestor's node_modules", () => {
+    const app = join(root, 'apps/web')
+    writeJson(join(app, 'package.json'), { dependencies: { '@aws-sdk/client-s3': '^3.0.0' } })
+    writeJson(join(root, 'node_modules/@aws-sdk/client-s3/package.json'), { version: '3.700.2' })
+
+    expect(awsSdkDependencies(app, 'Amplify build')).toEqual({ '@aws-sdk/client-s3': '3.700.2' })
   })
 
   test('should name a declared package that is not installed', () => {

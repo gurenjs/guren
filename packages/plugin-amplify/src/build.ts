@@ -1,6 +1,6 @@
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { contributeServer } from '@aws-amplifygen3/adapter-nodejs'
 import { validateHostingManifest } from '@aws-amplifygen3/deployment-manifest'
 import { assertValidRegex } from '@aws-amplifygen3/deployment-manifest/regex'
@@ -99,9 +99,11 @@ export async function buildAmplifyOutput(options: BuildAmplifyOutputOptions = {}
     : {}
   const sdk = awsSdkDependencies(root, LABEL)
 
-  const work = await prepareWorkDir(out)
-  const staging = mkdtempSync(join(realpathSync(tmpdir()), 'guren-amplify-compute-'))
+  let work: string | undefined
+  let staging: string | undefined
   try {
+    work = await prepareWorkDir(out)
+    staging = mkdtempSync(join(realpathSync(tmpdir()), 'guren-amplify-compute-'))
     const env: Record<string, string> = { ...bundledRuntimeEnv(root, publicDir, LABEL) }
     if (assetEnv.entry) env.GUREN_INERTIA_ENTRY = assetEnv.entry
     if (assetEnv.styles) env.GUREN_INERTIA_STYLES = assetEnv.styles
@@ -120,10 +122,11 @@ export async function buildAmplifyOutput(options: BuildAmplifyOutputOptions = {}
 
     writeFileSync(join(staging, 'package.json'), `${JSON.stringify({ type: 'module', dependencies: sdk }, null, 2)}\n`)
     if (existsSync(migrationsDir)) {
-      cpSync(migrationsDir, join(staging, 'db/migrations'), { recursive: true })
+      // A link would point back into the checkout, outside what the adapter copies.
+      cpSync(migrationsDir, join(staging, 'db/migrations'), { recursive: true, dereference: true })
     }
     if (ssrFile) {
-      cpSync(ssrDir, join(staging, '.guren/ssr'), { recursive: true })
+      cpSync(ssrDir, join(staging, '.guren/ssr'), { recursive: true, dereference: true })
     }
     installAwsSdk(staging, sdk, LABEL)
 
@@ -153,8 +156,9 @@ export async function buildAmplifyOutput(options: BuildAmplifyOutputOptions = {}
 
     await publishArtifact(out, artifact, LABEL)
   } finally {
-    rmSync(staging, { recursive: true, force: true })
-    rmSync(work, { recursive: true, force: true })
+    for (const dir of [staging, work]) {
+      if (dir) rmSync(dir, { recursive: true, force: true })
+    }
   }
 }
 
@@ -163,9 +167,21 @@ function contains(dir: string, path: string): boolean {
   return rel === '' || (!isAbsolute(rel) && rel !== '..' && !rel.startsWith(`..${sep}`))
 }
 
+// The real path of `path`, or of its nearest existing ancestor with the rest appended.
+function realPath(path: string): string {
+  if (existsSync(path)) {
+    return realpathSync(path)
+  }
+  const parent = dirname(path)
+  return parent === path ? path : join(realPath(parent), basename(path))
+}
+
+// Compared by real path: an input reached through a link is still the directory a publish replaces.
 function assertOutputDirApart(out: string, inputs: Record<string, string>): void {
+  const realOut = realPath(out)
   for (const [name, dir] of Object.entries(inputs)) {
-    if (contains(dir, out) || contains(out, dir)) {
+    const realDir = realPath(dir)
+    if (contains(realDir, realOut) || contains(realOut, realDir)) {
       throw new Error(`${LABEL}: outputDir (${out}) must be apart from ${name} (${dir}); it is replaced on every build.`)
     }
   }
@@ -269,7 +285,9 @@ function hasRendererExport(source: string): boolean {
   return (
     /export\s*\*\s*from/.test(source)
     || /export\s+default\b/.test(source)
-    || /export\s*\{[^}]*\b(?:render|default)\b[^}]*\}/.test(source)
+    // `render` exported under its own name or as `default`, or anything exported as either.
+    || /export\s*\{[^}]*\b(?:render|default)\b(?!\s+as\b)[^}]*\}/.test(source)
+    || /export\s*\{[^}]*\bas\s+(?:render|default)\b[^}]*\}/.test(source)
     || /export\s+(?:const|let|var|function|async\s+function)\s+render\b/.test(source)
   )
 }

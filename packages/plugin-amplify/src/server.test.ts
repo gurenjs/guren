@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { DEFAULT_CACHE_CONTROL, withDefaultCacheControl } from './server'
@@ -16,17 +15,6 @@ beforeEach(() => {
 afterEach(() => {
   rmSync(dir, { recursive: true, force: true })
 })
-
-async function freePort(): Promise<number> {
-  return await new Promise((resolvePort, reject) => {
-    const server = createServer()
-    server.once('error', reject)
-    server.listen(0, '127.0.0.1', () => {
-      const address = server.address()
-      server.close(() => resolvePort(typeof address === 'object' && address ? address.port : 0))
-    })
-  })
-}
 
 // The handler replaces the global Request/Response and the server installs a
 // process-wide SIGTERM handler, so both run in a child, never in the runner.
@@ -56,6 +44,12 @@ describe('withDefaultCacheControl', () => {
     const response = withDefaultCacheControl(Response.redirect('https://example.com/login', 302))
     expect(response.status).toBe(302)
     expect(response.headers.get('location')).toBe('https://example.com/login')
+    expect(response.headers.get('cache-control')).toBe(DEFAULT_CACHE_CONTROL)
+  })
+
+  test('should answer a network error as a 502, never as an empty 200', () => {
+    const response = withDefaultCacheControl(Response.error())
+    expect(response.status).toBe(502)
     expect(response.headers.get('cache-control')).toBe(DEFAULT_CACHE_CONTROL)
   })
 })
@@ -96,21 +90,47 @@ http.close()
     })
   })
 
-  test('should answer 400 to a Host header that would change the URL', () => {
+  test('should answer 400 to a Host header that would change the URL or names no port', () => {
     const { stdout, exitCode } = runChild(`
 let reached = false
 const http = server.createAmplifyServer({ async boot() {}, fetch() { reached = true; return new Response('app') } })
 await new Promise<void>((r) => http.listen(0, '127.0.0.1', () => r()))
 const port = (http.address() as { port: number }).port
 const { request } = await import('node:http')
-const status = await new Promise<number>((r) => {
-  request({ host: '127.0.0.1', port, path: '/', headers: { Host: 'user@evil.example' } }, (res) => { res.resume(); r(res.statusCode ?? 0) }).end()
-})
-console.log(JSON.stringify({ status, reached }))
+const results = []
+for (const host of ['user@evil.example', 'app.example.com:65536']) {
+  results.push(await new Promise<{ status: number; cacheControl: string | undefined }>((r) => {
+    request({ host: '127.0.0.1', port, path: '/', headers: { Host: host } }, (res) => {
+      res.resume()
+      r({ status: res.statusCode ?? 0, cacheControl: res.headers['cache-control'] })
+    }).end()
+  }))
+}
+console.log(JSON.stringify({ results, reached }))
 http.close()
 `)
     expect(exitCode).toBe(0)
-    expect(JSON.parse(stdout)).toEqual({ status: 400, reached: false })
+    const rejected = { status: 400, cacheControl: DEFAULT_CACHE_CONTROL }
+    expect(JSON.parse(stdout)).toEqual({ results: [rejected, rejected], reached: false })
+  })
+
+  test('should answer a 500 with the default policy when the app throws', () => {
+    const { stdout, exitCode } = runChild(`
+const http = server.createAmplifyServer({ async boot() {}, async fetch() { throw new Error('handler failed') } })
+await new Promise<void>((r) => http.listen(0, '127.0.0.1', () => r()))
+const port = (http.address() as { port: number }).port
+const { request } = await import('node:http')
+const result = await new Promise<{ status: number; cacheControl: string | undefined }>((r) => {
+  request({ host: '127.0.0.1', port, path: '/', headers: { Host: 'app.example.com' } }, (res) => {
+    res.resume()
+    r({ status: res.statusCode ?? 0, cacheControl: res.headers['cache-control'] })
+  }).end()
+})
+console.log(JSON.stringify(result))
+http.close()
+`)
+    expect(exitCode).toBe(0)
+    expect(JSON.parse(stdout)).toEqual({ status: 500, cacheControl: DEFAULT_CACHE_CONTROL })
   })
 })
 
@@ -132,20 +152,40 @@ describe('serveAmplify', () => {
     expect(stdout.trim()).toBe('boot failed')
   })
 
-  test('should stop the app once on SIGTERM, however many arrive', async () => {
-    const port = await freePort()
+  test('should finish an open request before stopping the app, and stop it once', async () => {
     const script = join(dir, 'serve.ts')
-    writeFileSync(script, `import { serveAmplify } from ${JSON.stringify(SERVER_MODULE)}
+    // The child picks its port and retries one taken before it binds, then prints it.
+    writeFileSync(script, `import { createServer } from 'node:net'
+import { serveAmplify } from ${JSON.stringify(SERVER_MODULE)}
+const freePort = () => new Promise<number>((r) => {
+  const probe = createServer().listen(0, '127.0.0.1', () => {
+    const { port } = probe.address() as { port: number }
+    probe.close(() => r(port))
+  })
+})
 let stops = 0
-await serveAmplify({ async boot() {}, fetch: () => new Response('ok'), async stop() { stops++; console.log('stopped ' + stops) } })
-console.log('listening')
+const app = {
+  async boot() {},
+  async fetch() {
+    console.log('in flight')
+    await new Promise((r) => setTimeout(r, 500))
+    console.log('served')
+    return new Response('slow')
+  },
+  async stop() { stops++; console.log('stopped ' + stops) },
+}
+for (let attempt = 1; ; attempt++) {
+  const port = await freePort()
+  try {
+    await serveAmplify(app, { port, hostname: '127.0.0.1' })
+    console.log('listening ' + port)
+    break
+  } catch (error) {
+    if (attempt === 5) throw error
+  }
+}
 `)
-    const child = Bun.spawn({
-      cmd: [process.execPath, script],
-      env: { ...process.env, PORT: String(port), HOST: '127.0.0.1' },
-      stdout: 'pipe',
-      stderr: 'pipe',
-    })
+    const child = Bun.spawn({ cmd: [process.execPath, script], stdout: 'pipe', stderr: 'pipe' })
     const reader = child.stdout.getReader()
     const decoder = new TextDecoder()
     let output = ''
@@ -160,17 +200,25 @@ console.log('listening')
         output += decoder.decode(chunk.value)
       }
     }
-    await readUntil('listening', 4000)
-    const response = await fetch(`http://127.0.0.1:${port}/`, { headers: { Connection: 'close' } })
-    expect(await response.text()).toBe('ok')
+    try {
+      await readUntil('\n', 4000)
+      const port = /listening (\d+)/.exec(output)?.[1]
+      expect(port).toBeDefined()
+      const response = fetch(`http://127.0.0.1:${port}/`, { headers: { Connection: 'close' } })
+      await readUntil('in flight', 3000)
 
-    child.kill('SIGTERM')
-    child.kill('SIGTERM')
-    await readUntil('stopped', 3000)
-    // A second stop would print within this window; AWS, not the app, ends the process.
-    await readUntil(undefined, 300)
-    child.kill('SIGKILL')
-    await child.exited
-    expect(output.match(/stopped \d/g)).toEqual(['stopped 1'])
+      child.kill('SIGTERM')
+      expect(await (await response).text()).toBe('slow')
+      await readUntil('stopped', 3000)
+      child.kill('SIGTERM')
+      // A second stop would print within this window; AWS, not the app, ends the process.
+      await readUntil(undefined, 300)
+
+      const lines = output.split('\n').filter((line) => line === 'served' || line.startsWith('stopped'))
+      expect(lines).toEqual(['served', 'stopped 1'])
+    } finally {
+      child.kill('SIGKILL')
+      await child.exited
+    }
   }, 15_000)
 })
