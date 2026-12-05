@@ -207,7 +207,7 @@ Guren derives the work from the plan, and the order does not depend on a model. 
 
 | Step | Work | Verified by |
 |---|---|---|
-| `commands` | The plan's `commands`, such as `guren add attachments`, in `task/foundation` | `codegen`, `typecheck` |
+| `commands` | The plan's `commands`, such as `guren add attachments`, in `task/foundation`; a command a behaviour runs, in that behaviour's task | `codegen`, `typecheck` |
 | `scaffold` | The first version of a new entity, written by `plan:scaffold` | `codegen`, `typecheck` |
 | `tests` | One test per acceptance behaviour, written as a skeleton by `plan:scaffold`, failing | `codegen`, the tests failing |
 | `data` | Table, migration, model relationships and fillable; after a scaffold, the migration and what `plan:scaffold` left out | `codegen`, `db:migrate`, `typecheck` |

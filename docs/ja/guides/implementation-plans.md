@@ -231,7 +231,7 @@ bunx guren plan:revise docs/plans/comments/plan.json --edited /tmp/comments.edit
 
 | ステップ | 作業 | 検証 |
 |---|---|---|
-| `commands` | 計画の `commands` (`guren add attachments` など)。`task/foundation` に入る | `codegen`、`typecheck` |
+| `commands` | 計画の `commands` (`guren add attachments` など)。`task/foundation` に入る。振る舞いが実行するコマンドは、その振る舞いのタスクに入る | `codegen`、`typecheck` |
 | `scaffold` | 新しいエンティティの最初の版。`plan:scaffold` が書く | `codegen`、`typecheck` |
 | `tests` | 受け入れ振る舞いごとのテスト。`plan:scaffold` が雛形を書き、失敗する状態にする | `codegen`、テストが失敗すること |
 | `data` | テーブル、マイグレーション、モデルのリレーションと fillable。scaffold 済みなら、マイグレーションと、`plan:scaffold` が書かなかったもの | `codegen`、`db:migrate`、`typecheck` |
