@@ -2,7 +2,9 @@
 
 **Author:** Guren contributors
 **Date:** 2026-12-02
-**Status:** Draft
+**Status:** Accepted (2026-12-05; the deciding maintainer explicitly approved the
+proposal after the spike of PR 1 and shortened the standard discussion period
+before implementation. Open Questions 7 and 9 stay open for the release checks.)
 
 > AWS relaunched Amplify on 2026-11-30. Its hosting runs one Node.js 24 HTTP
 > server per deployment behind a CDN, and AWS ships a generic adapter that
