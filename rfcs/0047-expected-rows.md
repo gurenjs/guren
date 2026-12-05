@@ -30,8 +30,8 @@ the versions. Eight versions are left:
 | Version | Why no step separates it |
 | --- | --- |
 | Comments newest first | `expect.inertia` names the page and nothing on it (RFC 0046 `expect.order`) |
-| A comment hidden at three reports, compared with `<=` where the reference has `<` | the same: the page's rows are prose |
-| The threshold of three reports changed to four | the same |
+| A comment with three reports still listed (`<=` where the reference has `<`) | the same: the page's rows are prose |
+| The threshold of three reports changed to four, which lists that comment too | the same |
 | The threshold changed to two | the same, and no behaviour describes two reports |
 | `posts:scheduled` latest first | no behaviour can name a command (RFC 0046) |
 | Old tags left on a post after an edit | the behaviour expects a status only |
@@ -45,6 +45,8 @@ plan has the sentence, and `expect` has nowhere to put it:
 {
   "id": "AC-reports-4",
   "description": "A comment reported by three different users is absent from the post page and still in the database.",
+  "kind": "state",
+  "actor": "guest",
   "route": "route.posts.show",
   "given": ["three different users reported a comment on the post"],
   "expect": {
@@ -101,11 +103,19 @@ result.assertRows({
 ```
 
 `rows` is the source `assertOrdered()` takes (`OrderRows` in
-`packages/testing/src/order.ts`), read by the same reader
-(`readObjectRows()`, and the line splitter for `lines`), with one addition:
-a `prop` or `json` path that holds an object and not an array is read as one
-row. That covers the four behaviours above that state a field of an object
+`packages/testing/src/order.ts`), and the rows are found the way that method
+finds them: by the dot path into `props` or the JSON body, or by splitting
+the lines of `stdout`. There is one addition: a `prop` or `json` path that
+holds an object and not an array is read as one row. That covers the four
+behaviours above that state a field of an object
 (`{ rows: { prop: 'post' }, has: { title: 'Hello' } }`).
+
+The values are read by a reader of their own. `readObjectRows()` reads the
+top-level keys `by` names and takes numbers and strings only, since it has to
+compare them. A pattern's paths go below the top level of a row and may hold
+any JSON value. They are read through own properties: `getNestedValue()`
+follows the prototype chain, so a path such as `constructor` would read as
+present on every row.
 
 `has` and `missing` each take one pattern: an object whose keys are dot paths
 into a row and whose values are JSON values. One call may carry both.
@@ -216,21 +226,25 @@ as it does today.
 
 | Check | Refuses |
 | --- | --- |
-| `plan:rows-source` | what `plan:order-rows` refuses of a source (`lines` beside `route`; `prop` without `expect.inertia`, or a path whose first segment the view's `props` do not declare; `json` beside `expect.inertia` or `command`); an entry with neither `has` nor `missing`; a name twice in one row; on `lines`, a name outside `fields` or a value that is not a string |
+| `plan:rows-source` | what `plan:order-rows` refuses of a source (`lines` beside `route`; `prop` without `expect.inertia`, or a path whose first segment the view's `props` do not declare; `json` beside `expect.inertia` or `command`; a field named twice); `expect.redirect` beside `expect.rows`, since a redirect carries no rows; an entry with neither `has` nor `missing`; a name twice in one row, or a name with a `__proto__` segment; on `lines`, a name outside `fields` or a value that is not a string; a `missing` every pair of which a `has` of the same source also holds, which no response satisfies |
 | `plan:rows-fields` | where the path is a prop the view declares with a `resource` of the plan, a name whose first segment is not one of that resource's `fields` |
-| `plan:rows-missing` | a behaviour with a `missing` and no `expect.database` entry with a `has` |
+| `plan:rows-missing` | a behaviour with a `missing` and no `expect.database` entry with a non-empty `has` |
 | `plan:rows-given` (advisory) | an `expect.rows` with an empty `given` |
 
 `plan:rows-fields` is the one check a general condition could not have. The
 view says which resource a prop carries (`views[].props[].resource`) and the
 resource says its fields, so a pattern on `comments` that names `hidden`,
 which `resource.comment` does not expose, is refused on the plan, before any
-code exists. A path that goes below the prop (`posts.data`) is not judged.
+code exists. A path that goes below the prop (`posts.data`) is not judged,
+and the check decides whether a name is declared and nothing about the value
+the resource serializes for it.
 
 `plan:rows-missing` is the pair for the case §1 leaves open. With the
 database row stated, the scaffold writes the assertion that the row exists
 after the request, so the same test shows both halves: the comment is in the
-table, and the page leaves it out. The check asks only that such an entry
+table, and the page leaves it out. Where the scaffold cannot write that
+assertion (a table no root model maps), it leaves an `unwritten()` call that
+throws until a person writes it. The check asks only that such an entry
 exists. Whether it describes the row the `missing` names is read by the
 person who approves the plan, where the page shows the two side by side: the
 columns of a table and the fields of a resource need not share names, and no
@@ -245,10 +259,27 @@ output shows or leaves out becomes `expect.rows`, never only the description;
 a `missing` comes with a `has` of the same source and with the
 `expect.database` row it leaves out.
 
+**Until `plan:verify` reads the call.** The schema and the checks land before
+the reader of §3 does. In between, `judgeBehaviourRequests()` fails a
+behaviour with `expect.rows` without a run, as it fails one with
+`expect.order` today (`plan/behaviour-requests.ts`), so no step verifies on a
+test nothing held to the entry. The prompt tells a producer to leave the
+member out until then, and gains the rule above with §3.
+
 **Red runs.** `behaviourShape()` (`plan/verification.ts`) already takes every
 field of a behaviour but the description and `alreadyHolds`, so a revision
 that adds `expect.rows` to a behaviour changes its shape, and a red run seen
-before the revision no longer counts for it.
+before the revision no longer counts for it. Where the implementation has
+landed, the revised test passes at once and `tests:fail` has nothing to see
+fail. That is the position of any revision that changes the `expect` of an
+implemented behaviour, and the remedy is the one it has: the behaviour is
+marked `alreadyHolds`, which exempts the whole behaviour, the new entry
+included. Nothing here narrows that mark to one expectation.
+
+The plan's hash takes the pairs as they are written, as it does for
+`expect.database`: the same row with its pairs in another order, or with
+other spacing in its JSON text, is another shape and another hash, although
+§3 reads the two as equal.
 
 **The plan version.** `VERSIONED_CONTENT` gains an entry that holds for a
 behaviour with `expect.rows`, at the version Open Question 1 settles. A CLI
@@ -260,7 +291,9 @@ older than this refuses such a plan by its version.
 read `assertOrdered(<literal>)`: on the result of a request or a `console()`
 call, chained or on the `const` the awaited call was bound to, the argument
 an object literal of strings, numbers, booleans, `null`, arrays and objects
-(booleans and `null` are new to that grammar, since a row may hold either).
+(booleans, `null` and a number with a leading minus are new to that grammar,
+since a row may hold any of them). A computed key is outside it, which is
+why §2 refuses the one name a literal can only spell that way.
 
 `judgeBehaviourRequests()` holds a behaviour to each entry before any test
 runs, for `tests`, `tests:fail` and the static re-check of a drifted step:
@@ -270,13 +303,14 @@ runs, for `tests`, `tests:fail` and the static re-check of a drifted step:
 | call no `assertRows()` on the result of the planned request whose literal equals the entry | fails: no test asserts its rows |
 | call `assertRows()` with an argument outside the literal grammar | fails, as unreadable |
 
-An entry and a literal are equal when the sources are equal by RFC 0046's
-rule and each of `has` and `missing`, read as an object of path to value,
-holds the same keys and equal values. This is the tamper check the route,
-the fakes and the order get, with the same limit: a call the file spells
-passes whether or not it runs. `expect.database` is written by the scaffold
-and not held by syntax, today and here, so the pair `plan:rows-missing` asks
-for rests on the scaffold's output and on review.
+An entry is compared in the form the method takes: each of `has` and `missing`
+as an object from name to the value its JSON text parses to. An entry and a
+literal are equal when the sources are equal by RFC 0046's rule and each of
+the two objects holds the same keys and equal values. This is the tamper check
+the route, the fakes and the order get, with the same limit: a call the file
+spells passes whether or not it runs. `expect.database` is written by the
+scaffold and not held by syntax, today and here, so the pair
+`plan:rows-missing` asks for rests on the scaffold's output and on review.
 
 **The report.** The `guren:rows` line is read from the failed case in the
 junit report, as the `guren:order` line is, and the step record gains it
@@ -293,10 +327,18 @@ and the record holds no rows, as RFC 0046 §4 settles for an order.
 
 **The scaffold.** `plan:scaffold` for a `tests` step writes one `assertRows()`
 call for each entry, after `assertInertia()` or on the `console()` result,
-with the entry as its literal (`plan/scaffold-tests.ts`). The call does not
-make a case fail on its own, so `planMayPassNow()` reads such a skeleton as
-it does today: by its `given()` and `unwritten()` calls and by whether the
-route answers already.
+its literal the entry in the form above (`plan/scaffold-tests.ts`). Against a
+route that does not exist yet the call fails as `unreadable`, since a 404
+holds no rows, so it counts where the emitter decides whether anything it
+wrote fails before the implementation (`failsUnrouted`), and a behaviour
+whose only expectation is a JSON body's rows gets no `unwritten()` call for
+that reason. `planMayPassNow()` reads the skeleton as it does today: by its
+`given()` and `unwritten()` calls and by whether the route answers already.
+
+The `assertRows()` calls come before an `assertOrdered()` call of the same
+behaviour. A failed case carries the one message that was thrown, so with
+both expectations the record shows which rows are there before it shows
+their order.
 
 ### Package boundaries
 
@@ -318,15 +360,17 @@ route answers already.
 
 The sweep that found the gap is the test of the fix. A first reading exists
 and is weaker than the one this asks for. On comments-moderation, where the
-plan's tests separate 6 of 10 versions, a copy of those tests with three
-lines added by hand (the `missing` on `AC-reports-4`, and a `has` for each of
-the two comments of `AC-comments-5`) separates 8: the `<=` version and the
-threshold of four. The copy seeds no second comment on the reported post, so
-it says nothing about the `unexercised` rule. Adding RFC 0046's order and one
-behaviour for a comment with two reports separates all 10. The assertions in
-that copy were written by a session that had seen the versions, so the
-number shows that the expectation can catch them and not that a blind author
-writes it.
+plan's tests separate 6 of 10 versions, a copy of those tests with three lines
+added by hand (the `missing` on `AC-reports-4`, and a `has` for each of the
+two comments of `AC-comments-5`) separates 8: the `<=` version and the
+threshold of four. The lines compare with `expect()`, and the reported post
+holds no other comment, so through `assertRows()` the same `missing` would
+fail on the reference as `unexercised`. The 8 is a reading of what the
+expectation can separate, not a run of this proposal. Adding RFC 0046's order
+and one behaviour for a comment with two reports separates all 10. The
+assertions in that copy were written by a session that had seen the versions,
+so the number shows that the expectation can catch them and not that a blind
+author writes it.
 
 For M4:
 
@@ -335,18 +379,20 @@ For M4:
   tags and scheduled-posts plans gain nothing.
 - **The tests.** The plan's tests are written again by sessions that see the
   revised plan and neither the versions nor the hidden suite, as the 35 were.
-- **The runner.** `sweep.py --plan-tests`, unchanged.
+- **The runner.** `sweep.py --plan-tests`, with its toolchain pin moved from
+  2.42.0 to the release that carries the feature and nothing else changed.
 
 The proposal has worked when:
 
-- the comments reference still verifies every step, and the steps separate
-  at least 8 of the 10 versions the hidden suite fails, with `AC-reports-4`
-  failing as `violated` and naming the row;
+- the comments reference reads on every step as it does in the committed
+  sweep (the gate passes, and its two `tests` steps read `failed`, since the
+  runner makes one feature commit and sees no red run), and the steps
+  separate at least 8 of the 10 versions the hidden suite fails, with
+  `AC-reports-4` failing as `violated` and naming the row;
 - deleting an `assertRows()` call from a test fails its step without a run,
   naming the behaviour;
-- a test whose setup never creates the reported comment fails on the
-  database assertion, where today it would pass;
-- a `missing` on a post with no other comment fails as `unexercised`;
+- a copy of the `AC-reports-4` test whose post holds no other comment fails
+  on the reference as `unexercised`;
 - the tags and scheduled-posts plans keep their hashes, their approvals and
   their derived steps, and their counts in the sweep do not move.
 
