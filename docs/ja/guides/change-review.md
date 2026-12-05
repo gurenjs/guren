@@ -9,7 +9,7 @@
 | [`change:records`](#changerecords) | `change:lane` が比べる、ルートごとのセキュリティ記録を出力する |
 | [`change:policy`](#changepolicy) | `REVIEW.md` の生成ブロックを作り直す |
 | [`change:stats`](#changestats) | 期間内の revert、閉じた計画、免除(waiver)、教訓を数え、`--remote` では下限とレーンのラベルを比べる |
-| [`sweep`](#sweep) | 書き込みをしない確認をまとめて読み、`--file` では指摘の種類ごとに issue を 1 つずつ管理する |
+| [`sweep`](#sweep) | 書き込みをしない確認をまとめて読み、`--file` では指摘の種類ごとに issue を 1 つずつ管理する。`--numbers` では前月の数字も読み、`--file` と一緒なら固定 issue 1 つに残す |
 | [`make:lesson`](#教訓) | レビューする人とエージェントが読む教訓を記録する |
 
 ## ワークフローを導入する
@@ -37,7 +37,7 @@ bunx guren add review
 ```
 
 ジョブが失敗するのは gate が失敗したときだけです。失敗したときも要約と記録は残り、アップロードの失敗でジョブは失敗しません。ランナーから npm のレジストリに届かないときは、証拠のステップに `--no-deps` を足します。
-- `.github/workflows/sweep.yml` は、毎週月曜と手動の実行で `bunx guren sweep --file` を `issues: write` の権限で実行します([`sweep`](#sweep))。
+- `.github/workflows/sweep.yml` は、毎週月曜と手動の実行で `bunx guren sweep --file --numbers` を実行します。権限は `issues: write` と、プルリクエストとワークフローの artifact の読み取りで、履歴はすべて取得します([`sweep`](#sweep))。
 - `.github/pull_request_template.md` は、issue と計画を求め、プルリクエストに表示される文で、レビューする人に `lane:` ラベルを 1 つ付けてもらいます。付けるのは、レビューする人自身が必要だと考えたレビューの重さで、ワークフローが出した下限とは別に選びます。`gh pr create --body` で作ったプルリクエストはテンプレートを使わないので、ジョブの要約にも同じ依頼を出します。
 - `.github/ISSUE_TEMPLATE/feature.md` と `defect.md`。
 - エージェントのハーネスに Cursor が入っているアプリ(`bunx guren agent:init --target cursor`)では `APPROVAL_POLICY.md` も書きます。Cursor の PR Routing & Approval が読むファイルで、Change の証拠が `eligible for low` のプルリクエストだけを承認するように指示します。このとき `change:policy` は `.cursor/BUGBOT.md` も保ちます。Bugbot がレビューのたびに読み込むファイルで、中身は REVIEW.md と同じブロックです。書いたルールも含めたファイル全体が Bugbot の読む 30,000 文字を超えるときは、常に人が読むものだけに絞ります。それでも超えるときはどちらのファイルも書かずに止まります。
@@ -233,7 +233,7 @@ bunx guren factory:status
 | review | `REVIEW.md` と、`change:policy` がその横で管理するファイル | `change:policy --check` が、生成ブロックをすべて最新と判定する。アプリが読めないときは `unknown` |
 | merge | `guren.review.ts`。`--remote` では既定のブランチの ruleset とブランチ保護を `gh` で読む | ブランチへの変更に PR が要り、レビューのポリシーが読める。`--remote` が無いとき、`gh` やログインが無いとき、トークンでブランチ保護を読めないときは `unknown` |
 | release、operate | まだ読むものが無い | このバージョンでは常に `unknown` |
-| maintain | リポジトリの `.github/workflows/` にあるすべてのワークフロー | 有効なステップの `run:` が、このアプリに対して `guren sweep --file` を呼んでいる(`--app` か、同じ行の `cd` で判断する)。`--file` なしの `guren sweep` は issue を作らないので `partial` |
+| maintain | リポジトリの `.github/workflows/` にあるすべてのワークフロー | 有効なステップの `run:` が、このアプリに対して `guren sweep --file --numbers` を呼んでいる(`--app` か、同じ行の `cd` で判断する)。`--numbers` なしの `--file` は月の数字を残さないので `partial`、`--file` なしの `guren sweep` は issue を作らないので、これも `partial` |
 | learn | `docs/lessons/` | 教訓が 1 つ以上ある |
 
 merge の段階では、ruleset を迂回できる人と、エージェントがオーナーのログインで PR を開いているかは読みません。オーナーのログインで開いた PR は、GitHub のネイティブな下限では止まりません。リポジトリのルートより下にあるアプリでは、GitHub が `.github/` をルートでしか読まないので、ルートに足すファイルを案内します。
@@ -310,7 +310,11 @@ bunx guren sweep
 
 sweep 自身は何も直しません。issue は Dev Center の inbox に intake として届き、人が計画にするか、担当を決めるか、閉じます。ラベルが `guren:sweep` だけの issue は、まだ振り分けていないものとして数えます。`gh` で issue の一覧を取れなかったときや、書けなかった issue があったときは、終了コード 1 で終わります。
 
-`guren add review` が書くワークフローは、ジョブのトークンで毎週これを実行します。手動の実行をどのブランチから始めても既定のブランチで動き、同時には 1 つしか動きません。このファイルができる前に `add review` を実行したリポジトリでは、もう一度 `add review` を実行すると追加されます。すでにあるファイルはそのまま残ります。
+`--numbers` を付けると、前の暦月(UTC)を [`change:stats --remote`](#changestats) で数えた結果も出します。`--file` と一緒に使うと、その数字を 1 つの issue に残します。ラベルは `guren:sweep-numbers` で、作ったときに固定(pin)します。GitHub で固定できる issue は 3 つまでなので、固定できなかったときはそのことを出し、issue はそのまま残します。
+
+issue の先頭には、floor が `low` と判定したのに revert された変更を、残っているすべての月の分まとめて並べます。その下は月ごとの表で、マージされたプルリクエストの数、記録を読めた数、floor ごとの数、revert の数、そのうち low だったものの数、閉じた計画、免除、RFC 0040 §8 の low レーンの基準の判定、その月を最後まで読めたかを並べます。読めなかった数は 0 とは書かず、読めなかったと書きます。表の後には、前月の `change:stats` の出力をそのまま載せます。毎回の実行では前月の行だけを書き直し、それより前の行はそのまま残します。失敗した実行は同じ月の後の実行で埋まりますが、翌月の実行がどれも書けなかった月は抜けたままになります。書き直しで前より読めなかったものは、前の値を残します。具体的には、より多くの記録を読めた以前の実行の GitHub 側の数字(行に印を付けます)、一度並べた low の revert、履歴を読めなかったときの revert の数です。新しい月の行を足したときは、コメントで 1 回だけ知らせます。issue に残すのは 60 か月分と low の revert 100 件までで、本文が GitHub の上限を超えるときは、前月の全文、古い low の revert、古い月の順に削ります。レーンを自動で厳しくすることはありません。low の revert を見た人が `guren.review.ts` を編集します。この issue は作業を持たないので、専用のラベルにして inbox の intake には数えません。閉じると、次の実行で月の行がない新しい issue が作られます。
+
+`guren add review` が書くワークフローは、ジョブのトークンで毎週これを実行します。手動の実行をどのブランチから始めても既定のブランチで動き、同時には 1 つしか動きません。このファイルができる前に `add review` を実行したリポジトリでは、もう一度 `add review` を実行すると追加されます。すでにあるファイルはそのまま残ります。`--numbers` ができる前に書いた `sweep.yml` には、このフラグに加えて、ジョブに `pull-requests: read` と `actions: read`、checkout に `fetch-depth: 0` を足す必要があります。足すまでは `factory:status` が `partial` と読みます。
 
 ## 教訓
 

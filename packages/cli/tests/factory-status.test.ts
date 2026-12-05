@@ -65,7 +65,7 @@ describe('factoryStatus (RFC 0040 §12)', () => {
       'docs/plans/checkout/plan.json': '{}\n',
       'docs/lessons/0001-load-a-comment-through-its-post.md': '---\nrule: Load a comment through its post\n---\n',
       '.github/workflows/change.yml': workflow('      - run: |\n          bunx guren change:evidence --base "$BASE" --head "$HEAD"\n'),
-      '.github/workflows/sweep.yml': workflow('      - name: Sweep\n        run: bunx guren sweep --file\n'),
+      '.github/workflows/sweep.yml': workflow('      - name: Sweep\n        run: bunx guren sweep --file --numbers\n'),
       'REVIEW.md': '# Review\n',
       'guren.review.ts': POLICY,
     })
@@ -80,7 +80,7 @@ describe('factoryStatus (RFC 0040 §12)', () => {
     const shipped = reviewFileEntries().find((entry) => entry.path === '.github/workflows/sweep.yml')!.contents
     const dir = await app({ '.github/workflows/sweep.yml': shipped })
 
-    expect(stageOf((await factoryStatus(dir, { reviewDoc: current, repositoryRoot: dir })).stages, 'maintain')).toMatchObject({ status: 'ready', detail: '.github/workflows/sweep.yml files the sweep\'s issues' })
+    expect(stageOf((await factoryStatus(dir, { reviewDoc: current, repositoryRoot: dir })).stages, 'maintain')).toMatchObject({ status: 'ready', detail: '.github/workflows/sweep.yml files the sweep\'s issues and the monthly numbers' })
   })
 
   test('should not read a commented, named or disabled change:evidence as a step that runs it', async () => {
@@ -178,10 +178,12 @@ describe('factoryStatus (RFC 0040 §12)', () => {
       return stageOf((await factoryStatus(nested, { reviewDoc: current, repositoryRoot: repository })).stages, 'maintain')?.status
     }
 
-    expect(await maintainOf('      - run: bunx guren sweep --file\n')).toBe('missing')
+    expect(await maintainOf('      - run: bunx guren sweep --file --numbers\n')).toBe('missing')
     expect(await maintainOf('      - run: echo bunx guren sweep --file --app apps/shop\n')).toBe('missing')
     expect(await maintainOf('      - run: bunx guren sweep --app apps/shop # --file\n')).toBe('partial')
-    expect(await maintainOf('      - run: bunx guren sweep --file --app ./apps/shop/\n')).toBe('ready')
-    expect(await maintainOf('      - run: cd apps/shop && bunx guren sweep --file\n')).toBe('ready')
+    expect(await maintainOf('      - run: bunx guren sweep --file --app apps/shop\n')).toBe('partial')
+    expect(await maintainOf('      - run: bunx guren sweep --file --app apps/shop && echo --numbers\n')).toBe('partial')
+    expect(await maintainOf('      - run: bunx guren sweep --file --numbers --app ./apps/shop/\n')).toBe('ready')
+    expect(await maintainOf('      - run: cd apps/shop && bunx guren sweep --numbers --file\n')).toBe('ready')
   })
 })
