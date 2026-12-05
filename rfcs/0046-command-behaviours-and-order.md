@@ -397,6 +397,20 @@ the prompt's "The commands run before every other step"
 which prints `route ${behaviour.route}` and tells the implementer to request
 it through a `TestApp`.
 
+**Amended in implementation:** the prompt keeps its sentence for now. It
+tells a producer to leave `command` out until `plan:verify` reads a
+`console()` call (§4), so a rule about a command a behaviour runs would name
+a field the same prompt forbids; both change together. The red-run reader's
+route-worded message changes with the reader of `console()` for the same
+reason: until then it says of a command behaviour that no reader follows its
+test. `plan:next` gains a
+line on a `commands` step that holds such a command: run the generator, and
+write `handle()` where the task's behaviours must pass. A command that
+behaviours of two tasks run stays in Foundation in the derivation, and
+`plan:behaviour-command-task` reports it on the command, once. Only a command
+whose call reads in the project root moves, the ones `plan:status` reads
+(`consoleCommandTargets()`); any other is refused before it could matter.
+
 Two limits come with the move. Both are accepted (Open Question 1, decided):
 
 - Every task waits for Foundation, and none waits for another task's
@@ -422,6 +436,17 @@ Two limits come with the move. Both are accepted (Open Question 1, decided):
   note and no refusal, since a command that reads no model is a fair plan.
   A step that runs before the work it reads fails its tests and stops
   there; it does not verify.
+
+  **Amended in implementation:** two cases the text above did not hold in.
+  An intent naming a model may find that model's edit in another slice (an
+  altered table a second intent covers is that slice's work), which left the
+  command's task ahead of the edit with nothing said. Such a task now waits
+  for the task that owns its model. And the note names only the tasks with
+  work that the story task does not already wait for, once the edges are
+  final: a route behaviour beside the command, or the screens task, makes it
+  wait for more than Foundation. No command prints a derivation note, so the
+  §2 checks carry this one to the page as the warning
+  `plan:command-reads-unstated`.
 
 No field is added for what a command reads. `covers` cannot carry it:
 `coveredOnce()` places an element by the one intent that covers it, so a

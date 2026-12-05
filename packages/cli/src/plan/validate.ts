@@ -41,7 +41,7 @@ import { isRawEnvKey } from '@guren/server'
 import { envEntryProblem } from '../plugin-manifest'
 import { policyProviderName } from './scaffold-http'
 import { planMayPassNow, routeAnswersBefore } from './scaffold-tests'
-import { derivePlanTasks, type PlanTaskDerivation } from './tasks'
+import { derivePlanTasks, planCommandTasks, type PlanTaskDerivation } from './tasks'
 import {
   findDuplicatePlanIds,
   hasBaseline,
@@ -288,6 +288,8 @@ const TITLES: Record<string, string> = {
   'plan:trigger-kind': 'Plan triggers',
   'plan:expected-side-effect': 'Plan acceptance coverage',
   'plan:behaviour-command': 'Plan command behaviours',
+  'plan:behaviour-command-task': 'Plan command behaviours',
+  'plan:command-reads-unstated': 'Plan command behaviours',
   'plan:command-expect': 'Plan command behaviours',
   'plan:order-rows': 'Plan order expectations',
   'plan:order-given': 'Plan order expectations',
@@ -322,6 +324,8 @@ const TITLES_JA: Record<string, string> = {
   'plan:trigger-kind': '副作用のきっかけ',
   'plan:expected-side-effect': '受け入れ条件の網羅',
   'plan:behaviour-command': 'コマンドの振る舞い',
+  'plan:behaviour-command-task': 'コマンドの振る舞い',
+  'plan:command-reads-unstated': 'コマンドの振る舞い',
   'plan:command-expect': 'コマンドの振る舞い',
   'plan:order-rows': '並び順の期待',
   'plan:order-given': '並び順の期待',
@@ -418,7 +422,8 @@ function checkCommandTargets(plan: PlanDraft, app: PlanAppState, results: PlanCh
   let derived: PlanTaskDerivation | undefined
   const derivation = (): PlanTaskDerivation => (derived ??= derivePlanTasks(plan, { apiOnly: app.apiOnly }))
   for (const { id, quoted, hits } of planCommandTargets(plan, app, derivation)) {
-    const commandsStep = derivation().tasks.flatMap((task) => task.steps).find((step) => step.kind === 'commands')?.id
+    // The step that runs this command: Foundation's, or the one of the task whose behaviours run it.
+    const commandsStep = derivation().tasks.flatMap((task) => task.steps).find((step) => step.kind === 'commands' && step.elementIds.includes(id))?.id
     results.push(
       finding('plan:command-target', 'fail', `The command ${quoted} runs before the steps that build what the plan adds: ${targetClauses(hits, commandsStep).join('; ')}.`, {
         elementId: id,
@@ -657,6 +662,38 @@ const UNREAD_COMMAND: Record<'generator' | 'words' | 'module', Bilingual> = {
  */
 function checkCommandBehaviours(plan: PlanDraft, app: PlanAppState, results: PlanCheckResult[]): void {
   const calls = new Map(plan.commands.map((command) => [command.id, readPlanConsoleCommand(command.command)] as const))
+  // The generator runs once, in the task whose behaviours run the command: two tasks leave it no one step.
+  for (const [commandId, taskIds] of planCommandTasks(plan)) {
+    if (taskIds.length < 2 || !calls.has(commandId)) continue
+    const tasks = taskIds.map((id) => `"${id}"`).join(', ')
+    results.push(
+      finding('plan:behaviour-command-task', 'fail', `Behaviours of ${taskIds.length} tasks run "${commandId}" (${tasks}), and a command is generated in the one task whose behaviours run it.`, {
+        elementId: commandId,
+        section: 'commands',
+        suggestion: 'State every behaviour of the command in one task, or in tasks that name the same model as their entity.',
+        ja: {
+          message: `${taskIds.length} つのタスク（${tasks}）の振る舞いが「${commandId}」を実行しています。コマンドは、それを実行する振る舞いのタスク 1 つの中で生成されます。`,
+          suggestion: 'このコマンドの振る舞いは 1 つのタスクにまとめるか、entity に同じモデルを書いたタスクに置いてください。',
+        },
+      }),
+    )
+  }
+
+  // Advisory: a command that reads no model is a fair plan, and the derivation cannot tell.
+  for (const note of planCommandTasks(plan).size === 0 ? [] : derivePlanTasks(plan, { apiOnly: app.apiOnly }).notes) {
+    if (note.kind !== 'command-reads-unstated') continue
+    const [taskId, ...commandIds] = note.ids
+    results.push(
+      finding('plan:command-reads-unstated', 'warn', note.message, {
+        elementId: commandIds[0],
+        section: 'commands',
+        ja: {
+          message: `タスク "${taskId}" は ${commandIds.map((id) => `「${id}」`).join('、')} を実行しますが、プランにはコマンドが読むものを書けないため、このタスクはほかのタスクの作業を待ちません。コマンドがほかのタスクの作るモデルを読む場合は、振る舞いを書くタスクの entity にそのモデルを書いてください。そのタスクがモデルの変更を待つようになります。`,
+        },
+      }),
+    )
+  }
+
   // What is wrong with a command is said once, on the first behaviour that runs it.
   const judged = new Set<string>()
   const fail = (key: string, behaviour: PlanAcceptance, message: string, ja: Japanese, suggestion?: string): void => {
