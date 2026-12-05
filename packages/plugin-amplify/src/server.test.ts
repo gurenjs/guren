@@ -147,30 +147,30 @@ console.log('listening')
       stderr: 'pipe',
     })
     const reader = child.stdout.getReader()
+    const decoder = new TextDecoder()
     let output = ''
-    while (!output.includes('listening')) {
-      const { value, done } = await reader.read()
-      if (done) break
-      output += new TextDecoder().decode(value)
+    // Each read is bounded, so a child that never prints fails the test rather than hanging it.
+    const readUntil = async (needle: string | undefined, deadlineMs: number) => {
+      const deadline = Date.now() + deadlineMs
+      while (needle === undefined || !output.includes(needle)) {
+        const left = deadline - Date.now()
+        if (left <= 0) return
+        const chunk = await Promise.race([reader.read(), new Promise<undefined>((r) => setTimeout(r, left))])
+        if (!chunk || chunk.done) return
+        output += decoder.decode(chunk.value)
+      }
     }
-    expect(await (await fetch(`http://127.0.0.1:${port}/`)).text()).toBe('ok')
+    await readUntil('listening', 4000)
+    const response = await fetch(`http://127.0.0.1:${port}/`, { headers: { Connection: 'close' } })
+    expect(await response.text()).toBe('ok')
 
     child.kill('SIGTERM')
     child.kill('SIGTERM')
-    while (!output.includes('stopped')) {
-      const { value, done } = await reader.read()
-      if (done) break
-      output += new TextDecoder().decode(value)
-    }
+    await readUntil('stopped', 3000)
     // A second stop would print within this window; AWS, not the app, ends the process.
-    await new Promise((r) => setTimeout(r, 300))
+    await readUntil(undefined, 300)
     child.kill('SIGKILL')
-    for (;;) {
-      const { value, done } = await reader.read()
-      if (done) break
-      output += new TextDecoder().decode(value)
-    }
     await child.exited
     expect(output.match(/stopped \d/g)).toEqual(['stopped 1'])
-  })
+  }, 15_000)
 })

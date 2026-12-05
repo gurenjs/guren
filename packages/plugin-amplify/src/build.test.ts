@@ -6,7 +6,7 @@ import { validateHostingManifest } from '@aws-amplifygen3/deployment-manifest'
 import { awsSdkDependencies } from './aws-sdk'
 import { buildAmplifyOutput } from './build'
 import { HASHED_ASSET_CACHE_CONTROL } from './manifest'
-import { buildDirFor } from './publish'
+import { buildDirFor, prepareWorkDir, publishArtifact } from './publish'
 
 function writeJson(path: string, value: unknown): void {
   mkdirSync(resolve(path, '..'), { recursive: true })
@@ -214,6 +214,53 @@ describe('buildAmplifyOutput', () => {
       buildAmplifyOutput({ rootDir: root, skipAppBuild: true }),
     ])
     expect(readManifest(root).staticAssets).toBe('static')
+  })
+})
+
+describe('publishArtifact', () => {
+  let root: string
+
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), 'guren-amplify-publish-'))
+  })
+
+  afterEach(() => {
+    rmSync(root, { recursive: true, force: true })
+  })
+
+  test('should put the previous output back when the new artifact cannot be renamed in', async () => {
+    const out = join(root, '.amplify')
+    write(join(out, 'deployment-manifest.json'), '{}\n')
+    await prepareWorkDir(out)
+
+    await expect(publishArtifact(out, join(root, 'missing-artifact'), 'Amplify build')).rejects.toThrow()
+    expect(readFileSync(join(out, 'deployment-manifest.json'), 'utf8')).toBe('{}\n')
+    expect(existsSync(join(buildDirFor(out), 'publish.lock'))).toBe(false)
+  })
+})
+
+describe('buildAmplifyOutput stubs', () => {
+  let root: string
+
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), 'guren-amplify-stubs-'))
+  })
+
+  afterEach(() => {
+    rmSync(root, { recursive: true, force: true })
+  })
+
+  test('should stub @guren/cli, which serves the Dev MCP', async () => {
+    scaffoldApp(root, { ssr: false })
+    write(join(root, 'src/amplify.ts'), "import * as cli from '@guren/cli'\nconsole.log(String(cli.default))\n")
+    writeJson(join(root, 'node_modules/@guren/cli/package.json'), { name: '@guren/cli', type: 'module' })
+    write(join(root, 'node_modules/@guren/cli/index.js'), "export default 'fake-guren-cli'\n")
+
+    await buildAmplifyOutput({ rootDir: root, skipAppBuild: true })
+
+    const bundle = readFileSync(join(root, '.amplify/compute/web/app/config/server.js'), 'utf8')
+    expect(bundle).toContain('The Dev MCP endpoint and docs viewer (@guren/cli) are unavailable on AWS Amplify')
+    expect(bundle).not.toContain('fake-guren-cli')
   })
 })
 
