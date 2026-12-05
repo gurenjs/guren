@@ -66,8 +66,8 @@ export interface ContextRoute {
   agent?: AgentRouteMetadata
   /** Still on its prototype fixture (RFC 0021): registered with the `prototype` handler, no controller yet. */
   prototype?: true
-  /** On a prototype route of the introspected app: what a production boot does with it (RFC 0040 §5). */
-  prototypeInProduction?: 'refuse' | 'skip'
+  /** On a prototype route the introspected app leaves dark in production (RFC 0040 §5); absent for the default refusal. */
+  prototypeInProduction?: 'skip'
   authorization?: ContextRouteAuthorization
   summary?: string
   description?: string
@@ -131,8 +131,8 @@ export async function loadContextRoutes(
     const entries = source.evidence === 'manifest' ? source.manifest.routes : []
     return definitions.map((definition, index) => {
       const route = routeDefinitionToContextRoute(definition)
-      const choice = entries[index]?.prototypeInProduction
-      return route.prototype && choice ? { ...route, prototypeInProduction: choice } : route
+      // Only `skip` is named, so a default app lists each route as the routes file renders it.
+      return route.prototype && entries[index]?.prototypeInProduction === 'skip' ? { ...route, prototypeInProduction: 'skip' as const } : route
     })
   } catch (error) {
     loadErrors?.push(error instanceof Error ? error.message : String(error))
