@@ -2,7 +2,7 @@ import { Hono } from 'hono'
 import type { MiddlewareHandler, ExecutionContext } from 'hono'
 import { Router, type RouteDefinition } from '../mvc/Router'
 import { BootSequence } from './boot-sequence'
-import { loadPrototypeFixture, PROTOTYPE_FIXTURE_BINDING, prototypeInProduction, prototypeLoader, type PrototypeOption } from '../mvc/prototype'
+import { loadPrototypeFixture, PROTOTYPE_FIXTURE_BINDING, PROTOTYPE_FIXTURE_LOADER_BINDING, prototypeInProduction, prototypeLoader, type PrototypeOption } from '../mvc/prototype'
 import { Container, mountModuleRoutes, type ServiceProvider, type GurenModule } from '../container'
 import { ProviderManager, type ServiceProviderConstructor } from '../container/ServiceProvider'
 import { AuthManager, DEFAULT_GUARD, DEFAULT_PROVIDER } from '../auth/AuthManager'
@@ -305,6 +305,7 @@ export class Application {
   private readonly cookielessAuthPaths = new Set<string>()
   private readonly agentEndpointPaths = new Set<string>()
   private darkRoutes: Array<{ method: string; path: string; name?: string }> = []
+  private prototypeFixtureDeferred = false
   /** {@link configDefinitions} with where each was listed, which ConfigServiceProvider's errors name. */
   readonly configEntries: ReadonlyArray<ConfiguredDefinition>
   private routeRegistration?: BootSequence
@@ -542,6 +543,15 @@ export class Application {
     return this.darkRoutes
   }
 
+  /**
+   * Load the prototype fixture on the first request that reads it rather than at boot (RFC 0040 §5), so a boot
+   * evaluates no fixture. `TestApp.fromApp(app, { prototypeFixtures: false })` calls it; after boot it changes nothing.
+   * An entry the fixture lacks then fails that request instead of the boot.
+   */
+  deferPrototypeFixture(): void {
+    this.prototypeFixtureDeferred = true
+  }
+
   /** Runs the registrars once; `introspect()` stops here, since mounting refuses an unregistered alias it reports. */
   private async registerRoutes(): Promise<void> {
     // Not cleared: routes added directly to app.router before boot() stay.
@@ -589,7 +599,7 @@ export class Application {
     }
 
     // A retry after a failed mount reuses the bound fixture, judged against the production rule above first.
-    if (this.container.has(PROTOTYPE_FIXTURE_BINDING)) return
+    if (this.container.has(PROTOTYPE_FIXTURE_BINDING) || this.container.has(PROTOTYPE_FIXTURE_LOADER_BINDING)) return
     if (!this.options.prototype) {
       throw new Error(
         `Route ${describe(routes[0]!)} uses the prototype handler, but createApp() has no \`prototype\` option. `
@@ -597,16 +607,33 @@ export class Application {
       )
     }
 
-    const fixture = await loadPrototypeFixture(prototypeLoader(this.options.prototype))
-    const missing = routes.filter((route) => typeof fixture.routes[route.name!] !== 'function')
-    if (missing.length > 0) {
-      throw new Error(
-        `The prototype fixture has no entry for ${missing.map(describe).join(', ')}. `
-          + 'Add the route name to `routes` in resources/js/prototype/index.ts, or replace the handler with a controller.',
-      )
+    const option = this.options.prototype
+    const load = async () => {
+      const fixture = await loadPrototypeFixture(prototypeLoader(option))
+      const missing = routes.filter((route) => typeof fixture.routes[route.name!] !== 'function')
+      if (missing.length > 0) {
+        throw new Error(
+          `The prototype fixture has no entry for ${missing.map(describe).join(', ')}. `
+            + 'Add the route name to `routes` in resources/js/prototype/index.ts, or replace the handler with a controller.',
+        )
+      }
+      this.container.instance(PROTOTYPE_FIXTURE_BINDING, fixture)
+      return fixture
     }
 
-    this.container.instance(PROTOTYPE_FIXTURE_BINDING, fixture)
+    if (this.prototypeFixtureDeferred) {
+      // One load shared by concurrent first requests; a failed one is tried again by the next.
+      let pending: Promise<unknown> | undefined
+      this.container.instance(PROTOTYPE_FIXTURE_LOADER_BINDING, () => {
+        pending ??= load().catch((error: unknown) => {
+          pending = undefined
+          throw error
+        })
+        return pending
+      })
+      return
+    }
+    await load()
   }
 
   use(path: string, ...middleware: MiddlewareHandler[]): void {

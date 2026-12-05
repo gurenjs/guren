@@ -389,3 +389,65 @@ describe("prototype: { inProduction: 'skip' } (RFC 0040 §5)", () => {
     }
   })
 })
+
+describe('deferPrototypeFixture() and the fixtures-off mark (RFC 0040 §5)', () => {
+  const originalTesting = process.env.GUREN_TESTING
+  afterEach(() => {
+    if (originalTesting === undefined) delete process.env.GUREN_TESTING
+    else process.env.GUREN_TESTING = originalTesting
+  })
+
+  function deferredApp(loaded: PrototypeFixture = fixture()) {
+    const loads: string[] = []
+    const app = new Application({
+      routes: registerRoutes,
+      prototype: async () => {
+        loads.push('loaded')
+        return { default: loaded }
+      },
+    })
+    app.deferPrototypeFixture()
+    return { app, loads }
+  }
+
+  it('loads the fixture on the first request that reads it, once, rather than at boot', async () => {
+    const { app, loads } = deferredApp()
+    await app.boot()
+    expect(loads).toEqual([])
+
+    const [first, second] = await Promise.all([
+      app.fetch(inertiaGet('http://example.com/posts')),
+      app.fetch(inertiaGet('http://example.com/posts/1')),
+    ])
+
+    expect(first.status).toBe(200)
+    expect(second.status).toBe(200)
+    expect(loads).toEqual(['loaded'])
+  })
+
+  it('fails the request, not the boot, on an entry the deferred fixture lacks', async () => {
+    const { app } = deferredApp(fixture({ routes: {} }))
+    await app.boot()
+
+    expect((await app.fetch(inertiaGet('http://example.com/posts'))).status).toBe(500)
+  })
+
+  it('answers a marked request 501 after the contract under GUREN_TESTING, and ignores the mark otherwise', async () => {
+    const { app, loads } = deferredApp()
+    await app.boot()
+    const marked = (body: unknown) => new Request('http://example.com/posts', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'X-Guren-Prototype-Fixtures': 'off' },
+      body: JSON.stringify(body),
+    })
+
+    process.env.GUREN_TESTING = '1'
+    expect((await app.fetch(marked({ title: 42 }))).status).toBe(422)
+    expect((await app.fetch(marked({ title: 'New' }))).status).toBe(501)
+    expect(loads).toEqual([])
+
+    delete process.env.GUREN_TESTING
+    expect((await app.fetch(marked({ title: 'New' }))).status).toBe(303)
+    expect(loads).toEqual(['loaded'])
+  })
+})

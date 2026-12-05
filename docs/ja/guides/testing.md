@@ -63,6 +63,16 @@ http = TestApp.fromFetch((request) => app.fetch(request))
 
 この形で書くときは、アロー関数のままにしてください。`fetch` はインスタンスの状態を読むので、バインドしていない `app.fetch` をそのまま `fromFetch` に渡すと、最初のリクエストで例外になります。
 
+### prototype の fixture を切る
+
+[prototype の fixture](./prototype-first.md) にまだ残っているルートは fixture のデータで答えるので、ページだけを確かめるテストは、コントローラーが無くても通ってしまいます。計画のテストでは、fixture を切った `TestApp` を使います。
+
+```ts
+http = await TestApp.fromApp(app, { prototypeFixtures: false })
+```
+
+この `TestApp` のリクエストにはすべて目印が付きます。`prototype` ハンドラーのルートは、ミドルウェアと契約を通したうえで（ゲストはリダイレクトされ、不正な body には 422 を返します）、501 を返します。そのため、アクションが要るテストは、コントローラーがハンドラーを置き換えるまで失敗します。アプリは fixture を boot では読まず、目印の無い最初のリクエストで読みます。同じアプリから作ったほかの `TestApp` は、どちらを先に作っても fixture のまま答えます。目印は、テスト用ユーザーのヘッダーと同じく、テストモードのときだけ有効です。古い `@guren/core` のアプリは fixture を切れないので、`fromApp()` は fixture に答えさせる代わりにこのオプションを拒否します。`fromApp(app, 'http://example.test')` の形でベース URL を渡す書き方も使え、オブジェクトの形では `baseUrl` で渡します。
+
 ### 部品からアプリを組み立てる
 
 `TestApp.create()` は `createApp` と同じオプションを受け取ります。一部分だけで組み立てた構成は、サーバーが実際に動かす構成から離れていきがちです。テストするコードが必要とするものは渡してください。セッションと CSRF のミドルウェアが必要なら `auth` を、コントローラーが `this.t()` / `this.tc()` を呼ぶなら `i18n` を渡します。
