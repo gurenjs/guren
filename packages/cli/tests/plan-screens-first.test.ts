@@ -119,6 +119,22 @@ describe('screens first in the task derivation (RFC 0040 §5)', () => {
     expect(screens.steps[0]).toMatchObject({ kind: 'tests', acceptanceIds: ['AC-comments-2', 'AC-comments-3'], verify: ['codegen', 'tests:fail'] })
     expect(task(derivation, ENTITY).steps.find((step) => step.kind === 'tests')?.acceptanceIds).toEqual(['AC-comments-1', 'AC-comments-4'])
   })
+
+  test('should keep in their task the behaviours that need the action: no auth guard, no schema of the request, a row expected', () => {
+    const document = screensPlan(true)
+    document.routes.find((route: Loose) => route.id === 'route.comments.index').middleware = ['throttle']
+    const behaviour = (id: string, kind: string, route: string, expect: Loose) => ({ id, description: id, kind, actor: 'a guest', route, given: [], expect })
+    document.tasks[0].acceptance.push(
+      behaviour('AC-comments-5', 'unauthenticated', 'route.comments.index', { redirect: '/login' }),
+      behaviour('AC-comments-6', 'validation', 'route.comments.destroy', { status: 422, errors: ['id'] }),
+      behaviour('AC-comments-7', 'validation', 'route.comments.store', { status: 422, errors: ['body'], database: [{ table: 'comments', missing: [] }] }),
+    )
+
+    const derivation = derivePlanTasks(parse(document))
+
+    expect(task(derivation, SCREENS_TASK_ID).steps[0]!.acceptanceIds).toEqual(['AC-comments-2', 'AC-comments-3'])
+    expect(task(derivation, ENTITY).steps.find((step) => step.kind === 'tests')?.acceptanceIds).toEqual(expect.arrayContaining(['AC-comments-5', 'AC-comments-6', 'AC-comments-7']))
+  })
 })
 
 describe('screens first in a revision', () => {

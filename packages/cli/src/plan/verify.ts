@@ -391,6 +391,7 @@ export class PlanVerifier {
     // Created here and completed later: fingerprinted, so a change to the page or route expires this record, and never lifted by it.
     for (const id of step.creates ?? []) {
       const element = elements.get(id)
+      if (this.options.waived?.has(id)) continue
       if (!element) incomplete.push(`${id}: not judged by plan:status`)
       else if (!createdByStep(element)) incomplete.push(`${id}: ${element.state}`)
       else owned.push(element)

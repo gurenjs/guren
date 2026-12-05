@@ -9,6 +9,7 @@
  * No recursion over the plan and no array spread into a call, as in `flow.ts`.
  */
 
+import { describeMethod } from '../http-methods'
 import { collectionName, collectionSlug } from '../inflect'
 import { listPlanReferences, type PlanReference, type PlanReferenceField } from './references'
 import { planRelationshipKeys } from './relationship-keys'
@@ -1111,7 +1112,10 @@ interface ScreenElements {
   validators: Set<string>
   /** Added entries with no `can`, linking a route the screens task registers or one the application has. */
   navigation: Set<string>
-  /** Behaviours on a created route that its middleware or contract answers with no action behind it. */
+  /**
+   * Behaviours on a created route that its middleware or contract answers with no action behind it: a guest sent
+   * away by `auth`, or errors from the request's own schema, with no row or side effect expected.
+   */
   guarded: Set<string>
 }
 
@@ -1139,8 +1143,10 @@ function screenElements(plan: PlanDraft, actionsById: ReadonlyMap<string, PlanDr
     const route = behaviour.route === undefined || !routes.has(behaviour.route) ? undefined : routeById.get(behaviour.route)
     const action = route ? actionsById.get(route.action) : undefined
     if (!route || !action) continue
-    const contract = action.body !== undefined || action.params !== undefined || action.query !== undefined
-    if ((behaviour.kind === 'unauthenticated' && route.middleware.length > 0) || (behaviour.kind === 'validation' && contract)) guarded.add(behaviour.id)
+    const schema = describeMethod(route.method).bodyCarrying ? action.body : action.query
+    const { errors, database, sideEffects } = behaviour.expect
+    const refused = behaviour.kind === 'validation' && schema !== undefined && (errors?.length ?? 0) > 0 && database === undefined && sideEffects === undefined
+    if ((behaviour.kind === 'unauthenticated' && route.middleware.includes('auth')) || refused) guarded.add(behaviour.id)
   }
   return { views, routes, validators, navigation, guarded }
 }
