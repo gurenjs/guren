@@ -298,13 +298,25 @@ command the reader looks:
 
 - `present` when `app/Console/Commands/<Name>Command.ts` declares a class
   whose `static signature` is a literal of the planned name;
-- `wired` when `src/console.ts` registers it, by the reading
-  `registersCommandsOf()` in `console-check.ts` already makes;
+- `wired` when `src/console.ts` registers it, ~~by the reading
+  `registersCommandsOf()` in `console-check.ts` already makes~~
+  **Amended in implementation:** by its own reading
+  (`readAppConsoleCommands()` in `console-commands.ts`): the entry imports the
+  class from that file, by a binding the file exports it under, and reads it
+  as a value outside its imports, so a mention in a string or a type is none.
+  `registersCommandsOf()` asks whether an entry reaches a module's whole
+  `commands` list, which says nothing of one class;
 - both files are the element's `files`, so an edit to either expires the
   record that verified it.
 
 A command no behaviour names is read as today, so no approved plan's status
 changes.
+
+**Amended in implementation:** a class whose signature registers another name
+is `drifted`, and one whose signature is no string literal, or whose file
+does not parse, is `blocked`, since neither can be said to hold the planned
+name. The signature is an existence match: it lifts the command only together
+with a behaviour that reaches it.
 
 **The §2 checks** (`plan/validate.ts`), each a failure unless marked:
 
@@ -339,6 +351,23 @@ a second one the reader cannot read, which may write the same name; and
 `alreadyHolds` on a command behaviour, since the plan generates the command
 it runs. The allowlist's character set has no
 braces, so `--command` carries a name and never a whole signature.
+
+**Amended in implementation:** the name a command class of the app already
+has is reported as `plan:app-collision`, not `plan:behaviour-command`. The
+console name of a command a behaviour runs is one more application target
+(`consoleCommandTargets()` in `plan/app-targets.ts`, read against the names
+`readAppConsoleCommands()` finds in every root), so the stamp at approval
+covers it and a plan approved again after its own `make:command` ran settles
+the collision as built, as it does for a model or a route. A refusal of its
+own would have refused that second approval. The names are a lower bound: a
+command a package registers, or a class inheriting its signature, is not
+seen, and one signature that is no literal makes the section unreadable for
+a plan that names a command. The missing `src/console.ts` stays a
+`plan:behaviour-command` failure, once for each command. A revision may come
+to run a command the plan has generated already; no stamp covers that name
+and a baseline is never restamped, so where the application reads as the plan
+leaves it the collision is the warning `plan:app-unjudged`, as it is for a
+validator no stamp covers.
 
 **Where the work lands.** A command is placed in Foundation today
 (`place(foundation, 'commands', command)`), and a task with behaviours and no

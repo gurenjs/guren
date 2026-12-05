@@ -43,6 +43,7 @@ import { readSourceClassIdentities } from '../source-class-identities'
 import { isUnreadable, type PlanAppUnreadable } from './unreadable'
 import { readEnvDeclarations } from '../env-declarations'
 import { readNavigationEntries } from '../navigation-file'
+import { readAppConsoleCommands, unnamedCommandReason, type AppConsoleCommands } from '../console-commands'
 
 const CONTROLLERS_DIR = 'app/Http/Controllers'
 
@@ -140,6 +141,13 @@ export interface PlanAppState {
   pages: PlanAppNames
   /** Exported schema symbols of the validator files, which is how a plan names a validator. */
   validators: PlanAppNames
+  /**
+   * The names the application's own console commands register (RFC 0046 §3), each under the project
+   * root: a kernel holds one command per name whichever root declares it. Unreadable while one cannot be read.
+   */
+  consoleCommands: PlanAppNames
+  /** Whether `src/console.ts` exists, which is where a generated command is registered. */
+  consoleEntry: AppConsoleCommands['entry']
   routes: PlanAppRoute[] | PlanAppUnreadable
   tables: PlanAppTable[] | PlanAppUnreadable
   /**
@@ -173,7 +181,7 @@ export async function loadPlanAppState(
 
   // One cache keeps the shared graph readers and Impact scans on the same source readings.
   const cache = new ParseCache()
-  const [apiOnly, models, resources, policies, providers, config, env, navigation, pages, validators, routes, controllers, tables] = await Promise.all([
+  const [apiOnly, models, resources, policies, providers, config, env, navigation, pages, validators, routes, controllers, tables, consoleReading] = await Promise.all([
     isConfirmedApiOnlyApp(root).catch(() => false),
     modelSection(root, cache),
     classSection(root, discoverResourceFiles),
@@ -187,6 +195,7 @@ export async function loadPlanAppState(
     readRoutesFileGraph(root, options.routesFile),
     controllerSections(root, cache),
     tableSection(root, roots),
+    discoverSectionFiles(root, (appRoot) => readAppConsoleCommands(appRoot, cache)),
   ])
 
   const state: PlanAppState = {
@@ -201,6 +210,8 @@ export async function loadPlanAppState(
     navigation,
     pages,
     validators: validators.names,
+    consoleCommands: consoleCommandSection(consoleReading),
+    consoleEntry: 'unreadable' in consoleReading ? 'unparsed' : consoleReading.entry,
     routes: isUnreadable(routes.routes)
       ? routes.routes
       : routes.entries.map(({ node, route }) => ({
@@ -250,6 +261,7 @@ export async function loadPlanAppState(
     modelReading,
     pageReading,
     validators: validators.exports,
+    consoleCommands: consoleReading,
   })
   return { ...state, detail }
 }
@@ -284,6 +296,16 @@ export async function modelSection(cwd: string, cache: ParseCache): Promise<Plan
 function byName(a: PlanAppName, b: PlanAppName): number {
   if (a.name === b.name) return 0
   return a.name < b.name ? -1 : 1
+}
+
+/** A signature the reader found and cannot name may register any name, so one leaves the whole section unread. */
+export function consoleCommandSection(reading: AppConsoleCommands | PlanAppUnreadable): PlanAppNames {
+  if ('unreadable' in reading) return reading
+  const [unparsed] = reading.unparsed
+  if (unparsed !== undefined) return { unreadable: `${unparsed} does not parse` }
+  const unnamed = reading.commands.find((command) => command.name === undefined)
+  if (unnamed) return { unreadable: unnamedCommandReason(unnamed) }
+  return [...new Set(reading.commands.map((command) => command.name!))].map((name) => ({ name, module: null })).sort(byName)
 }
 
 /** The project root's `config/env.ts`: the keys of a module are its own, and the application entry reads the root's. */

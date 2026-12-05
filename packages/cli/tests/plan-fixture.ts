@@ -110,6 +110,8 @@ export function planAppState(overrides: PlanAppStateInput = {}): PlanAppState {
     navigation: names(navigation ?? []),
     pages: names(pages ?? ['posts/Index', 'posts/Show']),
     validators: names(validators ?? []),
+    consoleCommands: [],
+    consoleEntry: 'present',
     routes: [
       { name: 'posts.index', method: 'GET', path: '/posts' },
       { name: 'posts.show', method: 'GET', path: '/posts/:id' },

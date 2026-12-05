@@ -9,7 +9,7 @@
 import { createHash } from 'node:crypto'
 
 import { declaresTable, findTable, isUnreadable, type PlanAppName, type PlanAppScope, type PlanAppState, type PlanAppUnreadable } from './app-state'
-import { endpointKey, listPlanAppTargets, type PlanAppTarget, type PlanAppTargetSection } from './app-targets'
+import { appSectionWords, endpointKey, listPlanAppTargets, type PlanAppTarget, type PlanAppTargetSection } from './app-targets'
 import { canonicalJson } from './identity'
 import { listPlanReferences } from './references'
 import type { PlanChange, PlanDraft, PlanElementSection } from './schema'
@@ -233,7 +233,7 @@ function elementContexts(plan: PlanDraft, app: PlanAppState): ElementContext[] {
     byId.set(target.id, entry)
     const facts = targetFacts(target, app)
     if ('unreadable' in facts) {
-      entry.unreadable.push(`the application's ${target.appSection} could not be read (${facts.unreadable})`)
+      entry.unreadable.push(`the application's ${appSectionWords(target.appSection)} could not be read (${facts.unreadable})`)
       entry.sections.push(target.appSection)
       continue
     }

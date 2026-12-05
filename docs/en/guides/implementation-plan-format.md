@@ -195,6 +195,8 @@ The console name comes from the call: the name in `--command`, else the class na
 - registers a name the kernel answers itself (`help`, `list`, `--help`, `-h`), or one a second command of the plan also writes;
 - writes the same class as a second `make:command` call of the plan, or stands beside one whose name cannot be read.
 
+Two more refusals read the application. One is a name a command class of the application already registers: the classes under `app/Console/Commands`, in the project root and in each module, are read from source by their `static signature`, so a command a package registers is not seen. The other is an application with no `src/console.ts`, the file a generated command is registered in. Once the plan's own `make:command` has run, approving the plan again reads the name as built by the plan.
+
 A command behaviour is `success` or `state`, and cannot be marked `alreadyHolds`, since the plan generates the command it runs. It takes no `input` and expects `exitCode`, `order`, `database` and `sideEffects`; `status`, `redirect`, `inertia` and `errors` belong to a request, and `exitCode` to a command.
 
 `expect.order` states the order of a list, on a command or on a route. It is the object `assertOrdered()` takes ([Asserting an Order](./testing.md#asserting-an-order)).
@@ -208,6 +210,8 @@ A command behaviour is `success` or `state`, and cannot be marked `alreadyHolds`
 `by` lists the keys in order, each with a `direction` of `asc` or `desc`; a later key breaks the ties of the ones before it. `"as": "number"` compares a printed number as a number. A key of `by` has to be one of the `fields`, and no key or field is named twice.
 
 The assertion fails on rows that could not have shown a wrong order, so the `given` decides whether the test can pass: insert the rows in another order than the expected one and, for every key after the first, include two rows equal on the keys before it. The checks warn about an order with an empty `given`.
+
+`plan:status` reads a command a behaviour runs. It is `planned` until `app/Console/Commands/<Class>.ts` declares the class, `present` once the class's `static signature` registers the planned name, and `wired` once `src/console.ts` imports the class from that file and uses it, as `kernel.registerMany([PostsScheduledCommand])` does. A signature that registers another name makes it `drifted`, and one that is no string literal makes it `blocked`. A plan revised to run a command it has already generated gets a warning in place of the refusal, since the approval that stamped the plan did not record the name. Both files are fingerprinted, so an edit to either expires the record that verified the command. A command no behaviour runs stays `unjudged`, since nothing reads whether a command has been run.
 
 These three (`command`, `expect.exitCode`, `expect.order`) need `planVersion` `4`, and a release that reads only versions 1 to 3 refuses them. `plan:revise` moves a plan to `4` when it adds one. The `tests` step writes a command's run and an order's assertion as calls that fail until they are written. `plan:verify` does not read a `console()` or an `assertOrdered()` call yet, so it fails a behaviour that names a command or expects an order without running its test, and a step holding one does not verify in this release.
 

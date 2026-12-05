@@ -5,10 +5,16 @@
  * the checks judged another one, which is the drift `references.ts` exists to prevent.
  */
 
+import { readPlanConsoleCommand } from './console-command'
 import type { PlanChange, PlanController, PlanDraft, PlanElementSection, PlanModel, PlanNavigation, PlanRoute } from './schema'
 
 /** The `PlanAppState` sections {@link namedTargets} reads, in the order their findings are reported. */
-export const NAMED_APP_SECTIONS = ['models', 'controllers', 'validators', 'resources', 'policies', 'providers', 'config', 'env', 'navigation', 'pages'] as const
+export const NAMED_APP_SECTIONS = ['models', 'controllers', 'validators', 'resources', 'policies', 'providers', 'config', 'env', 'navigation', 'pages', 'consoleCommands'] as const
+
+/** A section as a finding names it. */
+export function appSectionWords(section: string): string {
+  return section === 'consoleCommands' ? 'console commands' : section
+}
 
 /** The `PlanAppState` section a target is looked up in. */
 export type PlanAppTargetSection = (typeof NAMED_APP_SECTIONS)[number] | 'tables' | 'actions' | 'routes'
@@ -95,7 +101,22 @@ export function namedTargets(plan: PlanDraft): PlanAppTarget[] {
     // A module's pages are not colocated: they live in the project's own resources/js/pages
     // under the module's name, so the page id carries the root and the name does not.
     ...named(plan.views, 'views', 'pages', 'page', (v) => v.page, false),
+    ...consoleCommandTargets(plan),
   ]
+}
+
+/**
+ * A command some behaviour runs is judged by the console name its `make:command` call registers
+ * (RFC 0046 §3), in the project root; a kernel holds one command per name, so no root scopes it.
+ * Every other command, and a call no reader places, has no name the application could hold.
+ */
+export function consoleCommandTargets(plan: Pick<PlanDraft, 'commands' | 'tasks'>): PlanAppTarget[] {
+  const run = new Set(plan.tasks.flatMap((task) => task.acceptance.flatMap((behaviour) => (behaviour.command === undefined ? [] : [behaviour.command]))))
+  return plan.commands.flatMap((command): PlanAppTarget[] => {
+    const call = run.has(command.id) ? readPlanConsoleCommand(command.command) : undefined
+    if (call === undefined || 'unread' in call || call.module !== undefined) return []
+    return [{ id: command.id, section: 'commands', appSection: 'consoleCommands', current: call.name, kind: 'add', noun: 'console command', perRoot: false }]
+  })
 }
 
 export function tableTarget(model: PlanModel): PlanAppTarget {

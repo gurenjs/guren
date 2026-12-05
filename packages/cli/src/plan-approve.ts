@@ -13,6 +13,7 @@ import { basename, resolve } from 'node:path'
 
 import { CliError, formatSchemaIssues } from './cli-error'
 import { toPosixRelative } from './discovery'
+import { appSectionWords } from './plan/app-targets'
 import { readPlanFile } from './plan-render'
 import type { PlanAppState } from './plan/app-state'
 import { approvalAt, approvalReadings, heldAlters, planApprovalsPath, readPlanApprovals, recordPlanApproval, requireReadableApprovals, type HeldAlter, type PlanApproval } from './plan/approvals'
@@ -128,7 +129,7 @@ export async function planApproveFile(planPath: string, options: PlanApproveFile
     if (stamp.unstamped.length > 0 && !options.allowUnstamped) {
       const sections = [...new Set(stamp.unstamped.flatMap((entry) => entry.sections))]
       throw new CliError(
-        `The application's ${sections.join(', ')} could not be read, so these elements would get no context hash and never be judged fresh or stale:\n${stamp.unstamped
+        `The application's ${sections.map(appSectionWords).join(', ')} could not be read, so these elements would get no context hash and never be judged fresh or stale:\n${stamp.unstamped
           .map((entry) => `  ${entry.id}: ${entry.reason}`)
           .join('\n')}\nFix what the reason names, or pass --allow-unstamped to approve without them.`,
       )
