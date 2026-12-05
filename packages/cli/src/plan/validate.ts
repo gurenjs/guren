@@ -31,6 +31,7 @@ import { VALIDATORS_DIR } from '../discovery'
 import type { PlanLocale } from './locales'
 import { PLAN_COMMAND_FORM, refusedPlanCommands } from './command-allowlist'
 import { planCommandTargets, type PlanCommandTargetHit } from './command-targets'
+import { readPlanConsoleCommand } from './console-command'
 import { elementsAtPlannedEnd, judgeFreshness } from './freshness'
 import { EXPECTABLE_SIDE_EFFECTS, fakedKinds, fakedUpstream } from './expected-side-effects'
 import { listPlanReferences } from './references'
@@ -180,6 +181,8 @@ export function validatePlan(plan: PlanDraft, app: PlanAppState): PlanCheckResul
   checkCommandTargets(plan, app, results)
   checkInternalReferences(plan, index, results)
   checkTriggers(plan, index, results)
+  checkCommandBehaviours(plan, results)
+  checkOrders(plan, results)
   checkChangeConsistency(plan, results)
   checkEntryNames(plan, results)
   checkEnvDeclarations(plan, results)
@@ -219,7 +222,7 @@ function indexPlan(plan: PlanDraft): PlanIndex {
 
   for (const task of plan.tasks) {
     for (const behaviour of task.acceptance) {
-      push(index.acceptanceByRoute, behaviour.route, behaviour)
+      if (behaviour.route !== undefined) push(index.acceptanceByRoute, behaviour.route, behaviour)
     }
   }
   for (const route of plan.routes) push(index.routesByAction, route.action, route)
@@ -257,6 +260,10 @@ const TITLES: Record<string, string> = {
   'plan:flow-self-loop': 'Plan flows',
   'plan:trigger-kind': 'Plan triggers',
   'plan:expected-side-effect': 'Plan acceptance coverage',
+  'plan:behaviour-command': 'Plan command behaviours',
+  'plan:command-expect': 'Plan command behaviours',
+  'plan:order-rows': 'Plan order expectations',
+  'plan:order-given': 'Plan order expectations',
 }
 
 /** {@link TITLES} in Japanese, plus the keys that have no English title and print as the key itself. */
@@ -287,6 +294,10 @@ const TITLES_JA: Record<string, string> = {
   'plan:flow-self-loop': 'プランのフロー',
   'plan:trigger-kind': '副作用のきっかけ',
   'plan:expected-side-effect': '受け入れ条件の網羅',
+  'plan:behaviour-command': 'コマンドの振る舞い',
+  'plan:command-expect': 'コマンドの振る舞い',
+  'plan:order-rows': '並び順の期待',
+  'plan:order-given': '並び順の期待',
 }
 
 /** `result` with its Japanese replaced; `undefined` drops it, so the page falls back to the English. */
@@ -586,6 +597,162 @@ function checkTriggers(plan: PlanDraft, index: PlanIndex, results: PlanCheckResu
           }))
         }
       }
+    }
+  }
+}
+
+/** `ConsoleKernel.handle()` answers these itself, so `TestApp.console()` refuses them (RFC 0046 §1). */
+const KERNEL_ANSWERED_NAMES: ReadonlySet<string> = new Set(['help', '--help', '-h', 'list'])
+
+/** The expectations and the field only a request has, which a behaviour running a command cannot state. */
+const REQUEST_ONLY_EXPECTATIONS = ['status', 'redirect', 'inertia', 'errors'] as const
+
+const UNREAD_COMMAND: Record<'generator' | 'words' | 'module', Bilingual> = {
+  generator: {
+    en: 'is not a `make:command` call, so the plan writes no console command a test could run',
+    ja: 'は `make:command` の呼び出しではないため、テストで実行できるコンソールコマンドをプランが生成しません',
+  },
+  words: {
+    en: 'is a `make:command` call whose console name cannot be read',
+    ja: 'は `make:command` の呼び出しですが、コンソールコマンドの名前を読み取れません',
+  },
+  module: {
+    en: 'writes the command into a module, whose kernel registration no reader follows yet',
+    ja: 'はコマンドをモジュールに生成します。モジュールのコマンドの登録は、まだ読み取りの対象外です',
+  },
+}
+
+/**
+ * A behaviour that runs a console command (RFC 0046 §3): the element it names is a `make:command`
+ * call whose console name reads, in the project root, under a name of its own, and the behaviour
+ * states only what a command run can show. What the application already holds is not read here.
+ */
+function checkCommandBehaviours(plan: PlanDraft, results: PlanCheckResult[]): void {
+  const calls = new Map(plan.commands.map((command) => [command.id, readPlanConsoleCommand(command.command)] as const))
+  // What is wrong with a command is said once, on the first behaviour that runs it.
+  const judged = new Set<string>()
+  const fail = (key: string, behaviour: PlanAcceptance, message: string, ja: Japanese, suggestion?: string): void => {
+    results.push(finding(key, 'fail', message, { elementId: behaviour.id, section: 'acceptance', suggestion, ja }))
+  }
+
+  for (const behaviour of plan.tasks.flatMap((task) => task.acceptance)) {
+    if (behaviour.command === undefined) {
+      if (behaviour.expect.exitCode !== undefined) {
+        fail('plan:command-expect', behaviour, `Behaviour "${behaviour.id}" expects an exit code, which only a console command has; it requests a route.`, {
+          message: `振る舞い「${behaviour.id}」は終了コードを期待していますが、終了コードがあるのはコンソールコマンドだけです。この振る舞いはルートをリクエストします。`,
+        })
+      }
+      continue
+    }
+
+    const stated = [
+      ...REQUEST_ONLY_EXPECTATIONS.filter((key) => behaviour.expect[key] !== undefined).map((key) => `expect.${key}`),
+      ...(behaviour.input === undefined ? [] : ['input']),
+    ]
+    if (stated.length > 0) {
+      fail('plan:command-expect', behaviour, `Behaviour "${behaviour.id}" runs a console command and states ${stated.join(', ')}, which only a request has.`, {
+        message: `振る舞い「${behaviour.id}」はコンソールコマンドを実行しますが、リクエストにしかない ${stated.join('、')} を書いています。`,
+        suggestion: 'コマンドの振る舞いに書けるのは expect.exitCode、expect.order、expect.database、expect.sideEffects です。input は書けません。',
+      }, 'A command behaviour states expect.exitCode, expect.order, expect.database and expect.sideEffects, and carries no input.')
+    }
+    if (behaviour.kind !== 'success' && behaviour.kind !== 'state') {
+      fail('plan:behaviour-command', behaviour, `Behaviour "${behaviour.id}" runs a console command and is of kind "${behaviour.kind}", which describes a request; a command behaviour is "success" or "state".`, {
+        message: `振る舞い「${behaviour.id}」はコンソールコマンドを実行しますが、種類「${behaviour.kind}」はリクエストについてのものです。コマンドの振る舞いの種類は "success" か "state" です。`,
+      })
+    }
+
+    if (behaviour.alreadyHolds === true) {
+      fail('plan:behaviour-command', behaviour, `Behaviour "${behaviour.id}" is marked "alreadyHolds" and runs a console command the plan itself generates, which nothing can run before that work.`, {
+        message: `振る舞い「${behaviour.id}」には "alreadyHolds" が付いていますが、実行するコンソールコマンドはこのプランが生成するもので、その作業の前には実行できません。`,
+      })
+    }
+
+    const call = calls.get(behaviour.command)
+    // An id no command declares is `plan:reference`'s, and a command the allowlist refuses `plan:command`'s.
+    if (call === undefined || ('unread' in call && call.unread === 'refused') || judged.has(behaviour.command)) continue
+    judged.add(behaviour.command)
+    if ('unread' in call) {
+      const why = UNREAD_COMMAND[call.unread as keyof typeof UNREAD_COMMAND]
+      fail('plan:behaviour-command', behaviour, `Behaviour "${behaviour.id}" runs "${behaviour.command}", which ${why.en}.`, {
+        message: `振る舞い「${behaviour.id}」が実行する「${behaviour.command}」${why.ja}。`,
+        suggestion: '`guren make:command <Name> --command <name>` を、プロジェクト直下に生成する形で commands に書いてください。',
+      }, 'State it in `commands` as `guren make:command <Name> --command <name>`, written into the project root.')
+      continue
+    }
+    if (KERNEL_ANSWERED_NAMES.has(call.name)) {
+      fail('plan:behaviour-command', behaviour, `Behaviour "${behaviour.id}" runs the console command "${call.name}", which the kernel answers itself, so no generated command runs under that name.`, {
+        message: `振る舞い「${behaviour.id}」が実行するコンソールコマンド「${call.name}」は、カーネル自身が応答する名前です。生成したコマンドがその名前で実行されることはありません。`,
+      })
+    }
+    const twin = plan.commands.find((command) => {
+      const other = calls.get(command.id)
+      return command.id !== behaviour.command && other !== undefined && 'name' in other && other.name === call.name
+    })
+    if (twin) {
+      fail('plan:behaviour-command', behaviour, `Behaviour "${behaviour.id}" runs the console command "${call.name}", which "${twin.id}" also writes; a kernel registers one command under a name.`, {
+        message: `振る舞い「${behaviour.id}」が実行するコンソールコマンド「${call.name}」は、「${twin.id}」も生成します。カーネルが 1 つの名前で登録できるコマンドは 1 つです。`,
+      })
+    }
+  }
+}
+
+/**
+ * An `expect.order` (RFC 0046 §3) reads its rows from where the behaviour's target puts them: the
+ * lines of a command's output, a prop of the page a route renders, or the JSON body of one that renders none.
+ */
+function checkOrders(plan: PlanDraft, results: PlanCheckResult[]): void {
+  const views = new Map(plan.views.map((view) => [view.id, view]))
+  for (const behaviour of plan.tasks.flatMap((task) => task.acceptance)) {
+    const order = behaviour.expect.order
+    if (order === undefined) continue
+    const fail = (message: string, ja: string): void => {
+      results.push(finding('plan:order-rows', 'fail', `Behaviour "${behaviour.id}" ${message}`, {
+        elementId: behaviour.id,
+        section: 'acceptance',
+        ja: { message: `振る舞い「${behaviour.id}」${ja}` },
+      }))
+    }
+    const command = behaviour.command !== undefined
+    const page = behaviour.expect.inertia
+
+    if ('lines' in order.rows) {
+      const { fields } = order.rows.lines
+      if (!command) fail('reads its rows from printed lines, which only a console command writes; it requests a route.', 'は出力の行から並びを読みますが、行を出力するのはコンソールコマンドだけです。この振る舞いはルートをリクエストします。')
+      const repeated = fields.find((field, index) => fields.indexOf(field) !== index)
+      if (repeated !== undefined) fail(`names the field "${repeated}" twice in its lines.`, `は、行のフィールド「${repeated}」を二度書いています。`)
+      for (const { key } of order.by) {
+        if (!fields.includes(key)) fail(`orders by "${key}", which is not one of the fields of its lines (${fields.join(', ')}).`, `は「${key}」で並べますが、行のフィールド (${fields.join('、')}) にありません。`)
+      }
+    } else if ('prop' in order.rows) {
+      const [first] = order.rows.prop.split('.')
+      const view = page === undefined ? undefined : views.get(page)
+      if (command) {
+        fail(`reads its rows from the prop "${order.rows.prop}", and a console command answers with printed lines.`, `は prop「${order.rows.prop}」から並びを読みますが、コンソールコマンドが返すのは出力の行です。`)
+      } else if (page === undefined) {
+        fail(`reads its rows from the prop "${order.rows.prop}" and expects no page (expect.inertia), so nothing says which page holds it.`, `は prop「${order.rows.prop}」から並びを読みますが、期待するページ (expect.inertia) がないため、どのページの prop かが決まりません。`)
+      } else if (view && !view.props.some((prop) => prop.name === first)) {
+        fail(`reads its rows from the prop "${order.rows.prop}", and the page "${view.page}" declares no prop "${first}".`, `は prop「${order.rows.prop}」から並びを読みますが、ページ「${view.page}」に「${first}」という prop がありません。`)
+      }
+    } else if (command || page !== undefined) {
+      fail(
+        command ? 'reads its rows from a JSON body, and a console command answers with printed lines.' : 'reads its rows from a JSON body and expects a page (expect.inertia), whose rows are a prop.',
+        command ? 'は JSON のボディから並びを読みますが、コンソールコマンドが返すのは出力の行です。' : 'は JSON のボディから並びを読みますが、ページ (expect.inertia) を期待しています。ページの行は prop から読みます。',
+      )
+    }
+
+    const twice = order.by.find((entry, index) => order.by.findIndex((other) => other.key === entry.key) !== index)
+    if (twice) fail(`orders by "${twice.key}" twice.`, `は「${twice.key}」での並びを二度書いています。`)
+
+    if (behaviour.given.length === 0) {
+      results.push(finding('plan:order-given', 'warn', `Behaviour "${behaviour.id}" expects an order and gives no rows; a test passes an order only on rows that could have broken it.`, {
+        elementId: behaviour.id,
+        section: 'acceptance',
+        suggestion: 'Give rows inserted in another order than the expected one, with a tie on every key before the last.',
+        ja: {
+          message: `振る舞い「${behaviour.id}」は並び順を期待していますが、行の準備 (given) がありません。並び順のテストは、順序を崩しうる行があって初めて通ります。`,
+          suggestion: '期待する順とは別の順で挿入した行を、最後のキーより前の各キーが同じ値になる組を含めて書いてください。',
+        },
+      }))
     }
   }
 }
@@ -1480,7 +1647,7 @@ function checkRedRuns(plan: PlanDraft, app: PlanAppState, results: PlanCheckResu
     if (!step?.verify.includes('tests:fail')) continue
     for (const behaviour of plan.tasks.flatMap((intent) => intent.acceptance)) {
       if (behaviour.alreadyHolds !== true || !step.acceptanceIds.includes(behaviour.id)) continue
-      const route = routes.get(behaviour.route)
+      const route = behaviour.route === undefined ? undefined : routes.get(behaviour.route)
       if (!route) continue
       const before = routeAnswersBefore(plan, derivation, task, route)
       const unheld = (why: Bilingual, suggestion: Bilingual): void => {

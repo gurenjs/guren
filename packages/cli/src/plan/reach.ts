@@ -12,7 +12,7 @@ import { listPlanSteps, planElementParents, type PlanTaskDerivation } from './ta
  * validates, authorizes and responds with what it names; a page shows its props' resources.
  * A view's form and action routes do not: posting to a route shows nothing of the page that
  * links to it. Total, so a new reference is a decision here. `'named'` carries a behaviour to
- * the elements it names and adds no section to {@link BEHAVIOUR_TARGETS} (RFC 0044 §4).
+ * the elements it names and adds no section to {@link BEHAVIOUR_TARGETS} (RFC 0044 §4, RFC 0046 §3).
  */
 const REFERENCE_CARRIES_BEHAVIOUR: Record<PlanReferenceField, boolean | 'named'> = {
   'acceptance.route': true,
@@ -40,6 +40,8 @@ const REFERENCE_CARRIES_BEHAVIOUR: Record<PlanReferenceField, boolean | 'named'>
   'sideEffect.triggeredBy': false,
   // `plan:verify` reads the fake's assertion in the test; a side effect no behaviour names stays outside reach.
   'acceptance.sideEffects': 'named',
+  // Were `commands` a section behaviours reach in general, every command of every approved plan would stop lifting to `accepted` (RFC 0046 §3).
+  'acceptance.command': 'named',
 }
 
 /**

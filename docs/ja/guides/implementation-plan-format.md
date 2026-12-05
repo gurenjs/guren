@@ -6,7 +6,7 @@
 
 | フィールド | 中身 |
 |---|---|
-| `planVersion` | `3`。`triggeredBy`、フローの `event` ノード、`expect.sideEffects` のどれも持たない計画は `2` のまま、さらに `providers`、`config`、`env`、`navigation` も持たない計画は `1` のままでかまいません |
+| `planVersion` | `4`。振る舞いの `command`、`expect.exitCode`、`expect.order` のどれも持たない計画は `3` のまま、さらに `triggeredBy`、フローの `event` ノード、`expect.sideEffects` のどれも持たない計画は `2` のまま、さらに `providers`、`config`、`env`、`navigation` も持たない計画は `1` のままでかまいません |
 | `title`、`summary`、`locale` | 計画の題と要約、本文の言語 (`en`、`ja`。ビューのラベルは除く) |
 | `scope` | `goals` と `nonGoals` |
 | `assumptions`、`questions` | 指示なしに決めたことと、決めきれなかったこと |
@@ -102,7 +102,7 @@
 
 `kind` には `success`、`validation`、`unauthenticated`、`forbidden`、`not-found`、`state` のどれかを書きます。検査は、計画が追加または変更するルートについて、この種類ごとに振る舞いを数えます。validator があるのに `validation` の振る舞いがないルートや、認証が必要なのに `unauthenticated` の振る舞いがないルートを報告します。
 
-`expect` には `status`、`redirect`、`inertia`、`errors`、`database`、`sideEffects`（[副作用とそのきっかけ](#副作用とそのきっかけ)）を書けます。リクエストの `input` とデータベースの値は、`{ "name": "body", "json": "\"Nice post\"" }` のように値を JSON テキストとして書きます。
+`expect` には `status`、`redirect`、`inertia`、`errors`、`database`、`sideEffects`（[副作用とそのきっかけ](#副作用とそのきっかけ)）、`exitCode`、`order`（[コンソールコマンドと並び順](#コンソールコマンドと並び順)）を書けます。リクエストの `input` とデータベースの値は、`{ "name": "body", "json": "\"Nice post\"" }` のように値を JSON テキストとして書きます。
 
 振る舞いは 1 つずつテストになり、テスト名には角括弧で囲んだ id を入れます。受け入れ振る舞いの id は `AC-` で始めてください。計画にない `AC-` の id が角括弧で書かれていると `plan:verify` が報告するので、打ち間違いに気づけます。
 
@@ -163,6 +163,54 @@ id では書けない条件があるので、`trigger` は引き続き必須で�
 フローでは、イベントを `event` ノードとして描けます。ノードが指す副作用はイベントでなければなりません。
 
 この 3 つを使う計画は `planVersion` を `3` にします。version 1 と 2 しか読めないリリースは、その計画を受け付けません。`plan:revise` でどれかを足すと、計画は `3` に上がります。`plan:status` は、きっかけを 1 つずつコードと照らし合わせます。指定したアクションそのもの、または指定したクラスが、その副作用を発行する、積む、または送る箇所があれば一致です。ヘルパーメソッドやサービスからの呼び出しは、アクションの呼び出しとしては数えません。リスナーなら、そのイベントを処理していれば（`static event` か `on()` のハンドラー）一致です。`triggeredBy` を持つ副作用は、すべてのきっかけが一致すると `wired`（配線済み）になります。リスナーはさらに、そのイベントに対して登録されていることも必要です。`events.listen()` で登録するか、そのイベントの `on()` ハンドラーの中で動かしていれば登録とみなします。別のイベントの `on()` ハンドラーは数えません。呼び出しのないきっかけが残っている間は `present` のままで、どのきっかけかを注記します（`alter` で、どのきっかけにも呼び出しがなければ `planned` です）。`triggeredBy` のない副作用は、クラスがどこかで使われていれば `wired` です。ソースに呼び出しが見つかっても、配線されていることがわかるだけで、実際に動くことの証明にはなりません。そのため、一致しただけでは `verified` にはなりません。
+
+## コンソールコマンドと並び順
+
+振る舞いが実行する対象は 1 つです。`route` の代わりに `command` を書くと、`commands` のエントリーを指定できます。そのエントリーの `make:command` が生成するコンソールコマンドを、テストで実行します。
+
+```json
+{ "id": "command.postsScheduled", "command": "guren make:command PostsScheduled --command posts:scheduled", "reason": "Ops list what is about to publish." }
+```
+
+```json
+{
+  "id": "AC-scheduled-publish-14",
+  "description": "posts:scheduled prints the scheduled posts soonest first, ties by id.",
+  "kind": "success",
+  "actor": "ops",
+  "command": "command.postsScheduled",
+  "given": ["a post scheduled for Friday, then two scheduled for the same time on Thursday, inserted in that order"],
+  "expect": {
+    "exitCode": 0,
+    "order": {
+      "rows": { "lines": { "separator": "tab", "fields": ["id", "title", "publishedAt"] } },
+      "by": [{ "key": "publishedAt", "direction": "asc" }, { "key": "id", "direction": "asc", "as": "number" }]
+    }
+  }
+}
+```
+
+コンソールコマンドの名前は、この呼び出しから決まります。`--command` があればその名前、なければクラス名から `Command` を除いてケバブケースにしたものです。テストでは `TestApp.console()` でコマンドを実行します（[コンソールコマンド](./testing.md#コンソールコマンド)）。次のような `command` を指す振る舞いは、検査で失敗します。
+
+- `make:command` の呼び出しではないもの、モジュールに生成するもの（`--module`）
+- 上の例のように名前を先に書き、続けてフラグを書く形になっていないもの（`--command` の代わりの `-c` と、`--force` は読み取れます）
+- カーネル自身が応答する名前（`help`、`list`、`--help`、`-h`）で登録されるもの、計画のほかのコマンドと同じ名前になるもの
+
+コマンドの振る舞いの `kind` は `success` か `state` です。実行するコマンドは計画が生成するので、`alreadyHolds` は付けられません。`input` は書けず、`expect` には `exitCode`、`order`、`database`、`sideEffects` を書きます。`status`、`redirect`、`inertia`、`errors` はリクエストの振る舞いにだけ、`exitCode` はコマンドの振る舞いにだけ書けます。
+
+`expect.order` には一覧の並び順を書きます。コマンドの振る舞いにも、ルートの振る舞いにも書けます。内容は `assertOrdered()` に渡すオブジェクトと同じです（[並び順のアサーション](./testing.md#並び順のアサーション)）。
+
+| `rows` | 行の読み取り元 | 書ける振る舞い |
+| --- | --- | --- |
+| `{ "lines": { "separator": "tab", "fields": [...] } }` | コマンドが出力した行。`tab`、`comma`、`space` のどれかで区切り、名前を付けたフィールドに分けます | コマンド |
+| `{ "prop": "comments" }` | `expect.inertia` のページの props へのドット区切りのパス。先頭はビューが宣言する prop です | ページを描画するルート |
+| `{ "json": "data" }` | JSON ボディへのドット区切りのパス。`""` はボディそのものです | ページを描画しないルート |
+
+`by` にはキーを順に並べ、それぞれに `direction`（`asc` か `desc`）を付けます。後ろのキーは、前のキーが同じ値の行の順序を決めます。出力された数字を数値として比べるキーには `"as": "number"` を付けます。`by` のキーは `fields` のどれかでなければならず、同じキーやフィールドを二度書くことはできません。
+
+このアサーションは、順序の誤りを示しようのない行でも失敗します。そのため、テストが通るかどうかは `given` で決まります。期待する順とは別の順で行を挿入し、2 つ目以降の各キーについて、それより前のキーがすべて同じ値の行を 2 つ入れてください。`given` が空の並び順には、検査が警告を出します。
+
+`command`、`expect.exitCode`、`expect.order` のどれかを使う計画は `planVersion` を `4` にします。version 1 から 3 しか読めないリリースは、その計画を受け付けません。`plan:revise` でどれかを足すと、計画は `4` に上がります。`tests` ステップは、コマンドの実行と並び順のアサーションを、書くまで失敗する呼び出しとして書き出します。`plan:verify` は `console()` と `assertOrdered()` の呼び出しをまだ読み取りません。そのため、コマンドを指す振る舞いと並び順を期待する振る舞いは、テストを実行せずに失敗として扱われ、それを含むステップはこのリリースでは検証が通りません。
 
 ## 質問
 

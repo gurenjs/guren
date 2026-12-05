@@ -69,6 +69,7 @@ interface BehaviourCase {
 type Primitive = string | number | boolean
 
 const REASONS = {
+  command: 'runs a console command, which no browser sends; TestApp.console() pins it',
   kind: 'needs a second actor, a missing record or a state the plan words in prose; TestApp pins it',
   get: 'its route is a GET, which the smoke and view specs open',
   query: 'its route is a QUERY, which no form or link sends',
@@ -322,6 +323,7 @@ function registered(map: BrowserMap): Registered {
 function behaviourCase(file: string, plan: Plan, behaviour: PlanAcceptance, app: Registered, options: BehaviourSpecOptions): BehaviourCase {
   const name = `${behaviour.id}: ${unbracketed(behaviour.description)}`
   const skip = (reason: string): BehaviourCase => ({ title: `${name}: ${reason}` })
+  if (behaviour.route === undefined) return skip(REASONS.command)
   if (behaviour.kind !== 'success' && behaviour.kind !== 'validation') return skip(REASONS.kind)
   const route = plan.routes.find((entry) => entry.id === behaviour.route)
   if (!route) return skip(`its route ${behaviour.route} is not in the plan`)

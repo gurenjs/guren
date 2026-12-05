@@ -219,6 +219,8 @@ export function buildBrowserMap(
   const unplacedViews: BrowserMapView[] = []
   for (const { file, plan } of plans) {
     for (const acceptance of plan.tasks.flatMap((task) => task.acceptance)) {
+      // A behaviour that runs a console command has no route a browser opens, registered or not.
+      if (acceptance.route === undefined) continue
       const planRoute = plan.routes.find((route) => route.id === acceptance.route)
       const name = planRoute && routeTarget(planRoute).current
       const matches = routes.filter((node) => name !== undefined && node.route.name === name)

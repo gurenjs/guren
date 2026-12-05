@@ -1,6 +1,6 @@
 /** One renderer per plan section. Each reads the plan's own fields, typed by the schema. */
 
-import type { PlanAcceptance, PlanColumn, PlanFlow, PlanModel, PlanRoute } from '../schema'
+import type { PlanAcceptance, PlanColumn, PlanFlow, PlanModel, PlanOrder, PlanRoute } from '../schema'
 import { card, entityOf, group, kv, linkLine } from './card'
 import { columnFlags } from './diagram'
 import { el, idMap, link, list, span } from './dom'
@@ -396,6 +396,18 @@ function jsonValues(values: ReadonlyArray<{ name: string; json: string }>): stri
   return values.map((value) => value.name + ' = ' + value.json).join(', ')
 }
 
+/** Where an order's rows are read from, as the sentence names it. */
+function orderRows(rows: PlanOrder['rows']): string {
+  if ('lines' in rows) return t('acceptance.orderLines', { fields: rows.lines.fields.join(', '), separator: rows.lines.separator })
+  if ('prop' in rows) return t('acceptance.orderProp', { name: rows.prop })
+  return rows.json === '' ? t('acceptance.orderJsonBody') : t('acceptance.orderJson', { path: rows.json })
+}
+
+function orderKey(entry: PlanOrder['by'][number]): string {
+  const direction = entry.direction === 'asc' ? 'Asc' : 'Desc'
+  return t(`acceptance.order${direction}${entry.as === 'number' ? 'Number' : ''}`, { key: entry.key })
+}
+
 function renderAcceptance(acceptance: PlanAcceptance): HTMLDivElement {
   const body = el('div')
   const gwt = el('div', 'given-when-then')
@@ -407,14 +419,14 @@ function renderAcceptance(acceptance: PlanAcceptance): HTMLDivElement {
   gwt.appendChild(given)
 
   gwt.appendChild(tel('div', 'label', 'acceptance.when'))
+  // The schema holds a behaviour to one of the two, so a route is read only where no command is.
+  const { command, route = '' } = acceptance
   gwt.appendChild(
-    acceptance.input && acceptance.input.length
-      ? tel('span', null, 'acceptance.callsWith', {
-          actor: acceptance.actor,
-          route: link(acceptance.route),
-          input: jsonValues(acceptance.input),
-        })
-      : tel('span', null, 'acceptance.calls', { actor: acceptance.actor, route: link(acceptance.route) }),
+    command !== undefined
+      ? tel('span', null, 'acceptance.runs', { actor: acceptance.actor, command: link(command) })
+      : acceptance.input && acceptance.input.length
+        ? tel('span', null, 'acceptance.callsWith', { actor: acceptance.actor, route: link(route), input: jsonValues(acceptance.input) })
+        : tel('span', null, 'acceptance.calls', { actor: acceptance.actor, route: link(route) }),
   )
 
   gwt.appendChild(tel('div', 'label', 'acceptance.then'))
@@ -436,6 +448,9 @@ function renderAcceptance(acceptance: PlanAcceptance): HTMLDivElement {
     else if (effect.times === 1) expecting('acceptance.sideEffectOnce', { element: link(effect.element) })
     else expecting('acceptance.sideEffectTimes', { element: link(effect.element), times: effect.times })
   }
+  if (acceptance.expect.exitCode !== undefined) expecting('acceptance.exitCode', { code: acceptance.expect.exitCode })
+  const { order } = acceptance.expect
+  if (order) expectations.push(tel('span', null, 'acceptance.order', () => ({ rows: orderRows(order.rows), keys: order.by.map(orderKey).join(t('acceptance.orderThen')) })))
   if (expectations.length) then.appendChild(list(expectations))
   if (acceptance.expect.inertia) {
     then.appendChild(tel('span', 'note', 'acceptance.renders', { page: link(acceptance.expect.inertia) }))

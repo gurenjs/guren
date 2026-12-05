@@ -6,7 +6,7 @@ This page describes the plan file itself: its sections, element ids and changes,
 
 | Field | Holds |
 |---|---|
-| `planVersion` | `3`; a plan with no `triggeredBy`, `event` flow node or `expect.sideEffects` may keep `2`, and one with no `providers`, `config`, `env` or `navigation` either may keep `1` |
+| `planVersion` | `4`; a plan with no behaviour `command`, `expect.exitCode` or `expect.order` may keep `3`, one with no `triggeredBy`, `event` flow node or `expect.sideEffects` either may keep `2`, and one with no `providers`, `config`, `env` or `navigation` either may keep `1` |
 | `title`, `summary`, `locale` | What the plan is about, and the language its prose is written in (`en`, `ja`), view labels excepted |
 | `scope` | `goals` and `nonGoals` |
 | `assumptions`, `questions` | What the plan decided without being told, and what it could not decide |
@@ -100,7 +100,7 @@ A task intent names an entity, the elements it covers, and the behaviours that p
 }
 ```
 
-`kind` is one of `success`, `validation`, `unauthenticated`, `forbidden`, `not-found` and `state`. The checks count them on the routes the plan adds or alters: a route with a validator and no `validation` behaviour, or with authentication and no `unauthenticated` one, is reported. `expect` takes `status`, `redirect`, `inertia`, `errors`, `database` and `sideEffects` (see [Side effects and their triggers](#side-effects-and-their-triggers)); request `input` and database values are written as `{ "name": "body", "json": "\"Nice post\"" }`, the value as JSON text.
+`kind` is one of `success`, `validation`, `unauthenticated`, `forbidden`, `not-found` and `state`. The checks count them on the routes the plan adds or alters: a route with a validator and no `validation` behaviour, or with authentication and no `unauthenticated` one, is reported. `expect` takes `status`, `redirect`, `inertia`, `errors`, `database` and `sideEffects` (see [Side effects and their triggers](#side-effects-and-their-triggers)), and `exitCode` and `order` (see [Console commands and an order](#console-commands-and-an-order)); request `input` and database values are written as `{ "name": "body", "json": "\"Nice post\"" }`, the value as JSON text.
 
 Each behaviour becomes a test whose title carries its id in brackets. Start acceptance ids with `AC-`: `plan:verify` reports a bracketed `AC-` token that the plan does not declare, which is how a mistyped id gets caught.
 
@@ -161,6 +161,54 @@ A behaviour can expect a side effect in `expect.sideEffects`, by id: `{ "element
 A flow can draw an event as an `event` node naming its side effect, which has to be an event.
 
 These three need `planVersion` `3`, and a release that reads only versions 1 and 2 refuses them. `plan:revise` moves a plan to `3` when it adds one. `plan:status` reads each trigger against the code: it matches where the action itself, or the class it names, emits, dispatches or sends the side effect, or, for a listener, where the listener handles its event (its `static event`, or an `on()` handler). A call made from a helper method or a service does not count as the action's. A side effect with `triggeredBy` is `wired` once every trigger matches, and a listener once something also registers it for that event: an `events.listen()` of it, or an `on()` handler for the event running it. An `on()` handler for another event does not count. While a trigger has no such call it stays `present`, with a note naming the trigger (an `alter` whose triggers all lack one reads `planned`). One without `triggeredBy` is `wired` by any use of its class. A call found in the source shows the side effect is wired, never that it runs, so a match alone does not make it `verified`.
+
+## Console commands and an order
+
+A behaviour runs one thing. In place of a `route` it can name a `command`: the `commands` entry whose `make:command` call writes the console command its test runs.
+
+```json
+{ "id": "command.postsScheduled", "command": "guren make:command PostsScheduled --command posts:scheduled", "reason": "Ops list what is about to publish." }
+```
+
+```json
+{
+  "id": "AC-scheduled-publish-14",
+  "description": "posts:scheduled prints the scheduled posts soonest first, ties by id.",
+  "kind": "success",
+  "actor": "ops",
+  "command": "command.postsScheduled",
+  "given": ["a post scheduled for Friday, then two scheduled for the same time on Thursday, inserted in that order"],
+  "expect": {
+    "exitCode": 0,
+    "order": {
+      "rows": { "lines": { "separator": "tab", "fields": ["id", "title", "publishedAt"] } },
+      "by": [{ "key": "publishedAt", "direction": "asc" }, { "key": "id", "direction": "asc", "as": "number" }]
+    }
+  }
+}
+```
+
+The console name comes from the call: the name in `--command`, else the class name in kebab case without `Command`. The test runs the command through `TestApp.console()` ([Console Commands](./testing.md#console-commands)). The checks refuse a behaviour whose `command`:
+
+- is not a `make:command` call, or writes into a module (`--module`);
+- is spelled another way than the name followed by its flags, as in the example above (`-c` for `--command` and `--force` are read too);
+- registers a name the kernel answers itself (`help`, `list`, `--help`, `-h`), or one a second command of the plan also writes.
+
+A command behaviour is `success` or `state`, and cannot be marked `alreadyHolds`, since the plan generates the command it runs. It takes no `input` and expects `exitCode`, `order`, `database` and `sideEffects`; `status`, `redirect`, `inertia` and `errors` belong to a request, and `exitCode` to a command.
+
+`expect.order` states the order of a list, on a command or on a route. It is the object `assertOrdered()` takes ([Asserting an Order](./testing.md#asserting-an-order)).
+
+| `rows` | The rows are | Allowed on |
+| --- | --- | --- |
+| `{ "lines": { "separator": "tab", "fields": [...] } }` | The lines the command prints, split on `tab`, `comma` or `space` into the named fields | A command |
+| `{ "prop": "comments" }` | A dot path into the props of the page in `expect.inertia`, whose first segment the view declares | A route that renders a page |
+| `{ "json": "data" }` | A dot path into the JSON body, `""` for the body itself | A route that renders none |
+
+`by` lists the keys in order, each with a `direction` of `asc` or `desc`; a later key breaks the ties of the ones before it. `"as": "number"` compares a printed number as a number. A key of `by` has to be one of the `fields`, and no key or field is named twice.
+
+The assertion fails on rows that could not have shown a wrong order, so the `given` decides whether the test can pass: insert the rows in another order than the expected one and, for every key after the first, include two rows equal on the keys before it. The checks warn about an order with an empty `given`.
+
+These three (`command`, `expect.exitCode`, `expect.order`) need `planVersion` `4`, and a release that reads only versions 1 to 3 refuses them. `plan:revise` moves a plan to `4` when it adds one. The `tests` step writes a command's run and an order's assertion as calls that fail until they are written. `plan:verify` does not read a `console()` or an `assertOrdered()` call yet, so it fails a behaviour that names a command or expects an order without running its test, and a step holding one does not verify in this release.
 
 ## Questions
 

@@ -132,7 +132,17 @@ export function judgeBehaviourRequests(
   for (const id of ids) {
     const files = carriers.get(id) ?? []
     const behaviour = behaviours.get(id)
-    if (files.length === 0 || !behaviour) continue
+    if (!behaviour) continue
+    // Nothing reads a `console()` or `assertOrdered()` call yet, and a test nothing reads must not verify its step (RFC 0046 §4).
+    if (behaviour.route === undefined) {
+      findings.unreadable.push(`[${id}] runs the console command ${behaviour.command}, and this CLI does not read a command's test yet`)
+      continue
+    }
+    if (behaviour.expect.order !== undefined) {
+      findings.unreadable.push(`[${id}] expects an order, and this CLI does not read an assertOrdered() call yet`)
+      continue
+    }
+    if (files.length === 0) continue
     const planned = plan.routes.find((route) => route.id === behaviour.route)
     if (!planned) {
       findings.unreadable.push(`[${id}] names ${behaviour.route}, which is not a route of the plan`)

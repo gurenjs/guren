@@ -58,6 +58,7 @@ export type PlanReferenceField =
   | 'navigation.policy'
   | 'task.covers'
   | 'acceptance.route'
+  | 'acceptance.command'
   | 'acceptance.inertia'
   | 'acceptance.sideEffects'
 
@@ -131,6 +132,7 @@ export const PLAN_REFERENCES: ReadonlyArray<PlanReferenceDefinition> = [
   definition('navigation.policy', 'navigation', 'can.policy', 'policies', (_site, owner) => `The policy of the entry for "${owner.route}"`, (_site, owner) => `「${owner.route}」のエントリのポリシー`),
   definition('task.covers', 'tasks', 'covers[]', null, 'The task covers', 'タスクの対象'),
   definition('acceptance.route', 'acceptance', 'route', 'routes', 'The behaviour route', '振る舞いのルート'),
+  definition('acceptance.command', 'acceptance', 'command', 'commands', 'The behaviour command', '振る舞いのコマンド'),
   definition('acceptance.inertia', 'acceptance', 'expect.inertia', 'views', 'The expected page', '期待するページ'),
   definition('acceptance.sideEffects', 'acceptance', 'expect.sideEffects[].element', 'sideEffects', 'The expected side effect', '期待する副作用'),
 ]

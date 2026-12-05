@@ -1,7 +1,8 @@
 import { join, relative } from 'node:path'
 import { consola } from 'consola'
 import type { WriterOptions } from './utils'
-import { camelCase, ensureSuffix, kebabCase, relativeImportPath, resourceName, safeModuleName, scaffoldFile } from './utils'
+import { camelCase, relativeImportPath, safeModuleName, scaffoldFile } from './utils'
+import { commandClassName, commandSignature } from './console-name'
 import { addEntryWithImport, defaultImportBinding, insertArrayArgumentEntry, insertArrayOptionEntry, type EntryPlan, type InsertResult, type RegisteredEntry } from './patch-helpers'
 import { fileExists, readIfExists } from './discovery'
 import { registersCommandsOf } from './console-check'
@@ -33,8 +34,7 @@ export async function makeCommand(name: string, options: MakeCommandOptions = {}
     dir: COMMANDS_DIR,
     suffix: 'Command',
     template: ({ normalizedName }) => {
-      const commandName = options.command ?? kebabCase(normalizedName.replace(/Command$/, ''))
-      return commandTemplate(normalizedName, commandName)
+      return commandTemplate(normalizedName, commandSignature(normalizedName, options.command))
     },
   }, options)
 }
@@ -59,7 +59,7 @@ export async function registerScaffoldedCommand(
   file: string,
   options: Pick<MakeCommandOptions, 'root'> = {},
 ): Promise<void> {
-  const className = ensureSuffix(resourceName(name).className, 'Command')
+  const className = commandClassName(name)
 
   if (options.root) {
     await registerModuleCommand(className, file, safeModuleName(options.root))
