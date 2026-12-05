@@ -185,7 +185,8 @@ export const PLAN_GENERATOR_TARGETS: Readonly<Record<string, PlanGeneratorRule |
   'make:ai-agent': 'an in-process agent, which no plan section declares',
   'make:module': 'a module skeleton, which elements in that module need before any step writes them',
   'make:channel': 'a broadcast channel, which no plan section declares',
-  'make:command': 'a console command, which no plan section declares',
+  // No section declares a console command; the rule exists so a behaviour's `command` reads the call (RFC 0046 §3).
+  'make:command': { valueFlags: ['command', 'c', ...MODULE], positional: true, targets: () => writes() },
   'make:exception': 'an exception class, which no plan section declares',
   'make:factory': {
     valueFlags: ['model', 'm', ...MODULE],

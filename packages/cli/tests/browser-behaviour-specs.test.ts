@@ -305,6 +305,13 @@ describe('a behaviour the spec cannot write is skipped, naming why', () => {
     }
   })
 
+  test('a behaviour that runs a console command', () => {
+    const { route: _route, input: _input, ...rest } = STORE
+    expect(skipped({ ...rest, command: 'command.postsScheduled', expect: { exitCode: 0 } })).toBe(
+      'AC-posts-store-1: a signed-in user creates a post: runs a console command, which no browser sends; TestApp.console() pins it',
+    )
+  })
+
   test('a GET or QUERY route', () => {
     expect(skipped(behaviour('AC-posts-index-1', 'index', { expect: { inertia: 'view.posts.index' } }))).toContain('its route is a GET')
     const views = withView('view.posts.index', { actions: [{ label: 'Search', route: 'route.posts.search' }] })

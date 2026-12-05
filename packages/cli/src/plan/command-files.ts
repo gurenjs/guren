@@ -131,7 +131,7 @@ const VALUE_WORD = /^[^\s'"`-][^\s'"`]*$/u
  * followed by another flag or by nothing. A second parser cannot follow every spelling the first accepts
  * (an empty word after a boolean is its value there), so any other form declares nothing.
  */
-function canonicalCall(rule: PlanCommandFileRule, args: readonly string[]): boolean {
+export function canonicalCall(rule: Pick<PlanCommandFileRule, 'valueFlags' | 'booleanFlags'>, args: readonly string[]): boolean {
   if (args.length === 0 || !NAME_WORD.test(args[0]!)) return false
   for (let index = 1; index < args.length; index += 1) {
     const shape = FLAG_WORD.exec(args[index]!)

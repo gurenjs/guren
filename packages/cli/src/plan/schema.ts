@@ -357,6 +357,19 @@ export const PlanCommandSchema = z.strictObject({
   reason: NonEmptySchema,
 })
 
+export const PlanOrderSchema = z.strictObject({
+  rows: z.union([
+    z.strictObject({ prop: NonEmptySchema }),
+    z.strictObject({ json: z.string() }),
+    z.strictObject({
+      lines: z.strictObject({ separator: z.enum(['tab', 'comma', 'space']), fields: z.array(NonEmptySchema).min(1) }),
+    }),
+  ]),
+  by: z
+    .array(z.strictObject({ key: NonEmptySchema, direction: z.enum(['asc', 'desc']), as: z.literal('number').optional() }))
+    .min(1),
+})
+
 export const ACCEPTANCE_KINDS = [
   'success',
   'validation',
@@ -371,7 +384,10 @@ export const AcceptanceSchema = z.strictObject({
   description: NonEmptySchema,
   kind: z.enum(ACCEPTANCE_KINDS),
   actor: NonEmptySchema,
-  route: IdSchema,
+  /** Exactly one of `route` and `command`, held on the plan: `revision.ts` omits from this object, and zod refuses `.omit()` on a refined one. */
+  route: IdSchema.optional(),
+  /** The `commands` element whose `make:command` call writes the console command this behaviour runs (RFC 0046 §3). */
+  command: IdSchema.optional(),
   given: z.array(z.string()),
   /**
    * The behaviour holds before the plan's work (a guest is already sent to sign in), so its test
@@ -400,6 +416,10 @@ export const AcceptanceSchema = z.strictObject({
      * a faked event manager it does not run.
      */
     sideEffects: z.array(z.strictObject({ element: IdSchema, times: z.number().int().min(0).optional() })).min(1).optional(),
+    /** What the command exits with; only beside `command`. */
+    exitCode: z.number().int().min(0).max(255).optional(),
+    /** The order of the rows a response or a command's output holds, as `assertOrdered()` of `@guren/testing` takes it (RFC 0046 §2). */
+    order: PlanOrderSchema.optional(),
   }),
 })
 
@@ -459,15 +479,33 @@ function holdsSectionsOfItsVersion(plan: VersionedPlanContent & { planVersion: n
   }
 }
 
+type TargetedBehaviours = { tasks: ReadonlyArray<{ acceptance: ReadonlyArray<{ route?: string; command?: string }> }> }
+
+/** A behaviour runs one thing: the route it requests or the console command it runs (RFC 0046 §3). */
+function behavioursNameOneTarget(plan: TargetedBehaviours, context: z.core.$RefinementCtx): void {
+  plan.tasks.forEach((task, taskIndex) => {
+    task.acceptance.forEach((behaviour, index) => {
+      if ((behaviour.route === undefined) !== (behaviour.command === undefined)) return
+      const message = behaviour.route === undefined ? 'needs a route or a command' : 'names a route and a command; a behaviour runs one of them'
+      context.addIssue({ code: 'custom', path: ['tasks', taskIndex, 'acceptance', index], message })
+    })
+  })
+}
+
+function refinePlan(plan: VersionedPlanContent & { planVersion: number } & TargetedBehaviours, context: z.core.$RefinementCtx): void {
+  holdsSectionsOfItsVersion(plan, context)
+  behavioursNameOneTarget(plan, context)
+}
+
 /** What a producer emits. `baseline` is absent: Guren stamps it, a model never does. */
-export const PlanDraftSchema = z.strictObject(draftShape).superRefine(holdsSectionsOfItsVersion)
+export const PlanDraftSchema = z.strictObject(draftShape).superRefine(refinePlan)
 
 export const PlanBaselineSchema = z.strictObject({
   rev: NonEmptySchema,
   contextHash: z.record(z.string(), z.string()),
 })
 
-export const PlanSchema = z.strictObject({ ...draftShape, baseline: PlanBaselineSchema }).superRefine(holdsSectionsOfItsVersion)
+export const PlanSchema = z.strictObject({ ...draftShape, baseline: PlanBaselineSchema }).superRefine(refinePlan)
 
 export type PlanDraft = z.infer<typeof PlanDraftSchema>
 export type Plan = z.infer<typeof PlanSchema>
@@ -492,6 +530,7 @@ export type PlanFlowEdge = z.infer<typeof PlanFlowEdgeSchema>
 export type PlanCommand = z.infer<typeof PlanCommandSchema>
 export type PlanTaskIntent = z.infer<typeof PlanTaskIntentSchema>
 export type PlanAcceptance = z.infer<typeof AcceptanceSchema>
+export type PlanOrder = z.infer<typeof PlanOrderSchema>
 export type PlanQuestion = z.infer<typeof PlanQuestionSchema>
 export type PlanJsonValue = z.infer<typeof PlanJsonValueSchema>
 

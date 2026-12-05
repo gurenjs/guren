@@ -215,6 +215,7 @@ class TestsEmitter {
   private readonly holding: ReadonlySet<string>
   private usesGiven = false
   private usesUnwritten = false
+  private usesClient = false
   private usesExpect = false
   /** Whether the behaviour being written has a `given()` or `unwritten()` call, either of which fails its test. */
   private placeholder = false
@@ -313,6 +314,12 @@ class TestsEmitter {
     const title = quoteString(`[${behaviour.id}] ${prose(behaviour.description)}`)
     const lines: string[] = []
     this.placeholder = false
+    if (behaviour.route === undefined) {
+      // Nothing writes the `console()` call or reads it back yet, so the case says what to write and fails (RFC 0046 §4).
+      for (const setup of behaviour.given) lines.push(this.given(setup))
+      this.leave(behaviour, `command ${behaviour.command}`, 'run it through TestApp.console() and assert what the behaviour expects', lines)
+      return `  test(${title}, async () => {\n${lines.join('\n')}\n  })`
+    }
     const route = this.plan.routes.find((candidate) => candidate.id === behaviour.route)
     if (!route) {
       // §2 refuses a behaviour naming no route before approval; this guards a plan no check has read.
@@ -320,6 +327,7 @@ class TestsEmitter {
       return ''
     }
 
+    this.usesClient = true
     for (const setup of behaviour.given) lines.push(this.given(setup))
     const user = this.needsUser(behaviour, route)
     if (user) lines.push(this.given(`the actor: ${behaviour.actor}`, { name: 'actor', type: 'object' }))
@@ -404,6 +412,8 @@ class TestsEmitter {
       if (this.databaseRow(behaviour, row, lines)) failsUnrouted = true
     }
     lines.push(...asserted)
+    // Nothing writes the `assertOrdered()` call or reads it back yet (RFC 0046 §4).
+    if (behaviour.expect.order !== undefined) this.leave(behaviour, 'order', 'assert it with assertOrdered() on the response', lines)
     if (effectsFailUnrouted) failsUnrouted = true
     if (status === 404) {
       this.leave(behaviour, 'status 404', 'a route that does not exist yet answers 404 as well, so assert what tells the two apart', lines)
@@ -443,19 +453,23 @@ class TestsEmitter {
         '  return booted',
         '}',
       ].join('\n'),
-      [
-        '/** The application, acting as `actor` when given; primed for CSRF where it is mounted. */',
-        'async function client(actor?: object): Promise<TestApp> {',
-        '  const http = actor === undefined ? await ready() : (await ready()).actingAs(actor)',
-        '  try {',
-        '    return await http.withCsrf()',
-        '  } catch (error) {',
-        '    // For an application with no CSRF middleware, which issues no XSRF-TOKEN; one mounting it with `cookie: false` is not handled.',
-        `    if (error instanceof Error && error.message.startsWith(${quoteString(PLAN_TESTS_CSRF_ABSENT)})) return http`,
-        '    throw error',
-        '  }',
-        '}',
-      ].join('\n'),
+      ...(this.usesClient
+        ? [
+          [
+            '/** The application, acting as `actor` when given; primed for CSRF where it is mounted. */',
+            'async function client(actor?: object): Promise<TestApp> {',
+            '  const http = actor === undefined ? await ready() : (await ready()).actingAs(actor)',
+            '  try {',
+            '    return await http.withCsrf()',
+            '  } catch (error) {',
+            '    // For an application with no CSRF middleware, which issues no XSRF-TOKEN; one mounting it with `cookie: false` is not handled.',
+            `    if (error instanceof Error && error.message.startsWith(${quoteString(PLAN_TESTS_CSRF_ABSENT)})) return http`,
+            '    throw error',
+            '  }',
+            '}',
+          ].join('\n'),
+          ]
+        : []),
       [
         '// A beforeAll that throws fails as one unnamed case, so the failure is printed for plan:verify and kept in',
         "// `booted` for each test to rethrow by name. Bun's hook timeout defaults to 5 s, shorter than some boots.",

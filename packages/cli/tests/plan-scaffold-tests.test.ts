@@ -262,7 +262,7 @@ describe('plan:scaffold on a tests step', () => {
     const behaviours = plan.tasks.flatMap((task) => task.acceptance)
     // Each behaviour's request reaches its own route; one request per behaviour, so the lines line up.
     const reached = [...coverage.byRoute].flatMap(([index, sites]) => sites.map((site) => [site.line, plan.routes[index]!.id] as const)).sort(([left], [right]) => left - right)
-    expect(reached.map(([, route]) => route)).toEqual(behaviours.map((behaviour) => behaviour.route))
+    expect<(string | undefined)[]>(reached.map(([, route]) => route)).toEqual(behaviours.map((behaviour) => behaviour.route))
   })
 
   // A limit of the scan, not of the skeleton: a runtime value may fail a constraint, so it is `unknown` there.

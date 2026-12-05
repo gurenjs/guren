@@ -352,6 +352,7 @@ const REFERENCE_ORDERS_WORK: Record<PlanReferenceField, boolean> = {
   'flow.node': false,
   'task.covers': false,
   'acceptance.route': false,
+  'acceptance.command': false,
   'acceptance.inertia': false,
   'acceptance.sideEffects': false,
   // Its direction depends on the side effect's kind; the ordering loop below gives it.
@@ -780,9 +781,8 @@ export function derivePlanTasks(plan: PlanDraft, options: DerivePlanTasksOptions
   const routeIds = new Set(plan.routes.map((route) => route.id))
   for (const intent of plan.tasks) {
     for (const behaviour of intent.acceptance) {
-      if (routeIds.has(behaviour.route) && hasWork.has(behaviour.route)) {
-        depend(intentTask.get(intent.id), owner.get(behaviour.route))
-      }
+      const { route } = behaviour
+      if (route !== undefined && routeIds.has(route) && hasWork.has(route)) depend(intentTask.get(intent.id), owner.get(route))
     }
   }
 

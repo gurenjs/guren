@@ -310,7 +310,7 @@ changes.
 
 | Check | Refuses |
 | --- | --- |
-| `plan:behaviour-command` | a `command` whose element is not a `make:command` call this reader reads; a call with `--module`; the names `help` and `list`; a name another call of the plan or a command class of the app already has; a behaviour of a kind other than `success` or `state`; an app with no `src/console.ts` |
+| `plan:behaviour-command` | a `command` whose element is not a `make:command` call this reader reads; a call with `--module`; the names ~~`help` and `list`~~ `help`, `--help`, `-h` and `list` (**Amended in implementation:** `ConsoleKernel.handle()` answers the two flags as a first word too, and `TestApp.console()` refuses all four); a name another call of the plan or a command class of the app already has; a behaviour of a kind other than `success` or `state`; an app with no `src/console.ts` |
 | `plan:behaviour-command-task` | behaviours of two derived tasks naming one command |
 | `plan:command-expect` | `status`, `redirect`, `inertia`, `errors` or `input` beside `command`; `exitCode` beside `route` |
 | `plan:order-rows` | `lines` beside `route`; `prop` without `expect.inertia`, or a path whose first segment the view's `props` do not declare; `json` beside `expect.inertia` or `command`; a `by` key outside `fields`; a key or a field named twice |
@@ -319,6 +319,26 @@ changes.
 A module's command is refused because its kernel registration goes through
 `defineModule({ commands })` and the project's entry, which the reader above
 does not follow yet.
+
+**Amended in implementation:** the checks land in the order their readers do.
+The first part holds what the plan alone decides: the schema, the reference,
+`plan:command-expect`, `plan:order-rows`, `plan:order-given` and the plan's
+side of `plan:behaviour-command`. The two refusals of that check that read
+the application (a command class that already has the name, an app with no
+`src/console.ts`) come with the `plan:status` reader above, and
+`plan:behaviour-command-task` with the placement below. Until `plan:verify`
+reads a `console()` and an `assertOrdered()` call (§4), it fails a behaviour
+that names a command or expects an order without a run, so no step holding
+one verifies on a test nothing checked, and the planning prompt tells a
+producer to leave both out until then. Four refusals join
+`plan:behaviour-command`: a call spelled another way than the name followed
+by its flags, the one form the reader and the registry's parser read alike
+(`canonicalCall()`), with no flag given twice; a second `make:command` call
+of the plan that writes the same class, whose file would replace the first's;
+a second one the reader cannot read, which may write the same name; and
+`alreadyHolds` on a command behaviour, since the plan generates the command
+it runs. The allowlist's character set has no
+braces, so `--command` carries a name and never a whole signature.
 
 **Where the work lands.** A command is placed in Foundation today
 (`place(foundation, 'commands', command)`), and a task with behaviours and no

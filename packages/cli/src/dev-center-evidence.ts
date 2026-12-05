@@ -74,7 +74,7 @@ export function stepTargets(plan: PlanDraft, step: Pick<PlanDerivedStep, 'elemen
   const stepActions = new Set([...actions].filter(([id, { controller }]) => ids.has(id) || ids.has(controller)).map(([id]) => id))
   const stepViews = plan.views.filter((view) => ids.has(view.id))
   const viewRoutes = new Set(stepViews.flatMap((view) => [...(view.form ? [view.form.submitsTo] : []), ...view.actions.map((entry) => entry.route)]))
-  const behaviourRoutes = new Set(plan.tasks.flatMap((task) => task.acceptance).filter((behaviour) => step.acceptanceIds.includes(behaviour.id)).map((behaviour) => behaviour.route))
+  const behaviourRoutes = new Set(plan.tasks.flatMap((task) => task.acceptance).filter((behaviour) => step.acceptanceIds.includes(behaviour.id)).flatMap((behaviour) => (behaviour.route === undefined ? [] : [behaviour.route])))
   const rendered = (route: PlanRoute): string | undefined => {
     const response = actions.get(route.action)?.action.response
     return response?.kind === 'inertia' ? response.view : undefined

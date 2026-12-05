@@ -28,7 +28,7 @@ import { PLAN_COMMAND_FORM, refusedPlanCommands } from './plan/command-allowlist
 import { planDecisionsPath, type PlanWaiver } from './plan/decisions'
 import { judgeFreshness } from './plan/freshness'
 import { hasBaseline } from './plan/render'
-import { listPlanElements, type PlanAcceptance, type PlanDraft, type PlanElementSection } from './plan/schema'
+import { listPlanElements, type PlanAcceptance, type PlanDraft, type PlanElementSection, type PlanOrder } from './plan/schema'
 import { describeDependency, HELD_STEP_REMEDY, judgeStepContext, stepInProgress, type PlanStepContext, type PlanStepContextElement } from './plan/step-context'
 import { ensurePlanStateIgnored, PLAN_STATE_DIR, planDigest, planSlug, planStatePath, readPlanState, writePlanActiveStep, type PlanActiveStep, type PlanStall, type PlanStepRecord } from './plan/state'
 import { planScaffoldCommandLine, planScaffoldCoverage, planScaffoldEntriesCommandLine, planScaffoldMountCommandLine, planScaffoldMounts } from './plan/scaffold'
@@ -532,6 +532,11 @@ function indent(text: string, pad: string): string {
   return text.split('\n').join(`\n${pad}`)
 }
 
+function describeOrder(order: PlanOrder): string {
+  const rows = 'lines' in order.rows ? `the printed lines (${order.rows.lines.fields.join(', ')}, split on ${order.rows.lines.separator})` : 'prop' in order.rows ? `the prop ${order.rows.prop}` : order.rows.json === '' ? 'the JSON body' : `the JSON body at ${order.rows.json}`
+  return `rows of ${rows} ordered by ${order.by.map((entry) => `${entry.key} ${entry.direction}${entry.as === undefined ? '' : ` as a ${entry.as}`}`).join(', then ')}`
+}
+
 function describeExpectation(behaviour: PlanAcceptance): string {
   const parts: string[] = []
   if (behaviour.expect.status !== undefined) parts.push(`status ${behaviour.expect.status}`)
@@ -545,6 +550,8 @@ function describeExpectation(behaviour: PlanAcceptance): string {
   for (const effect of behaviour.expect.sideEffects ?? []) {
     parts.push(effect.times === undefined ? `${effect.element} happens` : effect.times === 0 ? `${effect.element} does not happen` : `${effect.element} happens ${effect.times} time(s)`)
   }
+  if (behaviour.expect.exitCode !== undefined) parts.push(`exit code ${behaviour.expect.exitCode}`)
+  if (behaviour.expect.order !== undefined) parts.push(describeOrder(behaviour.expect.order))
   return parts.join('; ')
 }
 
@@ -661,10 +668,13 @@ export function formatPlanNext(report: PlanNextReport, planArgument: string): st
       lines.push('', `Behaviours${heading}:`)
       for (const behaviour of step.acceptance) {
         lines.push(`  [${behaviour.id}] ${behaviour.description}`)
-        lines.push(`      ${behaviour.kind}${behaviour.alreadyHolds ? ' (holds already)' : ''}; actor ${behaviour.actor}; route ${behaviour.route}${behaviour.given.length ? `; given ${behaviour.given.join(', ')}` : ''}; expect ${describeExpectation(behaviour)}`)
+        lines.push(`      ${behaviour.kind}${behaviour.alreadyHolds ? ' (holds already)' : ''}; actor ${behaviour.actor}; ${behaviour.command === undefined ? `route ${behaviour.route}` : `command ${behaviour.command}`}${behaviour.given.length ? `; given ${behaviour.given.join(', ')}` : ''}; expect ${describeExpectation(behaviour)}`)
       }
       if (step.kind === 'tests') {
         lines.push('  Each test requests its route through a TestApp, in its body or a function of its file it calls: plan:verify reads the requests before it runs them.')
+        if (step.acceptance.some((behaviour) => behaviour.command !== undefined || behaviour.expect.order !== undefined)) {
+          lines.push('  A command runs through TestApp.console() and an order is asserted with assertOrdered(). plan:verify reads neither call yet, so it fails a behaviour with a command or an order without a run.')
+        }
         if (step.verify.includes('tests:fail') && step.acceptance.some((behaviour) => behaviour.alreadyHolds)) {
           lines.push('  A behaviour that holds already guards what the application does today: tests:fail does not ask it to fail, and the step that runs the tests needs it to pass.')
         }
