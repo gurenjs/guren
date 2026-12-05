@@ -115,7 +115,7 @@ bunx guren change:lane --base 9f2c1ab --head 4e7d0c3
 
 `screens` タスクが prototype のフィクスチャに登録したルート([画面先行](./implementation-plan-format.md#画面先行))に、変更がアクションを与えると `route-changed` になります。記録が上の追加したルートと同じく計画どおりで、名前、メソッド、パスがフィクスチャのときと同じで、base に同じ名前の別のルートがなければ `low` になります。そのルートはフィクスチャのときから同じリクエストに応えていたので、重なりの規則は当てはめません。フィクスチャのルートは何も確かめないアクションとして記録するので、昇格は確認が増えた変更として比べられ、逆にフィクスチャへ戻すと `authorization-removed` と `validation-removed` になります。
 
-- ルートファイルの編集がルートの昇格だけなら、それだけで変更を `medium` にすることはありません。昇格とは、`prototype` のハンドラを `[Controller, 'action']` に置き換え、`bind` オプションと `.agent()` の呼び出しを足し、そのコントローラとバインドするモデルを `app/Http/Controllers/` か `app/Models/` から import し、どのルートも使わなくなった `prototype` の import を外すことです。昇格のそれぞれが、そのメソッドとパスで宣言された `route-changed` 1 件に対応している必要があります。
+- ルートファイルの編集がルートの昇格だけなら、それだけで変更を `medium` にすることはありません。昇格とは、`prototype` のハンドラを `[Controller, 'action']` に置き換え、`bind` オプション(モデルか `[Model, 'column']`)と、リテラルと名前だけを持つ `agent` オプションか `.agent()` の呼び出しを足し、そのコントローラとバインドするモデルを、解決すると `app/Http/Controllers/` か `app/Models/` に入るパスから import し、どのルートも使わなくなった `prototype` の import を外すことです。昇格のそれぞれが、そのメソッドとパスで宣言された `route-changed` 1 件に対応している必要があります。
 
 別の開いている計画も同じファイルやテーブルを対象にしているときは、レーンを変えません。
 

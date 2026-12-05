@@ -1345,6 +1345,7 @@ async function declaredPromotionEdits(
     return fact.code === 'route-changed' && fact.declaredBy !== undefined && subject?.kind === 'route' && subject.base?.prototype === true ? [subject.route] : []
   })
   if (declared.length === 0) return promoted
+  const claims = new Map<string, RouteSecurityRecord[]>()
   for (const fact of facts) {
     const subject = subjects.get(fact)
     if (fact.code !== 'source-edited' || (subject?.kind !== 'routes-entry' && subject?.kind !== 'file') || !SOURCE_EXTENSION.test(subject.path)) continue
@@ -1352,7 +1353,11 @@ async function declaredPromotionEdits(
     const promotions = base === null || head === null ? undefined : routePromotions(base, head, subject.path)
     if (!promotions || promotions.length === 0) continue
     const matched = promotions.map((promotion) => declared.filter((route) => route.method === promotion.method && route.path === promotion.path && route.action?.endsWith(`.${promotion.action}`)))
-    if (matched.every((routes) => routes.length === 1) && new Set(matched.map((routes) => routes[0])).size === matched.length) promoted.add(subject.path)
+    if (matched.every((routes) => routes.length === 1)) claims.set(subject.path, matched.map((routes) => routes[0]!))
   }
+  // A route answers for one registration: two files, or two promotions of one file, naming it are both kept.
+  const counts = new Map<RouteSecurityRecord, number>()
+  for (const routes of claims.values()) for (const route of routes) counts.set(route, (counts.get(route) ?? 0) + 1)
+  for (const [path, routes] of claims) if (routes.every((route) => counts.get(route) === 1)) promoted.add(path)
   return promoted
 }

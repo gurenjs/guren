@@ -66,7 +66,20 @@ describe('routePromotions', () => {
     expect(routePromotions(BASE_FILE, withAgent, ROUTES_PATH)).toHaveLength(2)
   })
 
+  test('should read a keyed binding and a planned agent option as the scaffold writes them', () => {
+    const keyed = HEAD_FILE
+      .replace('bind: { id: Comment }', "bind: { id: [Comment, 'slug'] }, agent: { toolName: 'comments_destroy', readOnlyHint: false }")
+    expect(keyed).not.toBe(HEAD_FILE)
+    expect(routePromotions(BASE_FILE, keyed, ROUTES_PATH)).toHaveLength(2)
+  })
+
   test.each<[string, string]>([
+    ['a binding under a computed key', HEAD_FILE.replace('bind: { id: Comment }', 'bind: { [paramName()]: Comment }')],
+    ['an agent option that runs code', HEAD_FILE.replace('bind: { id: Comment }', 'bind: { id: Comment }, agent: describeTool()')],
+    ['an `.agent()` call that runs code', HEAD_FILE.replace(".middleware('auth')\n  authRouter.delete", ".middleware('auth').agent(describeTool())\n  authRouter.delete")],
+    ['an import that leaves the models directory', HEAD_FILE.replace("from '../app/Models/Post.js'", "from '../app/Models/../Support/Post.js'")],
+    ['an import from outside the application', HEAD_FILE.replace("from '../app/Models/Post.js'", "from '../../other/app/Models/Post.js'")],
+    ['a registration through a computed member', HEAD_FILE.replace(/\n\}\n$/u, "\n  router['get']('/comments', (c) => c.text('all'))\n}\n")],
     ['another route name', HEAD_FILE.replace("name: 'comments.destroy'", "name: 'comments.remove'")],
     ['another path', HEAD_FILE.replace("'/comments/:id'", "'/comments/:comment'")],
     ['a route more', HEAD_FILE.replace(/\n\}\n$/u, "\n  router.get('/comments', [CommentController, 'store'])\n}\n")],
@@ -83,6 +96,14 @@ describe('routePromotions', () => {
   ])('should read nothing for a head with %s', (_why, head) => {
     expect(head).not.toBe(HEAD_FILE)
     expect(routePromotions(BASE_FILE, head, ROUTES_PATH)).toBeUndefined()
+  })
+
+  test('should read nothing when an `.agent()` call comes off a route that stays where it was', () => {
+    const route = "\n  router.get('/health', [HealthController, 'show']).name('health')"
+    const base = BASE_FILE.replace(/\n\}\n$/u, `${route}.agent({ toolName: 'health' })\n}\n`)
+    const head = HEAD_FILE.replace(/\n\}\n$/u, `${route}\n}\n`)
+    expect(routePromotions(base, HEAD_FILE.replace(/\n\}\n$/u, `${route}.agent({ toolName: 'health' })\n}\n`), ROUTES_PATH)).toHaveLength(2)
+    expect(routePromotions(base, head, ROUTES_PATH)).toBeUndefined()
   })
 
   test('should read nothing where the base imports no `prototype`, or nothing moved off it', () => {
@@ -203,5 +224,16 @@ describe('applyPlanDeclarations on a promotion', () => {
     // Without the tool in the plan, the route and its tool stay with a person.
     const unplanned = await applyPlanDeclarations([...facts, agent], subjects, only(), heads(), bases())
     expect(unplanned.filter((fact) => fact.lane === 'medium').map((fact) => fact.code)).toEqual(['source-edited', 'route-changed', 'agent-tool'])
+  })
+
+  test('should keep two routes files that promote the same registration, since one route record answers for one', async () => {
+    const LEGACY = 'routes/legacy.ts'
+    const { facts, subjects } = promotionFacts()
+    const legacy: ChangeFact = { code: 'source-edited', lane: 'medium', files: [LEGACY], evidence: 'path', message: `${LEGACY} modified` }
+    subjects.set(legacy, { kind: 'file', path: LEGACY, edited: true })
+    const head = read({ [ROUTES_PATH]: HEAD_FILE, [LEGACY]: HEAD_FILE, 'app/Http/Controllers/CommentController.ts': CONTROLLER, 'app/Models/Post.ts': POST_MODEL })
+    const result = await applyPlanDeclarations([...facts, legacy], subjects, only(), head, read({ [ROUTES_PATH]: BASE_FILE, [LEGACY]: BASE_FILE }))
+
+    expect(result.filter((fact) => fact.code === 'source-edited').flatMap((fact) => fact.files)).toEqual([ROUTES_PATH, LEGACY])
   })
 })

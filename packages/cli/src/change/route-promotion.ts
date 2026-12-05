@@ -4,7 +4,9 @@
  * left out, and the imports of what those name. Anything else in the file keeps it `source-edited`.
  */
 
-import type { CallExpression, Expression, File, ImportDeclaration, Node, ObjectExpression, Statement } from '@babel/types'
+import { posix } from 'node:path'
+
+import type { CallExpression, Expression, File, ImportDeclaration, Node, ObjectExpression, ObjectProperty, Statement } from '@babel/types'
 
 import { canonicalSyntax, referencedIdentifiers, sameComments } from '../ast-walk'
 import { parseSourceFile } from '../parse-cache'
@@ -20,8 +22,8 @@ export interface RoutePromotion {
 
 const ROUTE_METHODS = new Set(['get', 'post', 'put', 'patch', 'delete', 'query'])
 const FRAMEWORK_MODULES = new Set(['@guren/core', '@guren/server'])
-// What a promotion may import: a controller or a model of the application, by an `@/` or relative specifier.
-const PROMOTION_IMPORT = /^(?:@\/|\.{1,2}\/)(?:.*\/)?app\/(?:Http\/Controllers|Models)\//u
+// What a promotion may import: a root controller or model file, as the specifier resolves from the routes file.
+const PROMOTION_DIRS = ['app/Http/Controllers/', 'app/Models/']
 
 /** A registration `<router>.<method>(path, [options,] handler)`, whatever chain it sits in. */
 function isRegistration(node: Node): node is CallExpression {
@@ -70,7 +72,34 @@ function chainedRegistration(node: Expression, promoted: ReadonlySet<CallExpress
   return undefined
 }
 
-/** `node` with every `.agent(…)` chained onto a promoted registration taken off, in place. */
+/** A value that runs nothing when evaluated: literals, names, and arrays and objects of them under plain keys. */
+function inert(node: Node | null | undefined): boolean {
+  if (!node) return false
+  switch (node.type) {
+    case 'StringLiteral':
+    case 'NumericLiteral':
+    case 'BooleanLiteral':
+    case 'NullLiteral':
+    case 'Identifier':
+      return true
+    case 'TemplateLiteral':
+      return node.expressions.length === 0
+    case 'ArrayExpression':
+      return node.elements.every((element) => element !== null && element.type !== 'SpreadElement' && inert(element))
+    case 'ObjectExpression':
+      return node.properties.every((property) => plainProperty(property) && inert(property.value))
+    default:
+      return false
+  }
+}
+
+function plainProperty(property: ObjectExpression['properties'][number]): property is ObjectProperty {
+  return property.type === 'ObjectProperty' && !property.computed && (property.key.type === 'Identifier' || property.key.type === 'StringLiteral')
+}
+
+const keyName = (property: ObjectProperty): string => (property.key as { name?: string; value?: string }).name ?? (property.key as { value: string }).value
+
+/** `node` with every inert `.agent(…)` chained onto a promoted registration taken off, in place. */
 function withoutAgent(node: unknown, promoted: ReadonlySet<CallExpression>): unknown {
   if (Array.isArray(node)) return node.map((child) => withoutAgent(child, promoted))
   if (!node || typeof node !== 'object') return node
@@ -79,7 +108,10 @@ function withoutAgent(node: unknown, promoted: ReadonlySet<CallExpression>): unk
     const call = value as unknown as CallExpression
     const callee = call.callee
     if (callee.type === 'MemberExpression' && !callee.computed && callee.property.type === 'Identifier' && callee.property.name === 'agent'
-      && chainedRegistration(callee.object, promoted) !== undefined) return withoutAgent(callee.object, promoted)
+      && chainedRegistration(callee.object, promoted) !== undefined) {
+      // An argument that ran code would be an edit the route's record cannot show; it stays and fails the comparison.
+      if (call.arguments.length === 1 && inert(call.arguments[0])) return withoutAgent(callee.object, promoted)
+    }
   }
   for (const [key, child] of Object.entries(value)) {
     if (key === 'loc' || key.endsWith('Comments')) continue
@@ -88,20 +120,33 @@ function withoutAgent(node: unknown, promoted: ReadonlySet<CallExpression>): unk
   return value
 }
 
-/** The names a removed `bind` option binds its parameters to; `undefined` unless each is a plain identifier. */
-function bindNames(options: ObjectExpression): { names: string[]; rest: ObjectExpression['properties'] } | undefined {
+/**
+ * The options a promotion adds taken off: `bind`, each parameter under a plain key to a model name or to
+ * `[Model, 'column']` as the scaffold writes a keyed binding, and an inert `agent`. The model names are returned;
+ * `undefined` when either holds anything else.
+ */
+function promotionOptions(options: ObjectExpression): { names: string[]; rest: ObjectExpression['properties'] } | undefined {
   const names: string[] = []
   const rest: ObjectExpression['properties'] = []
   for (const property of options.properties) {
-    const isBind = property.type === 'ObjectProperty' && !property.computed && property.key.type === 'Identifier' && property.key.name === 'bind'
-    if (!isBind) {
+    const key = plainProperty(property) ? keyName(property) : undefined
+    if (key === 'agent') {
+      if (!inert((property as ObjectProperty).value)) return undefined
+      continue
+    }
+    if (key !== 'bind') {
       rest.push(property)
       continue
     }
-    if (property.value.type !== 'ObjectExpression') return undefined
-    for (const entry of property.value.properties) {
-      if (entry.type !== 'ObjectProperty' || entry.value.type !== 'Identifier') return undefined
-      names.push(entry.value.name)
+    const value = (property as ObjectProperty).value
+    if (value.type !== 'ObjectExpression') return undefined
+    for (const entry of value.properties) {
+      if (!plainProperty(entry)) return undefined
+      const model = entry.value.type === 'Identifier' ? entry.value
+        : entry.value.type === 'ArrayExpression' && entry.value.elements.length === 2 && entry.value.elements[1]?.type === 'StringLiteral' && entry.value.elements[0]?.type === 'Identifier' ? entry.value.elements[0]
+          : undefined
+      if (!model) return undefined
+      names.push(model.name)
     }
   }
   return { names, rest }
@@ -136,10 +181,10 @@ export function routePromotions(base: string, head: string, path: string): Route
     promoted.add(call)
     promotedBase.add(was)
     call.arguments[call.arguments.length - 1] = { ...previous }
-    // The fixture registration has no binding: the option goes, and with it an options object that held nothing else.
+    // The fixture registration has no binding or tool: the options go, and with them an options object that held nothing else.
     const options = call.arguments.length === 3 ? call.arguments[1] : undefined
     if (options?.type === 'ObjectExpression') {
-      const bound = bindNames(options)
+      const bound = promotionOptions(options)
       if (!bound) return undefined
       for (const name of bound.names) importable.add(name)
       options.properties = bound.rest
@@ -160,7 +205,7 @@ export function routePromotions(base: string, head: string, path: string): Route
       body.push(node)
       continue
     }
-    if (!importsForPromotion(node, importable, read, local)) return undefined
+    if (!importsForPromotion(node, importable, read, local, path)) return undefined
   }
   after.program.body = body
   // The `prototype` binding goes once nothing is on a fixture; one still in use stays in the head as in the base.
@@ -169,8 +214,11 @@ export function routePromotions(base: string, head: string, path: string): Route
 }
 
 /** An added import declaration of the controllers and models the promotions name, and nothing else. */
-function importsForPromotion(node: ImportDeclaration, importable: ReadonlySet<string>, read: ReadonlySet<string>, local: string): boolean {
-  if (node.importKind === 'type' || !PROMOTION_IMPORT.test(node.source.value) || node.specifiers.length === 0) return false
+function importsForPromotion(node: ImportDeclaration, importable: ReadonlySet<string>, read: ReadonlySet<string>, local: string, path: string): boolean {
+  if (node.importKind === 'type' || node.specifiers.length === 0) return false
+  const specifier = node.source.value
+  const resolved = specifier.startsWith('@/') ? posix.normalize(specifier.slice(2)) : specifier.startsWith('./') || specifier.startsWith('../') ? posix.join(posix.dirname(path), specifier) : undefined
+  if (resolved === undefined || !PROMOTION_DIRS.some((dir) => resolved.startsWith(dir))) return false
   return node.specifiers.every((specifier) => {
     if (specifier.type === 'ImportNamespaceSpecifier' || (specifier.type === 'ImportSpecifier' && specifier.importKind === 'type')) return false
     const name = specifier.local.name
