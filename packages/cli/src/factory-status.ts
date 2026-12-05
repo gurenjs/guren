@@ -5,7 +5,7 @@
  * as `change:policy --check` does, so the command runs the application's registration.
  */
 import { readdir, readFile, stat } from 'node:fs/promises'
-import { join, relative, resolve } from 'node:path'
+import { join, posix, relative, resolve } from 'node:path'
 
 import { loadAgentTemplates, installedHarnessComponents } from './agent-harness'
 import { planComponents } from './agent-targets'
@@ -55,6 +55,7 @@ const ISSUE_TEMPLATES = ['feature', 'defect'] as const
 const TEMPLATE_EXTENSIONS = ['.md', '.yml', '.yaml']
 const EVIDENCE_COMMAND = /\bguren\s+change:evidence\b/u
 const BARE_GATE = /\bguren\s+gate\b/u
+const SWEEP_COMMAND = /\bguren\s+sweep\b/u
 
 interface Layout {
   cwd: string
@@ -139,19 +140,33 @@ function workflowScripts(text: string): string[] | undefined {
   return scripts
 }
 
-async function verify(layout: Layout): Promise<FactoryStageStatus> {
+interface Workflows {
+  dir: string
+  names: string[]
+  /** Each workflow that parsed, with its enabled steps' scripts, in name order. */
+  parsed: Array<{ shown: string; scripts: string[] }>
+  unparsed: string[]
+}
+
+async function readWorkflows(layout: Layout): Promise<Workflows> {
   const dir = join(layout.root, '.github/workflows')
   const names = (await readdir(dir).catch(() => [] as string[])).filter((name) => name.endsWith('.yml') || name.endsWith('.yaml')).sort()
-  const read = [`${layout.show(dir)}/`]
+  const parsed: Workflows['parsed'] = []
   const unparsed: string[] = []
-  let gate: string | undefined
   for (const name of names) {
     const scripts = workflowScripts(await readFile(join(dir, name), 'utf8').catch(() => ''))
     const shown = layout.show(join(dir, name))
-    if (scripts === undefined) {
-      unparsed.push(shown)
-      continue
-    }
+    if (scripts === undefined) unparsed.push(shown)
+    else parsed.push({ shown, scripts })
+  }
+  return { dir, names, parsed, unparsed }
+}
+
+async function verify(layout: Layout, workflows: Workflows): Promise<FactoryStageStatus> {
+  const { dir, names, unparsed } = workflows
+  const read = [`${layout.show(dir)}/`]
+  let gate: string | undefined
+  for (const { shown, scripts } of workflows.parsed) {
     if (scripts.some((script) => EVIDENCE_COMMAND.test(script))) return { stage: 'verify', status: 'ready', read, detail: `${shown} runs change:evidence` }
     if (gate === undefined && scripts.some((script) => BARE_GATE.test(script))) gate = shown
   }
@@ -161,6 +176,41 @@ async function verify(layout: Layout): Promise<FactoryStageStatus> {
   const unread = unparsed.length > 0 ? `; ${unparsed.join(', ')} did not read as a workflow` : ''
   if (gate) return { stage: 'verify', status: 'partial', read, detail: `${gate} runs the bare gate, which gathers no evidence${unread}`, fix }
   return { stage: 'verify', status: unparsed.length > 0 ? 'unknown' : 'missing', read, detail: `no enabled workflow step runs change:evidence or the gate${unread}`, fix }
+}
+
+const ECHO = /^\s*(?:echo|printf)\b/u
+const withoutInlineComment = (line: string): string => line.replace(/\s#.*$/u, '')
+
+/** The application a sweep line reads, from the repository root: its `--app`, else the directory a `cd` on the line enters. */
+function sweepTarget(line: string): string {
+  const dir = /(?:^|[;&|]\s*)cd\s+(?:"([^"]+)"|'([^']+)'|(\S+))/u.exec(line)
+  const app = /\s--app(?:\s+|=)(?:"([^"]+)"|'([^']+)'|(\S+))/u.exec(line)
+  const base = dir ? (dir[1] ?? dir[2] ?? dir[3])! : '.'
+  return posix.normalize(app ? posix.join(base, (app[1] ?? app[2] ?? app[3])!) : base).replace(/^\.$/u, '').replace(/\/$/u, '')
+}
+
+/** Ready once a workflow files this application's sweep issues and its monthly numbers; a sweep that only reads files nothing for intake. */
+function maintain(layout: Layout, workflows: Workflows): FactoryStageStatus {
+  const read = [`${layout.show(workflows.dir)}/`]
+  let reads: string | undefined
+  let filesOnly: string | undefined
+  const app = layout.nested ? toPosixRelative(layout.root, layout.cwd) : ''
+  for (const { shown, scripts } of workflows.parsed) {
+    const sweeps = scripts.flatMap((script) => script.split('\n')).map(withoutInlineComment).filter((line) => SWEEP_COMMAND.test(line) && !ECHO.test(line) && sweepTarget(line) === app)
+    // The flags are read from the sweep's own command, not from what else the line runs after `&&` or `;`.
+    const own = sweeps.map((line) => line.split(/&&|\|\||[;|]/u).find((part) => SWEEP_COMMAND.test(part)) ?? '')
+    const files = own.filter((part) => /\s--file\b/u.test(part))
+    if (files.some((part) => /\s--numbers\b/u.test(part))) return { stage: 'maintain', status: 'ready', read, detail: `${shown} files the sweep's issues and the monthly numbers` }
+    if (filesOnly === undefined && files.length > 0) filesOnly = shown
+    if (reads === undefined && sweeps.length > 0) reads = shown
+  }
+  const fix = layout.nested
+    ? `add a scheduled workflow under ${layout.show(workflows.dir)} running bunx guren sweep --file --numbers --app ${toPosixRelative(layout.root, layout.cwd)}`
+    : 'bunx guren add review'
+  const unread = workflows.unparsed.length > 0 ? `; ${workflows.unparsed.join(', ')} did not read as a workflow` : ''
+  if (filesOnly) return { stage: 'maintain', status: 'partial', read, detail: `${filesOnly} files the sweep's issues without --numbers, so no month's numbers are kept${unread}`, fix: `add --numbers to the sweep step of ${filesOnly}, with pull-requests: read and actions: read on its job and fetch-depth: 0 on its checkout` }
+  if (reads) return { stage: 'maintain', status: 'partial', read, detail: `${reads} runs guren sweep without --file, so it files no issue${unread}`, fix }
+  return { stage: 'maintain', status: workflows.unparsed.length > 0 ? 'unknown' : 'missing', read, detail: `no enabled workflow step runs guren sweep${unread}`, fix }
 }
 
 async function review(cwd: string, check: (cwd: string) => Promise<ReviewDocResult>): Promise<FactoryStageStatus> {
@@ -236,18 +286,19 @@ export async function repositoryRoot(cwd: string): Promise<string> {
 export async function factoryStatus(cwd: string, options: FactoryStatusOptions = {}): Promise<FactoryStatusReport> {
   const root = resolve(options.repositoryRoot ?? (await repositoryRoot(cwd)))
   const layout: Layout = { cwd, root, nested: relative(root, resolve(cwd)) !== '', show: (path) => toPosixRelative(cwd, path) }
+  const workflows = await readWorkflows(layout)
   return {
     reportVersion: FACTORY_STATUS_REPORT_VERSION,
     stages: [
       await intake(layout),
       await plan(cwd),
       await implement(cwd),
-      await verify(layout),
+      await verify(layout, workflows),
       await review(cwd, options.reviewDoc ?? ((dir) => syncReviewDoc(dir, { check: true }))),
       await merge(cwd, options),
       { stage: 'release', status: 'unknown', read: [], detail: 'release records are not written by this version (RFC 0040 deliverable 7)' },
       { stage: 'operate', status: 'unknown', read: [], detail: 'escaped-defect records are not written by this version (RFC 0040 deliverable 7)' },
-      { stage: 'maintain', status: 'unknown', read: [], detail: 'sweeps are not written by this version (RFC 0040 deliverable 7)' },
+      maintain(layout, workflows),
       await learn(cwd),
     ],
   }
