@@ -560,7 +560,6 @@ export class Application {
    * production refusal; `GUREN_PROTOTYPE_ROUTES=1` overrides it deliberately.
    */
   private async preparePrototypeRoutes(): Promise<void> {
-    if (this.container.has(PROTOTYPE_FIXTURE_BINDING)) return
     const routes = this.router.definitions().filter((route) => route.prototype)
     if (routes.length === 0) return
 
@@ -576,8 +575,9 @@ export class Application {
     if (typeof process !== 'undefined' && process.env.NODE_ENV === 'production' && process.env.GUREN_PROTOTYPE_ROUTES !== '1') {
       if (this.options.prototype !== undefined && prototypeInProduction(this.options.prototype) === 'skip') {
         // The fixture is never evaluated: these routes answer as paths nothing registers.
+        const warned = this.darkRoutes.length > 0
         this.darkRoutes = routes.map((route) => ({ method: route.method, path: route.path, ...(route.name ? { name: route.name } : {}) }))
-        console.warn(`[guren] ${routes.length} route(s) on the prototype fixture are not served in production and answer 404: ${routes.map(describe).join(', ')}.`)
+        if (!warned) console.warn(`[guren] ${routes.length} route(s) on the prototype fixture are not served in production and answer 404: ${routes.map(describe).join(', ')}.`)
         return
       }
       throw new Error(
@@ -588,6 +588,8 @@ export class Application {
       )
     }
 
+    // A retry after a failed mount reuses the bound fixture, judged against the production rule above first.
+    if (this.container.has(PROTOTYPE_FIXTURE_BINDING)) return
     if (!this.options.prototype) {
       throw new Error(
         `Route ${describe(routes[0]!)} uses the prototype handler, but createApp() has no \`prototype\` option. `

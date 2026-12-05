@@ -453,8 +453,8 @@ async function detectPrototypeRoutes(context: DoctorRuleContext): Promise<Doctor
   }
 
   const listed = backlog.map((route) => `${route.method} ${route.path}${route.name ? ` (${route.name})` : ''}`).join(', ')
-  // Only the manifest can show `inProduction: 'skip'`; the routes file read alone stays a failure.
-  if (backlog.every((route) => route.prototypeInProduction === 'skip')) {
+  // Only the manifest can show `inProduction: 'skip'`; the routes file read alone stays a failure. An unnamed one fails every boot.
+  if (backlog.every((route) => route.prototypeInProduction === 'skip' && route.name)) {
     return { ...createCheck(
       key,
       title,

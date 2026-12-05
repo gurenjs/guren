@@ -160,7 +160,7 @@ function linkEntries(router: Router, entries: readonly NavigationEntry[], dark: 
       hidden(`is a ${route.method} route, and a link can only follow a GET`)
     } else if (!isParameterlessPath(route.path)) {
       hidden(`has a path parameter (${route.path}), which an entry cannot fill`)
-    } else if (dark.some((entry) => entry.method === route.method && entry.path === route.path)) {
+    } else if (dark.some((darkRoute) => darkRoute.name === route.name && darkRoute.method === route.method && darkRoute.path === route.path)) {
       hidden('is on its prototype fixture, which this process does not serve')
     } else {
       links.push({ label: entry.label, path: route.path, show: entry.show })

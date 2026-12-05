@@ -261,6 +261,12 @@ describe("prototype: { inProduction: 'skip' } (RFC 0040 §5)", () => {
     }
   }
 
+  class HomeController extends Controller {
+    async index() {
+      return this.inertia('Home' as never, {} as never)
+    }
+  }
+
   const routeMiddlewareCalls: string[] = []
 
   function skipRoutes(router: Router): void {
@@ -268,8 +274,10 @@ describe("prototype: { inProduction: 'skip' } (RFC 0040 §5)", () => {
       routeMiddlewareCalls.push('posts.create')
       await next()
     })
+    router.post('/posts', { name: 'posts.store', body: z.object({ title: z.string().min(1) }) }, prototype)
     router.get('/posts/:id', [PostController, 'show']).name('posts.show')
     router.get('/real', [RealController, 'index']).name('real')
+    router.get('/', [HomeController, 'index']).name('home')
   }
 
   function skipApp(extra: { config?: NonNullable<ConstructorParameters<typeof Application>[0]>['config'] } = {}) {
@@ -279,7 +287,10 @@ describe("prototype: { inProduction: 'skip' } (RFC 0040 §5)", () => {
       prototype: {
         load: async () => {
           loads.push('loaded')
-          return { default: fixture({ routes: { 'posts.create': ({ page }: PrototypeServerContext) => page({ id: 'posts/Create' }, {}) } }) }
+          return { default: fixture({ routes: {
+            'posts.create': ({ page }: PrototypeServerContext) => page({ id: 'posts/Create' }, {}),
+            'posts.store': ({ redirect }: PrototypeServerContext) => redirect('posts.create'),
+          } }) }
         },
         inProduction: 'skip',
       },
@@ -298,7 +309,10 @@ describe("prototype: { inProduction: 'skip' } (RFC 0040 §5)", () => {
       await app.boot()
 
       expect(loads).toEqual([])
-      expect(app.darkPrototypeRoutes()).toEqual([{ method: 'GET', path: '/posts/new', name: 'posts.create' }])
+      expect(app.darkPrototypeRoutes()).toEqual([
+        { method: 'GET', path: '/posts/new', name: 'posts.create' },
+        { method: 'POST', path: '/posts', name: 'posts.store' },
+      ])
       const messages = (warn.mock.calls as unknown[][]).map((call) => String(call[0]))
       expect(messages.some((message) => message.includes('GET /posts/new (posts.create)') && message.includes('answer 404'))).toBe(true)
 
@@ -306,6 +320,10 @@ describe("prototype: { inProduction: 'skip' } (RFC 0040 §5)", () => {
       expect(dark.status).toBe(404)
       expect(await dark.text()).not.toContain('shown')
       expect(routeMiddlewareCalls).toEqual([])
+
+      // An empty body would fail the contract with 422; the dark route answers before the contract runs.
+      const store = await app.fetch(new Request('http://example.com/posts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }))
+      expect(store.status).toBe(404)
 
       expect(await (await app.fetch(new Request('http://example.com/posts/7'))).json()).toEqual({ shown: '7' })
       expect((await app.fetch(new Request('http://example.com/real'))).status).toBe(200)
@@ -362,6 +380,10 @@ describe("prototype: { inProduction: 'skip' } (RFC 0040 §5)", () => {
 
       const messages = (warn.mock.calls as unknown[][]).map((call) => String(call[0]))
       expect(messages.some((message) => message.includes('"New post" is hidden') && message.includes('prototype fixture'))).toBe(true)
+      const page = await app.fetch(inertiaGet('http://example.com/'))
+      expect(page.status).toBe(200)
+      const navigation = ((await page.json()) as { props: { navigation: Array<{ label: string }> } }).props.navigation
+      expect(navigation.map((item) => item.label)).toEqual(['Real'])
     } finally {
       warn.mockRestore()
     }

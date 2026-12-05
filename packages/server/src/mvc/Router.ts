@@ -766,7 +766,8 @@ export class Router<in M extends string = never> {
     const prepared = this.registry.map((route) => {
       if (options.darkPrototypes && isPrototypeHandler(route.handler)) {
         const dark: MiddlewareHandler = async (c) => c.notFound()
-        return { route, chain: [markRouterRouteEntry(guardDispatchedRoute(route, dark, this.registry))] }
+        // No dispatch guard either: its 400 for a misrouted tool call would tell a dark path from an absent one.
+        return { route, chain: [markRouterRouteEntry(dark)] }
       }
       const resolvedMiddlewares = this.resolveMiddlewareNames(route.routeMiddlewareNames)
       const handler = isPrototypeHandler(route.handler)
