@@ -483,6 +483,7 @@ export async function readSecurityRecords(cwd: string): Promise<SecurityRecords 
       path: route.path,
       ...(route.name ? { name: route.name } : {}),
       module: route.module,
+      ...(route.prototype ? { prototype: true as const } : {}),
       // The class by its file and export where introspection placed it, so two classes of one name stay apart.
       ...(ref ? { action: ref.resolved === 'identity' && ref.file && ref.exportName ? `${ref.file}#${ref.exportName}.${ref.action}` : `${ref.name}.${ref.action}` } : {}),
       middleware: route.middleware.map((entry) => ({
@@ -498,7 +499,7 @@ export async function readSecurityRecords(cwd: string): Promise<SecurityRecords 
       // A model by the file and export introspection found it under, so two classes of one name stay apart; else by name.
       ...bindingsRecord(route.path, route.bindings, bindingSources, lookups),
       ...(route.agent ? { agent: route.agent } : {}),
-      handler: ref ? await actionRecord(cwd, scan, ref, reachedByName, declarations, manifest.entry.file ?? undefined) : { unread: 'an inline handler, whose body the reader does not follow' },
+      handler: route.prototype ? { authenticates: false, authorizes: [], validates: [] } : ref ? await actionRecord(cwd, scan, ref, reachedByName, declarations, manifest.entry.file ?? undefined) : { unread: 'an inline handler, whose body the reader does not follow' },
     })
   }
   return { recordVersion: SECURITY_RECORD_VERSION, routes, ...(skipped.length > 0 ? { skipped } : {}) }
