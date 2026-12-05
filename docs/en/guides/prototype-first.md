@@ -201,6 +201,14 @@ Three rules apply at boot, each a hard error naming the route:
 
 **Not in production.** The server-side state is one object per process, shared by every request, which is fine for your own dev server and for nothing else. A production boot (`NODE_ENV=production`) refuses to start while any route is still on the `prototype` handler, and `bunx guren doctor` reports those routes as a deploy blocker. `GUREN_PROTOTYPE_ROUTES=1` overrides the refusal for a deliberately fixture-backed server; the customer-facing artefact is the static build, not that.
 
+**Shipping some screens before others.** When finished features deploy while other screens are still on the fixture, give the loader with `inProduction: 'skip'`:
+
+```ts
+prototype: { load: () => import('../resources/js/prototype/index.js'), inProduction: 'skip' },
+```
+
+A production boot then never loads the fixture. Each `prototype` route stays registered where it is and answers 404, as a path nothing registers would, before its own middleware and contract run. A route registered after it (`/posts/:id` after `/posts/new`) therefore never takes its requests. The boot logs the routes it leaves dark, a navigation entry that links to one is hidden, and `bunx guren doctor` reports them as a warning rather than a blocker once the introspected app shows the option. `GUREN_PROTOTYPE_ROUTES=1` still serves the fixture, and outside production nothing changes.
+
 `bunx guren context` lists the routes still on their fixture as the **prototype backlog**, so an agent asked to implement the next screen reads the list instead of diffing controllers against routes.
 
 ## `guren check --prototype`

@@ -429,7 +429,10 @@ the routes file's routes. `guren context <Entity>` introspects only when a route
 reaches a controller class that two files declare, and never with `--routes`.
 
 `guren doctor`'s `prototype-routes` counts the introspected app's routes once a
-routes file passes the `prototype` handler.
+routes file passes the `prototype` handler. It fails while a production boot
+would refuse them, and warns when every one of them carries
+`prototypeInProduction: 'skip'` in the manifest; read from the routes file
+alone, it still fails, since the option is not read there.
 
 `guren codegen` reads the routes file unless you pass `--introspect`. The Vite
 plugin runs codegen on every edit, and the default codegen is the reference

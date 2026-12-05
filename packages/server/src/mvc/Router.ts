@@ -415,6 +415,11 @@ function partitionMiddleware(
 
 export interface RouterMountOptions {
   container?: Container
+  /**
+   * Mount each `prototype` route as a path nothing registers: `c.notFound()` with no middleware or contract in front,
+   * so it cannot be told from an unregistered path, yet a route registered after it never takes its requests.
+   */
+  darkPrototypes?: boolean
 }
 
 const RESOURCE_ACTIONS = [
@@ -759,6 +764,11 @@ export class Router<in M extends string = never> {
     // Resolve every chain before touching Hono: a bad later route must not
     // leave earlier routes mounted when the caller fixes it and retries.
     const prepared = this.registry.map((route) => {
+      if (options.darkPrototypes && isPrototypeHandler(route.handler)) {
+        const dark: MiddlewareHandler = async (c) => c.notFound()
+        // No dispatch guard either: its 400 for a misrouted tool call would tell a dark path from an absent one.
+        return { route, chain: [markRouterRouteEntry(dark)] }
+      }
       const resolvedMiddlewares = this.resolveMiddlewareNames(route.routeMiddlewareNames)
       const handler = isPrototypeHandler(route.handler)
         ? createPrototypeRouteHandler(route, {
