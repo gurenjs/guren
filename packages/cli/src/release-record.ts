@@ -143,6 +143,15 @@ function parseJson(text: string): unknown {
   }
 }
 
+/** The attempt a release artifact's name carries (0 for one named without it), or `undefined` for another artifact. */
+function releaseAttempt(name: string, environment: string, sha: string): number | undefined {
+  const prefix = `guren-release-${environment}-${sha}`
+  const lower = name.toLowerCase()
+  if (lower === prefix) return 0
+  const rest = lower.startsWith(`${prefix}-`) ? lower.slice(prefix.length + 1) : ''
+  return /^\d{1,6}$/u.test(rest) ? Number(rest) : undefined
+}
+
 /**
  * The newest run of `workflow` for this environment whose record says its deploy succeeded, read from the records the
  * runs uploaded. A run whose record cannot be read leaves the previous release unread, never a first release.
@@ -170,9 +179,8 @@ export async function findPreviousRelease(cwd: string, workflow: string, environ
     const names = await gh(['api', '--hostname', repository.host, `${repository.apiPath}/actions/runs/${run.databaseId}/artifacts?per_page=100`, '--jq', '.artifacts[] | select(.expired == false) | .name'], cwd)
     if (!names.ok) return { state: 'unavailable', reason: `gh could not list the artifacts of run ${run.databaseId} of ${workflow}.` }
     // One per attempt of the run; the last attempt's is the run's outcome.
-    const pattern = new RegExp(`^guren-release-${env.replace(/[.]/gu, '\\.')}-${run.headSha}(?:-(\\d+))?$`, 'u')
-    const artifact = names.stdout.split('\n').map((name) => name.trim()).filter((name) => pattern.test(name.toLowerCase()))
-      .sort((a, b) => Number(pattern.exec(b.toLowerCase())?.[1] ?? 0) - Number(pattern.exec(a.toLowerCase())?.[1] ?? 0))[0]
+    const artifact = names.stdout.split('\n').map((name) => name.trim()).map((name) => ({ name, attempt: releaseAttempt(name, env, run.headSha as string) }))
+      .filter((entry) => entry.attempt !== undefined).sort((a, b) => b.attempt! - a.attempt!)[0]?.name
     if (!artifact) return { state: 'unavailable', reason: `Run ${run.databaseId} of ${workflow} (${run.headSha.slice(0, 12)}) left no readable release record (expired after 90 days, or never uploaded), so whether it deployed is not known.` }
     const record = await read(repository, run.databaseId, artifact, cwd) as { commit?: unknown; deploy?: unknown; environment?: unknown } | undefined
     if (typeof record !== 'object' || record === null || record.commit !== run.headSha || typeof record.environment !== 'string' || record.environment.toLowerCase() !== env) {
@@ -368,8 +376,8 @@ export function releaseFailed(record: ReleaseRecord): string | undefined {
   return undefined
 }
 
-/** Text from GitHub or a downloaded record, inert in Markdown and in a table cell. */
-const literal = (text: string): string => escapeIssueText(text).replace(/\|/gu, '\\|')
+/** Text from GitHub or a downloaded record, inert in Markdown and in a table cell (a pipe as its entity ends no cell). */
+const literal = (text: string): string => escapeIssueText(text).replace(/\|/gu, '&#124;')
 
 export function renderReleaseMarkdown(record: ReleaseRecord): string {
   const short = (sha: string) => `\`${sha.slice(0, 12)}\``
