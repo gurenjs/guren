@@ -1,0 +1,96 @@
+name: Deploy
+# The run's title names the environment, which is how the next run finds this one as the previous release.
+run-name: Deploy ${{ inputs.environment || 'production' }}
+
+# RFC 0040 §9: each deploy keeps a release record (the commit, the pull requests and change records since the
+# previous release, the migrations added since then, the post-deploy landmark check) as an artifact and in the
+# job summary. Replace the Deploy step with this application's own deploy command; set the variable
+# GUREN_RELEASE_URL (per environment, or for the repository) to the deployed origin to check its landmarks.
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: The environment to deploy to
+        required: true
+        default: production
+  # To deploy every merge, uncomment:
+  # push:
+  #   branches:
+  #     - main
+
+# One deploy per environment at a time, never cancelled halfway.
+concurrency:
+  group: guren-deploy-${{ inputs.environment || 'production' }}
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment || 'production' }}
+    permissions:
+      contents: read
+      # To find the previous release among this workflow's runs, and each change record a pull request's run uploaded.
+      actions: read
+      pull-requests: read
+    env:
+      RELEASE_ENVIRONMENT: ${{ inputs.environment || 'production' }}
+      RELEASE_URL: ${{ vars.GUREN_RELEASE_URL }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The changes and migrations since the previous release are read from the history.
+          fetch-depth: 0
+
+      - uses: oven-sh/setup-bun@v2
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      # The newest successful run of this workflow for the environment. A run whose landmark check failed is not
+      # one, so the next record lists its changes and migrations again.
+      - name: Previous release
+        id: previous
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha=$(gh run list --workflow deploy.yml --status success --limit 100 --json headSha,displayTitle \
+            --jq "[.[] | select(.displayTitle == \"Deploy $RELEASE_ENVIRONMENT\")][0].headSha // empty") || sha=''
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+      - name: Deploy
+        id: deploy
+        run: |
+          echo "guren: replace this step with the application's deploy command" >&2
+          exit 1
+
+      - name: Check the landmarks
+        id: doctor
+        if: ${{ steps.deploy.outcome == 'success' && env.RELEASE_URL != '' }}
+        continue-on-error: true
+        run: bunx guren browser:doctor --landmarks-only --url "$RELEASE_URL" --json > "$RUNNER_TEMP/release-doctor.json"
+
+      # Written whatever the deploy did, so a failed or cancelled deploy is recorded too. The step fails when the
+      # landmark check failed, was inconclusive or did not read.
+      - name: Record the release
+        if: ${{ always() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SINCE: ${{ steps.previous.outputs.sha }}
+          DEPLOY_OUTCOME: ${{ steps.deploy.outcome || 'unknown' }}
+          DOCTOR_OUTCOME: ${{ steps.doctor.outcome }}
+        run: |
+          doctor=()
+          if [ -n "$DOCTOR_OUTCOME" ] && [ "$DOCTOR_OUTCOME" != skipped ]; then doctor=(--doctor "$RUNNER_TEMP/release-doctor.json"); fi
+          status=0
+          bunx guren release:record --environment "$RELEASE_ENVIRONMENT" --since "$SINCE" --deploy-outcome "$DEPLOY_OUTCOME" "${doctor[@]}" || status=$?
+          cat .guren/releases/release.md >> "$GITHUB_STEP_SUMMARY" || true
+          exit "$status"
+
+      - name: Upload the release record
+        if: ${{ always() && hashFiles('.guren/releases/release.json') != '' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: guren-release-${{ env.RELEASE_ENVIRONMENT }}-${{ github.sha }}
+          path: .guren/releases/release.json
+          retention-days: 90

@@ -56,6 +56,9 @@ const TEMPLATE_EXTENSIONS = ['.md', '.yml', '.yaml']
 const EVIDENCE_COMMAND = /\bguren\s+change:evidence\b/u
 const BARE_GATE = /\bguren\s+gate\b/u
 const SWEEP_COMMAND = /\bguren\s+sweep\b/u
+const RELEASE_COMMAND = /\bguren\s+release:record\b/u
+// The Deploy step `guren add review` writes, until the application's own command replaces it.
+const DEPLOY_PLACEHOLDER = /replace this step with the application's deploy command/u
 
 interface Layout {
   cwd: string
@@ -181,8 +184,8 @@ async function verify(layout: Layout, workflows: Workflows): Promise<FactoryStag
 const ECHO = /^\s*(?:echo|printf)\b/u
 const withoutInlineComment = (line: string): string => line.replace(/\s#.*$/u, '')
 
-/** The application a sweep line reads, from the repository root: its `--app`, else the directory a `cd` on the line enters. */
-function sweepTarget(line: string): string {
+/** The application a command line reads, from the repository root: its `--app`, else the directory a `cd` on the line enters. */
+function commandTarget(line: string): string {
   const dir = /(?:^|[;&|]\s*)cd\s+(?:"([^"]+)"|'([^']+)'|(\S+))/u.exec(line)
   const app = /\s--app(?:\s+|=)(?:"([^"]+)"|'([^']+)'|(\S+))/u.exec(line)
   const base = dir ? (dir[1] ?? dir[2] ?? dir[3])! : '.'
@@ -196,7 +199,7 @@ function maintain(layout: Layout, workflows: Workflows): FactoryStageStatus {
   let filesOnly: string | undefined
   const app = layout.nested ? toPosixRelative(layout.root, layout.cwd) : ''
   for (const { shown, scripts } of workflows.parsed) {
-    const sweeps = scripts.flatMap((script) => script.split('\n')).map(withoutInlineComment).filter((line) => SWEEP_COMMAND.test(line) && !ECHO.test(line) && sweepTarget(line) === app)
+    const sweeps = scripts.flatMap((script) => script.split('\n')).map(withoutInlineComment).filter((line) => SWEEP_COMMAND.test(line) && !ECHO.test(line) && commandTarget(line) === app)
     // The flags are read from the sweep's own command, not from what else the line runs after `&&` or `;`.
     const own = sweeps.map((line) => line.split(/&&|\|\||[;|]/u).find((part) => SWEEP_COMMAND.test(part)) ?? '')
     const files = own.filter((part) => /\s--file\b/u.test(part))
@@ -211,6 +214,25 @@ function maintain(layout: Layout, workflows: Workflows): FactoryStageStatus {
   if (filesOnly) return { stage: 'maintain', status: 'partial', read, detail: `${filesOnly} files the sweep's issues without --numbers, so no month's numbers are kept${unread}`, fix: `add --numbers to the sweep step of ${filesOnly}, with pull-requests: read and actions: read on its job and fetch-depth: 0 on its checkout` }
   if (reads) return { stage: 'maintain', status: 'partial', read, detail: `${reads} runs guren sweep without --file, so it files no issue${unread}`, fix }
   return { stage: 'maintain', status: workflows.unparsed.length > 0 ? 'unknown' : 'missing', read, detail: `no enabled workflow step runs guren sweep${unread}`, fix }
+}
+
+/** Ready once a workflow records this application's releases with a deploy command of its own (RFC 0040 §9). */
+function release(layout: Layout, workflows: Workflows): FactoryStageStatus {
+  const read = [`${layout.show(workflows.dir)}/`]
+  const app = layout.nested ? toPosixRelative(layout.root, layout.cwd) : ''
+  let placeholder: string | undefined
+  for (const { shown, scripts } of workflows.parsed) {
+    const lines = scripts.flatMap((script) => script.split('\n')).map(withoutInlineComment)
+    if (!lines.some((line) => RELEASE_COMMAND.test(line) && !ECHO.test(line) && commandTarget(line) === app)) continue
+    if (!scripts.some((script) => DEPLOY_PLACEHOLDER.test(script))) return { stage: 'release', status: 'ready', read, detail: `${shown} records each release` }
+    placeholder ??= shown
+  }
+  const unread = workflows.unparsed.length > 0 ? `; ${workflows.unparsed.join(', ')} did not read as a workflow` : ''
+  if (placeholder) return { stage: 'release', status: 'partial', read, detail: `${placeholder} records releases, but its Deploy step is still the template's placeholder${unread}`, fix: `replace the Deploy step of ${placeholder} with the application's deploy command` }
+  const fix = layout.nested
+    ? `add a deploy workflow under ${layout.show(workflows.dir)} running bunx guren release:record --app ${toPosixRelative(layout.root, layout.cwd)} after the deploy`
+    : 'bunx guren add review'
+  return { stage: 'release', status: workflows.unparsed.length > 0 ? 'unknown' : 'missing', read, detail: `no enabled workflow step runs guren release:record${unread}`, fix }
 }
 
 async function review(cwd: string, check: (cwd: string) => Promise<ReviewDocResult>): Promise<FactoryStageStatus> {
@@ -296,8 +318,8 @@ export async function factoryStatus(cwd: string, options: FactoryStatusOptions =
       await verify(layout, workflows),
       await review(cwd, options.reviewDoc ?? ((dir) => syncReviewDoc(dir, { check: true }))),
       await merge(cwd, options),
-      { stage: 'release', status: 'unknown', read: [], detail: 'release records are not written by this version (RFC 0040 deliverable 7)' },
-      { stage: 'operate', status: 'unknown', read: [], detail: 'escaped-defect records are not written by this version (RFC 0040 deliverable 7)' },
+      release(layout, workflows),
+      { stage: 'operate', status: 'unknown', read: [], detail: 'escaped-defect records are not read by this version (RFC 0040 §9)' },
       maintain(layout, workflows),
       await learn(cwd),
     ],

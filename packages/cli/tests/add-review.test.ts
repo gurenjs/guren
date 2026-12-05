@@ -26,7 +26,7 @@ async function createApp(): Promise<string> {
   return app
 }
 
-const WRITTEN = ['guren.review.ts', '.github/workflows/change.yml', '.github/workflows/sweep.yml', '.github/pull_request_template.md', '.github/ISSUE_TEMPLATE/feature.md', '.github/ISSUE_TEMPLATE/defect.md']
+const WRITTEN = ['guren.review.ts', '.github/workflows/change.yml', '.github/workflows/sweep.yml', '.github/workflows/deploy.yml', '.github/pull_request_template.md', '.github/ISSUE_TEMPLATE/feature.md', '.github/ISSUE_TEMPLATE/defect.md']
 
 describe('guren add review', () => {
   test('should write the workflow and the templates as shipped', async () => {
@@ -153,6 +153,24 @@ describe('guren add review', () => {
     expect(workflow).toContain('gh run list --workflow change.yml --event push --branch "$DEFAULT_BRANCH" --commit "$merge_base"')
     expect(workflow).toContain('gh run download "$run_id" --name "guren-record-$merge_base"')
     expect(workflow).toContain('args+=(--base-record "$RUNNER_TEMP/base-record/record.json")')
+    expect(workflow).not.toMatch(/run: [^\n]*\$\{\{/)
+  })
+
+  test('should record every deploy, the previous release found by its run title, and no expression inside a script', () => {
+    const workflow = reviewFileEntries().find((entry) => entry.path === '.github/workflows/deploy.yml')!.contents
+
+    expect(workflow).toContain("run-name: Deploy ${{ inputs.environment || 'production' }}")
+    expect(workflow).toContain('select(.displayTitle == \\"Deploy $RELEASE_ENVIRONMENT\\")')
+    expect(workflow).toContain('fetch-depth: 0')
+    expect(workflow).toContain('actions: read')
+    expect(workflow).toContain('pull-requests: read')
+    expect(workflow).toContain('bunx guren browser:doctor --landmarks-only --url "$RELEASE_URL" --json')
+    const record = workflow.slice(workflow.indexOf('- name: Record the release'), workflow.indexOf('- name: Upload the release record'))
+    expect(record).toContain('if: ${{ always() }}')
+    expect(record).toContain('bunx guren release:record --environment "$RELEASE_ENVIRONMENT" --since "$SINCE" --deploy-outcome "$DEPLOY_OUTCOME" "${doctor[@]}" || status=$?')
+    expect(record).toContain('cat .guren/releases/release.md >> "$GITHUB_STEP_SUMMARY"')
+    expect(workflow).toContain('name: guren-release-${{ env.RELEASE_ENVIRONMENT }}-${{ github.sha }}')
+    expect(workflow).toContain("guren: replace this step with the application's deploy command")
     expect(workflow).not.toMatch(/run: [^\n]*\$\{\{/)
   })
 
