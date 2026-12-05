@@ -22,7 +22,16 @@ interface IgnoredAdvisory {
   reason: string
 }
 
-const IGNORED_ADVISORIES: IgnoredAdvisory[] = []
+const IGNORED_ADVISORIES: IgnoredAdvisory[] = [
+  {
+    id: 'GHSA-3924-r96c-gp9w',
+    reason:
+      'minimatch >=11.0.6 <=11.0.9 matcher cache key; low. The only holder is aws-cdk-lib (`bun pm ' +
+      'why minimatch`), an optional peer and devDependency of plugin-lambda, which bundles its own ' +
+      'minimatch (bundledDependencies), so an override does not reach it. aws-cdk-lib 2.278.0, the ' +
+      'latest, bundles 11.0.9. Remove once an aws-cdk-lib release bundles minimatch >=11.0.10.',
+  },
+]
 
 const ignoredIds = new Set<string>()
 for (const entry of IGNORED_ADVISORIES) {
