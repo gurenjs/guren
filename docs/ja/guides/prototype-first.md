@@ -216,7 +216,7 @@ boot 時には次の 3 つのルールが検査されます。違反はどれも
 prototype: { load: () => import('../resources/js/prototype/index.js'), inProduction: 'skip' },
 ```
 
-こうすると、本番の boot では fixture を読み込みません。`prototype` ルートは登録された位置に残ったまま、そのルートのミドルウェアや契約より前に、何も登録されていないパスと同じく 404 を返します。そのため、後ろに登録したルート（`/posts/new` の後の `/posts/:id`）がそのリクエストを横取りすることはありません。boot はこうして止めたルートをログに出し、そこへのナビゲーションの項目は隠れます。introspect したアプリがこの指定を示していれば、`bunx guren doctor` もこれらのルートをデプロイを妨げる問題ではなく警告として報告します。`GUREN_PROTOTYPE_ROUTES=1` を付ければ従来どおり fixture で答え、本番以外では何も変わりません。
+こうすると、本番の boot では fixture を読み込みません。`prototype` ルートは登録された位置に残ったまま、そのルートのミドルウェアや契約より前に、何も登録されていないパスと同じく 404 を返します。そのため、後ろに登録したルート（`/posts/new` の後の `/posts/:id`）がそのリクエストを横取りすることはありません。boot はこうして止めたルートをログに出し、そこへのナビゲーションの項目は隠れます。introspect したアプリがこの指定を示していれば、`bunx guren doctor` もこれらのルートをデプロイを妨げる問題ではなく警告として報告します。`GUREN_PROTOTYPE_ROUTES=1` を付ければ従来どおり fixture で答え、本番以外では何も変わりません。`guren add review` が書く Deploy ワークフローは、デプロイの前に [`release:check`](./change-review.md#releasecheck) を実行します。本番の起動がこれらのルートを拒否する間はデプロイを止め、止めたまま出したルートはリリースの記録に並ぶので、昇格し忘れたルートはそこで分かります。
 
 `bunx guren context` は、まだ fixture で応答しているルートを **prototype backlog** として一覧にします。次の画面の実装を頼まれたエージェントは、コントローラーとルートを突き合わせなくても、この一覧を読めば済みます。
 
