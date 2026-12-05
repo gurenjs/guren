@@ -12,7 +12,11 @@
 > release covers HTTP (pages, Inertia, SSR, API routes, SSE). WebSockets, queue
 > workers, schedules and Amplify's managed PostgreSQL stay out of scope. Support
 > is announced only after a real Guren app answers through both a prebuilt
-> upload and a Git-connected build.
+> upload and a ~~Git-connected build~~ build run by Amplify. **Amended after the
+> spike (Appendix A):** both answered, the second from a source upload with
+> `aws amplifygen3 deploy`. A push to a connected branch started no build in
+> the spike, so the announcement covers the two CLI paths and names push
+> deploys only once one has been observed (Open Question 9).
 
 ## Problem
 
@@ -74,6 +78,8 @@ The new Amplify is that answer on AWS. From the primary sources read on
 - Quotas: 512 MB per compute package, 2,048 MB memory, 60 s per hosting
   invocation, 10 s per middleware invocation, 6 MB per SSR request
   ([quotas](https://docs.aws.amazon.com/amplify/latest/userguide/quotas-chapter.md)).
+  **Amended after the spike:** the effective limit was 25 s to the first byte
+  (Appendix A, Open Question 1).
 
 A Guren app cannot use this today for two reasons. `Application.listen()`
 serves through `Bun.serve()` (`packages/server/src/http/Application.ts`), and
@@ -119,7 +125,10 @@ Dependencies:
   the RFC process's sense.
 - `@aws-amplifygen3/adapter-nodejs` and `@aws-amplifygen3/deployment-manifest`
   as regular dependencies, since the app runs the build command after a
-  production-style install on the managed builder. Only `/build` and
+  production-style install on the managed builder. (The spike's managed build
+  ran `deploy.install`, `bun install --frozen-lockfile`, which installs
+  development dependencies too; regular dependencies stay correct for an app
+  that installs with `--production`.) Only `/build` and
   `dist/commands.js` import them. `@aws-amplifygen3/deployment-manifest/regex`
   loads a `.wasm` file relative to itself and stays external to anything Guren
   bundles.
@@ -172,7 +181,9 @@ imports would be hoisted past it). The wrapper:
    `import.meta.url` over the paths `ssrRuntimePaths()` returns. The Lambda
    build writes relative paths, which `normalizeSsrSpecifier()` in
    `InertiaEngine.ts` resolves against `process.cwd()`; the working directory of
-   Amplify compute is not documented, so nothing here depends on it.
+   Amplify compute is not documented, so nothing here depends on it. (The spike
+   saw `/var/task` hosted and `.amplify/compute/web` under the emulator, two
+   different directories, which confirms the choice.)
 
 `serveAmplify()` boots the app once, then serves it through `@hono/node-server`:
 
@@ -208,7 +219,8 @@ The contract, each point with a test:
   `newRequest()` takes an absolute `incoming.url` as the request URL as given, so
   `serveAmplify()` rewrites `incoming.url` to `https://<Host><path>` before
   handing the Node request on. No `Request` is rebuilt, and the body stream is
-  left as it is. Open Question 6 confirms that only HTTPS reaches the app.
+  left as it is. ~~Open Question 6 confirms~~ The spike confirmed that only
+  HTTPS reaches the app: the CDN answers plain HTTP with a 301.
 - A response with no `Cache-Control` header gets `Cache-Control: private, no-store`
   (section 6). Multiple `Set-Cookie` fields and the `Vary` headers Inertia sets
   pass through unchanged.
@@ -336,8 +348,14 @@ file behind them. Routes are first-match-wins:
 {
   "version": 1,
   "routes": [
-    // Vite's hashed chunks. A miss is a 404 from the static target.
-    { "source": "^/public/assets/.*$", "methods": ["GET", "HEAD"], "target": { "kind": "static" } },
+    // Vite's hashed chunks. A miss is a 404 from the static target. The CDN
+    // serves every static file with `no-cache` unless a route says otherwise.
+    {
+      "source": "^/public/assets/.*$",
+      "methods": ["GET", "HEAD"],
+      "target": { "kind": "static" },
+      "headers": { "Cache-Control": "public, max-age=31536000, immutable" }
+    },
     // Every staged file whose extension renders as a document (judged
     // case-insensitively), matched exactly, with the headers the other deploy
     // targets add.
@@ -375,6 +393,18 @@ staged file, nested files included, so an app route such as a generated
 `/feed.xml` that has no staged file keeps the headers the app sets. The `methods`
 restriction keeps a `POST /images/upload` on the app.
 
+**Added after the spike:** the hashed-chunk route sets
+`Cache-Control: public, max-age=31536000, immutable`. Without it the CDN sends
+`Cache-Control: no-cache` for every static file, Vite's content-hashed chunks
+included, so a browser revalidates each one on every visit (Appendix A). The
+other static routes keep the CDN's `no-cache`, since their names do not change
+when their content does. The spike saw `no-store` on a missing chunk's 404
+without a route header; whether a route's `headers` also land on its target's
+404 was not tested. If they do, a deploy that has not finished propagating could
+leave a year-long cached 404 for a new chunk, so PR 2's preview checks request a
+missing chunk under the header, and the header moves to a narrower mechanism if
+the 404 carries it.
+
 What the sources say about these routes, and what is still unconfirmed:
 
 - The manifest schema (`deployment-specification.json`) allows `headers` on any
@@ -385,18 +415,23 @@ What the sources say about these routes, and what is still unconfirmed:
   does". The `amplify.jsonc` reference says routes there cannot set response
   headers; that is the user-facing file, not the manifest the build writes, but
   the two disagree in spirit, so the spike checks the CDN (Open Question 8).
-- If the CDN does not apply route headers to a static target, the build does not
-  rely on it: document files are left out of `static/` and copied into the
+  **Settled by the spike:** the CDN applies a route's `headers` to a static file.
+- ~~If the CDN does not apply route headers to a static target, the build does
+  not rely on it: document files are left out of `static/` and copied into the
   compute project's `public/`, where Guren's own static serving adds the same
   headers (`packages/server/src/http/static-documents.ts`), and their routes go
-  to compute. The decision is made once, in PR 2, from the spike's result.
+  to compute. The decision is made once, in PR 2, from the spike's result.~~
+  **Amended after the spike:** not needed. Document files stay in `static/`.
 - The emulator runs a route's `fallback` when a static target finds no file,
   and matches `source` against the raw request path, before percent-decoding.
   Route sources are therefore built from each staged path percent-encoded as a
-  browser requests it, then regex-escaped.
+  browser requests it, then regex-escaped. The CDN does the same and serves the
+  file; the emulator does not find it (Appendix A).
 
 PR 2's route tests run against that emulator; the spike checks the same cases
-on the CDN.
+on the CDN. A file name that needs percent-encoding is the one case the
+emulator gets wrong, so its test asserts the route `source` the build writes
+rather than an emulator response.
 
 ### 4. Installation
 
@@ -427,6 +462,23 @@ Deploying stays with AWS: `aws amplifygen3 deploy --prebuilt --env <name>` for
 a local build (with no path it reads the folder `deploy.output_directory`
 names, per the migration guide), or a Git-connected app whose managed build
 runs `deploy.build`.
+
+**Added after the spike.** Three facts from Appendix A go into the printed
+next steps and the guide:
+
+- `aws amplifygen3 create` writes `amplify.jsonc` itself, with the `name` and
+  Bun's `bun run build` and `dist`. The printed settings replace those two
+  values. The managed build reads `deploy.*` from the repository's file, not
+  the app-level values `app get` shows.
+- The boot fails without `APP_URL` (`Env.url().requiredInProduction()`), and a
+  failed boot still reports a successful deploy, then answers 502. Production's
+  URL is known in advance (`https://<app>.amplify.app`), so the guide sets
+  `APP_URL` before the first deploy. A non-production environment's URL carries
+  a random part (`https://<env>-<random>--<app>.amplify.app`) and is known only
+  after its first deploy, so the guide deploys once, reads the URL, sets
+  `APP_URL` and deploys again.
+- A changed environment variable reaches the app only with the next deploy. The
+  guide says to redeploy after `aws amplifygen3 var set`.
 
 ### 5. Diagnostics
 
@@ -467,7 +519,14 @@ in a major, and breaks consumers with an exhaustive `switch` or a
   checks `GUREN_SERVERLESS_RUNTIME === 'amplify'` first, before the Lambda check,
   since Amplify compute may set `AWS_LAMBDA_FUNCTION_NAME`. The marker is Guren's,
   set by the build's wrapper (section 2), so detection does not depend on an
-  undocumented AWS variable.
+  undocumented AWS variable. **Amended after the spike:** the hosted compute is
+  a Lambda function that leaves `AWS_LAMBDA_FUNCTION_NAME` unset while setting
+  `AWS_LAMBDA_RUNTIME_API`, `AWS_EXECUTION_ENV` and the other `AWS_LAMBDA_*`
+  variables (Appendix A). Today's detector reads only the first, so without the
+  marker an Amplify process reads as a local one and the per-process store
+  warning stays silent. The marker is what detects Amplify; checking it first
+  stays, in case AWS starts setting the function name. No check is added on the
+  other `AWS_LAMBDA_*` variables, which a real Lambda function also sets.
 - `detectServerlessRuntime()` keeps its type and returns `undefined` on Amplify.
   It never reports `lambda` there, so `isLambda()` and `getLambdaContext()` stay
   false.
@@ -528,14 +587,20 @@ No Gen 3 page promises that an environment runs a single instance, and the
 default rate-limit store lives in process memory, so counts may be per instance. The guide requires a shared store
 (`RedisRateLimitStore` from `@guren/core/redis`). The hop count is AWS's
 statement; the spike confirms it and that a client-sent `X-Forwarded-For` entry
-cannot move the key (Open Question 5).
+cannot move the key (Open Question 5). **Confirmed on the default domain:**
+four entries every time, a client-sent value prepended, and the scaffold's
+throttle with `hops: 4` limiting one client without limiting another
+(Appendix A).
 
 **Host, scheme and `APP_URL`.** The launcher already rewrites `Host` from the
 first `X-Forwarded-Host` value. If the CDN overwrites that header, the server
 sees the public host. If it appends, the client chooses the `Host` Guren sees.
 Guren cannot tell the two apart, so exact production host authorization stays
 on, and the spike sends a forged `X-Forwarded-Host` to every hostname an
-environment answers on (Open Question 5). Three parts of Guren key on the host:
+environment answers on (Open Question 5). **On the default domain the CDN
+overwrites it** (Appendix A); custom domains and deployment-specific URLs were
+not tested and stay in the release checks, so host authorization stays on.
+Three parts of Guren key on the host:
 
 - the templates' `config/http.ts` admits only `APP_URL`'s hostname, with any
   numeric port, and exempts `/health`;
@@ -559,8 +624,9 @@ Rebuilding each request URL with `https:` (section 2) also covers URLs Guren
 builds from the request, most visibly the `X-Inertia-Location` of an asset
 version mismatch, which is `request.url` (`InertiaEngine.ts`). The opt-in
 `createForceHttpsMiddleware()` reads `X-Forwarded-Proto` before the URL; the
-guide says it is unnecessary on Amplify and mentions it only once the spike has
-seen what the CDN sends.
+guide says it is unnecessary on Amplify ~~and mentions it only once the spike
+has seen what the CDN sends~~, since the CDN redirects plain HTTP before compute
+(Appendix A).
 
 **Caching.** The edge stores a compute response only when its `Cache-Control`
 allows shared caching, and cookies are not in the default cache key. A
@@ -603,6 +669,14 @@ checks. The guide says nothing about combining the two until the spike answers.
 | 3 | `plugin-amplify.ts` installer, the CLI and server diagnostics of section 5, the WebSocket verdict, the auth scaffold and blog `clientIp()` change, `TRUST_PROXY_HOPS`, their tests. Changesets for `@guren/cli`, `@guren/server` and `@guren/core` | `guren plugin @guren/plugin-amplify` on a fresh app produces a deployable app |
 | 4 | `packages/plugin-amplify/README.md`, `docs/{en,ja}/guides/deployment.md` and `docs/{en,ja}/guides/serverless.md`, the npm trusted publisher for the package (bound to the repository's `npm` environment) | A packed, out-of-workspace install of `@guren/cli`, `@guren/plugin-amplify` and its `/server` entry builds and serves a fixture; release |
 
+**PR 1, amended after the spike:** done, with Appendix A as its record. A
+response produced by Guren came back through a prebuilt upload and through a
+build Amplify ran from an uploaded source, and Open Questions 1 to 6 and 8 have
+answers; 7 needs the Pro plan and 9 is new. A push to a connected branch
+started no build, so "from a connected Git branch" is met by the source upload
+only. The scope stands; the announcement is revised as the summary at the top
+says. PR 2 may start.
+
 The template changes in PR 3 touch `packages/cli/templates/**` and
 `packages/create-app/templates/**`, so that PR runs `audit:starter-template` and
 the starter smokes. Whether the release must republish `create-guren-app`
@@ -611,7 +685,8 @@ follows from `scripts/plan-create-app-bump.ts`, which the release checklist runs
 Each fixture carries a reachable PostgreSQL, a secret `APP_KEY`, `APP_URL`, a
 database session driver, a Redis rate-limit store and `TRUST_PROXY_HOPS=4`. The
 preview checks for PR 2 and the release, run on a prebuilt upload and on a
-Git-connected build with the AWS CLI and adapter versions recorded:
+~~Git-connected build~~ build Amplify runs (a source upload, and a push once
+Open Question 9 is answered) with the AWS CLI and adapter versions recorded:
 
 - SSR text present in the initial HTML with JavaScript disabled (a 200 also
   comes back when SSR falls back to the client), CSS applied, a lazy page's
@@ -631,7 +706,8 @@ Git-connected build with the AWS CLI and adapter versions recorded:
   authorization's answer, on every hostname the environment answers on;
 - a static SVG, HTML and XML file each carry `Content-Disposition: attachment`
   and `X-Content-Type-Options: nosniff`; an app route under a static directory
-  name still reaches the app; a missing hashed chunk is a 404;
+  name still reaches the app; a missing hashed chunk is a 404 that carries no
+  `immutable` header, while a present one does;
 - the S3 driver stores and reads a file from the built artifact;
 - a multipart upload of a few megabytes, under the 6 MB request quota, arrives
   intact through the rewritten request URL;
@@ -697,7 +773,8 @@ announcement on the spike.
 Additive. No public type changes. One behaviour changes:
 `detectServerlessRuntime()` returns `undefined` rather than `lambda` inside
 Amplify compute that sets `AWS_LAMBDA_FUNCTION_NAME`, which only a process built
-by `guren amplify:build` can be. The auth scaffold's `clientIp()` gains an
+by `guren amplify:build` can be. (The spike's compute did not set it, so today
+nothing changes there.) The auth scaffold's `clientIp()` gains an
 optional `TRUST_PROXY_HOPS`; unset, it reads the socket as before.
 
 Lambda users are not asked to move: the two plugins serve different needs
@@ -717,29 +794,152 @@ or MySQL first.
 1. **The request timeout.** The quotas page publishes 60 s per hosting
    invocation; the adapter README's 30 s default and 3 to 900 s range describe
    the adapter, not a hosted setting. The plugin documents 60 s as the ceiling,
-   and the spike measures the effective value.
+   and the spike measures the effective value. **Answered:** 25 s to the first
+   byte; a later request answers 504 at 25.1 s. A response that starts
+   streaming earlier ran to 40 s. The guide documents 25 s, not 60 s, and sends
+   longer work to a queue (dispatched to SQS, run with `@guren/plugin-lambda`)
+   or to a response that streams early.
 2. **Response limits.** No Gen 3 page states a maximum response body for
    ordinary or streamed responses. The spike records what it observes, kept
-   apart from AWS guarantees.
+   apart from AWS guarantees. **Observed:** responses of 20 MB passed, buffered
+   and streamed; a request of about 7 MB was refused with 400, a 3 MB one was
+   not.
 3. **Generic-server support across both deploy paths.** Does a Git-connected
    build provision a generic server the way a prebuilt upload does, given the
    migration guide's advice for unlisted frameworks? PR 1 is not done without
-   an answer.
+   an answer. **Answered:** a build Amplify runs serves a generic server as a
+   prebuilt upload does, shown with a source upload. Push builds are Open
+   Question 9.
 4. **The managed build's Bun.** Lockfile detection is documented; which Bun
-   version runs, and whether the app can pin it, is not.
+   version runs, and whether the app can pin it, is not. **Partly answered:**
+   1.4.5, the image's default. Pinning was not tried.
 5. **Request identity at the edge.** On the default domain, a custom domain and
    a deployment-specific URL: whether the CDN overwrites or appends a
    client-sent `X-Forwarded-Host` and `X-Forwarded-For`, and whether the client
-   is fourth from the end of `X-Forwarded-For` in every case.
+   is fourth from the end of `X-Forwarded-For` in every case. **Answered for
+   the default domain:** overwrites `X-Forwarded-Host`, prepends to
+   `X-Forwarded-For`, client fourth from the end. Custom domains and
+   deployment-specific URLs stay open for the release checks.
 6. **The scheme.** Does any plain-HTTP request reach compute, or does the CDN
-   redirect it first? `serveAmplify()` assumes the latter.
+   redirect it first? `serveAmplify()` assumes the latter. **Answered:** the
+   CDN redirects with 301.
 7. **Access control.** With IAM Identity Center or OIDC protection on, does a
    request's own `Authorization` header reach the app, and does the gate's
-   cookie?
+   cookie? **Open:** access control needs the Pro plan, which the spike did not
+   use. The guide keeps saying nothing about combining the two.
 8. **Manifest behaviour on the CDN.** The emulator applies route `headers` to a
    static target, runs `fallback` on a static miss and matches the raw path;
    does the CDN do the same? Is there a limit on the number of routes? If route
    headers do not reach static files, document files move to compute
    (section 3). If routes are limited, the build falls back to one prefix route
    per top-level directory, document files move to compute, and the collision
-   is documented.
+   is documented. **Answered except the limit:** the CDN applies route headers
+   to static files, runs `fallback` and serves percent-encoded names. Document
+   files stay static. The spike had eight routes, so a limit was not looked
+   for.
+9. **Push deploys.** With the GitHub App installed and given the repository,
+   and `env get` reporting deploy on push enabled for `main`, four pushes over
+   24 hours started no build and left no check run (Appendix A). Whether a
+   console step is missing, the preview has a defect, or something else is
+   wrong is not known. PR 4 retries it on a fresh app before the release, and
+   the guide names push deploys only if one is observed.
+
+## Appendix A: Spike results (PR 1)
+
+Run on 2026-12-02 (local) and 2026-12-04/05 (cloud), ap-northeast-1, Basic plan,
+AWS CLI 2.43.1, `@aws-amplifygen3/adapter-nodejs` 1.0.0,
+`@aws-amplifygen3/deployment-manifest` 1.0.0, `@hono/node-server` 2.1.6. The app
+was generated with `create-guren-app@1.22.5 --db postgres --mode ssr --auth`
+(`@guren/core` ^1.30, `@guren/cli` ^2.42), bundled by a hand-written script in
+the layout of section 3 and packaged with `contributeServer({ trace: false })`;
+the compute directory came to 4.4 MB. The database was a hosted PostgreSQL
+reached over the public internet. Access control (Open Question 7) is a Pro plan
+feature and was not tested.
+
+### Local, under AWS's emulator (Node 24.22.0)
+
+| Check | Result |
+|---|---|
+| Boot through AWS's launcher | OK; the boot-time migration ran; the readiness probe's `GET /` was seen |
+| Working directory | `.amplify/compute/web`, not the app root; paths from `import.meta.url` resolved, relative SSR paths would not have |
+| SSR | OK, assets under `/public/assets/` |
+| `ctx.req.url` | `https://` after `incoming.url` was rewritten |
+| Forged `X-Forwarded-Host` | the launcher put it in `Host`; host authorization answered 403 |
+| Default `Cache-Control` | `private, no-store` on pages, redirects and 404s |
+| Route `headers` on a static document | applied |
+| Directory fallback, missing hashed chunk, `POST` under a static directory | app, 404 from static, app |
+| Percent-encoded file name (`space%20name.SVG`) | 404: the emulator matches the raw path but looks the file up without decoding it |
+| Register, dashboard, logout | OK; both `Set-Cookie` fields kept; logout without a token 403 |
+| SSE | three chunks 2 s apart, each before completion |
+| Login throttle, stock scaffold | a second client using the same email was locked out (key `unknown\|<email>`) |
+| Login throttle with `resolveClientIp(ctx, { hops: 4 })` | the second client was not locked out; a prepended `X-Forwarded-For` entry did not free the first |
+| `SIGTERM` | clean shutdown within the launcher's 500 ms grace |
+
+### Hosted, prebuilt upload (`aws amplifygen3 deploy --prebuilt .amplify -e preview`)
+
+| Check | Result |
+|---|---|
+| `create` without `--git` | detected Bun and wrote `amplify.jsonc` with `bun install --frozen-lockfile`, `bun run build` and `dist`, edited by hand to the spike's build and `.amplify` |
+| First deploy | reported success; every request answered 502 because the boot threw on a missing `APP_URL` |
+| Environment variable change | not seen by the running deployment; seen after the next deploy |
+| Runtime | Lambda underneath: `/var/task/index.js`, working directory `/var/task`, Node v24.22.3, initialization type `native-http` |
+| AWS variables in compute | `AWS_LAMBDA_FUNCTION_NAME` unset; `AWS_LAMBDA_RUNTIME_API`, `AWS_LAMBDA_HTTP_ENDPOINT`, `AWS_LAMBDA_FUNCTION_MEMORY_SIZE`, `AWS_LAMBDA_INITIALIZATION_TYPE`, `AWS_EXECUTION_ENV`, credentials and `AMPLIFY_APP_NAME`, `AMPLIFY_ENVIRONMENT_NAME`, `AMPLIFY_DEPLOYMENT_ID` set |
+| Hostnames | production `https://<app>.amplify.app`; a non-production environment `https://<env>-<random>--<app>.amplify.app`, known only after its first deploy |
+| `ctx.req.url` | `https://<host>/…` |
+| Forged `X-Forwarded-Host` | replaced by the CDN with the real host; 200 |
+| `X-Forwarded-For` | always four entries: client, a CloudFront edge, an internal 10.x address, a regional address. A client-sent value is prepended, so the client stays fourth from the end, over IPv4 and IPv6 |
+| Plain HTTP | 301 to HTTPS from the CDN, before compute, for pages and static files |
+| SSR | OK |
+| Default `Cache-Control` | `private, no-store` on pages, redirects and 404s; `x-cache: Miss` on every repeat |
+| Static files | `Cache-Control: no-cache` on every one, Vite's hashed chunks included |
+| Route `headers` on a static document | `Content-Disposition: attachment` and `nosniff` applied by the CDN |
+| Percent-encoded file name | 200 (the emulator answered 404) |
+| Directory fallback, missing hashed chunk, `POST` under a static directory | app, 404 with `no-store`, app (403 CSRF) |
+| Dynamic `/feed.xml`, `HEAD /` | the app's headers; 200 |
+| Register, dashboard, logout | OK; both cookies `Secure`; logout without a token 403 |
+| SSE | three events 2 s apart, each as sent |
+| Request body | 3 MB parsed; about 7 MB refused by the platform with 400 after roughly 260 KB was uploaded |
+| Response body | 5, 7 and 20 MB answered 200, buffered and streamed |
+| Timeout | 24 s to the first byte: 200. 25 s or more: 504 at 25.1 s. A stream whose first byte comes early ran for 40 s and completed |
+| Login throttle with `hops: 4` | the sixth failure 429; a spoofed `X-Forwarded-For` stayed 429; the same email from another client was not locked out |
+
+### Hosted, managed build (`aws amplifygen3 create --git . --git-branch main`)
+
+| Check | Result |
+|---|---|
+| Connecting GitHub | refused until the AWS Amplify GitHub App was installed on the owner, a browser step |
+| Environment branches | not set by `create --git`; set by `app edit --git . --git-branch main` |
+| Build configuration | the repository's `amplify.jsonc` (`deploy.install`, `deploy.build`, `deploy.output_directory`), while `app get` kept showing the app-level `bun run build` and `dist` |
+| Install | `bun install --frozen-lockfile` from `deploy.install`, development dependencies included |
+| Bun | 1.4.5, the image's own; the app pinned none |
+| Source upload (`aws amplifygen3 deploy`, built by Amplify) | the same artifact as the prebuilt upload: SSR, document headers, working directory `/var/task`, a 24 s request answered |
+| Push to the connected branch | no deployment for four pushes over 24 hours (two empty commits, a `README.md` change, a route change), the GitHub App's access to the repository confirmed and `env get` showing deploy on push enabled for `main`. No check run or commit status appeared on any commit |
+
+### Answers to the open questions
+
+1. 25 s to the first byte, not the published 60 s. A response that starts
+   streaming earlier may run longer.
+2. Requests above roughly 6 MB are refused by the platform. Responses of at
+   least 20 MB pass, buffered and streamed. Both are observations, not AWS
+   guarantees.
+3. A managed build produces and serves a generic server: `aws amplifygen3 deploy`
+   uploads the source, Amplify builds it with the repository's `amplify.jsonc`,
+   and the result answers as a prebuilt upload does. A push to the connected
+   branch started no build in this spike, and the cause was not found. Open
+   Question 9 tracks it.
+4. Bun 1.4.5, the build image's default. Pinning was not tested.
+5. On the default domain the CDN overwrites `X-Forwarded-Host` and prepends to
+   `X-Forwarded-For`, with the client fourth from the end. Custom domains and
+   deployment-specific URLs were not tested and stay open for the release checks.
+6. The CDN redirects plain HTTP to HTTPS before compute.
+7. Not tested (Pro plan).
+8. The CDN applies route `headers` to static targets, runs `fallback` on a
+   static miss and serves percent-encoded file names. The spike had eight routes,
+   so a route count limit was not looked for.
+
+### Spike defect
+
+The spike's build emitted two routes for `favicon.svg`, one as a document route
+(with the document headers) and one as a top-level file. Nothing broke, since
+the first matched, but PR 2's route builder emits each staged file once and
+has a test for it.
