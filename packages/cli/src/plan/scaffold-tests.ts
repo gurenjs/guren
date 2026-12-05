@@ -442,13 +442,16 @@ class TestsEmitter {
         '// Rows are yours to set up and clean up: a row another test left can pass or fail a database expectation.',
         '// The beforeAll below boots the application before any hook or setup of yours runs; open a hook of your',
         '// own with `await ready()`, so a boot that fails is what each test reports rather than a database error.',
+        ...(this.plan.screens === 'first'
+          ? ['// Prototype fixtures are off: a route still on its fixture answers 501 once its middleware and contract pass.']
+          : []),
         'let booted: Promise<TestApp> | undefined',
       ].join('\n'),
       [
         '/** The booted application; once a boot fails, every call rejects with that failure. */',
         'function ready(): Promise<TestApp> {',
         `  booted ??= import('${importSpecifier(this.path, this.app.entry)}')`,
-        '    .then(({ default: app }) => TestApp.fromApp(app))',
+        `    .then(({ default: app }) => TestApp.fromApp(app${this.plan.screens === 'first' ? ', { prototypeFixtures: false }' : ''}))`,
         '    .catch((error: unknown) => {',
         `      throw new Error(\`${SKELETON_BOOT_FAILED} \${error instanceof Error ? error.message : String(error)}\`, { cause: error })`,
         '    })',
