@@ -2,24 +2,28 @@
  * A lock file holding the writer's process id, around one read, edit and atomic rename. A lock
  * whose process is alive is waited on and then reported, never broken: breaking a live holder's
  * lock loses one of two writes after both reported success. A stale lock is removed only by the
- * waiter holding `<name>.clear`, after reading it again. The board store and the navigation writer
- * hold theirs here.
+ * waiter holding `<name>.clear`, and only while it is still the file judged stale. The board store
+ * and the navigation writer hold theirs here.
  */
 
-import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import type { BigIntStats } from 'node:fs'
+import { mkdir, open, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 /** Test seam: every filesystem call the lock makes, so a test can act between two of them. */
-export const lockFs = { mkdir, readFile, rm, stat, writeFile }
+export const lockFs = { mkdir, open, readFile, rm, stat, writeFile }
 
 const LOCK_RETRY_MS = 50
 /** A lock with no id in it for this long was left by a writer that died before writing one. */
 const ABANDONED_MS = 5000
 
-async function lockHolder(path: string): Promise<number | undefined> {
-  const text = await lockFs.readFile(path, 'utf8').catch(() => '')
+function holderOf(text: string): number | undefined {
   const pid = Number.parseInt(text, 10)
   return Number.isInteger(pid) && pid > 0 ? pid : undefined
+}
+
+async function lockHolder(path: string): Promise<number | undefined> {
+  return holderOf(await lockFs.readFile(path, 'utf8').catch(() => ''))
 }
 
 function isAlive(pid: number): boolean {
@@ -40,17 +44,33 @@ async function isAbandoned(path: string): Promise<boolean> {
   return written !== undefined && Date.now() - written > ABANDONED_MS
 }
 
-/** Left by a process that has exited, or empty and old: an empty lock is a writer between creating it and writing its id. */
-async function isStale(path: string): Promise<boolean> {
-  const holder = await lockHolder(path)
-  return holder === undefined ? isAbandoned(path) : !isAlive(holder)
+/**
+ * Removes the file at `path` if its holder has exited, or it is empty and old (a writer between
+ * creating it and writing its id). Judged after the read, so a holder that released it and exited
+ * since leaves another file there: only the file read, by inode and change time, is removed.
+ */
+async function removeIfStale(path: string): Promise<void> {
+  const handle = await lockFs.open(path, 'r').catch(() => undefined)
+  if (handle === undefined) return
+  let read: BigIntStats
+  let text: string
+  try {
+    read = await handle.stat({ bigint: true })
+    text = await handle.readFile('utf8')
+  } finally {
+    await handle.close()
+  }
+  const holder = holderOf(text)
+  if (holder === undefined ? Date.now() - Number(read.mtimeMs) <= ABANDONED_MS : isAlive(holder)) return
+  const now = await lockFs.stat(path, { bigint: true }).catch(() => undefined)
+  if (now?.dev === read.dev && now.ino === read.ino && now.ctimeNs === read.ctimeNs) await lockFs.rm(path, { force: true })
 }
 
 /**
  * Removes the lock if it is still stale, holding `<path>.clear` so no other waiter removes one meanwhile.
- * Nothing can replace a stale lock while it exists, so the file read again is the one removed. Left
- * open: a writer stalled past ABANDONED_MS before writing its id is cleared as before, and a waiter
- * killed holding the token stops stale locks clearing until one is deleted by hand. False while held.
+ * A stale lock outlives its holder, so the file matched is still there for `rm`. Left open: a writer
+ * stalled past ABANDONED_MS before writing its id is cleared as before, and a waiter killed holding
+ * the token stops stale locks clearing until one is deleted by hand. False while the token is held.
  */
 async function clearStaleLock(path: string): Promise<boolean> {
   const token = `${path}.clear`
@@ -61,7 +81,7 @@ async function clearStaleLock(path: string): Promise<boolean> {
     throw error
   }
   try {
-    if (await isStale(path)) await lockFs.rm(path, { force: true })
+    await removeIfStale(path)
   } finally {
     await lockFs.rm(token, { force: true })
   }
@@ -87,13 +107,13 @@ export async function withFileLock<T>(dir: string, name: string, waitMs: number,
     const holder = await lockHolder(path)
     const stale = holder === undefined ? await isAbandoned(path) : !isAlive(holder)
     if (stale && (await clearStaleLock(path))) continue
-    if (Date.now() >= deadline) throw locked(holder === undefined ? 'another process' : `process ${holder}`)
+    if (Date.now() >= deadline) throw locked(holder === undefined ? 'another process' : `process ${holder}${stale ? ', which has exited' : ''}`)
     await new Promise((resolve) => setTimeout(resolve, LOCK_RETRY_MS))
   }
 
   try {
-    // Only the lock's one holder removes a token a killed waiter left, so it is still that token here.
-    if (await isStale(`${path}.clear`)) await lockFs.rm(`${path}.clear`, { force: true })
+    // Only the lock's one holder removes a token a killed waiter left, so the token matched is still there.
+    await removeIfStale(`${path}.clear`)
     return await run()
   } finally {
     await lockFs.rm(path, { force: true })

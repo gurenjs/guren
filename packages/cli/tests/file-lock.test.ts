@@ -28,6 +28,18 @@ async function deadPid(): Promise<number> {
   return child.pid
 }
 
+/** A process that is alive until `stop()` resolves. */
+function liveProcess(): { pid: number; stop: () => Promise<void> } {
+  const child = Bun.spawn([process.execPath, '-e', 'setTimeout(() => {}, 30000)'], { stdout: 'ignore', stderr: 'ignore' })
+  return {
+    pid: child.pid,
+    stop: async () => {
+      child.kill()
+      await child.exited
+    },
+  }
+}
+
 /** Runs `run` once each call to `name` has completed, before the lock sees its result. */
 function after(name: keyof typeof lockFs, run: (args: unknown[], result: unknown) => Promise<void>): void {
   const original = real[name] as unknown as (...args: unknown[]) => Promise<unknown>
@@ -115,5 +127,61 @@ describe('withFileLock', () => {
     await withFileLock(dir, 'x.lock', 100, async () => undefined, locked)
 
     expect(existsSync(join(dir, 'x.lock.clear'))).toBe(false)
+  })
+
+  test('should keep a lock taken after the holder it read again released it and exited', async () => {
+    const dir = await lockDir()
+    const path = join(dir, 'x.lock')
+    await writeFile(path, `${await deadPid()}\n`)
+    const holder = liveProcess()
+
+    let phase = 0
+    let takenIno: number | undefined
+    for (const name of Object.keys(real) as (keyof typeof lockFs)[]) {
+      after(name, async (args) => {
+        if (phase === 0 && name === 'writeFile' && args[0] === `${path}.clear`) {
+          phase = 1
+          // Between this waiter's two reads, a live writer clears the dead lock and takes it.
+          await real.rm(path)
+          await real.writeFile(path, `${holder.pid}\n`, { flag: 'wx' })
+        } else if (phase === 1 && (name === 'readFile' || name === 'open') && args[0] === path) {
+          phase = 2
+          // That writer releases it and exits, and another takes it, before this waiter judges what it read.
+          await holder.stop()
+          await real.rm(path)
+          await real.writeFile(path, `${process.pid}\n`, { flag: 'wx' })
+          takenIno = (await real.stat(path)).ino
+        }
+      })
+    }
+
+    await expect(withFileLock(dir, 'x.lock', 100, async () => undefined, locked)).rejects.toBeInstanceOf(Locked)
+
+    expect(phase).toBe(2)
+    expect((await stat(path)).ino).toBe(takenIno as number)
+  })
+
+  test('should keep a clear token taken after the one it read was released by a waiter that exited', async () => {
+    const dir = await lockDir()
+    const token = join(dir, 'x.lock.clear')
+    const clearer = liveProcess()
+    await writeFile(token, `${clearer.pid}\n`)
+
+    let takenIno: number | undefined
+    for (const name of Object.keys(real) as (keyof typeof lockFs)[]) {
+      after(name, async (args) => {
+        if (takenIno !== undefined || (name !== 'readFile' && name !== 'open') || args[0] !== token) return
+        // The waiter holding the token releases it and exits, and another takes it, before the holder judges what it read.
+        await clearer.stop()
+        await real.rm(token)
+        await real.writeFile(token, `${process.pid}\n`, { flag: 'wx' })
+        takenIno = (await real.stat(token)).ino
+      })
+    }
+
+    await withFileLock(dir, 'x.lock', 100, async () => undefined, locked)
+
+    expect(takenIno).toBeDefined()
+    expect((await stat(token)).ino).toBe(takenIno as number)
   })
 })
