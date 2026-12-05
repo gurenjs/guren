@@ -428,7 +428,7 @@ async function detectPrototypeRoutes(context: DoctorRuleContext): Promise<Doctor
 
   // The introspected app's routes when it registers cleanly (RFC 0026 §5), the routes file's otherwise.
   const introspected = await introspectedRoutes(context.introspection)
-  let definitions: Array<Pick<RouteDefinition, 'method' | 'path' | 'name' | 'prototype'>>
+  let definitions: Array<Pick<RouteDefinition, 'method' | 'path' | 'name' | 'prototype'> & { prototypeInProduction?: 'refuse' | 'skip' }>
   try {
     definitions = introspected.status === 'described' ? introspected.manifest.routes : await context.routeGraph()
   } catch (error) {
@@ -453,6 +453,16 @@ async function detectPrototypeRoutes(context: DoctorRuleContext): Promise<Doctor
   }
 
   const listed = backlog.map((route) => `${route.method} ${route.path}${route.name ? ` (${route.name})` : ''}`).join(', ')
+  // Only the manifest can show `inProduction: 'skip'`; the routes file read alone stays a failure. An unnamed one fails every boot.
+  if (backlog.every((route) => route.prototypeInProduction === 'skip' && route.name)) {
+    return { ...createCheck(
+      key,
+      title,
+      'warn',
+      `${backlog.length} route(s) still answer from resources/js/prototype/index.ts (${listed}); under prototype: { inProduction: 'skip' } a production boot answers them 404 until each is promoted.`,
+      { manualFix: 'Replace each prototype handler with a controller before its feature is meant to be live.' },
+    ), ...evidence }
+  }
   return { ...createCheck(
     key,
     title,
@@ -460,7 +470,7 @@ async function detectPrototypeRoutes(context: DoctorRuleContext): Promise<Doctor
     `${backlog.length} route(s) still answer from resources/js/prototype/index.ts (${listed}); a production boot refuses them.`,
     {
       fix: 'Replace each prototype handler with a controller (`bunx guren make:feature <Entity>`), or ship the static build (`bun run build:prototype`) instead of the server.',
-      manualFix: 'Replace each prototype handler with a controller, or set GUREN_PROTOTYPE_ROUTES=1 for a deliberately fixture-backed server.',
+      manualFix: "Replace each prototype handler with a controller, pass prototype: { load, inProduction: 'skip' } to createApp() to answer them 404 in production, or set GUREN_PROTOTYPE_ROUTES=1 for a deliberately fixture-backed server.",
     },
   ), ...evidence }
 }

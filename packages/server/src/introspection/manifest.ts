@@ -28,6 +28,8 @@ interface ManifestSources {
   readonly modules: ReadonlyArray<GurenModule>
   readonly authOptions?: AuthPluginOptions
   readonly hasBootCallback: boolean
+  /** `createApp({ prototype })`'s production choice, stated on each route still on its fixture. */
+  readonly prototypeInProduction?: 'refuse' | 'skip'
 }
 
 const SCHEMA_KEYS = ['params', 'query', 'body', 'output'] as const
@@ -44,7 +46,7 @@ export function buildAppManifest(sources: ManifestSources): AppManifest {
 
   const definitions = sources.router.definitions()
   const { aliases, routes: chains } = sources.router.describeMiddleware()
-  const routes = describeRoutes(definitions, chains, warnings)
+  const routes = describeRoutes(definitions, chains, warnings, sources.prototypeInProduction ?? 'refuse')
   const middlewareAliases: Record<string, MiddlewareEntry> = {}
   for (const [name, entry] of Object.entries(aliases)) middlewareAliases[name] = withAbility(entry)
 
@@ -108,6 +110,7 @@ function describeRoutes(
   definitions: RouteDefinition[],
   chains: MiddlewareEntry[][],
   warnings: ManifestWarning[],
+  prototypeInProduction: 'refuse' | 'skip',
 ): RouteEntry[] {
   return definitions.map((definition, index) => {
     const { schemas, controller, middlewareNames, module, ...rest } = definition
@@ -117,6 +120,7 @@ function describeRoutes(
       module: module ?? null,
       middleware: (chains[index] ?? []).map((middleware) => withAbility(middleware, definition.method)),
       schemas: {},
+      ...(definition.prototype ? { prototypeInProduction } : {}),
     }
 
     for (const key of SCHEMA_KEYS) {

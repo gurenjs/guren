@@ -90,7 +90,7 @@ export function defineNavigation(entries: readonly NavigationEntry[]): ConfigDef
     },
     boot: (container, resolved) => {
       const app = container.make<Application>('app')
-      const links = linkEntries(app.router, resolved.entries)
+      const links = linkEntries(app.router, resolved.entries, app.darkPrototypeRoutes())
       shareInertiaProps((ctx) => ({ navigation: () => navigationItems(ctx, links, container) }), container)
     },
   })
@@ -145,7 +145,7 @@ function assertShow(show: NavigationShow, at: string): void {
  * name, and the layout renders on every page. The path is the one `Router.route()`
  * gives, the route last named so, whatever order the routes were registered in.
  */
-function linkEntries(router: Router, entries: readonly NavigationEntry[]): LinkedEntry[] {
+function linkEntries(router: Router, entries: readonly NavigationEntry[], dark: ReadonlyArray<{ method: string; path: string; name?: string }> = []): LinkedEntry[] {
   const definitions = router.definitions()
   const links: LinkedEntry[] = []
   for (const entry of entries) {
@@ -160,6 +160,8 @@ function linkEntries(router: Router, entries: readonly NavigationEntry[]): Linke
       hidden(`is a ${route.method} route, and a link can only follow a GET`)
     } else if (!isParameterlessPath(route.path)) {
       hidden(`has a path parameter (${route.path}), which an entry cannot fill`)
+    } else if (dark.some((darkRoute) => darkRoute.name === route.name && darkRoute.method === route.method && darkRoute.path === route.path)) {
+      hidden('is on its prototype fixture, which this process does not serve')
     } else {
       links.push({ label: entry.label, path: route.path, show: entry.show })
     }
