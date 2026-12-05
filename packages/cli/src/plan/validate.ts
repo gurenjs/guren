@@ -181,12 +181,18 @@ const UNSTAMPED_COMMAND_NOTE: Bilingual = {
 /**
  * The elements no stamp covers that the application reads as the plan leaves them, each with why
  * its finding is a warning: the validators above, and a command a revision's behaviour came to run
- * after the baseline (RFC 0046 §3), whose `make:command` may have run already. A baseline is never
- * restamped, so a failure there would refuse every later approval of the plan.
+ * after the baseline (RFC 0046 §3), whose name only the file its own call writes declares. A
+ * baseline is never restamped, so a failure there would refuse every later approval of the plan.
  */
 function unstampedAtEnd(plan: Plan, app: PlanAppState): Map<string, Bilingual> {
   const atEnd = elementsAtPlannedEnd(plan, app)
-  const commands = consoleCommandTargets(plan).filter((target) => !Object.hasOwn(plan.baseline.contextHash, target.id) && atEnd.has(target.id))
+  const declared = isUnreadable(app.consoleCommands) ? app.knownConsoleCommands : app.consoleCommands
+  // Read off the declarations, since the section stays unreadable beside one signature that is no literal.
+  const ownAlone = (target: PlanAppTarget): boolean => {
+    const holders = declared.filter((entry) => entry.name === target.current)
+    return holders.length === 1 && holders[0]!.file === target.file
+  }
+  const commands = consoleCommandTargets(plan).filter((target) => !Object.hasOwn(plan.baseline.contextHash, target.id) && ownAlone(target))
   return new Map<string, Bilingual>([
     ...unstampedValidatorsAtEnd(plan, atEnd).map((id) => [id, UNSTAMPED_VALIDATOR_NOTE] as const),
     ...commands.map((target) => [target.id, UNSTAMPED_COMMAND_NOTE] as const),
@@ -1318,6 +1324,10 @@ function checkAgainstApp(plan: PlanDraft, app: PlanAppState, results: PlanCheckR
         const unconfirmedBecause = appSection === 'validators' ? VALIDATORS_LOWER_BOUND : undefined
         checkTarget({ ...target, ...placement, unconfirmedBecause }, names, results)
       }
+    }, () => {
+      if (appSection !== 'consoleCommands') return
+      // A name a signature that did read registers is a collision whatever the unread ones hold.
+      for (const target of targets) if (target.appSection === appSection) checkTarget(target, appNames(app.knownConsoleCommands), results)
     })
   }
 

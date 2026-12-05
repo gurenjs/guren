@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path'
 
 import { readAppConsoleCommands, type AppConsoleCommand } from '../src/console-commands'
 import { ParseCache } from '../src/parse-cache'
-import { consoleCommandSection } from '../src/plan/app-state'
+import { consoleCommandSection, knownConsoleCommands } from '../src/plan/app-state'
 import { createTempRoot } from './helpers'
 
 const command = (name: string, signature: string, exported = 'export default '): string =>
@@ -124,11 +124,43 @@ export const kernel = new ConsoleKernel().registerMany([ListedCommand, Renamed, 
 
     expect(reading.commands.map(({ className, name, registered }) => [className, name, registered])).toEqual([
       [null, 'anonymous', true],
-      [null, 'assigned', undefined],
-      [null, undefined, undefined],
+      ['AssignedCommand', 'assigned', false],
+      ['ComputedCommand', undefined, false],
       [null, 'expression', undefined],
     ])
-    expect(consoleCommandSection(reading)).toEqual({ unreadable: 'the static signature of a class in app/Console/Commands/ComputedCommand.ts is not a string literal that names a command' })
+    expect(consoleCommandSection(reading)).toEqual({ unreadable: 'the static signature of ComputedCommand in app/Console/Commands/ComputedCommand.ts is not a string literal that names a command' })
+    expect(knownConsoleCommands(reading).map((entry) => entry.name)).toEqual(['anonymous', 'assigned', 'expression'])
+  })
+
+  test('should read an index file, a literal computed key and an assignment over the declared signature, and no other assignment', async () => {
+    const dir = await app({
+      'app/Console/Commands/index.ts': command('IndexedCommand', "'indexed'", 'export '),
+      'app/Console/Commands/KeyedCommand.ts': "import { Command } from '@guren/core'\n\nexport default class KeyedCommand extends Command {\n  static ['signature'] = 'keyed'\n}\n",
+      'app/Console/Commands/ReplacedCommand.ts': `${command('ReplacedCommand', "'before'")}ReplacedCommand.signature = 'after'\n`,
+      'app/Console/Commands/SigningCommand.ts': "import { Command } from '@guren/core'\n\nexport default class SigningCommand extends Command {\n  static signature = 'signing'\n\n  async handle(): Promise<void> {\n    const payload: { signature?: string } = {}\n    payload.signature = sign(payload)\n  }\n}\ndeclare function sign(value: unknown): string\n",
+    })
+    const reading = await readAppConsoleCommands(dir, new ParseCache())
+
+    expect(reading.commands.map(({ className, name }) => [className, name])).toEqual([
+      ['KeyedCommand', 'keyed'],
+      ['ReplacedCommand', 'after'],
+      ['SigningCommand', 'signing'],
+      ['IndexedCommand', 'indexed'],
+    ])
+  })
+
+  test('should not call a command registered by a type export, an export list or a name the entry binds itself', async () => {
+    const files = { 'app/Console/Commands/PostsScheduledCommand.ts': command('PostsScheduledCommand', "'posts:scheduled'") }
+    const registered = async (rest: string): Promise<boolean | undefined> => {
+      const entry = `${KERNEL}import PostsScheduledCommand from '../app/Console/Commands/PostsScheduledCommand'\n\nexport const kernel = new ConsoleKernel()\n${rest}\n`
+      return (await readAppConsoleCommands(await app({ ...files, 'src/console.ts': entry }), new ParseCache())).commands[0]!.registered
+    }
+
+    expect(await registered('kernel.register(PostsScheduledCommand)')).toBe(true)
+    expect(await registered('export function describe(command: PostsScheduledCommand): string {\n  return String(command)\n}\nkernel.register(PostsScheduledCommand)')).toBe(true)
+    expect(await registered('export type { PostsScheduledCommand }')).toBe(false)
+    expect(await registered('export { PostsScheduledCommand }')).toBe(false)
+    expect(await registered('export const names = (PostsScheduledCommand: string): string => PostsScheduledCommand')).toBe(false)
   })
 
   test('should tell a missing entry from one that does not parse', async () => {
@@ -144,10 +176,14 @@ export const kernel = new ConsoleKernel().registerMany([ListedCommand, Renamed, 
 describe('consoleCommandSection', () => {
   const entry: Omit<AppConsoleCommand, 'name'> = { className: 'XCommand', file: 'app/Console/Commands/XCommand.ts', module: null, registered: true }
 
-  test('should list each name once under the project root, whichever root declares it', () => {
+  test('should list each declaration with its root and file, by name', () => {
     const reading = { commands: [{ ...entry, name: 'b' }, { ...entry, name: 'a', module: 'billing' }, { ...entry, name: 'b', module: 'billing' }], unparsed: [], entry: 'present' as const }
 
-    expect(consoleCommandSection(reading)).toEqual([{ name: 'a', module: null }, { name: 'b', module: null }])
+    expect(consoleCommandSection(reading)).toEqual([
+      { name: 'a', module: 'billing', file: entry.file },
+      { name: 'b', module: null, file: entry.file },
+      { name: 'b', module: 'billing', file: entry.file },
+    ])
   })
 
   test('should be unreadable while a command file does not parse or a signature names no command', () => {

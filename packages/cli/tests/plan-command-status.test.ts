@@ -10,6 +10,8 @@ import { settleBuiltFindings, validatePlan } from '../src/plan/validate'
 import { loadCommentsPlan, planAppState } from './plan-fixture'
 
 const FILE = 'app/Console/Commands/PostsScheduledCommand.ts'
+/** The declaration the plan's own `make:command` call leaves. */
+const OWN = { name: 'posts:scheduled', module: null, file: FILE }
 
 const behaviour = (id: string, command: string): Record<string, unknown> => ({
   id, description: 'The command lists the scheduled posts.', kind: 'success', actor: 'ops', command, given: ['two scheduled posts'], expect: { exitCode: 0 },
@@ -42,7 +44,7 @@ describe('the application target of a command a behaviour runs', () => {
     })
 
     expect(consoleCommandTargets(plan)).toEqual([
-      { id: 'command.postsScheduled', section: 'commands', appSection: 'consoleCommands', current: 'posts:scheduled', kind: 'add', noun: 'console command', perRoot: false },
+      { id: 'command.postsScheduled', section: 'commands', appSection: 'consoleCommands', current: 'posts:scheduled', kind: 'add', noun: 'console command', perRoot: false, file: FILE },
     ])
     expect(listPlanAppTargets(plan).filter((target) => target.section === 'commands').map((target) => target.id)).toEqual(['command.postsScheduled'])
   })
@@ -57,7 +59,7 @@ describe('the application target of a command a behaviour runs', () => {
 
 describe('a command behaviour against the application', () => {
   test('should fail a console name the application already registers, in any root', () => {
-    const app = planAppState({ consoleCommands: [{ name: 'posts:scheduled', module: null }] })
+    const app = planAppState({ consoleCommands: [{ name: 'posts:scheduled', module: 'billing', file: `modules/billing/${FILE}` }] })
 
     expect(findings(document(), app)).toEqual([
       ['plan:app-collision', 'fail', 'command.postsScheduled', 'The console command "posts:scheduled" already exists in this application.'],
@@ -86,17 +88,50 @@ describe('a command behaviour against the application', () => {
   test('should settle the name as built once the plan itself has generated the command', () => {
     const draft = document()
     const plan = { ...draft, baseline: { rev: 'abc123', contextHash: stampContextHash(draft, planAppState()).contextHash } }
-    const built = planAppState({ consoleCommands: [{ name: 'posts:scheduled', module: null }] })
+    const built = planAppState({ consoleCommands: [OWN] })
     const settled = settleBuiltFindings(plan, built, validatePlan(plan, built))
 
     expect(settled.built).toEqual(['command.postsScheduled'])
     expect(settled.checks.filter((result) => result.elementId === 'command.postsScheduled').map((result) => [result.key, result.status])).toEqual([['plan:app-collision', 'pass']])
     expect(judgeFreshness(plan, built).elements.find((element) => element.id === 'command.postsScheduled')).toMatchObject({ verdict: 'fresh', basis: 'built' })
   })
+
+  test.each([
+    ['a module', [{ name: 'posts:scheduled', module: 'billing', file: `modules/billing/${FILE}` }]],
+    ['another class of the project root', [{ name: 'posts:scheduled', module: null, file: 'app/Console/Commands/OtherCommand.ts' }]],
+    ['a second class beside its own', [OWN, { name: 'posts:scheduled', module: null, file: 'app/Console/Commands/OtherCommand.ts' }]],
+  ])('should keep failing a name %s declares after approval, which the plan did not build', (_where, consoleCommands) => {
+    const draft = document()
+    const plan = { ...draft, baseline: { rev: 'abc123', contextHash: stampContextHash(draft, planAppState()).contextHash } }
+    const app = planAppState({ consoleCommands })
+    const settled = settleBuiltFindings(plan, app, validatePlan(plan, app))
+
+    expect(settled.built).toEqual([])
+    expect(settled.checks.filter((result) => result.elementId === 'command.postsScheduled').map((result) => [result.key, result.status])).toEqual([['plan:app-collision', 'fail']])
+    expect(judgeFreshness(plan, app).elements.find((element) => element.id === 'command.postsScheduled')?.verdict).toBe('stale')
+  })
+
+  test('should fail a name a signature that did read registers, beside one that did not', () => {
+    const app = planAppState({ consoleCommands: { unreadable: 'unread' }, knownConsoleCommands: [{ name: 'posts:scheduled', module: null, file: 'app/Console/Commands/OtherCommand.ts' }] })
+
+    expect(findings(document(), app).map(([key, status, id]) => [key, status, id])).toEqual([
+      ['plan:app-unreadable', 'warn', undefined],
+      ['plan:app-collision', 'fail', 'command.postsScheduled'],
+    ])
+  })
+
+  test('should stamp a console name that is a key of Object.prototype', () => {
+    const plan = document((draft) => { draft.commands[0].command = 'guren make:command PostsScheduled --command __proto__' })
+    const absent = stampContextHash(plan, planAppState()).contextHash['command.postsScheduled']
+    const present = stampContextHash(plan, planAppState({ consoleCommands: [{ ...OWN, name: '__proto__' }] })).contextHash['command.postsScheduled']
+
+    expect(typeof absent).toBe('string')
+    expect(present === absent).toBe(false)
+  })
 })
 
 describe('a command a revision comes to run after the baseline', () => {
-  const built = planAppState({ consoleCommands: [{ name: 'posts:scheduled', module: null }] })
+  const built = planAppState({ consoleCommands: [OWN] })
   // Stamped while no behaviour ran the command, so the baseline holds no hash for it.
   const baseline = { rev: 'abc123', contextHash: stampContextHash(document((plan) => { plan.tasks.pop() }), planAppState()).contextHash }
 
@@ -109,6 +144,17 @@ describe('a command a revision comes to run after the baseline', () => {
     expect([finding?.key, finding?.status]).toEqual(['plan:app-unjudged', 'warn'])
     expect(finding?.message).toBe('The console command "posts:scheduled" already exists in this application. The baseline holds no hash for this command, which no behaviour ran when the plan was stamped, so whether this plan generated it cannot be told; the application reads as the plan leaves it.')
     expect(settled.built).toEqual([])
+  })
+
+  test('should read its own class beside a signature that cannot be read, and fail a second holder', () => {
+    const plan = { ...document(), baseline }
+    const judged = (known: Array<typeof OWN>): Array<[string, string]> => {
+      const app = planAppState({ consoleCommands: { unreadable: 'unread' }, knownConsoleCommands: known })
+      return settleBuiltFindings(plan, app, validatePlan(plan, app)).checks.filter((result) => result.elementId === 'command.postsScheduled').map((result) => [result.key, result.status])
+    }
+
+    expect(judged([OWN])).toEqual([['plan:app-unjudged', 'warn']])
+    expect(judged([OWN, { ...OWN, file: 'app/Console/Commands/OtherCommand.ts' }])).toEqual([['plan:app-collision', 'fail']])
   })
 
   test('should leave nothing to settle while the application does not hold the name', () => {

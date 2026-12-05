@@ -5,6 +5,7 @@
  * the checks judged another one, which is the drift `references.ts` exists to prevent.
  */
 
+import { commandClassFile } from '../console-name'
 import { readPlanConsoleCommand } from './console-command'
 import type { PlanChange, PlanController, PlanDraft, PlanElementSection, PlanModel, PlanNavigation, PlanRoute } from './schema'
 
@@ -40,6 +41,8 @@ export interface PlanAppTarget {
   table?: { lookup: string; current: string }
   /** A route: the endpoint the plan gives it, which an `add` must not find already registered. */
   endpoint?: string
+  /** A console command: the file the plan's own call declares the name in; a declaration anywhere else is not the plan's. */
+  file?: string
 }
 
 /**
@@ -115,7 +118,7 @@ export function consoleCommandTargets(plan: Pick<PlanDraft, 'commands' | 'tasks'
   return plan.commands.flatMap((command): PlanAppTarget[] => {
     const call = run.has(command.id) ? readPlanConsoleCommand(command.command) : undefined
     if (call === undefined || 'unread' in call || call.module !== undefined) return []
-    return [{ id: command.id, section: 'commands', appSection: 'consoleCommands', current: call.name, kind: 'add', noun: 'console command', perRoot: false }]
+    return [{ id: command.id, section: 'commands', appSection: 'consoleCommands', current: call.name, kind: 'add', noun: 'console command', perRoot: false, file: commandClassFile(call.className) }]
   })
 }
 

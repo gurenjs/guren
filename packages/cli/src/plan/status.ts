@@ -53,7 +53,8 @@ import {
   type PlanView,
 } from './schema'
 import { NAVIGATION_CONFIG_FILE, type NavigationFileEntry } from '../navigation-file'
-import { CONSOLE_COMMANDS_DIR, CONSOLE_ENTRY, unnamedCommandReason } from '../console-commands'
+import { CONSOLE_ENTRY, unnamedCommandReason } from '../console-commands'
+import { commandClassFile } from '../console-name'
 import { consoleCommandTargets, navigationRouteName } from './app-targets'
 import { readPlanConsoleCommand } from './console-command'
 import { derivePlanTasks, planLaterRelationships, type PlanLaterRelationship, type PlanTaskDerivation } from './tasks'
@@ -658,7 +659,7 @@ class StatusContext {
 
     const reading = this.detail ? (this.detail.consoleCommands ?? { unreadable: 'the console commands were not read' }) : NO_DETAIL
     if ('unreadable' in reading) return this.conclude({ ...base, exists: { unknown: reading.unreadable } })
-    const file = `${CONSOLE_COMMANDS_DIR}/${call.className}.ts`
+    const file = commandClassFile(call.className)
     if (reading.unparsed.includes(file)) return this.conclude({ ...base, exists: { unknown: `${file} does not parse` } })
     const found = reading.commands.find((candidate) => candidate.module === null && candidate.file === file && candidate.className === call.className)
     const unregistered = (): string => {

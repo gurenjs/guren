@@ -3,16 +3,14 @@ import type { ClassDeclaration, ClassExpression, Statement } from '@babel/types'
 import { parseSignature } from '@guren/server'
 
 import { literalString, memberKeyName, referencedIdentifiers, walk } from './ast-walk'
-import { discoverDeclaredCommandFiles } from './console-check'
-import { isDefinitelyAbsent, moduleNameFor, toPosixRelative } from './discovery'
+import { discoverCommandFiles, isDefinitelyAbsent, moduleNameFor, toPosixRelative } from './discovery'
 import type { ParseCache } from './parse-cache'
 import { importsByLocal, specifierBase, withoutExtension } from './schema-binding'
 
 export const CONSOLE_ENTRY = 'src/console.ts'
-export const CONSOLE_COMMANDS_DIR = 'app/Console/Commands'
 
 export interface AppConsoleCommand {
-  /** `null` for a signature on no top-level class declaration: a class expression, or `X.signature = …`. */
+  /** `null` for a class that is no top-level declaration with a name: a class expression, an anonymous default. */
   className: string | null
   /** App-relative. */
   file: string
@@ -25,8 +23,8 @@ export interface AppConsoleCommand {
 
 /**
  * The console commands an application declares, read from source (RFC 0046 §3): every `static signature`
- * a file under an `app/Console/Commands` declares, in the project root and each module. A lower bound:
- * a command a package registers, or one inheriting its signature, is not seen.
+ * a file under an `app/Console/Commands` declares, an `index` file included, in the project root and each
+ * module. A lower bound: a command a package registers, or one inheriting its signature, is not seen.
  */
 export interface AppConsoleCommands {
   commands: AppConsoleCommand[]
@@ -68,32 +66,41 @@ function topLevelClasses(body: readonly Statement[]): Map<ClassNode, Set<string>
 
 /** The class's own `static signature`: its literal, `null` when it declares one that is no literal, `undefined` when it declares none. */
 function ownSignature(declaration: ClassNode): string | null | undefined {
-  const member = declaration.body.body.find((candidate) => 'key' in candidate && 'static' in candidate && candidate.static === true && memberKeyName(candidate) === 'signature')
+  const member = declaration.body.body.find((candidate) => {
+    if (!('key' in candidate) || !('static' in candidate) || candidate.static !== true) return false
+    // `static ['signature']` is the same property to the kernel.
+    const literalKey = 'computed' in candidate && candidate.computed && candidate.key.type === 'StringLiteral' ? candidate.key.value : undefined
+    return (memberKeyName(candidate) ?? literalKey) === 'signature'
+  })
   if (!member) return undefined
   return member.type === 'ClassProperty' ? literalString(member.value) : null
 }
 
-interface DeclaredSignature {
-  /** The class declaring it; `null` for an assignment to a `signature` member. */
-  declaration: ClassNode | null
-  signature: string | null
-}
-
-/** Every signature the file declares, at any depth: a class nothing names still registers under one. */
-function declaredSignatures(body: readonly Statement[]): DeclaredSignature[] {
-  const found: DeclaredSignature[] = []
+/** Every signature the file declares, at any depth, by the class declaring it: a class nothing names still registers under one. */
+function declaredSignatures(body: readonly Statement[]): Map<ClassNode, string | null> {
+  const found = new Map<ClassNode, string | null>()
   walk(body, (node) => {
-    if (node.type === 'ClassDeclaration' || node.type === 'ClassExpression') {
-      const declaration = node as unknown as ClassNode
-      const signature = ownSignature(declaration)
-      if (signature !== undefined) found.push({ declaration, signature })
-    }
-    if (node.type !== 'AssignmentExpression') return
-    const left = node.left as { type?: string; computed?: boolean; property?: { type?: string; name?: string } } | undefined
-    if (left?.type === 'MemberExpression' && !left.computed && left.property?.type === 'Identifier' && left.property.name === 'signature') {
-      found.push({ declaration: null, signature: literalString(node.right) })
-    }
+    if (node.type !== 'ClassDeclaration' && node.type !== 'ClassExpression') return
+    const signature = ownSignature(node as unknown as ClassNode)
+    if (signature !== undefined) found.set(node as unknown as ClassNode, signature)
   })
+
+  const named = new Map<string, ClassNode>()
+  for (const node of body) {
+    const declaration = node.type === 'ExportNamedDeclaration' || node.type === 'ExportDefaultDeclaration' ? node.declaration : node
+    if (declaration?.type === 'ClassDeclaration' && declaration.id) named.set(declaration.id.name, declaration)
+    if (declaration?.type !== 'VariableDeclaration') continue
+    for (const { id, init } of declaration.declarations) if (id.type === 'Identifier' && init?.type === 'ClassExpression') named.set(id.name, init)
+  }
+  // A top-level `X.signature = …` replaces what class `X` declares; one on anything else (a payload inside `handle()`) is no command's.
+  for (const node of body) {
+    if (node.type !== 'ExpressionStatement' || node.expression.type !== 'AssignmentExpression' || node.expression.operator !== '=') continue
+    const { left, right } = node.expression
+    if (left.type !== 'MemberExpression' || left.object.type !== 'Identifier') continue
+    const key = left.computed ? (left.property.type === 'StringLiteral' ? left.property.value : undefined) : left.property.type === 'Identifier' ? left.property.name : undefined
+    const assigned = named.get(left.object.name)
+    if (key === 'signature' && assigned) found.set(assigned, literalString(right))
+  }
   return found
 }
 
@@ -113,6 +120,22 @@ interface ConsoleEntrySource {
   used: ReadonlySet<string>
 }
 
+/** The names the statements bind themselves: one spelled like an import may be that local, so it shows no use of the import. */
+function boundNames(statements: readonly Statement[]): Set<string> {
+  const names = new Set<string>()
+  const collect = (pattern: unknown): void =>
+    walk(pattern, (node) => {
+      if (node.type.startsWith('TS')) return false
+      if (node.type === 'Identifier') names.add(node.name as string)
+    })
+  walk(statements, (node) => {
+    if (Array.isArray(node.params)) collect(node.params)
+    if (node.type === 'VariableDeclarator' || node.type === 'FunctionDeclaration' || node.type === 'ClassDeclaration') collect(node.id)
+    if (node.type === 'CatchClause') collect(node.param)
+  })
+  return names
+}
+
 async function readConsoleEntry(root: string, cache: ParseCache): Promise<ConsoleEntrySource | 'absent' | 'unparsed'> {
   const file = resolve(root, CONSOLE_ENTRY)
   const outcome = await cache.read(file)
@@ -122,12 +145,16 @@ async function readConsoleEntry(root: string, cache: ParseCache): Promise<Consol
     const base = entry.typeOnly || entry.kind === 'namespace' ? null : specifierBase(root, file, entry.source)
     return base === null ? [] : [{ target: withoutExtension(base), local, imported: entry.kind === 'default' ? 'default' : entry.imported }]
   })
-  const used = new Set(statements.filter((node) => node.type !== 'ImportDeclaration').flatMap((node) => referencedIdentifiers(node)))
+  // An export list hands the class on and registers nothing.
+  const live = statements.filter((node) => node.type !== 'ImportDeclaration' && !(node.type === 'ExportNamedDeclaration' && !node.declaration))
+  const bound = boundNames(live)
+  const used = new Set(live.flatMap((node) => referencedIdentifiers(node)).filter((name) => !bound.has(name)))
   return { imports, used }
 }
 
 export async function readAppConsoleCommands(root: string, cache: ParseCache): Promise<AppConsoleCommands> {
-  const [files, entry] = await Promise.all([discoverDeclaredCommandFiles(root, cache), readConsoleEntry(root, cache)])
+  // Every file, an `index` included: one that declares no signature contributes nothing.
+  const [files, entry] = await Promise.all([discoverCommandFiles(root), readConsoleEntry(root, cache)])
   const commands: AppConsoleCommand[] = []
   const unparsed: string[] = []
   for (const file of files) {
@@ -139,12 +166,12 @@ export async function readAppConsoleCommands(root: string, cache: ParseCache): P
     }
     const target = withoutExtension(file)
     const bound = topLevelClasses(outcome.ast.program.body)
-    for (const { declaration, signature } of declaredSignatures(outcome.ast.program.body)) {
-      const bindings = declaration === null ? undefined : bound.get(declaration)
+    for (const [declaration, signature] of declaredSignatures(outcome.ast.program.body)) {
+      const bindings = bound.get(declaration)
       const registers = (source: ConsoleEntrySource): boolean => source.imports.some((imported) => imported.target === target && bindings!.has(imported.imported) && source.used.has(imported.local))
       const registered = bindings === undefined ? undefined : typeof entry === 'string' ? (entry === 'absent' ? false : undefined) : registers(entry)
       commands.push({
-        className: bindings === undefined ? null : (declaration?.id?.name ?? null),
+        className: bindings === undefined ? null : (declaration.id?.name ?? null),
         file: relative,
         module: moduleNameFor(root, file),
         name: signature === null ? undefined : consoleName(signature),

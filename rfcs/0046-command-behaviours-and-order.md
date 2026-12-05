@@ -359,10 +359,14 @@ console name of a command a behaviour runs is one more application target
 `readAppConsoleCommands()` finds in every root), so the stamp at approval
 covers it and a plan approved again after its own `make:command` ran settles
 the collision as built, as it does for a model or a route. A refusal of its
-own would have refused that second approval. The names are a lower bound: a
+own would have refused that second approval. One name is one command of the
+kernel, so the stamp reads the name as the plan's only in the file its call
+writes: a declaration in a module or in another class of the project root is
+a collision the plan did not build. The names are a lower bound: a
 command a package registers, or a class inheriting its signature, is not
 seen, and one signature that is no literal makes the section unreadable for
-a plan that names a command. The missing `src/console.ts` stays a
+a plan that names a command, while a name a signature that did read
+registers still fails. The missing `src/console.ts` stays a
 `plan:behaviour-command` failure, once for each command. A revision may come
 to run a command the plan has generated already; no stamp covers that name
 and a baseline is never restamped, so where the application reads as the plan

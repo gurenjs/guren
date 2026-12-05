@@ -195,7 +195,7 @@ The console name comes from the call: the name in `--command`, else the class na
 - registers a name the kernel answers itself (`help`, `list`, `--help`, `-h`), or one a second command of the plan also writes;
 - writes the same class as a second `make:command` call of the plan, or stands beside one whose name cannot be read.
 
-Two more refusals read the application. One is a name a command class of the application already registers: the classes under `app/Console/Commands`, in the project root and in each module, are read from source by their `static signature`, so a command a package registers is not seen. The other is an application with no `src/console.ts`, the file a generated command is registered in. Once the plan's own `make:command` has run, approving the plan again reads the name as built by the plan.
+Two more refusals read the application. One is a name a command class of the application already registers: the classes under `app/Console/Commands`, in the project root and in each module, are read from source by their `static signature`, so a command a package registers is not seen. The other is an application with no `src/console.ts`, the file a generated command is registered in. Once the plan's own `make:command` has run, approving the plan again reads the name as built by the plan, as long as the file that call writes is the only one declaring it.
 
 A command behaviour is `success` or `state`, and cannot be marked `alreadyHolds`, since the plan generates the command it runs. It takes no `input` and expects `exitCode`, `order`, `database` and `sideEffects`; `status`, `redirect`, `inertia` and `errors` belong to a request, and `exitCode` to a command.
 

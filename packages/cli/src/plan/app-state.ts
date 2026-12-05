@@ -64,6 +64,8 @@ export function scopeName(module: PlanAppScope | undefined): string {
 export interface PlanAppName {
   name: string
   module: PlanAppScope
+  /** A console command only: the app-relative file declaring it, which tells the plan's own class from another of its name. */
+  file?: string
 }
 
 export type PlanAppNames = PlanAppName[] | PlanAppUnreadable
@@ -142,10 +144,12 @@ export interface PlanAppState {
   /** Exported schema symbols of the validator files, which is how a plan names a validator. */
   validators: PlanAppNames
   /**
-   * The names the application's own console commands register (RFC 0046 §3), each under the project
-   * root: a kernel holds one command per name whichever root declares it. Unreadable while one cannot be read.
+   * The names the application's own console commands register (RFC 0046 §3), one entry per declaration
+   * with its file: a kernel holds one command per name whichever root declares it. Unreadable while one cannot be read.
    */
   consoleCommands: PlanAppNames
+  /** The declarations that did read, on which a collision is certain even while the section is not. */
+  knownConsoleCommands: PlanAppName[]
   /** Whether `src/console.ts` exists, which is where a generated command is registered. */
   consoleEntry: AppConsoleCommands['entry']
   routes: PlanAppRoute[] | PlanAppUnreadable
@@ -211,6 +215,7 @@ export async function loadPlanAppState(
     pages,
     validators: validators.names,
     consoleCommands: consoleCommandSection(consoleReading),
+    knownConsoleCommands: knownConsoleCommands(consoleReading),
     consoleEntry: 'unreadable' in consoleReading ? 'unparsed' : consoleReading.entry,
     routes: isUnreadable(routes.routes)
       ? routes.routes
@@ -305,7 +310,14 @@ export function consoleCommandSection(reading: AppConsoleCommands | PlanAppUnrea
   if (unparsed !== undefined) return { unreadable: `${unparsed} does not parse` }
   const unnamed = reading.commands.find((command) => command.name === undefined)
   if (unnamed) return { unreadable: unnamedCommandReason(unnamed) }
-  return [...new Set(reading.commands.map((command) => command.name!))].map((name) => ({ name, module: null })).sort(byName)
+  return knownConsoleCommands(reading)
+}
+
+export function knownConsoleCommands(reading: AppConsoleCommands | PlanAppUnreadable): PlanAppName[] {
+  if ('unreadable' in reading) return []
+  return reading.commands
+    .flatMap((command) => (command.name === undefined ? [] : [{ name: command.name, module: command.module, file: command.file }]))
+    .sort((a, b) => byName(a, b) || (a.file === b.file ? 0 : a.file < b.file ? -1 : 1))
 }
 
 /** The project root's `config/env.ts`: the keys of a module are its own, and the application entry reads the root's. */
