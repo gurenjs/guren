@@ -112,6 +112,11 @@ An added route is `low` when the plan adds it in the project root with the same 
 - The routes file the scaffold writes is `low` when it is that file as the scaffold writes it against the head's model and validator files, and the edit to the routes entry no longer keeps the change at `medium` when it is exactly what `plan:scaffold --mount` writes, the mounted file is still what the scaffold wrote, and every route fact of the change is a declared addition of that file's routes, each once, unless an alias the mounted file sets is one another route uses, directly or through a group, and no top-level statement of the entry's registrar sets it on its router after the call.
 - The `authorize()` call must be one the action awaits as a statement of its own body, with no statement before it that may return; the entry is read as written, so an entry statement that does not run reads the same, which the report says beside a declared route.
 
+A route the `screens` task registered on the prototype fixture ([Screens first](./implementation-plan-format.md#screens-first)) and the change gives its action is a `route-changed`. It is `low` when its record holds the plan's added route as above, at the name, method and path it had on the fixture, and the base registers no second route of that name. The overlap rule does not apply, since the route answered the same requests on its fixture. A route on the fixture is recorded as an action that checks nothing, so the promotion compares as checks added, and moving a route back onto the fixture reads as `authorization-removed` and `validation-removed`.
+
+- The edit to the routes file no longer keeps the change at `medium` when it only promotes routes: each `prototype` handler replaced by `[Controller, 'action']`, with a `bind` option and an `.agent()` call, the imports of those controllers and bound models from `app/Http/Controllers/` or `app/Models/`, and the `prototype` import gone once no route uses it. Each promotion must be one declared `route-changed` at its method and path.
+- A route inside a group whose prefix the file does not spell in the path keeps the edit at `medium`.
+
 A file or table a second open plan also claims stays where it was.
 
 ### The Application Entry, Env Keys and Commands

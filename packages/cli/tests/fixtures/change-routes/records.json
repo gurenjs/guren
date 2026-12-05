@@ -1,6 +1,6 @@
 {
   "scaffold": {
-    "recordVersion": 4,
+    "recordVersion": 5,
     "routes": [
       {
         "method": "GET",
@@ -16,7 +16,7 @@
     ]
   },
   "mount": {
-    "recordVersion": 4,
+    "recordVersion": 5,
     "routes": [
       {
         "method": "POST",
