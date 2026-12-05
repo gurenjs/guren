@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test'
 import { existsSync } from 'node:fs'
-import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { lockFs, withFileLock } from '../src/file-lock'
@@ -120,13 +120,33 @@ describe('withFileLock', () => {
     expect(await readFile(join(dir, 'x.lock'), 'utf8')).toBe(`${dead}\n`)
   })
 
-  test('should remove a clear token a dead waiter left once it holds the lock', async () => {
+  test('should recover a clear token a dead waiter left, then clear the dead lock', async () => {
     const dir = await lockDir()
+    await writeFile(join(dir, 'x.lock'), `${await deadPid()}\n`)
     await writeFile(join(dir, 'x.lock.clear'), `${await deadPid()}\n`)
 
-    await withFileLock(dir, 'x.lock', 100, async () => undefined, locked)
+    await withFileLock(dir, 'x.lock', 500, async () => undefined, locked)
 
+    expect(existsSync(join(dir, 'x.lock'))).toBe(false)
     expect(existsSync(join(dir, 'x.lock.clear'))).toBe(false)
+  })
+
+  test('should give up at the deadline on an old lock it cannot read', async () => {
+    const dir = await lockDir()
+    const path = join(dir, 'x.lock')
+    await writeFile(path, '')
+    const minuteAgo = new Date(Date.now() - 60_000)
+    await utimes(path, minuteAgo, minuteAgo)
+    for (const name of ['open', 'readFile'] as const) {
+      const original = real[name] as unknown as (...args: unknown[]) => Promise<unknown>
+      ;(lockFs as unknown as Record<string, unknown>)[name] = async (...args: unknown[]) => {
+        if (args[0] === path) throw Object.assign(new Error(`EACCES: ${path}`), { code: 'EACCES' })
+        return original(...args)
+      }
+    }
+
+    await expect(withFileLock(dir, 'x.lock', 100, async () => undefined, locked)).rejects.toBeInstanceOf(Locked)
+    expect(existsSync(path)).toBe(true)
   })
 
   test('should keep a lock taken after the holder it read again released it and exited', async () => {
@@ -139,7 +159,7 @@ describe('withFileLock', () => {
     let takenIno: number | undefined
     for (const name of Object.keys(real) as (keyof typeof lockFs)[]) {
       after(name, async (args) => {
-        if (phase === 0 && name === 'writeFile' && args[0] === `${path}.clear`) {
+        if (phase === 0 && ((name === 'writeFile' && args[0] === `${path}.clear`) || (name === 'link' && args[1] === `${path}.clear`))) {
           phase = 1
           // Between this waiter's two reads, a live writer clears the dead lock and takes it.
           await real.rm(path)
@@ -164,6 +184,7 @@ describe('withFileLock', () => {
   test('should keep a clear token taken after the one it read was released by a waiter that exited', async () => {
     const dir = await lockDir()
     const token = join(dir, 'x.lock.clear')
+    await writeFile(join(dir, 'x.lock'), `${await deadPid()}\n`)
     const clearer = liveProcess()
     await writeFile(token, `${clearer.pid}\n`)
 
@@ -171,7 +192,7 @@ describe('withFileLock', () => {
     for (const name of Object.keys(real) as (keyof typeof lockFs)[]) {
       after(name, async (args) => {
         if (takenIno !== undefined || (name !== 'readFile' && name !== 'open') || args[0] !== token) return
-        // The waiter holding the token releases it and exits, and another takes it, before the holder judges what it read.
+        // The waiter holding the token releases it and exits, and another takes it, before this one judges what it read.
         await clearer.stop()
         await real.rm(token)
         await real.writeFile(token, `${process.pid}\n`, { flag: 'wx' })
@@ -179,7 +200,7 @@ describe('withFileLock', () => {
       })
     }
 
-    await withFileLock(dir, 'x.lock', 100, async () => undefined, locked)
+    await expect(withFileLock(dir, 'x.lock', 100, async () => undefined, locked)).rejects.toBeInstanceOf(Locked)
 
     expect(takenIno).toBeDefined()
     expect((await stat(token)).ino).toBe(takenIno as number)
