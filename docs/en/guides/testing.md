@@ -468,7 +468,7 @@ test('posts:scheduled lists the posts waiting to publish', async () => {
 A few limits:
 
 - Pass the kernel built over the application under test. A command run through another kernel resolves its services from a container the test's fakes are not bound on.
-- A name the kernel has not registered is rejected, and so are `help` and `list`, which the kernel answers itself. A test that expects exit code `1` therefore cannot pass against a command that does not exist.
+- A name the kernel has not registered is rejected, and so are `help`, `--help`, `-h` and `list`, which the kernel answers itself. A test that expects exit code `1` therefore cannot pass against a command that does not exist.
 - A line printed with `console.log` is not captured. Write through the command's output.
 - A command that prompts (`ask()`, `confirm()`, `choice()`, `secret()`) waits on the terminal, which a test does not have.
 - Calls on one kernel run one after another, even when a test starts them together.
@@ -508,7 +508,7 @@ await http.json().get('/api/posts')
 | `{ prop: 'comments' }` | A dot path into the props of the Inertia page | An object |
 | `{ json: 'data' }` | A dot path into the JSON body; `''` is the body itself | An object |
 
-Numbers compare as numbers and strings character by character, so timestamps written by `toISOString()` sort in time order. A field of a printed line is a string, and `10` sorts before `9` as a string: add `as: 'number'` to compare it as a number. The same option parses a string in a response row, such as a decimal column serialized as `"9.50"`. Nothing else is converted, and a value a number cannot hold exactly (an integer past 2^53) is refused instead of rounded. A missing key, a `null`, a key that is a number on one row and a string on another, and a line with the wrong number of fields all fail the assertion as unreadable, naming the row.
+Numbers compare as numbers and strings character by character, so timestamps written by `toISOString()` sort in time order. A field of a printed line is a string, and `10` sorts before `9` as a string: add `as: 'number'` to compare it as a number. The same option parses a string in a response row, such as a decimal column serialized as `"9.50"`. Nothing else is converted, and a value a number cannot hold exactly (an integer past 2^53, a decimal string of more than 15 significant digits) is refused instead of rounded. A missing key, a `null`, a key that is a number on one row and a string on another, and a line with the wrong number of fields all fail the assertion as unreadable, naming the row.
 
 ### Rows that could not have failed
 

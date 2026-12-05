@@ -149,7 +149,7 @@ describe('TestApp.console', () => {
     expect(second.stdout).toEqual(['b 1', 'b 2'])
   })
 
-  it.each(['help', 'list'])('should reject %s, which the kernel answers itself', async (name) => {
+  it.each(['help', '--help', '-h', 'list', ''])('should reject "%s", which the kernel answers itself', async (name) => {
     await expect(app.console(createKernel(), name)).rejects.toThrow(
       `"${name}" is answered by the kernel itself`,
     )
@@ -175,6 +175,20 @@ describe('TestApp.console', () => {
     } finally {
       log.mockRestore()
     }
+  })
+
+  it('should end a line at a CRLF as at a newline', async () => {
+    class CrlfCommand extends Command {
+      static override signature = 'posts:crlf'
+
+      async handle(): Promise<void> {
+        this.output.write('first\r\nsecond\r\n')
+        this.line('third')
+      }
+    }
+    const result = await app.console(new ConsoleKernel().register(CrlfCommand), 'posts:crlf')
+
+    expect(result.stdout).toEqual(['first', 'second', 'third'])
   })
 
   it('should read the printed rows with assertOrdered()', async () => {

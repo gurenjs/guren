@@ -101,7 +101,9 @@ result.stderr // string[]
   `@guren/server` changes, and the `@guren/testing` peer floor (2.36.0)
   already has the constructor and both accessors.
 - **It rejects a name the kernel has not registered**, and `help` and `list`,
-  which the kernel answers itself. `ConsoleKernel.handle()` returns exit 1
+  which the kernel answers itself (**amended in implementation:** `--help`,
+  `-h` and the empty name as well, which `handle()` answers the same way
+  whatever is registered under them). `ConsoleKernel.handle()` returns exit 1
   for an unknown name, so without this a behaviour that expects exit 1 would
   pass against a command that does not exist. A result therefore always
   comes from the command.
@@ -160,8 +162,11 @@ the earlier one under `by`, compared key by key.
   with an optional exponent, surrounding whitespace ignored, so `Infinity`
   and a hexadecimal literal fail. An integer past 2^53, parsed or already a
   number, is `unreadable` as well: two such ids can round to one number and
-  read as a tie. A key of `by` that is not one of `fields` is `unreadable`
-  too.
+  read as a tie. So is a decimal string of more than 15 significant digits,
+  or one too small for a number to hold, for the same reason; a JSON number
+  is read as the parser gave it. Two values are of different types as the
+  rows hold them, so `1` beside `"2"` is `unreadable` under `as: 'number'`
+  too. A key of `by` that is not one of `fields` is `unreadable` as well.
 - Every key of `by` is read on every row, whether or not an earlier key
   decided the pair. A missing key, a `null`, two values of different types,
   a line whose field count is not `fields.length`, and a `rows` path that

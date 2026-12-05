@@ -178,6 +178,12 @@ describe('assertOrdered on a console result', () => {
   it.each([
     ['a decimal past the largest number', '1e400', 'row 2: id is "1e400", not a finite number'],
     ['an integer two ids could round to', '9007199254740993', 'row 2: id is past the integers a number holds exactly'],
+    [
+      'a decimal of more digits than a number keeps apart',
+      '1.00000000000000002',
+      'row 2: id is "1.00000000000000002", with more than 15 significant digits, which a number may round',
+    ],
+    ['a decimal a number rounds to zero', '1e-400', 'row 2: id is "1e-400", too small for a number to hold'],
   ])('should fail as unreadable on %s, which could read as a tie', (_, id, reason) => {
     const message = thrownBy(() =>
       printed(
@@ -308,6 +314,30 @@ describe('assertOrdered on a response', () => {
         ),
       ),
     ).toMatchObject({ outcome: 'violated', key: 'price' })
+  })
+
+  it('should not count the zeros around a decimal as its digits', async () => {
+    const response = jsonResponse([{ price: '0.000000000000000000095' }, { price: '9.50000000000000000000' }])
+
+    await expect(
+      response.assertOrdered({ rows: { json: '' }, by: [{ key: 'price', direction: 'asc', as: 'number' }] }),
+    ).resolves.toBeDefined()
+  })
+
+  it('should fail as unreadable on a number beside a string, also when the key is read as a number', async () => {
+    const message = await rejectedBy(() =>
+      jsonResponse([{ price: 1 }, { price: '2' }, { price: 3 }]).assertOrdered({
+        rows: { json: '' },
+        by: [{ key: 'price', direction: 'asc', as: 'number' }],
+      }),
+    )
+
+    expect(payloadOf(message)).toMatchObject({
+      outcome: 'unreadable',
+      key: 'price',
+      at: 2,
+      reason: 'row 2: price is a string, and a number on row 1',
+    })
   })
 
   it.each([

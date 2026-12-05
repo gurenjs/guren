@@ -69,12 +69,15 @@ function capture(Writable: WritableConstructor): { stream: NodeJS.WriteStream; l
   return {
     stream: stream as unknown as NodeJS.WriteStream,
     lines: () => {
-      const lines = text.split('\n')
+      const lines = text.split(/\r?\n/)
       if (lines[lines.length - 1] === '') lines.pop()
       return lines
     },
   }
 }
+
+// `handle()` answers these before it looks a command up, whatever is registered under them.
+const KERNEL_ANSWERED = new Set(['', 'help', '--help', '-h', 'list'])
 
 // The output is the kernel's, so two calls on one kernel must not overlap.
 const queues = new WeakMap<object, Promise<void>>()
@@ -85,7 +88,7 @@ export async function runConsoleCommand(
   name: string,
   args: string[],
 ): Promise<ConsoleResult> {
-  if (name === 'help' || name === 'list') {
+  if (KERNEL_ANSWERED.has(name)) {
     throw new Error(`TestApp.console(): "${name}" is answered by the kernel itself, not by a command`)
   }
   if (!kernel.hasCommand(name)) {

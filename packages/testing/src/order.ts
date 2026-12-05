@@ -99,14 +99,34 @@ function readNumber(value: number): { value: Comparable } | { problem: string } 
   return Number.isInteger(value) && !Number.isSafeInteger(value) ? { problem: INEXACT } : { value }
 }
 
+// Distinct decimals of up to 15 significant digits are distinct numbers; past that two may round to one.
+const EXACT_DIGITS = 15
+// Below it a number keeps fewer digits, down to none.
+const SMALLEST_NORMAL = 2.2250738585072014e-308
+
+function readDecimal(text: string, parsed: number): { value: Comparable } | { problem: string } {
+  const read = readNumber(parsed)
+  if ('problem' in read || /^[+-]?\d+$/.test(text)) return read
+  const digits = text.replace(/e.*$/i, '').replace(/\D/g, '').replace(/^0+|0+$/g, '')
+  const quoted = cut(JSON.stringify(text))
+  if (parsed === 0 ? digits !== '' : Math.abs(parsed) < SMALLEST_NORMAL) {
+    return { problem: `is ${quoted}, too small for a number to hold` }
+  }
+  if (digits.length > EXACT_DIGITS) {
+    return { problem: `is ${quoted}, with more than ${EXACT_DIGITS} significant digits, which a number may round` }
+  }
+  return read
+}
+
 function readValue(raw: unknown, spec: OrderKey): { value: Comparable } | { problem: string } {
   if (raw === undefined) return { problem: 'is missing' }
   if (typeof raw === 'number') return readNumber(raw)
   if (spec.as === 'number') {
     if (typeof raw !== 'string') return { problem: `is ${describeValue(raw)}, not a finite number` }
-    const parsed = DECIMAL.test(raw.trim()) ? Number(raw.trim()) : Number.NaN
+    const text = raw.trim()
+    const parsed = DECIMAL.test(text) ? Number(text) : Number.NaN
     if (!Number.isFinite(parsed)) return { problem: `is ${cut(JSON.stringify(raw))}, not a finite number` }
-    return readNumber(parsed)
+    return readDecimal(text, parsed)
   }
   if (typeof raw === 'string') return { value: raw }
   return { problem: `is ${describeValue(raw)}, not a number or a string` }
@@ -129,24 +149,27 @@ function readRows(
   field: (index: number, key: string) => unknown,
 ): Read {
   const rows: ReadRow[] = []
+  // As the rows hold them, before `as: 'number'` parses: `1` beside `"2"` is two types.
+  const firstTypes: string[] = []
   for (let index = 0; index < count; index++) {
     const values: Comparable[] = []
     for (const spec of by) {
-      const read = readValue(field(index, spec.key), spec)
+      const raw = field(index, spec.key)
+      const read = readValue(raw, spec)
       if ('problem' in read) {
         return unreadable(`row ${index + 1}: ${spec.key} ${read.problem}`, index + 1, spec.key, display(index))
       }
-      const { value } = read
-      const first = rows[0]?.values[values.length]
-      if (first !== undefined && typeof first !== typeof value) {
+      const first = firstTypes[values.length]
+      if (index === 0) firstTypes.push(typeof raw)
+      else if (first !== typeof raw) {
         return unreadable(
-          `row ${index + 1}: ${spec.key} is a ${typeof value}, and a ${typeof first} on row 1`,
+          `row ${index + 1}: ${spec.key} is a ${typeof raw}, and a ${first} on row 1`,
           index + 1,
           spec.key,
           display(index),
         )
       }
-      values.push(value)
+      values.push(read.value)
     }
     rows.push({ display: display(index), values })
   }
