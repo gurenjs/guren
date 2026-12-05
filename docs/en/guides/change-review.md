@@ -9,7 +9,7 @@
 | [`change:records`](#changerecords) | Prints each route's security record, the input `change:lane` compares |
 | [`change:policy`](#changepolicy) | Regenerates the generated block of `REVIEW.md` |
 | [`change:stats`](#changestats) | Counts reverts, closed plans, waivers and lessons over a window, and with `--remote` the floor against the lane label |
-| [`sweep`](#sweep) | Reads the checks that report without writing, and with `--file` keeps one issue per finding class |
+| [`sweep`](#sweep) | Reads the checks that report without writing, and with `--file` keeps one issue per finding class; `--numbers` adds the previous month's numbers, which `--file` keeps in one pinned issue |
 | [`make:lesson`](#lessons) | Records a lesson that reviewers and agents read |
 
 ## Set Up the Workflow
@@ -36,7 +36,7 @@ bunx guren add review
           overwrite: true
 ```
  The job fails only when the gate fails: the summary and the record are kept when it does, and a failed upload does not fail it. Add `--no-deps` to the evidence step if the runner cannot reach the npm registry.
-- `.github/workflows/sweep.yml` runs `bunx guren sweep --file` every Monday and on demand, with `issues: write` ([`sweep`](#sweep)).
+- `.github/workflows/sweep.yml` runs `bunx guren sweep --file --numbers` every Monday and on demand, with `issues: write` and read access to pull requests and workflow artifacts, on the whole history ([`sweep`](#sweep)).
 - `.github/pull_request_template.md` asks for the issue and the plan, and asks the reviewer, in text the pull request shows, for one `lane:` label: the review the change needed in their own judgement, whatever floor the workflow printed. The job summary repeats the request, since a pull request opened with `gh pr create --body` never uses the template.
 - `.github/ISSUE_TEMPLATE/feature.md` and `defect.md`.
 - For an app whose agent harness includes Cursor (`bunx guren agent:init --target cursor`), `APPROVAL_POLICY.md`, which Cursor's PR Routing & Approval reads: approve only a pull request whose Change evidence reads `eligible for low`. `change:policy` then also keeps `.cursor/BUGBOT.md`, which Bugbot includes on every review, with the same block, cut to what is always read by a person when the whole file, your rules included, would pass the 30,000 characters Bugbot reads; one that passes it even so is refused, and neither file is written.
@@ -232,7 +232,7 @@ bunx guren factory:status
 | review | `REVIEW.md` and the files `change:policy` keeps beside it | `change:policy --check` finds every generated block current; an application that does not read is `unknown` |
 | merge | `guren.review.ts`, and with `--remote` the default branch's rulesets and branch protection through `gh` | the branch needs a pull request and the review policy reads; without `--remote`, with no `gh` or login, or with branch protection the token cannot read, `unknown` |
 | release, operate | nothing yet | always `unknown` in this version |
-| maintain | every workflow under the repository's `.github/workflows/` | an enabled step's `run:` calls `guren sweep --file` for this application (its `--app`, or a `cd` into it on the same line); one running `guren sweep` without `--file` files nothing and is `partial` |
+| maintain | every workflow under the repository's `.github/workflows/` | an enabled step's `run:` calls `guren sweep --file --numbers` for this application (its `--app`, or a `cd` into it on the same line); `--file` without `--numbers` keeps no month's numbers and is `partial`, and `guren sweep` without `--file` files nothing and is `partial` too |
 | learn | `docs/lessons/` | a lesson is kept there |
 
 At merge, it does not read who may bypass a ruleset, or whether agents open pull requests under the owner's login, which the native floor does not hold. For an application below the repository root, the hints name the files to add at the root, since GitHub reads `.github/` there alone.
@@ -307,7 +307,9 @@ A command that throws or reads short (a dependency scan or Bun runtime check tha
 
 With `--file`, it keeps one GitHub issue per class through your own `gh`, labelled `guren:sweep`. A class with findings opens its issue, or rewrites the body of the one already open and adds a comment when a finding is new since the last run (the body marks it **new**). A class whose command did not report whole is filed too, saying so, and keeps the findings it missed counted as filed, so they are not announced again once it reads whole. A class that comes back clean closes its issue with a comment. Each issue is found by a marker on the first lines of its body, so an issue written by hand with the same title is left alone, and two applications in one repository keep separate issues. Where two open issues carry the same class's marker, the older is kept and the newer closed as its duplicate. The sweep fixes nothing: each issue reaches the Dev Center's inbox as intake, where a person plans it, assigns it or closes it. An issue whose only label is `guren:sweep` still counts as untriaged. The command exits 1 when `gh` cannot list the issues or an issue could not be written.
 
-The workflow `guren add review` writes runs it weekly with the job's token, on the default branch whichever branch a manual run starts from, one run at a time. A repository that ran `add review` before this file existed gets it by running `add review` again, which leaves the files that exist alone.
+`--numbers` adds the previous calendar month (in UTC) as [`change:stats --remote`](#changestats) counts it. With `--file` it keeps those numbers in one issue, labelled `guren:sweep-numbers` and pinned when it is opened (GitHub pins three issues at most; a refused pin is reported and the issue kept). The issue lists first every change the floor called `low` that was then reverted, across all the months it holds, then a table with a row per month: pull requests merged and with a readable record, the floor counts, reverts, low reverts, plans closed, waivers, RFC 0040 §8's low-lane bar, and whether the month read whole. A count that could not be read says so, never zero. The previous month's full `change:stats` output follows. Each run rewrites the previous month's row and keeps the others, so a run that failed is made up by a later run in the same month; a month that no run of the following month wrote stays absent. A rerun keeps what it read worse: the GitHub counts of an earlier run that read more change records (marked in the row), a low revert once listed, and the reverts of a history it could not read. A month's first row also adds a comment, once. The issue keeps 60 months and 100 low reverts; past GitHub's body limit the month in full gives way first, then the oldest low reverts, then the oldest months. Nothing here tightens a lane: the person who sees a low revert edits `guren.review.ts`. The issue holds no work, and its own label keeps it out of the inbox's intake. Closing it starts a new one on the next run, with no months.
+
+The workflow `guren add review` writes runs it weekly with the job's token, on the default branch whichever branch a manual run starts from, one run at a time. A repository that ran `add review` before this file existed gets it by running `add review` again, which leaves the files that exist alone. A `sweep.yml` written before `--numbers` existed needs the flag added, with `pull-requests: read` and `actions: read` on the job and `fetch-depth: 0` on the checkout; `factory:status` reads it as `partial` until then.
 
 ## Lessons
 

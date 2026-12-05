@@ -6,6 +6,8 @@ import { runCaptured } from './subprocess'
 
 /** The label `guren sweep --file` keeps its issues under (RFC 0040 §10), which the inbox still reads as intake. */
 export const SWEEP_LABEL = 'guren:sweep'
+/** The numbers issue's label: one an inbox reads as triaged, since the issue holds no work. */
+export const SWEEP_NUMBERS_LABEL = 'guren:sweep-numbers'
 
 export type GhResult = { ok: true; stdout: string } | { ok: false; stderr: string }
 export type GhRunner = (args: readonly string[], cwd: string) => Promise<GhResult>

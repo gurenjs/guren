@@ -19,6 +19,8 @@ export interface ChangeStatsReport {
   lessons: StatsLessons
   /** What could not be read, so a zero is never a silent one. */
   unread: string[]
+  /** Set when the git history did not read whole: reverts and closing dates are then absent (`unread`) or a lower bound (`shallow`). */
+  history?: 'shallow' | 'unread'
   /** The change records, labels and reviews on GitHub, with `--remote`. */
   remote?: RemoteStatsReport
 }
@@ -178,8 +180,9 @@ export async function changeStats(appRoot: string, options: ChangeStatsOptions =
   const unread: string[] = []
   const reverts = await readReverts(appRoot, window)
   let revertsIncomplete: string | undefined
-  if (!reverts) revertsIncomplete = 'git: the history could not be read, so reverts and closing dates are not counted.'
-  else if (await isShallow(appRoot)) revertsIncomplete = 'git: this is a shallow clone, so reverts and closing dates older than its history are not counted; fetch with fetch-depth 0.'
+  const history = !reverts ? 'unread' : (await isShallow(appRoot)) ? 'shallow' : undefined
+  if (history === 'unread') revertsIncomplete = 'git: the history could not be read, so reverts and closing dates are not counted.'
+  else if (history === 'shallow') revertsIncomplete = 'git: this is a shallow clone, so reverts and closing dates older than its history are not counted; fetch with fetch-depth 0.'
   if (revertsIncomplete) unread.push(revertsIncomplete)
 
   const plans: ChangeStatsReport['plans'] = { closed: 0, closedInWindow: [], uncommitted: [] }
@@ -250,6 +253,7 @@ export async function changeStats(appRoot: string, options: ChangeStatsOptions =
     waivers,
     lessons,
     unread,
+    ...(history ? { history } : {}),
     ...(remote ? { remote } : {}),
   }
 }
