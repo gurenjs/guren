@@ -37,7 +37,7 @@ export function amplifyNextSteps(): string[] {
   TRUST_PROXY_HOPS  4, so the login throttle keys on the client Amplify's CDN reports, not one shared bucket
 Pass the same \`trustProxy: { hops: 4 }\` to any createRateLimitMiddleware() the app declares, with a shared store such as RedisRateLimitStore.`,
     'Amplify runs several instances: use a database, Redis or cookie session driver, and a shared OAuth state store. `bunx guren doctor` reports the per-process ones.',
-    'Deploy with `aws amplifygen3 deploy --prebuilt --env <name>` after `bunx guren amplify:build`, or from a connected repository whose managed build runs the build setting above.',
+    'Deploy with `aws amplifygen3 deploy --prebuilt --env <name>` after `bunx guren amplify:build`, or run `aws amplifygen3 deploy --env <name>` without `--prebuilt` to have Amplify build your source with the build setting above.',
     // node-pre-gyp loads tar only in its install and package commands, which the adapter never runs.
     `AWS's packager pulls in tar 7 (through @vercel/nft and @mapbox/node-pre-gyp), which \`bunx guren audit\` reports as high-severity advisories. The build never extracts an archive with it; to clear them, add to package.json and run \`bun install\`:
   "overrides": { "tar": "^8.0.5" }`,
