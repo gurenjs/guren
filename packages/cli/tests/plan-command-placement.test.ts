@@ -241,7 +241,8 @@ describe('plan:next on a task that runs a command', () => {
 
     expect(tests.step?.id).toBe(`${STORY}/tests`)
     expect(formatPlanNext(tests, 'scheduled.plan.json')).not.toContain('Each test requests its route')
-    expect(formatPlanNext(tests, 'scheduled.plan.json')).toContain('A command runs through TestApp.console()')
+    expect(tests.step?.consoleNames).toEqual({ 'command.postsScheduled': 'posts:scheduled' })
+    expect(formatPlanNext(tests, 'scheduled.plan.json')).toContain("A test of command.postsScheduled runs it through TestApp.console() by name, console(<kernel>, 'posts:scheduled'), in its body or a function of its file it calls: plan:verify reads the call before it runs the test.")
     expect([commands.step?.id, commands.step?.runCommands]).toEqual([`${STORY}/commands`, ['command.postsScheduled']])
     expect(formatPlanNext(commands, 'scheduled.plan.json')).toContain(
       'Behaviours of this task run command.postsScheduled: run the generator, which registers the command in src/console.ts, and write its handle() in this step, where those behaviours must pass.',
