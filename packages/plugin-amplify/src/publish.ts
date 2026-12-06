@@ -1,13 +1,15 @@
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { existsSync, readdirSync } from 'node:fs'
-import { link, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { link, mkdir, open, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 
 const LOCK_FILE = 'publish.lock'
 const LOCK_RETRY_MS = 50
 const LOCK_WAIT_MS = 30_000
-/** A lock with no id in it for this long was left by a build that died before writing one. */
+/** An empty lock this old was left by a writer without hard links that died before writing its id. */
 const ABANDONED_MS = 5000
+/** Clear markers past this many dead holders are taken as a lock still held. */
+const MARKER_GENERATIONS = 16
 // `<kind>-<pid>-<id>`: two builds in one process each get their own directories.
 const PID_ENTRY = /^(work|prev)-(\d+)-[0-9a-f]+$/
 
@@ -93,27 +95,19 @@ async function restoreInterruptedOutput(buildDir: string, out: string): Promise<
 }
 
 // Keep in step with withFileLock() in packages/cli/src/file-lock.ts, which this
-// package cannot import: a live holder is waited on and never broken.
+// package cannot import: a live holder is waited on and never broken, and a stale
+// lock is removed only by the holder of a clear marker for that file.
 async function withLock(buildDir: string, label: string, run: () => Promise<void>): Promise<void> {
   const path = join(buildDir, LOCK_FILE)
   const deadline = Date.now() + LOCK_WAIT_MS
 
   for (;;) {
-    try {
-      await writeFile(path, `${process.pid}\n`, { flag: 'wx' })
-      break
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
-    }
-    const holder = await lockHolder(path)
-    if (holder === undefined ? await isAbandoned(path) : !isAlive(holder)) {
-      await clearDeadLock(path, holder)
-      continue
-    }
+    if (await createHeld(path, true)) break
+    const file = await inspect(path)
+    if (file?.stale === true && (await clearStaleLock(path, file))) continue
     if (Date.now() >= deadline) {
-      throw new Error(
-        `${label}: ${holder === undefined ? 'another build' : `process ${holder}`} holds ${path}. Wait for it to finish, then build again.`,
-      )
+      const who = file?.holder === undefined ? 'another build' : `process ${file.holder}${file.stale ? ', which has exited' : ''}`
+      throw new Error(`${label}: ${who} holds ${path}. Wait for it to finish, then build again.`)
     }
     await new Promise((resolveWait) => setTimeout(resolveWait, LOCK_RETRY_MS))
   }
@@ -125,10 +119,41 @@ async function withLock(buildDir: string, label: string, run: () => Promise<void
   }
 }
 
-async function lockHolder(path: string): Promise<number | undefined> {
-  const text = await readFile(path, 'utf8').catch(() => '')
-  const pid = Number.parseInt(text, 10)
-  return Number.isInteger(pid) && pid > 0 ? pid : undefined
+interface LockFile {
+  /** Short hash of the file's device, inode and change time. */
+  key: string
+  holder: number | undefined
+  /** Judged after the read, so a holder that has exited since reads as stale. */
+  stale: boolean
+}
+
+function fileKey(stats: { dev: bigint; ino: bigint; ctimeNs: bigint }): string {
+  return createHash('sha256').update(`${stats.dev}:${stats.ino}:${stats.ctimeNs}`).digest('hex').slice(0, 16)
+}
+
+/**
+ * Creates `path` holding this process's id, linked into place so it is never seen empty; false if it
+ * exists. Without hard links, a lock (`fallback`) is written after its create and seen empty meanwhile.
+ */
+async function createHeld(path: string, fallback: boolean): Promise<boolean> {
+  const draft = `${path}.${randomUUID()}`
+  await writeFile(draft, `${process.pid}\n`, { flag: 'wx' })
+  let linked: unknown
+  try {
+    await link(draft, path)
+  } catch (error) {
+    linked = error
+  }
+  await rm(draft, { force: true }).catch(() => undefined)
+  if (linked === undefined) return true
+  if ((linked as NodeJS.ErrnoException).code === 'EEXIST' || !fallback) return false
+  return writeFile(path, `${process.pid}\n`, { flag: 'wx' }).then(
+    () => true,
+    (error: NodeJS.ErrnoException) => {
+      if (error.code === 'EEXIST') return false
+      throw error
+    },
+  )
 }
 
 function isAlive(pid: number): boolean {
@@ -141,24 +166,47 @@ function isAlive(pid: number): boolean {
   }
 }
 
-async function isAbandoned(path: string): Promise<boolean> {
-  const written = await stat(path).then(
-    (stats) => stats.mtimeMs,
-    () => undefined,
-  )
-  return written !== undefined && Date.now() - written > ABANDONED_MS
+/** The file at `path`, read through one handle; undefined when it cannot be opened or read. */
+async function inspect(path: string): Promise<LockFile | undefined> {
+  const handle = await open(path, 'r').catch(() => undefined)
+  if (handle === undefined) return undefined
+  try {
+    const stats = await handle.stat({ bigint: true })
+    const pid = Number.parseInt(await handle.readFile('utf8'), 10)
+    const holder = Number.isInteger(pid) && pid > 0 ? pid : undefined
+    const stale = holder === undefined ? Date.now() - Number(stats.mtimeMs) > ABANDONED_MS : !isAlive(holder)
+    return { key: fileKey(stats), holder, stale }
+  } catch {
+    return undefined
+  } finally {
+    await handle.close()
+  }
 }
 
-// Moved aside first, so only one of several waiters clears it; a lock another
-// waiter took in between is linked back.
-async function clearDeadLock(path: string, dead: number | undefined): Promise<void> {
-  const aside = `${path}.${process.pid}`
-  try {
-    await rename(path, aside)
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
-    throw error
+/**
+ * Removes the stale lock `file` if it is still at `path`, holding the first free `<path>.clear.<key>.<n>`.
+ * A marker is removed only by its holder, and only once the file has left the path; a marker whose
+ * holder exited is passed over, never removed. So one live process at most holds a marker for the
+ * file, and only it can remove the file between its match and `rm`. True once the lock is removed.
+ */
+async function clearStaleLock(path: string, file: LockFile): Promise<boolean> {
+  for (let generation = 0; generation < MARKER_GENERATIONS; generation += 1) {
+    const marker = `${path}.clear.${file.key}.${generation}`
+    if (!(await createHeld(marker, false))) {
+      if ((await inspect(marker))?.stale === true) continue
+      return false
+    }
+    let now
+    try {
+      now = await stat(path, { bigint: true })
+    } catch (error) {
+      // Kept on anything but ENOENT: a free marker has to mean the file has left the path.
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    }
+    const removing = now !== undefined && fileKey(now) === file.key
+    if (removing) await rm(path, { force: true })
+    await rm(marker, { force: true })
+    return removing
   }
-  if ((await lockHolder(aside)) !== dead) await link(aside, path).catch(() => undefined)
-  await rm(aside, { force: true })
+  return false
 }
