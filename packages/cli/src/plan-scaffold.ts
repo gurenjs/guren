@@ -56,6 +56,7 @@ import {
   planScaffoldMounts,
   planScreensFilePaths,
   promotedScreensRoutes,
+  screensRoutesSource,
   type PlanScaffoldMount,
   type PlanScaffoldOutput,
   type PlanScreensOutput,
@@ -434,7 +435,8 @@ async function planScaffoldScreens(approved: { root: string; path: string; plan:
     else {
       entryContent = await readFile(resolve(root, entry), 'utf8')
       const entryAst = parseSourceFile(entryContent, entry)
-      for (const mount of output.mounts) {
+      // Each call is composed in first, so the last composed runs first: in reverse, the entry calls them in plan order.
+      for (const mount of [...output.mounts].reverse()) {
         if (entryAst && topLevelBindings(entryAst).has(mount.registrar)) {
           refusals.push(`${entry} already declares or imports ${mount.registrar}, so the call plan:scaffold adds would not reach ${mount.path}.`)
           continue
@@ -488,7 +490,8 @@ async function planScaffoldScreens(approved: { root: string; path: string; plan:
 export interface PlanScreensPromotion {
   file: string
   routes: string[]
-  promoted: string
+  /** The file once every route is promoted; absent when the file on disk differs from the one the screens task writes. */
+  promoted?: string
   byHand: string[]
 }
 
@@ -505,11 +508,13 @@ export async function planScreensPromotion(root: string, plan: PlanDraft, deriva
   const validators = await rootValidatorExports(root, cache)
   // The tag as the screens task wrote it, whatever entity documents exist now: the change lane compares the comments.
   const doc = entityDocPath(files.model)
-  const promoted = promotedScreensRoutes(plan, files, {
+  const symbols = {
     modelFiles: await rootModelFiles(root, cache),
     validatorFiles: 'unreadable' in validators ? {} : validators.files,
     docs: onDisk.includes(`@docs ${doc}`) ? [doc] : [],
-  })
+  }
+  // An edited file (a middleware written by hand) would lose the edit to a regenerated one, so only the file as written is shown promoted.
+  const promoted = onDisk === screensRoutesSource(plan, files, symbols) ? promotedScreensRoutes(plan, files, symbols) : undefined
   const owned = new Set(step.elementIds)
   const screensRoutes = new Set(files.routes.map((route) => route.id))
   const byHand = [

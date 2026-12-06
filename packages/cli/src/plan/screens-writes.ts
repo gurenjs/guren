@@ -69,7 +69,8 @@ export function screensWritesWith(
   for (const validator of plan.validators) {
     if (!validatorIds.has(validator.id)) continue
     const files = assigned.get(validator.id)
-    if (files) files.validators.push(validator)
+    if (validator.module) left.push({ id: validator.id, section: 'validators', reason: `it sits in module "${validator.module}", and plan:scaffold writes to the project root only` })
+    else if (files) files.validators.push(validator)
     else left.push({ id: validator.id, section: 'validators', reason: 'no route the screens scaffold writes, and no page form submitting to one, names it' })
   }
   return { files: [...byModel.values()], left }

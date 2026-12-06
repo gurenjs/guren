@@ -560,8 +560,10 @@ function promoteLines(promote: PlanScreensPromotion): string[] {
   if (promote.routes.length > 0) {
     lines.push(
       `Promote ${promote.routes.join(', ')} in ${promote.file}, which the screens task wrote on their fixtures: replace \`prototype\` with the action, add the planned \`bind\` and \`agent\` options, and import what they name.`,
-      '  The change lane lowers a promoted route to its plan element, and drops the routes file edit when it holds nothing else. Once every route is promoted, the file reads:',
-      ...promote.promoted.trimEnd().split('\n').map((line) => (line ? `    ${line}` : '')),
+      promote.promoted === undefined
+        ? '  The change lane lowers a promoted route to its plan element, and drops the routes file edit when it holds nothing else. The file was edited since the screens task wrote it, so change only those registrations and keep the rest as it is.'
+        : '  The change lane lowers a promoted route to its plan element, and drops the routes file edit when it holds nothing else. Once every route is promoted, the file reads:',
+      ...(promote.promoted === undefined ? [] : promote.promoted.trimEnd().split('\n').map((line) => (line ? `    ${line}` : ''))),
     )
   }
   if (promote.byHand.length > 0) {

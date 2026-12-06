@@ -595,21 +595,45 @@ export function emitScreensScaffold(plan: PlanDraft, writes: PlanScreensWrites, 
   const unwritten: PlanScaffoldUnwritten[] = []
   const emitter = new PlanHttpEmitter(plan, symbols, unwritten)
   const files: PlanScaffoldFile[] = []
-  for (const { model, routes, validators: owned } of writes.files) {
-    if (owned.length > 0) {
-      files.push({ elements: owned.map((validator) => validator.id), path: validatorFilePath(model), contents: buildPlanValidatorSource(owned, textSourcedValidators(plan), unwritten) })
-    }
+  const validatorFiles = new Map(planScreensValidatorFiles(plan, writes, unwritten).map((file) => [file.path, file]))
+  for (const { model, routes } of writes.files) {
+    const validatorFile = validatorFiles.get(validatorFilePath(model))
+    if (validatorFile) files.push(validatorFile)
     if (routes.length > 0) files.push({ elements: routes.map((route) => route.id), path: scaffoldRoutesFile(model).path, contents: emitter.routes(model, routes, 'screens') })
   }
   const written = new Set(files.flatMap((file) => file.elements))
+  const paths = new Map<string, string[]>()
+  for (const file of files) paths.set(file.path, [...(paths.get(file.path) ?? []), ...file.elements])
   return {
     files,
     emitted: listPlanElements(plan).filter((element) => written.has(element.id)).map((element) => element.id),
     left: writes.left,
     unwritten,
     mounts: writes.files.filter((file) => file.routes.length > 0).map((file) => scaffoldRoutesFile(file.model)),
-    refusals: validatorNameRefusals(validators, app.validators),
+    refusals: [
+      ...validatorNameRefusals(validators, app.validators),
+      ...[...paths].filter(([path]) => files.filter((file) => file.path === path).length > 1).map(([path, elements]) => `${elements.join(', ')}: these elements would all be written to ${path}.`),
+    ],
   }
+}
+
+/** The validator files the screens task's `pages` step writes, from the plan alone: the change lane declares them by these contents. */
+export function planScreensValidatorFiles(plan: PlanDraft, writes: PlanScreensWrites, unwritten: PlanScaffoldUnwritten[] = []): PlanScaffoldFile[] {
+  return writes.files.filter((file) => file.validators.length > 0).map(({ model, validators }) => ({
+    elements: validators.map((validator) => validator.id),
+    path: validatorFilePath(model),
+    contents: buildPlanValidatorSource(validators, textSourcedValidators(plan), unwritten),
+  }))
+}
+
+/** A screens routes file as the `pages` step writes it, which `plan:next` compares with the file on disk before showing its promoted form. */
+export function screensRoutesSource(plan: PlanDraft, files: PlanScreensFiles, app: Pick<PlanScaffoldApp, 'validatorFiles' | 'modelFiles' | 'docs'>): string {
+  const symbols: PlanScaffoldSymbols = {
+    models: new Map(Object.entries(app.modelFiles)),
+    validators: new Map([...Object.entries(app.validatorFiles), ...files.validators.map((validator) => [validator.name, validatorFilePath(files.model)] as const)]),
+    docs: new Set(app.docs),
+  }
+  return new PlanHttpEmitter(plan, symbols, []).routes(files.model, files.routes, 'screens')
 }
 
 /** The files the screens task's `pages` step writes. The plan alone names them, as `planScaffoldFilePaths()` does a scaffold step's. */

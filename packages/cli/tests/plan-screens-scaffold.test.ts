@@ -1,14 +1,15 @@
 import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
-import { applyPlanDeclarations, type DeclarationSubject } from '../src/change/declarations'
+import { applyPlanDeclarations, type DeclarationSubject, planDeclaredFiles } from '../src/change/declarations'
 import type { ChangeFact } from '../src/change/lane'
 import { routePromotions } from '../src/change/route-promotion'
 import type { RouteSecurityRecord } from '../src/change/security-records'
 import { planScreensPromotion } from '../src/plan-scaffold'
+import { planCommandTargets } from '../src/plan/command-targets'
 import { emitScreensScaffold, planScaffoldCoverage, planScreensFilePaths, promotedScreensRoutes } from '../src/plan/scaffold'
 import { PlanSchema, type PlanDraft } from '../src/plan/schema'
 import { derivePlanTasks, planScreensWrites, SCREENS_TASK_ID, type PlanDerivedStep, type PlanTaskDerivation } from '../src/plan/tasks'
@@ -151,9 +152,41 @@ describe('planScreensPromotion', () => {
       expect(promotion?.file).toBe(ROUTES_PATH)
       expect(promotion?.routes).toEqual(['route.comments.store', 'route.comments.destroy'])
       expect(promotion?.byHand).toEqual(['route.comments.count'])
-      expect(routePromotions(output.files.find((file) => file.path === ROUTES_PATH)!.contents, promotion!.promoted, ROUTES_PATH)).toHaveLength(2)
+      expect(routePromotions(output.files.find((file) => file.path === ROUTES_PATH)!.contents, promotion!.promoted!, ROUTES_PATH)).toHaveLength(2)
+
+      const routesFile = join(root, ROUTES_PATH)
+      await writeFile(routesFile, (await readFile(routesFile, 'utf8')).replace(".middleware('auth')", ".middleware('auth').middleware('verified')"))
+      const edited = await planScreensPromotion(root, plan, derivation, http)
+      expect(edited?.routes).toEqual(['route.comments.store', 'route.comments.destroy'])
+      expect(edited?.promoted).toBeUndefined()
     } finally {
       await rm(root, { recursive: true, force: true })
     }
+  })
+})
+
+describe('the screens pages step beside the rest of the plan', () => {
+  test('should leave a module validator out of the root validator file', () => {
+    const document: Loose = { ...loadApprovedCommentsPlan(), planVersion: 5, screens: 'first' }
+    document.validators[0].module = 'billing'
+    const plan = PlanSchema.parse(document)
+
+    expect(planScreensWrites(plan, derivePlanTasks(plan))?.left).toEqual([
+      { id: 'validator.comment', section: 'validators', reason: 'it sits in module "billing", and plan:scaffold writes to the project root only' },
+    ])
+  })
+
+  test('should report a generator writing the validator file the screens step writes', () => {
+    const plan = PlanSchema.parse({ ...screensPlan(), commands: [{ id: 'command.validator', command: 'bunx guren make:validator Comment', reason: 'a validator first' }] })
+    const targets = planCommandTargets(plan, { tables: [], pages: [], apiOnly: false }, () => derivePlanTasks(plan))
+
+    expect(targets.flatMap((target) => target.hits.map((hit) => [hit.elementId, hit.problem.kind, hit.step?.id]))).toEqual([['validator.comment', 'scaffold', `${SCREENS_TASK_ID}/pages`]])
+  })
+
+  test('should declare the validator file the screens step writes, and not its routes file', () => {
+    const declared = planDeclaredFiles(screensPlan())
+
+    expect(declared.get('app/Http/Validators/CommentValidator.ts')?.elements).toEqual(['validator.comment'])
+    expect(declared.has(ROUTES_PATH)).toBe(false)
   })
 })
