@@ -1,5 +1,6 @@
 import { beforeEach, afterEach, describe, expect, it } from 'bun:test'
 import { chmod, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { CAN_DENY_FILE_READS, createTempWorkspace, writeInstalledPackage, type TempWorkspace } from './helpers'
 import { installPlugin, type PluginInstallMessage } from '../src/plugin'
@@ -200,6 +201,53 @@ export default app
 
     const gitignore = await readFile('.gitignore', 'utf8')
     expect(gitignore.match(/\.lambda/g)?.length ?? 0).toBe(1)
+  })
+
+  it('scaffolds official Amplify plugin files and prints the settings no file holds (RFC 0045 §4)', async () => {
+    const messages = await installPlugin({ packageName: '@guren/plugin-amplify' })
+    const updated = textsOf(messages, 'updated')
+
+    expect(updated).toContain('src/app.ts')
+    expect(updated).toContain('.gitignore')
+    expect(updated).toContain('src/amplify.ts')
+
+    const app = await readFile('src/app.ts', 'utf8')
+    expect(app).toContain("import { amplifyPlugin } from '@guren/plugin-amplify'")
+    expect(app).toContain('providers: [amplifyPlugin()]')
+    expect((await readFile('.gitignore', 'utf8')).split('\n')).toContain('.amplify')
+
+    const entrypoint = await readFile('src/amplify.ts', 'utf8')
+    expect(entrypoint).toContain("import { serveAmplify } from '@guren/plugin-amplify/server'")
+    expect(entrypoint).toContain('await serveAmplify(app)')
+
+    const hints = textsOf(messages, 'hint').join('\n')
+    expect(hints).toContain('"build": "bunx guren amplify:build"')
+    expect(hints).toContain('"output_directory": ".amplify"')
+    expect(hints).toContain('TRUST_PROXY_HOPS')
+    expect(hints).toContain('APP_URL')
+  })
+
+  it('never writes amplify.jsonc, --force included, and keeps an existing entrypoint without it', async () => {
+    await mkdir('src', { recursive: true })
+    await writeFile('src/amplify.ts', '// mine\n')
+
+    const messages = await installPlugin({ packageName: '@guren/plugin-amplify' })
+    expect(textsOf(messages, 'updated')).not.toContain('src/amplify.ts')
+    expect(await readFile('src/amplify.ts', 'utf8')).toBe('// mine\n')
+
+    await installPlugin({ packageName: '@guren/plugin-amplify', force: true })
+    expect(existsSync('amplify.jsonc')).toBe(false)
+    expect(existsSync('amplify.json')).toBe(false)
+  })
+
+  it('is idempotent for the official Amplify plugin', async () => {
+    await installPlugin({ packageName: '@guren/plugin-amplify' })
+    const second = await installPlugin({ packageName: '@guren/plugin-amplify' })
+
+    expect(textsOf(second, 'checked')).toContain('src/app.ts (already registered)')
+    expect(textsOf(second, 'updated')).not.toContain('src/amplify.ts')
+    const gitignore = await readFile('.gitignore', 'utf8')
+    expect(gitignore.split('\n').filter((line) => line === '.amplify')).toHaveLength(1)
   })
 
   it('honors a stale installed manifest that still declares a class provider', async () => {

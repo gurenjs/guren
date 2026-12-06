@@ -1,5 +1,5 @@
-import { AUTH_CONTEXT_KEY, createRateLimitMiddleware, getRequestTranslator, ValidationException } from '@guren/core'
-import type { AuthContext, Context, Middleware } from '@guren/core'
+import { AUTH_CONTEXT_KEY, createRateLimitMiddleware, getRequestTranslator, resolveClientIp, ValidationException } from '@guren/core'
+import type { AuthContext, Context, Middleware, TrustProxy } from '@guren/core'
 
 interface ThrottleOptions {
   /** Requests allowed per key within the window. */
@@ -16,14 +16,25 @@ interface ThrottleOptions {
   errorField?: string
 }
 
-interface BunServerEnv {
-  server?: { requestIP?(request: Request): { address: string } | null }
+let trustProxy: TrustProxy | undefined
+
+// Behind a proxy or CDN the socket peer is the proxy, so every client would share
+// one key: set TRUST_PROXY_HOPS to how many proxies append to X-Forwarded-For
+// (4 on AWS Amplify). Unset, the socket address is read.
+function proxyHops(): TrustProxy {
+  // oxlint-disable-next-line guren/no-unvalidated-env-read -- read with no container, in apps with and without config/env.ts
+  const raw = process.env.TRUST_PROXY_HOPS?.trim()
+  if (!raw) return false
+  const hops = Number(raw)
+  if (!Number.isInteger(hops) || hops < 1) {
+    throw new Error(`TRUST_PROXY_HOPS must be a positive integer, got ${JSON.stringify(raw)}.`)
+  }
+  return { hops }
 }
 
-// Behind a proxy or CDN every client shares its address: read the header your
-// proxy sets (and strips from client requests) here instead.
 function clientIp(ctx: Context): string | undefined {
-  return (ctx.env as BunServerEnv | undefined)?.server?.requestIP?.(ctx.req.raw)?.address
+  trustProxy ??= proxyHops()
+  return resolveClientIp(ctx, trustProxy)
 }
 
 // Hono caches the parsed body, so the controller still reads it after this.
