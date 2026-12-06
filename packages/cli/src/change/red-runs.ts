@@ -281,7 +281,7 @@ export async function observeRedRuns(
       for (const id of await requesting(commit.sha, carriers)) first.set(id, { sha: commit.sha, files: carriers.get(id)! })
       pending = pending.filter((id) => !first.has(id))
     }
-    for (const id of pending) unobserved(id, runsCommand.has(id) ? 'its test runs a console command, which no reader follows yet' : 'no commit of the change has a test of it that requests its route')
+    for (const id of pending) unobserved(id, runsCommand.has(id) ? 'it runs a console command, and no reader follows the test of one yet' : 'no commit of the change has a test of it that requests its route')
 
     const atHead = await carriersAt(change.head, [...first.keys()])
     const bySha = new Map<string, string[]>()

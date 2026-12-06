@@ -290,6 +290,7 @@ const TITLES: Record<string, string> = {
   'plan:behaviour-command': 'Plan command behaviours',
   'plan:behaviour-command-task': 'Plan command behaviours',
   'plan:command-reads-unstated': 'Plan command behaviours',
+  'plan:command-model-unwaited': 'Plan command behaviours',
   'plan:command-expect': 'Plan command behaviours',
   'plan:order-rows': 'Plan order expectations',
   'plan:order-given': 'Plan order expectations',
@@ -326,6 +327,7 @@ const TITLES_JA: Record<string, string> = {
   'plan:behaviour-command': 'コマンドの振る舞い',
   'plan:behaviour-command-task': 'コマンドの振る舞い',
   'plan:command-reads-unstated': 'コマンドの振る舞い',
+  'plan:command-model-unwaited': 'コマンドの振る舞い',
   'plan:command-expect': 'コマンドの振る舞い',
   'plan:order-rows': '並び順の期待',
   'plan:order-given': '並び順の期待',
@@ -681,17 +683,15 @@ function checkCommandBehaviours(plan: PlanDraft, app: PlanAppState, results: Pla
 
   // Advisory: a command that reads no model is a fair plan, and the derivation cannot tell.
   for (const note of planCommandTasks(plan).size === 0 ? [] : derivePlanTasks(plan, { apiOnly: app.apiOnly }).notes) {
-    if (note.kind !== 'command-reads-unstated') continue
+    if (note.kind !== 'command-reads-unstated' && note.kind !== 'command-model-unwaited') continue
     const [taskId, ...commandIds] = note.ids
-    results.push(
-      finding('plan:command-reads-unstated', 'warn', note.message, {
-        elementId: commandIds[0],
-        section: 'commands',
-        ja: {
-          message: `タスク "${taskId}" は ${commandIds.map((id) => `「${id}」`).join('、')} を実行しますが、プランにはコマンドが読むものを書けないため、このタスクはほかのタスクの作業を待ちません。コマンドがほかのタスクの作るモデルを読む場合は、振る舞いを書くタスクの entity にそのモデルを書いてください。そのタスクがモデルの変更を待つようになります。`,
-        },
-      }),
-    )
+    const commands = commandIds.map((id) => `「${id}」`).join('、')
+    const unwaited = (note.unwaited ?? []).map((id) => `"${id}"`).join('、')
+    const message =
+      note.kind === 'command-reads-unstated'
+        ? `タスク "${taskId}" は ${commands} を実行しますが、プランにはコマンドが読むものを書けないため、このタスクは ${unwaited} の作業を待ちません。コマンドがそのタスクの作るモデルを読む場合は、振る舞いを書くタスクの entity にそのモデルを書いてください。そのタスクがモデルの変更を待つようになります。`
+        : `タスク "${taskId}" は ${commands} を実行し、entity のモデルは ${unwaited} が変更します。2 つのタスクが互いに依存していて、プランでは "${taskId}" が先にあるため、このタスクはモデルの変更を待ちません。コマンドの振る舞いは、モデルの変更より前に来ないタスクに書いてください。`
+    results.push(finding(note.kind === 'command-reads-unstated' ? 'plan:command-reads-unstated' : 'plan:command-model-unwaited', 'warn', note.message, { elementId: commandIds[0], section: 'commands', ja: { message } }))
   }
 
   // What is wrong with a command is said once, on the first behaviour that runs it.

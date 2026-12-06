@@ -410,6 +410,13 @@ behaviours of two tasks run stays in Foundation in the derivation, and
 `plan:behaviour-command-task` reports it on the command, once. Only a command
 whose call reads in the project root moves, the ones `plan:status` reads
 (`consoleCommandTargets()`); any other is refused before it could matter.
+`plan:next` leaves that line off a step it sends to be re-checked (a drifted
+record, or one verified at another plan hash) and off a waived command, and
+where the behaviours are judged in a later step of the task it lists the
+command there as that step's work (`handleDue`), since the implementing agent
+edits only what a step lists. The move needs no plan version of its own: only
+a plan with a command behaviour derives differently, and version 4 has not
+been released under the earlier placement, so no step record was made by it.
 
 Two limits come with the move. Both are accepted (Open Question 1, decided):
 
@@ -446,7 +453,11 @@ Two limits come with the move. Both are accepted (Open Question 1, decided):
   final: a route behaviour beside the command, or the screens task, makes it
   wait for more than Foundation. No command prints a derivation note, so the
   §2 checks carry this one to the page as the warning
-  `plan:command-reads-unstated`.
+  `plan:command-reads-unstated`. Where the command's task and the task that
+  owns its model depend on each other, cycle breaking may drop the new wait
+  (the task that comes first in the plan loses its edge); the derivation
+  notes it as `command-model-unwaited`, and the checks warn with
+  `plan:command-model-unwaited`.
 
 No field is added for what a command reads. `covers` cannot carry it:
 `coveredOnce()` places an element by the one intent that covers it, so a

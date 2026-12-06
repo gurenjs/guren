@@ -89,6 +89,7 @@ export type PlanTaskNoteKind =
   | 'foundation-reference'
   | 'action-route-split'
   | 'command-reads-unstated'
+  | 'command-model-unwaited'
   | 'dependency-cycle'
   | 'hint-unreadable'
   | 'hint-contradiction'
@@ -98,6 +99,8 @@ export interface PlanTaskNote {
   message: string
   /** Plan ids, derived task ids, or for a hint its text. */
   ids: string[]
+  /** On a note about a command's task: the derived tasks it does not wait for. */
+  unwaited?: string[]
 }
 
 export interface PlanTaskDerivation {
@@ -881,7 +884,7 @@ export function derivePlanTasks(plan: PlanDraft, options: DerivePlanTasksOptions
   }
 
   breakCycles(tasks, notes)
-  commandReadsUnstated(tasks, foundation, placements, notes)
+  commandWaits(tasks, foundation, placements, owner, notes)
   const ordered = order(tasks, hintEdges(plan, tasks, intentTask, notes))
   const position = new Map(ordered.map((task, index) => [task.id, index]))
   const documentOrder = new Map(listPlanElements(plan).map((ref, index) => [ref.id, index]))
@@ -903,14 +906,22 @@ export function derivePlanTasks(plan: PlanDraft, options: DerivePlanTasksOptions
 }
 
 /**
- * No plan element says what a command reads, so a story task that runs one waits only for what its
- * other work reads. The note names the tasks with work it does not wait for, once the edges are final.
+ * What the task of a command does not wait for, once the edges are final. No plan element says what a
+ * command reads, so a story task waits only for what its other work reads; a slice waits for the task
+ * that edits its model, unless the two depend on each other and that edge was the one dropped.
  */
-function commandReadsUnstated(tasks: readonly TaskDraft[], foundation: TaskDraft, placements: ReadonlyMap<string, string>, notes: PlanTaskNote[]): void {
+function commandWaits(
+  tasks: readonly TaskDraft[],
+  foundation: TaskDraft,
+  placements: ReadonlyMap<string, string>,
+  owner: ReadonlyMap<string, TaskDraft>,
+  notes: PlanTaskNote[],
+): void {
   const byId = new Map(tasks.map((task) => [task.id, task]))
+  const quoted = (ids: readonly string[]): string => ids.map((id) => `"${id}"`).join(', ')
   for (const task of tasks) {
     const commands = [...placements].filter(([, taskId]) => taskId === task.id).map(([commandId]) => commandId)
-    if (task.title.kind !== 'story' || commands.length === 0) continue
+    if (commands.length === 0) continue
     const waited = new Set<string>()
     const visit = (id: string): void => {
       if (waited.has(id)) return
@@ -918,12 +929,25 @@ function commandReadsUnstated(tasks: readonly TaskDraft[], foundation: TaskDraft
       for (const on of byId.get(id)?.dependsOn ?? []) visit(on)
     }
     visit(task.id)
-    const others = tasks.filter((other) => other !== foundation && other.elements.length > 0 && !waited.has(other.id))
+    if (task.title.kind === 'entity') {
+      const edits = owner.get(task.title.model)
+      if (!edits || !byId.has(edits.id) || waited.has(edits.id)) continue
+      notes.push({
+        kind: 'command-model-unwaited',
+        message: `"${task.id}" runs ${quoted(commands)} and names the model "${task.title.model}", which "${edits.id}" edits, but the two tasks depend on each other and "${task.id}" comes first in the plan, so it does not wait for that edit. State the behaviours of the command in a task that does not come before the edit.`,
+        ids: [task.id, ...commands],
+        unwaited: [edits.id],
+      })
+      continue
+    }
+    if (task.title.kind !== 'story') continue
+    const others = tasks.filter((other) => other !== foundation && other.elements.length > 0 && !waited.has(other.id)).map((other) => other.id)
     if (others.length === 0) continue
     notes.push({
       kind: 'command-reads-unstated',
-      message: `"${task.id}" runs ${commands.map((id) => `"${id}"`).join(', ')}, and a plan cannot say what a command reads, so the task does not wait for ${others.map((other) => `"${other.id}"`).join(', ')}. If a command reads a model one of them builds, name that model as the entity of the task stating its behaviours, which makes that task wait for the model's edit.`,
+      message: `"${task.id}" runs ${quoted(commands)}, and a plan cannot say what a command reads, so the task does not wait for ${quoted(others)}. If a command reads a model one of them builds, name that model as the entity of the task stating its behaviours, which makes that task wait for the model's edit.`,
       ids: [task.id, ...commands],
+      unwaited: others,
     })
   }
 }

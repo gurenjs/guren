@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
 
-import { formatPlanNext, planNextFile } from '../src/plan-next'
+import { formatPlanNext, planNextFile, planStepCommandWork } from '../src/plan-next'
 import { PlanDraftSchema, type PlanDraft } from '../src/plan/schema'
 import { planDigest, PLAN_STATE_VERSION } from '../src/plan/state'
 import { derivePlanTasks, planCommandPlacements, planCommandTasks, type PlanTaskDerivation } from '../src/plan/tasks'
@@ -13,6 +13,7 @@ import { loadCommentsPlan, planAppState } from './plan-fixture'
 
 const SLICE = 'task/entity/model.comment'
 const STORY = 'task/story/task.scheduled'
+const POST = 'task/entity/model.post'
 
 const behaviour = (id: string, command: string): Record<string, unknown> => ({
   id, description: 'The command lists the scheduled posts.', kind: 'success', actor: 'ops', command, given: ['two scheduled posts'], expect: { exitCode: 0 },
@@ -91,11 +92,29 @@ describe('where a command a behaviour runs lands', () => {
   test('should make a slice that runs a command wait for the task that edits its model', () => {
     // The fixture's Comment intent covers `model.post`, so the Post slice holds none of that model's work.
     const derivation = derivePlanTasks(document((plan) => { plan.tasks.push(story([behaviour('AC-scheduled-1', 'command.postsScheduled')], 'Post')) }))
-    const post = derivation.tasks.find((task) => task.id === 'task/entity/model.post')
+    const post = derivation.tasks.find((task) => task.id === POST)
 
     expect(post?.dependsOn).toEqual(['task/foundation', SLICE])
     expect(post?.steps.map((step) => step.kind)).toEqual(['tests', 'commands'])
-    expect(derivation.notes.filter((note) => note.kind === 'command-reads-unstated')).toEqual([])
+    expect(derivation.notes.filter((note) => note.kind === 'command-reads-unstated' || note.kind === 'command-model-unwaited')).toEqual([])
+  })
+
+  test('should warn when the wait for the edit of its model is the edge a dependency cycle drops', () => {
+    // The Comment slice edits `model.post` and validates with a schema the Post task owns, so the two wait for each other.
+    const plan = document((draft) => {
+      draft.tasks[0].covers = draft.tasks[0].covers.filter((id: string) => id !== 'validator.comment')
+      draft.tasks.push({ ...story([behaviour('AC-scheduled-1', 'command.postsScheduled')], 'Post'), covers: ['validator.comment'] })
+    })
+    const derivation = derivePlanTasks(plan)
+    const [warning] = validatePlan(plan, planAppState()).filter((result) => result.key === 'plan:command-model-unwaited')
+    const message = `"${POST}" runs "command.postsScheduled" and names the model "model.post", which "${SLICE}" edits, but the two tasks depend on each other and "${POST}" comes first in the plan, so it does not wait for that edit. State the behaviours of the command in a task that does not come before the edit.`
+
+    expect(derivation.tasks.map((task) => [task.id, task.dependsOn])).toEqual([['task/foundation', []], [POST, ['task/foundation']], [SLICE, ['task/foundation', POST]]])
+    expect(derivation.notes.filter((note) => note.kind === 'command-model-unwaited')).toEqual([{ kind: 'command-model-unwaited', message, ids: [POST, 'command.postsScheduled'], unwaited: [SLICE] }])
+    expect([warning?.status, warning?.elementId, warning?.title, warning?.message]).toEqual(['warn', 'command.postsScheduled', 'Plan command behaviours', message])
+    expect(warning?.translations?.ja?.message).toBe(
+      `タスク "${POST}" は 「command.postsScheduled」 を実行し、entity のモデルは "${SLICE}" が変更します。2 つのタスクが互いに依存していて、プランでは "${POST}" が先にあるため、このタスクはモデルの変更を待ちません。コマンドの振る舞いは、モデルの変更より前に来ないタスクに書いてください。`,
+    )
   })
 
   test('should leave in Foundation a command whose call is no make:command the reader places', () => {
@@ -137,9 +156,10 @@ describe('the command-reads-unstated note', () => {
     const [warning] = validatePlan(plan, planAppState()).filter((result) => result.key === 'plan:command-reads-unstated')
 
     expect(notes(plan)).toEqual([[MESSAGE, [STORY, 'command.postsScheduled']]])
+    expect(derivePlanTasks(plan).notes.find((note) => note.kind === 'command-reads-unstated')?.unwaited).toEqual([SLICE])
     expect([warning?.status, warning?.elementId, warning?.title, warning?.message]).toEqual(['warn', 'command.postsScheduled', 'Plan command behaviours', MESSAGE])
     expect(warning?.translations?.ja?.message).toBe(
-      `タスク "${STORY}" は 「command.postsScheduled」 を実行しますが、プランにはコマンドが読むものを書けないため、このタスクはほかのタスクの作業を待ちません。コマンドがほかのタスクの作るモデルを読む場合は、振る舞いを書くタスクの entity にそのモデルを書いてください。そのタスクがモデルの変更を待つようになります。`,
+      `タスク "${STORY}" は 「command.postsScheduled」 を実行しますが、プランにはコマンドが読むものを書けないため、このタスクは "${SLICE}" の作業を待ちません。コマンドがそのタスクの作るモデルを読む場合は、振る舞いを書くタスクの entity にそのモデルを書いてください。そのタスクがモデルの変更を待つようになります。`,
     )
   })
 
@@ -226,5 +246,39 @@ describe('plan:next on a task that runs a command', () => {
     expect(formatPlanNext(commands, 'scheduled.plan.json')).toContain(
       'Behaviours of this task run command.postsScheduled: run the generator, which registers the command in src/console.ts, and write its handle() in this step, where those behaviours must pass.',
     )
+  })
+
+  test('should not ask for the generator again on a step verified before the plan changed', async () => {
+    const file = join(root, 'rechecked.plan.json')
+    const earlier = { outcome: 'verified', planDigest: 'a'.repeat(64), ranAt: '2026-12-05T00:00:00.000Z', durationMs: 1, commands: [], acceptance: [], incomplete: [], waived: [], fingerprint: { files: {}, environment: { runtime: 'bun', platform: 'darwin', arch: 'arm64', hostname: 'h' } } }
+    await writeWorkspaceFiles(root, {
+      'rechecked.plan.json': JSON.stringify(plan),
+      '.guren/plans/rechecked.state.json': JSON.stringify({ stateVersion: PLAN_STATE_VERSION, steps: { [`${STORY}/tests`]: { ...earlier, planDigest: planDigest(plan) }, [`${STORY}/commands`]: earlier } }),
+    })
+    const report = await planNextFile(file, { appRoot: root, now: NOW })
+
+    expect([report.step?.id, report.step?.verifiedAt, report.step?.runCommands]).toEqual([`${STORY}/commands`, 'a'.repeat(64), undefined])
+    expect(formatPlanNext(report, 'rechecked.plan.json')).not.toContain('run the generator')
+  })
+
+  test('should list a command whose handle() is due in a later step of its task there, and leave out a waived one', async () => {
+    const slice = document((draft) => { draft.tasks[0].acceptance.push(behaviour('AC-scheduled-1', 'command.postsScheduled')) })
+    const task = derivePlanTasks(slice).tasks.find((candidate) => candidate.id === SLICE)!
+    const work = (kind: string, waived: string[] = []): unknown => planStepCommandWork(slice, task, task.steps.find((step) => step.kind === kind)!, new Set(waived))
+
+    expect(['tests', 'commands', 'data', 'http', 'pages'].map((kind) => work(kind))).toEqual([{}, { runCommands: ['command.postsScheduled'] }, {}, { handleDue: ['command.postsScheduled'] }, {}])
+    expect([work('commands', ['command.postsScheduled']), work('http', ['command.postsScheduled'])]).toEqual([{}, {}])
+
+    const record = { outcome: 'verified', planDigest: planDigest(slice), ranAt: '2026-12-05T00:00:00.000Z', durationMs: 1, commands: [], acceptance: [], incomplete: [], waived: [], fingerprint: { files: {}, environment: { runtime: 'bun', platform: 'darwin', arch: 'arm64', hostname: 'h' } } }
+    const verified = (kinds: string[]): string => JSON.stringify({ stateVersion: PLAN_STATE_VERSION, steps: Object.fromEntries([['task/foundation/commands', record], ...kinds.map((kind) => [`${SLICE}/${kind}`, record])]) })
+    await writeWorkspaceFiles(root, { 'slice.plan.json': JSON.stringify(slice), '.guren/plans/slice.state.json': verified(['scaffold', 'tests']) })
+    const commands = await planNextFile(join(root, 'slice.plan.json'), { appRoot: root, now: NOW })
+    await writeWorkspaceFiles(root, { '.guren/plans/slice.state.json': verified(['scaffold', 'tests', 'commands', 'data']) })
+    const http = await planNextFile(join(root, 'slice.plan.json'), { appRoot: root, now: NOW })
+
+    expect([commands.step?.id, commands.step?.runCommands, commands.step?.handleDue]).toEqual([`${SLICE}/commands`, ['command.postsScheduled'], undefined])
+    expect(formatPlanNext(commands, 'slice.plan.json')).toContain('leave handle() as generated. It is due in the step of this task where those behaviours must pass.')
+    expect([http.step?.id, http.step?.runCommands, http.step?.handleDue]).toEqual([`${SLICE}/http`, undefined, ['command.postsScheduled']])
+    expect(formatPlanNext(http, 'slice.plan.json')).toContain("Also this step's work: handle() of command.postsScheduled, generated in an earlier step of this task, which the behaviours below run.")
   })
 })
