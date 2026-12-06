@@ -47,25 +47,31 @@ import { entityDocPath } from './plan/close-docs'
 import { EXPECTABLE_SIDE_EFFECTS } from './plan/expected-side-effects'
 import {
   emitPlanScaffold,
+  emitScreensScaffold,
   plannedProviderFilePath,
   planScaffoldEntries,
   planScaffoldEntriesCommandLine,
   planScaffoldFilePaths,
   planScaffoldMountCommandLine,
   planScaffoldMounts,
+  planScreensFilePaths,
+  promotedScreensRoutes,
   type PlanScaffoldMount,
   type PlanScaffoldOutput,
+  type PlanScreensOutput,
   TWIN_EXTENSIONS,
 } from './plan/scaffold'
+import { scaffoldRoutesFile } from './plan/scaffold-controller'
 import { emitPlanTests, planTestsFilePath, type PlanTestsOutput } from './plan/scaffold-tests'
 import type { Plan, PlanDraft, PlanEnv, PlanProvider } from './plan/schema'
 import { planSlug, readPlanState } from './plan/state'
-import { derivePlanTasks, findPlanStep, listPlanSteps, planLaterRelationships, type PlanDerivedStep, type PlanDerivedTask, type PlanTaskDerivation } from './plan/tasks'
+import { derivePlanTasks, findPlanStep, listPlanSteps, planLaterRelationships, planScreensWrites, type PlanDerivedStep, type PlanDerivedTask, type PlanTaskDerivation } from './plan/tasks'
 import { isUnreadable } from './plan/unreadable'
 import { composeAppProviderRegistration, resolveAppEntry } from './provider-registrar'
 import { composeRouteRegistrarCall, resolveRoutesEntry } from './route-registrar'
 import { isRoutesFileMounted } from './routes-check'
 import { appendEnvEntries } from './plugin-manifest'
+import { PROTOTYPE_FIXTURE_FILE, PROTOTYPE_OPTION_PATTERN } from './prototype-check'
 import { parseSchemaTables, schemaPathFor } from './schema-parser'
 import { importSpecifier, isBindingName, pathExists, writeScaffoldFiles } from './utils'
 
@@ -99,7 +105,15 @@ export interface PlanScaffoldStepReport extends PlanScaffoldReportBase, Pick<Pla
   unmounted: { file: string; registrar: string; step: string } | null
 }
 
-export type PlanScaffoldReport = PlanScaffoldStepReport | PlanScaffoldTestsReport
+/** The screens task's `pages` step (RFC 0040 §5): each entity's routes file on the `prototype` handler, mounted, and the validators it names. */
+export interface PlanScaffoldScreensReport extends PlanScaffoldReportBase {
+  kind: 'screens'
+  left: PlanScreensOutput['left']
+  /** The entry registrar now calling each routes file first; `entry` is null when no routes file was written. */
+  mounted: { entry: string | null; registrars: string[] }
+}
+
+export type PlanScaffoldReport = PlanScaffoldStepReport | PlanScaffoldTestsReport | PlanScaffoldScreensReport
 
 export interface PlanScaffoldFileOptions {
   appRoot: string
@@ -208,12 +222,18 @@ export interface PlanScaffoldTargets {
 }
 
 /**
- * A scaffold or tests step's targets on disk, by the checks plan:scaffold refuses on, which is why
+ * A scaffold, tests or screens pages step's targets on disk, by the checks plan:scaffold refuses on, which is why
  * plan:next names no plan:scaffold once one exists. Reads no application: the plan names the files.
  */
 export async function planScaffoldTargets(root: string, path: string, plan: PlanDraft, task: PlanDerivedTask, step: PlanDerivedStep): Promise<PlanScaffoldTargets> {
   if (step.kind === 'scaffold') {
     const files = planScaffoldFilePaths(plan, step)
+    const existing = await filesOnDisk(root, files)
+    return { existing, missing: files.filter((file) => !existing.includes(file)) }
+  }
+  if (step.kind === 'pages' && task.title.kind === 'screens') {
+    const writes = planScreensWrites(plan, derivePlanTasks(plan))
+    const files = writes ? planScreensFilePaths(writes) : []
     const existing = await filesOnDisk(root, files)
     return { existing, missing: files.filter((file) => !existing.includes(file)) }
   }
@@ -234,8 +254,12 @@ export async function planScaffoldFile(planPath: string, options: PlanScaffoldFi
     return planScaffoldTests({ root, path, plan, hash }, derivation, found)
   }
   if (await isApiOnly(root)) refuse([API_ONLY])
+  if (found?.step.kind === 'pages' && found.task.title.kind === 'screens') {
+    await requireMark(root, path, planPath, found.step.id, SCAFFOLD)
+    return planScaffoldScreens({ root, path, plan, hash }, derivation)
+  }
   if (!found || found.step.kind !== 'scaffold') {
-    refuse([`${options.step} is ${found ? `a ${found.step.kind} step` : 'no step of the plan'}, and plan:scaffold writes a scaffold or tests step only. ${scaffoldStepHint(plan, derivation, planPath, options.step, found)}`])
+    refuse([`${options.step} is ${found ? `a ${found.step.kind} step` : 'no step of the plan'}, and plan:scaffold writes a scaffold, tests or screens pages step only. ${scaffoldStepHint(plan, derivation, planPath, options.step, found)}`])
   }
   const { step } = found
   await requireMark(root, path, planPath, step.id, SCAFFOLD)
@@ -376,6 +400,128 @@ async function planScaffoldTests(
   }
 }
 
+/**
+ * The screens task's `pages` step: what `emitScreensScaffold()` composes, refused before any write without the
+ * prototype setup the fixture handler needs, then the validator files, the routes files, and the entry registrar
+ * calling each routes file first, written atomically last.
+ */
+async function planScaffoldScreens(approved: { root: string; path: string; plan: Plan; hash: string }, derivation: PlanTaskDerivation): Promise<PlanScaffoldScreensReport> {
+  const { root, path, plan, hash } = approved
+  const writes = planScreensWrites(plan, derivation)
+  if (!writes) refuse(['The plan has no screens task.'])
+  const { step } = writes
+  const refusals: string[] = []
+  const cache = new ParseCache()
+  const validators = await rootValidatorExports(root, cache)
+  if ('unreadable' in validators) refuse([`plan:scaffold cannot tell which schemas the validator files already export: ${validators.unreadable}.`])
+  const output = emitScreensScaffold(plan, writes, {
+    validators: Object.keys(validators.files),
+    validatorFiles: validators.files,
+    modelFiles: await rootModelFiles(root, cache),
+    docs: await existingEntityDocs(root, plan),
+  })
+  refusals.push(...output.refusals, ...(await filesOnDisk(root, output.files.map((file) => file.path))).map((file) => `${file} already exists.`))
+
+  let entry: string | null = null
+  let entryContent: string | undefined
+  if (output.mounts.length > 0) {
+    if ((await readIfExists(root, PROTOTYPE_FIXTURE_FILE)) === null) refusals.push(`The routes answer from the fixture module ${PROTOTYPE_FIXTURE_FILE}, which this application does not have. Run bunx guren add prototype first.`)
+    const appEntry = await resolveAppEntry(root)
+    const app = appEntry === null ? null : await readIfExists(root, appEntry)
+    if (app === null || !PROTOTYPE_OPTION_PATTERN.test(app)) refusals.push(`${appEntry ?? 'The app entry'} passes no \`prototype\` loader to createApp(), so the boot fails on the first fixture route. Run bunx guren add prototype first.`)
+    entry = await resolveRoutesEntry(root)
+    if (entry === null) refusals.push('This application has no routes entry (routes/web.ts) to mount the routes files from.')
+    else {
+      entryContent = await readFile(resolve(root, entry), 'utf8')
+      const entryAst = parseSourceFile(entryContent, entry)
+      for (const mount of output.mounts) {
+        if (entryAst && topLevelBindings(entryAst).has(mount.registrar)) {
+          refusals.push(`${entry} already declares or imports ${mount.registrar}, so the call plan:scaffold adds would not reach ${mount.path}.`)
+          continue
+        }
+        const composed = composeRouteRegistrarCall(entryContent, entry, mount.registrar, `import { ${mount.registrar} } from '${importSpecifier(entry, mount.path)}'`)
+        if (composed.content === undefined) refusals.push(`${mount.registrar} cannot be called from ${entry}: ${composed.reason}.`)
+        else entryContent = composed.content
+      }
+    }
+  }
+  refuseStep(step.id, refusals, 'If this step was scaffolded before, it has nothing left to write: run guren plan:verify for it.')
+
+  const written: string[] = []
+  let writing: string | undefined
+  try {
+    for (const file of output.files) {
+      writing = file.path
+      for (const created of await writeScaffoldFiles([{ path: file.path, contents: file.contents }], { cwd: root })) written.push(toPosixRelative(root, created))
+    }
+    if (entry !== null && entryContent !== undefined) {
+      writing = entry
+      await writeFileAtomic(resolve(root, entry), entryContent)
+    }
+  } catch (error) {
+    if (written.length === 0) throw error
+    const failing = writing === entry ? ` ${entry} was left unchanged, so the routes files are not mounted.` : writing && !written.includes(writing) ? ` ${writing} failed and may exist, part written.` : ''
+    throw new CliError(
+      `plan:scaffold stopped part way through ${step.id}: ${error instanceof Error ? error.message : String(error)}\n`
+        + `Already written: ${written.join(', ')}.${failing} The step is half scaffolded, and running plan:scaffold again refuses on these files.\n`
+        + 'Fix the cause, restore them (git checkout / git clean on those paths), and run plan:scaffold again.',
+    )
+  }
+
+  return {
+    reportVersion: PLAN_SCAFFOLD_REPORT_VERSION,
+    plan: { file: basename(path), title: plan.title, hash },
+    step: step.id,
+    kind: 'screens',
+    created: written,
+    emitted: output.emitted,
+    left: output.left,
+    unwritten: output.unwritten,
+    mounted: { entry, registrars: output.mounts.map((mount) => mount.registrar) },
+  }
+}
+
+/** A routes file the screens task wrote whose routes an http step promotes, and the file once every route names its action. */
+export interface PlanScreensPromotion {
+  file: string
+  routes: string[]
+  promoted: string
+}
+
+/** For an http step owning routes the screens scaffold wrote, while that file is on disk: what `plan:next` shows. */
+export async function planScreensPromotion(root: string, plan: PlanDraft, derivation: PlanTaskDerivation, step: PlanDerivedStep): Promise<PlanScreensPromotion | undefined> {
+  if (step.kind !== 'http') return undefined
+  const files = planScreensWrites(plan, derivation)?.files.find((candidate) => candidate.routes.some((route) => step.elementIds.includes(route.id)))
+  if (!files) return undefined
+  const file = scaffoldRoutesFile(files.model).path
+  if (!(await pathExists(resolve(root, file)))) return undefined
+  const cache = new ParseCache()
+  const validators = await rootValidatorExports(root, cache)
+  const promoted = promotedScreensRoutes(plan, files, {
+    modelFiles: await rootModelFiles(root, cache),
+    validatorFiles: 'unreadable' in validators ? {} : validators.files,
+    docs: await existingEntityDocs(root, plan as Plan),
+  })
+  return { file, routes: files.routes.map((route) => route.id).filter((id) => step.elementIds.includes(id)), promoted }
+}
+
+function formatPlanScreensScaffold(report: PlanScaffoldScreensReport, planArgument: string): string {
+  const lines = [`${report.plan.title} (${report.plan.file}): scaffolded ${report.step}`, '']
+  if (report.created.length > 0) lines.push('Created:', ...report.created.map((file) => `  ${file}`))
+  if (report.mounted.entry !== null) lines.push(`${report.mounted.entry} now calls ${report.mounted.registrars.map((name) => `${name}()`).join(', ')} first, so the routes answer from their fixtures.`)
+  if (report.emitted.length > 0) lines.push('', `Elements written: ${report.emitted.join(', ')}`)
+  if (report.left.length > 0) {
+    lines.push('', 'Not written by plan:scaffold, to write in this step by hand:')
+    lines.push(...report.left.map((element) => `  ${element.id} (${element.section}): ${element.reason}`))
+  }
+  if (report.unwritten.length > 0) {
+    lines.push('', 'Written as a stub or not at all:')
+    lines.push(...report.unwritten.map((entry) => `  ${entry.element} ${entry.detail}: ${entry.reason}`))
+  }
+  lines.push('', 'Write the pages and the fixture entries, then:', `  bunx guren plan:verify ${planArgument} --step ${report.step}, and commit once it is verified.`)
+  return lines.join('\n')
+}
+
 /** What the write that threw left behind, for the partial-write message. */
 function failedWrite(writing: string | undefined, written: readonly string[], registration: ProviderRegistration, providers: readonly string[]): string {
   if (!writing || written.includes(writing)) return ''
@@ -460,6 +606,7 @@ function formatPlanTestsScaffold(report: PlanScaffoldTestsReport, planArgument: 
 
 export function formatPlanScaffold(report: PlanScaffoldReport, planArgument: string): string {
   if (report.kind === 'tests') return formatPlanTestsScaffold(report, planArgument)
+  if (report.kind === 'screens') return formatPlanScreensScaffold(report, planArgument)
   const lines = [`${report.plan.title} (${report.plan.file}): scaffolded ${report.step}`, '']
   if (report.created.length > 0) lines.push('Created:', ...report.created.map((file) => `  ${file}`))
   if (report.appended.tables.length > 0) lines.push(`Appended to ${report.appended.file}: ${report.appended.tables.join(', ')}`)

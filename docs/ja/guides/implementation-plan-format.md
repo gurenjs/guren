@@ -308,7 +308,11 @@ id では書けない条件があるので、`trigger` は引き続き必須で�
 
 screens タスクの `pages` ステップでは、`guren check` の後に `build:prototype` も実行します。このスクリプトは、人が確かめる静的なビルドを作るもので、`guren add prototype` が `package.json` に書きます。スクリプトが無いアプリでは `blocked` になります。このステップの記録にはフィクスチャ（`resources/js/prototype/index.ts`）の指紋も入るので、フィクスチャを編集すると記録が失効します。こうした計画のために `plan:scaffold` が書くテストの雛形は、`TestApp.fromApp(app, { prototypeFixtures: false })` で `TestApp` を作ります。フィクスチャに載ったままのルートは、ミドルウェアと契約を通った後で 501 を返すので、アクションが要る振る舞いにフィクスチャが答えることはありません。
 
-`screens` を持つ計画は `planVersion` を `5` にします。`plan:revise` で `screens` を付けると、計画は `5` に上がります。このリリースでできるのは、タスクの組み立てと判定までです。`plan:scaffold` が screens タスクについて書くのは、まだ `tests` ステップのテストの雛形だけで、提案中の計画の画面を作って承認前に確かめるコマンドもまだありません。そのため `guren plan --print-prompt` は、`screens` を書かないよう指示します。
+screens タスクの `pages` ステップは `plan:scaffold` で書けます。作るルートのうち、アクションを entity のタスクが完了させるものは、その entity の routes ファイル（`routes/<collection>.ts`）に `prototype` ハンドラーで書かれます。名前、メソッド、パス、`auth` ミドルウェア、契約のスキーマは付きますが、`bind` とエージェントのツールは付きません。書いたファイルは、エントリの registrar の先頭から呼ばれるようになります。このステップが完了させるバリデーターは、その entity のバリデーターファイルに書かれます。`guren add prototype` が書くフィクスチャのモジュールと `createApp({ prototype })` のローダーが無いアプリでは、何も書かずに拒否します。ほかのタスク、モジュール、既存の entity のルートは書かずに一覧に出すので、このステップで手で登録します。entity 側の scaffold ステップはどちらのファイルも書かないので、その entity のほかのルートとバリデーターは `http` ステップで書きます。
+
+その `http` ステップで、各ルートを昇格させます。`prototype` の代わりにアクションを書き、計画にある `bind` と `agent` のオプションを足して、それらが指すものを import します。すべてのルートを昇格させた後のファイルの形は `plan:next` が表示します。変更レーンが昇格として読むのはこの編集だけなので、ファイルのほかの部分は変えないでください。
+
+`screens` を持つ計画は `planVersion` を `5` にします。`plan:revise` で `screens` を付けると、計画は `5` に上がります。`plan:scaffold` が screens タスクについて書くのは、`tests` ステップのテストの雛形と、`pages` ステップのルートとバリデーターです。フィクスチャのエントリとページのデータ型はまだ書かず、提案中の計画の画面を作って承認前に確かめるコマンドもまだありません。そのため `guren plan --print-prompt` は、`screens` を書かないよう指示します。
 
 ## コマンド
 
