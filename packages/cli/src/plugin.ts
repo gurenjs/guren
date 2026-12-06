@@ -14,6 +14,7 @@ import {
 } from './plugin-manifest'
 import { assertSupportedOfficialVercelPlugin, installOfficialVercelPlugin, VERCEL_PLUGIN_PACKAGE } from './plugin-vercel'
 import { installOfficialLambdaPlugin, LAMBDA_PLUGIN_PACKAGE } from './plugin-lambda'
+import { AMPLIFY_PLUGIN_PACKAGE, amplifyNextSteps, installOfficialAmplifyPlugin } from './plugin-amplify'
 
 export interface InstallPluginOptions extends WriterOptions {
   packageName: string
@@ -50,6 +51,7 @@ const OFFICIAL_FACTORY_PLUGINS: Record<string, string> = {
   [VERCEL_PLUGIN_PACKAGE]: 'vercelPlugin',
   '@guren/plugin-cloudflare': 'cloudflarePlugin',
   [LAMBDA_PLUGIN_PACKAGE]: 'lambdaPlugin',
+  [AMPLIFY_PLUGIN_PACKAGE]: 'amplifyPlugin',
 }
 
 interface OfficialPluginScaffolder {
@@ -57,6 +59,8 @@ interface OfficialPluginScaffolder {
   precheck?: () => Promise<void>
   /** Writes the plugin's project files; returns the paths it touched. */
   scaffold: (options: WriterOptions) => Promise<string[]>
+  /** Settings the plugin needs that no file it may write holds, printed after the scaffold. */
+  nextSteps?: () => string[]
 }
 
 /**
@@ -70,6 +74,10 @@ const OFFICIAL_PLUGIN_SCAFFOLDERS: Record<string, OfficialPluginScaffolder> = {
   },
   [LAMBDA_PLUGIN_PACKAGE]: {
     scaffold: installOfficialLambdaPlugin,
+  },
+  [AMPLIFY_PLUGIN_PACKAGE]: {
+    scaffold: installOfficialAmplifyPlugin,
+    nextSteps: amplifyNextSteps,
   },
 }
 
@@ -177,6 +185,7 @@ export async function installPlugin(options: InstallPluginOptions): Promise<Plug
 
   if (scaffolder) {
     messages.push(...toMessages('updated', await scaffolder.scaffold(options)))
+    messages.push(...toMessages('hint', scaffolder.nextSteps?.() ?? []))
   }
 
   const [published, envModified] = await Promise.all([

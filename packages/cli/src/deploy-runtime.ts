@@ -12,12 +12,14 @@ import {
   formatTruncatedList,
   readRootSourceFiles,
 } from './discovery'
-import { parseSourceFile } from './parse-cache'
+import { ParseCache, parseSourceFile } from './parse-cache'
+import { findSocketRoute } from './socket-route'
 import { readDeclaredDependencyNames } from './plugin-manifest'
 import type { CheckEvidence } from './check-result'
 import { checkIntrospection, INTROSPECT_TARGET_ENV, type Introspection, type IntrospectTarget } from './introspect'
 // The runtime warning in the session middleware names the target by the same label.
 import { SERVERLESS_RUNTIME_LABELS } from '@guren/server'
+import { AMPLIFY_RUNTIME_LABEL } from '@guren/server/internal/serverless'
 import type { AppManifest, AuthProviderEntry, DriverMapEntry, SessionEntry } from '@guren/server'
 import { describeIntrospectionFailure, mapSection, NOT_INTROSPECTED_REASON, readManifestSection, UNVERIFIED_SECTION_FIX, type ManifestSection } from './manifest-section'
 
@@ -26,13 +28,13 @@ import { describeIntrospectionFailure, mapSection, NOT_INTROSPECTED_REASON, read
  * defaults. The prose versions of these warnings live in
  * packages/plugin-cloudflare/README.md and docs/{en,ja}/guides/serverless.md.
  */
-type DeployTargetId = 'cloudflare' | 'vercel' | 'lambda'
+type DeployTargetId = 'cloudflare' | 'vercel' | 'lambda' | 'amplify'
 
 export interface DeployTargetProfile {
   label: string
   /**
-   * Whether `Bun.password` exists at runtime: only Workers (workerd) and
-   * Lambda (Node.js) lose it, since Vercel functions run `runtime: 'bun1.x'`.
+   * Whether `Bun.password` exists at runtime: Workers (workerd), Lambda and
+   * Amplify (Node.js) lose it, since Vercel functions run `runtime: 'bun1.x'`.
    * `DefaultHasher` writes scrypt everywhere (RFC 0003 §4); what breaks is an
    * explicit `new ScryptHasher()` or `hasher: 'argon2'`, whose Argon2id
    * cannot be read back.
@@ -58,6 +60,11 @@ const DEPLOY_TARGET_PROFILES: Record<DeployTargetId, DeployTargetProfile> = {
     hasBunRuntime: false,
     discoveryBlocker: 'Lambda runs Node.js, where `Bun.Glob` is unavailable.',
   },
+  amplify: {
+    label: AMPLIFY_RUNTIME_LABEL,
+    hasBunRuntime: false,
+    discoveryBlocker: 'Amplify compute runs Node.js 24, where `Bun.Glob` is unavailable.',
+  },
 }
 
 /**
@@ -66,6 +73,7 @@ const DEPLOY_TARGET_PROFILES: Record<DeployTargetId, DeployTargetProfile> = {
  * `node_modules/` and so would not exist before `bun install`.
  */
 const DEPLOY_PLUGIN_PACKAGES: Record<string, DeployTargetId> = {
+  '@guren/plugin-amplify': 'amplify',
   '@guren/plugin-cloudflare': 'cloudflare',
   '@guren/plugin-lambda': 'lambda',
   '@guren/plugin-vercel': 'vercel',
@@ -117,6 +125,11 @@ export interface DeployRuntimeFacts {
    * too: the Lambda adapter is found in source, so a skipped file hides it.
    */
   unparsedFiles: string[]
+  /**
+   * Where a server source mounts `webSocketMiddleware()`, read only when Amplify is a target
+   * (RFC 0045 §5): `file` is the first call, `unread` the files naming it that would not parse.
+   */
+  socketRoute?: { file?: string; unread: string[] }
   /**
    * What the introspected app reported for the sections a verdict reads (RFC 0026
    * §5). Absent when no introspection was asked for or it failed: the hashing and
@@ -551,11 +564,20 @@ export async function readDeployRuntime(cwd: string, options: DeployRuntimeOptio
     memoryStoreSignals: collect('memoryStore'),
     discoverySignals: collect('discovery'),
     unparsedFiles: unparsed,
+    ...(targets.some((target) => target.profile === DEPLOY_TARGET_PROFILES.amplify) ? { socketRoute: await readSocketRoute(cwd) } : {}),
     // Resolving a plugin's session driver reads node_modules, which only the manifest's store needs.
     ...(introspection?.status === 'ok' ? { manifest: readDeployManifestFacts(introspection.manifest, await resolveSessionDrivers(cwd)) } : {}),
     ...(introspection?.status === 'failed'
       ? { introspectionFailure: describeIntrospectionFailure(introspection) }
       : {}),
+  }
+}
+
+async function readSocketRoute(cwd: string): Promise<{ file?: string; unread: string[] }> {
+  const scan = await findSocketRoute(cwd, new ParseCache())
+  return {
+    ...(scan.file ? { file: toPosixRelative(cwd, scan.file) } : {}),
+    unread: scan.unread.map((file) => toPosixRelative(cwd, file)),
   }
 }
 
@@ -668,7 +690,7 @@ export function formatSignals(signals: SourceSignal[]): string {
 
 export type DeployRuntimeVerdictStatus = 'pass' | 'warn'
 
-type DeployRuntimeCheckKey = 'deploy-password-hashing' | 'deploy-runtime-stores' | 'deploy-provider-discovery'
+type DeployRuntimeCheckKey = 'deploy-password-hashing' | 'deploy-runtime-stores' | 'deploy-provider-discovery' | 'deploy-websocket-unsupported'
 
 /**
  * One deploy-runtime verdict, shaped for every consumer: `guren doctor` maps it
@@ -1025,9 +1047,46 @@ function judgeProviderDiscovery(analysis: DeployRuntimeFacts): DeployRuntimeVerd
   )
 }
 
-/** The three deploy-runtime verdicts over one analysis, in report order. */
+const SOCKET_ROUTE_FIX = 'Serve the updates over SSE or polling on Amplify, or deploy the socket route where WebSocket upgrades reach it.'
+
+/**
+ * Amplify's launcher refuses WebSocket upgrades (RFC 0045 §5), so a mounted
+ * `webSocketMiddleware()` and the live props riding on it never connect there.
+ * Judged only for Amplify: an app that also deploys elsewhere is told about Amplify alone.
+ */
+function judgeWebSocketSupport(analysis: DeployRuntimeFacts): DeployRuntimeVerdict | undefined {
+  const scan = analysis.socketRoute
+  if (!scan) return undefined
+  const key = 'deploy-websocket-unsupported'
+  const title = 'Deploy WebSocket Support'
+  const label = DEPLOY_TARGET_PROFILES.amplify.label
+  if (scan.file) {
+    return verdict(
+      key,
+      title,
+      'warn',
+      `${label} detected, and ${scan.file} mounts webSocketMiddleware(). Amplify compute refuses WebSocket upgrades, so that route and any live props using it never connect there.`,
+      'static',
+      SOCKET_ROUTE_FIX,
+    )
+  }
+  if (scan.unread.length > 0) {
+    return verdict(
+      key,
+      title,
+      'warn',
+      `${label} detected, and webSocketMiddleware() appears in ${formatTruncatedList(scan.unread)}, which could not be parsed, so a socket route there went unchecked. Amplify compute refuses WebSocket upgrades.`,
+      'static',
+      SOCKET_ROUTE_FIX,
+    )
+  }
+  return verdict(key, title, 'pass', `${label} detected, and no source mounts webSocketMiddleware().`, 'static')
+}
+
+/** The deploy-runtime verdicts over one analysis, in report order: three always, the WebSocket one for Amplify. */
 export function judgeDeployVerdicts(analysis: DeployRuntimeFacts): DeployRuntimeVerdict[] {
-  return [judgePasswordHashing(analysis), judgeRuntimeStores(analysis), judgeProviderDiscovery(analysis)]
+  const webSocket = judgeWebSocketSupport(analysis)
+  return [judgePasswordHashing(analysis), judgeRuntimeStores(analysis), judgeProviderDiscovery(analysis), ...(webSocket ? [webSocket] : [])]
 }
 
 /** @deprecated Use {@link checkDeployRuntime}. Removed in `@guren/cli` 3.0.0. */
