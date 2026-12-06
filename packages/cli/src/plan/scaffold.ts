@@ -58,6 +58,7 @@ import {
   type PlanValidator,
 } from './schema'
 import { hasReference, planRelationshipKeys, type ReferencingColumn } from './relationship-keys'
+import type { PlanScreensFiles, PlanScreensWrites } from './screens-writes'
 import type { PlanDerivedStep, PlanTaskDerivation } from './tasks'
 
 export interface PlanScaffoldApp {
@@ -469,14 +470,8 @@ class Emitter {
         `${validators.map((validator) => validator.id).join(', ')}: the step adds ${this.models.map((added) => added.id).join(' and ')}, and the validator file is named after one model. Write the validators by hand in the http step, or split the models across tasks (plan:revise).`,
       )
     }
-    const names = new Set<string>()
-    for (const validator of validators) {
-      this.refuseModule(validator)
-      if (!isBindingName(validator.name)) this.refusals.push(`${validator.id} is named "${validator.name}", which an exported const cannot be named.`)
-      if (this.app.validators.includes(validator.name)) this.refusals.push(`${validator.id}: a validator file already exports ${validator.name}.`)
-      if (names.has(validator.name)) this.refusals.push(`${validator.id}: another validator of the step is named ${validator.name}.`)
-      names.add(validator.name)
-    }
+    for (const validator of validators) this.refuseModule(validator)
+    this.refusals.push(...validatorNameRefusals(validators, this.app.validators))
     const contents = buildPlanValidatorSource(validators, textSourcedValidators(this.plan), this.unwritten)
     return [{ elements: validators.map((validator) => validator.id), path: validatorFilePath(model), contents }]
   }
@@ -567,6 +562,93 @@ class Emitter {
       seen.set(file.path, [...(earlier ?? []), ...file.elements])
     }
   }
+}
+
+/** A name no exported const can take, one a validator file exports already, or one two of `validators` share. */
+function validatorNameRefusals(validators: readonly PlanValidator[], exported: readonly string[]): string[] {
+  const refusals: string[] = []
+  const names = new Set<string>()
+  for (const validator of validators) {
+    if (!isBindingName(validator.name)) refusals.push(`${validator.id} is named "${validator.name}", which an exported const cannot be named.`)
+    if (exported.includes(validator.name)) refusals.push(`${validator.id}: a validator file already exports ${validator.name}.`)
+    if (names.has(validator.name)) refusals.push(`${validator.id}: another validator of the step is named ${validator.name}.`)
+    names.add(validator.name)
+  }
+  return refusals
+}
+
+/** What the screens task's `pages` step writes (RFC 0040 §5). Pure, as `emitPlanScaffold()` is. */
+export interface PlanScreensOutput extends Pick<PlanScaffoldOutput, 'files' | 'emitted' | 'unwritten' | 'refusals'> {
+  left: PlanScreensWrites['left']
+  /** Each routes file written, and the registrar the entry registrar is to call first. */
+  mounts: Array<{ path: string; registrar: string }>
+}
+
+/** Per entity: its validator file, then its routes file with every created route on the `prototype` handler. */
+export function emitScreensScaffold(plan: PlanDraft, writes: PlanScreensWrites, app: Pick<PlanScaffoldApp, 'validators' | 'validatorFiles' | 'modelFiles' | 'docs'>): PlanScreensOutput {
+  const validators = writes.files.flatMap((file) => file.validators)
+  const symbols: PlanScaffoldSymbols = {
+    models: new Map(Object.entries(app.modelFiles)),
+    validators: new Map([...Object.entries(app.validatorFiles), ...writes.files.flatMap((file) => file.validators.map((validator) => [validator.name, validatorFilePath(file.model)] as const))]),
+    docs: new Set(app.docs),
+  }
+  const unwritten: PlanScaffoldUnwritten[] = []
+  const emitter = new PlanHttpEmitter(plan, symbols, unwritten)
+  const files: PlanScaffoldFile[] = []
+  const validatorFiles = new Map(planScreensValidatorFiles(plan, writes, unwritten).map((file) => [file.path, file]))
+  for (const { model, routes } of writes.files) {
+    const validatorFile = validatorFiles.get(validatorFilePath(model))
+    if (validatorFile) files.push(validatorFile)
+    if (routes.length > 0) files.push({ elements: routes.map((route) => route.id), path: scaffoldRoutesFile(model).path, contents: emitter.routes(model, routes, 'screens') })
+  }
+  const written = new Set(files.flatMap((file) => file.elements))
+  const paths = new Map<string, string[]>()
+  for (const file of files) paths.set(file.path, [...(paths.get(file.path) ?? []), ...file.elements])
+  return {
+    files,
+    emitted: listPlanElements(plan).filter((element) => written.has(element.id)).map((element) => element.id),
+    left: writes.left,
+    unwritten,
+    mounts: writes.files.filter((file) => file.routes.length > 0).map((file) => scaffoldRoutesFile(file.model)),
+    refusals: [
+      ...validatorNameRefusals(validators, app.validators),
+      ...[...paths].filter(([path]) => files.filter((file) => file.path === path).length > 1).map(([path, elements]) => `${elements.join(', ')}: these elements would all be written to ${path}.`),
+    ],
+  }
+}
+
+/** The validator files the screens task's `pages` step writes, from the plan alone: the change lane declares them by these contents. */
+export function planScreensValidatorFiles(plan: PlanDraft, writes: PlanScreensWrites, unwritten: PlanScaffoldUnwritten[] = []): PlanScaffoldFile[] {
+  return writes.files.filter((file) => file.validators.length > 0).map(({ model, validators }) => ({
+    elements: validators.map((validator) => validator.id),
+    path: validatorFilePath(model),
+    contents: buildPlanValidatorSource(validators, textSourcedValidators(plan), unwritten),
+  }))
+}
+
+/** A screens routes file as the `pages` step writes it, which `plan:next` compares with the file on disk before showing its promoted form. */
+export function screensRoutesSource(plan: PlanDraft, files: PlanScreensFiles, app: Pick<PlanScaffoldApp, 'validatorFiles' | 'modelFiles' | 'docs'>): string {
+  const symbols: PlanScaffoldSymbols = {
+    models: new Map(Object.entries(app.modelFiles)),
+    validators: new Map([...Object.entries(app.validatorFiles), ...files.validators.map((validator) => [validator.name, validatorFilePath(files.model)] as const)]),
+    docs: new Set(app.docs),
+  }
+  return new PlanHttpEmitter(plan, symbols, []).routes(files.model, files.routes, 'screens')
+}
+
+/** The files the screens task's `pages` step writes. The plan alone names them, as `planScaffoldFilePaths()` does a scaffold step's. */
+export function planScreensFilePaths(writes: PlanScreensWrites): string[] {
+  return writes.files.flatMap((file) => [...(file.validators.length > 0 ? [validatorFilePath(file.model)] : []), ...(file.routes.length > 0 ? [scaffoldRoutesFile(file.model).path] : [])])
+}
+
+/** A screens routes file as the http step leaves it once every route names its action: what `plan:next` shows to write. */
+export function promotedScreensRoutes(plan: PlanDraft, files: PlanScreensFiles, app: Pick<PlanScaffoldApp, 'validatorFiles' | 'modelFiles' | 'docs'>): string {
+  const symbols: PlanScaffoldSymbols = {
+    models: new Map([...Object.entries(app.modelFiles), [files.model.name, `${MODELS_DIR}/${files.model.name}.ts`]]),
+    validators: new Map([...Object.entries(app.validatorFiles), ...files.validators.map((validator) => [validator.name, validatorFilePath(files.model)] as const)]),
+    docs: new Set(app.docs),
+  }
+  return new PlanHttpEmitter(plan, symbols, []).routes(files.model, files.routes, 'promoted')
 }
 
 /** The command `plan:next` names for a scaffold step. */

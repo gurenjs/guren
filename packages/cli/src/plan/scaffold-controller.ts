@@ -202,6 +202,8 @@ function describeResponse(plan: PlanDraft, response: PlanAction['response']): st
   }
 }
 
+export type PlanRoutesForm = 'scaffold' | 'screens' | 'promoted'
+
 export class PlanHttpEmitter {
   constructor(
     private readonly plan: PlanDraft,
@@ -313,19 +315,25 @@ export class PlanHttpEmitter {
   }
 
   /**
-   * The registrar a scaffold step writes, which nothing calls until `--mount` inserts its call at
-   * the start of the entry registrar. There its `auth` alias is set first, so an alias the entry
-   * sets for the same name replaces it at mount rather than being replaced.
+   * `scaffold`: what a scaffold step writes, called first in the entry registrar once mounted, so an `auth` alias the
+   * entry sets replaces this one. `screens`: what the screens task writes and mounts, each route on its fixture with
+   * no binding or tool. `promoted`: that file once the http step named every action, which `plan:next` shows.
    */
-  routes(model: PlanModel, routes: readonly PlanRoute[]): string {
+  routes(model: PlanModel, routes: readonly PlanRoute[], form: PlanRoutesForm = 'scaffold'): string {
     const { path, registrar } = scaffoldRoutesFile(model)
     const imports = new Imports(path)
     const controllers = new Map<string, string>()
     const actionOwner = new Map(this.plan.controllers.flatMap((controller) => controller.actions.map((action) => [action.id, { controller, action }] as const)))
+    const fixture = form === 'screens'
     let authed = false
     const lines = routes.map((route) => {
       const { controller, action } = actionOwner.get(route.action)!
-      controllers.set(controller.className, controllerFilePath(controller))
+      if (fixture) {
+        const owed = [route.bind.length > 0 && 'its bindings', plannedAgentMetadata(route) && 'its agent metadata'].filter(Boolean)
+        this.leave(route.id, 'handler', `answers from its prototype fixture until the http step names ${controller.className}.${action.name}${owed.length > 0 ? ` and adds ${owed.join(' and ')}` : ''}`)
+      } else {
+        controllers.set(controller.className, controllerFilePath(controller))
+      }
       const contract = [`name: ${quoteString(route.name)}`]
       for (const field of CONTRACT_FIELDS) {
         const id = action[field]
@@ -334,7 +342,7 @@ export class PlanHttpEmitter {
         if (typeof schema === 'string') this.leave(route.id, `${field} contract`, schema)
         else contract.push(`${field}: ${imports.add(schema)}`)
       }
-      const bindings = route.bind.flatMap((binding) => {
+      const bindings = fixture ? [] : route.bind.flatMap((binding) => {
         const bound = this.model(binding.model)
         if (typeof bound === 'string') {
           this.leave(route.id, `bind ${binding.param}`, bound)
@@ -344,7 +352,7 @@ export class PlanHttpEmitter {
         return [`${quoteObjectKey(binding.param)}: ${binding.key ? `[${name}, ${quoteString(binding.key)}]` : name}`]
       })
       if (bindings.length > 0) contract.push(`bind: { ${bindings.join(', ')} }`)
-      const agent = plannedAgentMetadata(route)
+      const agent = fixture ? undefined : plannedAgentMetadata(route)
       if (agent) contract.push(`agent: { toolName: ${quoteString(agent.toolName)}, readOnlyHint: ${agent.readOnlyHint} }`)
       const middleware = plannedRouteMiddleware(route, action).filter((name) => {
         if (name === AUTH_ALIAS) return true
@@ -354,18 +362,25 @@ export class PlanHttpEmitter {
       const chain = middleware.map((name) => `.middleware(${quoteString(name)})`).join('')
       authed ||= middleware.length > 0
       const receiver = middleware.length > 0 ? 'authRouter' : 'router'
-      return routeCall(receiver, route.method.toLowerCase(), route.path, `[${controller.className}, ${quoteString(action.name)}]`, { contract: `{ ${contract.join(', ')} }`, chain })
+      const handler = fixture ? 'prototype' : `[${controller.className}, ${quoteString(action.name)}]`
+      return routeCall(receiver, route.method.toLowerCase(), route.path, handler, { contract: `{ ${contract.join(', ')} }`, chain })
     })
     const controllerImports = [...controllers].map(([className, file]) => `import ${className} from '${importSpecifier(path, file)}'`)
+    // The screens form and its promotion share one comment: the change lane reads a promotion only where the comments did not move.
+    const comment = form === 'scaffold'
+      ? [
+          'Written by plan:scaffold and not mounted: the http step mounts it with `plan:scaffold --mount`,',
+          'which calls it first in the entry registrar, so an auth alias the entry sets replaces the one here.',
+        ]
+      : [
+          'Written by plan:scaffold for the screens task, which mounted it first in the entry registrar, so an auth',
+          'alias the entry sets replaces the one here. A route is promoted by naming its action in place of `prototype`.',
+        ]
     return buildRoutesSource({
-      coreImports: authed ? ['requireAuthenticated'] : [],
+      coreImports: [...(fixture ? ['prototype'] : []), ...(authed ? ['requireAuthenticated'] : [])],
       imports: [...controllerImports, ...imports.lines()],
       registrar,
-      comment: [
-        'Written by plan:scaffold and not mounted: the http step mounts it with `plan:scaffold --mount`,',
-        'which calls it first in the entry registrar, so an auth alias the entry sets replaces the one here.',
-        ...this.docsComment(model),
-      ],
+      comment: [...comment, ...this.docsComment(model)],
       body: [...(authed ? [authAliasLine('authRouter', 'router')] : []), ...lines],
     })
   }

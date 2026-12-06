@@ -29,9 +29,10 @@ import { judgePlanCommand, quotePlanCommand } from './command-allowlist'
 import { readPlanGeneratorCall, type PlanGeneratorCall, type PlanGeneratorWords } from './command-call'
 import { CONSOLE_COMMAND_VALUE_FLAGS } from './console-command'
 import { planScaffoldCoverage, planScaffoldMounts } from './scaffold'
+import { scaffoldRoutesFile } from './scaffold-controller'
 import { validatorFilePath } from './scaffold-http'
 import type { PlanDraft, PlanSideEffect } from './schema'
-import type { PlanTaskDerivation } from './tasks'
+import { planScreensWrites, type PlanTaskDerivation } from './tasks'
 
 type ClassSection = 'models' | 'controllers' | 'resources' | 'policies'
 
@@ -412,6 +413,13 @@ function indexPlanned(plan: PlanDraft, derivation: PlanTaskDerivation) {
     }
   }
   const routeFiles = new Map(planScaffoldMounts(plan, derivation).map((mount) => [mount.path, mount.routes]))
+  // Under screens first the pages step writes the entity's routes and validator files the scaffold step leaves.
+  const screens = planScreensWrites(plan, derivation)
+  for (const { model, routes: written, validators: owned } of screens?.files ?? []) {
+    for (const element of [...written, ...owned]) if (!scaffolded.has(element.id)) scaffolded.set(element.id, screens!.step.id)
+    if (owned.length > 0) validatorFiles.set(validatorFilePath(model), owned.map((validator) => validator.id))
+    if (written.length > 0) routeFiles.set(scaffoldRoutesFile(model).path, written.map((route) => route.id))
+  }
   const validatorById = new Map(validators.map((validator) => [validator.id, validator]))
 
   return {

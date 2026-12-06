@@ -15,6 +15,7 @@ import { consoleCommandTargets } from './app-targets'
 import { listPlanReferences, type PlanReference, type PlanReferenceField } from './references'
 import { planRelationshipKeys } from './relationship-keys'
 import { listPlanElements, type PlanChange, type PlanDraft, type PlanElementSection, type PlanModel, type PlanSideEffect } from './schema'
+import { screensWritesWith, type PlanScreensWrites } from './screens-writes'
 
 export type PlanStepKind = 'commands' | 'scaffold' | 'tests' | 'data' | 'http' | 'pages'
 
@@ -893,13 +894,14 @@ export function derivePlanTasks(plan: PlanDraft, options: DerivePlanTasksOptions
     task.creates.sort((a, b) => (documentOrder.get(a) as number) - (documentOrder.get(b) as number))
   }
 
+  const screensFiles = screens ? screensFilesOf(plan, screens, (id) => owner.get(id), modelById) : new Map<string, ScreensFileKinds>()
   return {
     tasks: ordered.map((task) => ({
       id: task.id,
       title: task.title,
       intentIds: task.intentIds,
       dependsOn: [...task.dependsOn].sort((a, b) => (position.get(a) as number) - (position.get(b) as number)),
-      steps: stepsOf(task, threshold, options.apiOnly === true, modelById),
+      steps: stepsOf(task, threshold, options.apiOnly === true, modelById, screensFiles),
     })),
     notes,
   }
@@ -1103,6 +1105,7 @@ function stepsOf(
   threshold: number,
   apiOnly: boolean,
   modelById: ReadonlyMap<string, PlanModel>,
+  screensFiles: ReadonlyMap<string, ScreensFileKinds>,
 ): PlanDerivedStep[] {
   const steps: PlanDerivedStep[] = []
   const step = (kind: PlanStepKind, fields: Partial<PlanDerivedStep> = {}): PlanDerivedStep => ({
@@ -1120,7 +1123,11 @@ function stepsOf(
   const model = task.title.kind === 'entity' ? modelById.get(task.title.model) : undefined
   const scaffolded = !apiOnly && model?.change.kind === 'add' && task.elements.some((element) => element.id === model.id)
   if (scaffolded) {
-    const generates = task.elements.filter((element) => element.scaffoldable && element.change === 'add')
+    // The screens task wrote the entity's routes or validator file already, and the scaffold refuses a file that exists.
+    const claimed = screensFiles.get(model.id)
+    const generates = task.elements.filter(
+      (element) => element.scaffoldable && element.change === 'add' && !(claimed?.routes && element.section === 'routes') && !(claimed?.validators && element.section === 'validators'),
+    )
     steps.push(step('scaffold', { generates: generates.map((element) => element.id) }))
   }
   if (task.acceptanceIds.length > 0) {
@@ -1161,6 +1168,40 @@ function stepsOf(
     if (!verifies.verify.includes('tests')) verifies.verify.push('tests')
   }
   return steps
+}
+
+/** Which of an entity's files the screens task writes: its routes file, its validator file. */
+interface ScreensFileKinds {
+  routes: boolean
+  validators: boolean
+}
+
+function screensFilesOf(
+  plan: PlanDraft,
+  screens: TaskDraft,
+  owner: (id: string) => TaskDraft | undefined,
+  modelById: ReadonlyMap<string, PlanModel>,
+): Map<string, ScreensFileKinds> {
+  const routeModel = (id: string): PlanModel | undefined => {
+    const title = owner(id)?.title
+    return title?.kind === 'entity' ? modelById.get(title.model) : undefined
+  }
+  const validators = new Set(screens.elements.filter((element) => element.section === 'validators').map((element) => element.id))
+  const { files } = screensWritesWith(plan, new Set(screens.creates), validators, routeModel)
+  return new Map(files.map((file) => [file.model.id, { routes: file.routes.length > 0, validators: file.validators.length > 0 }]))
+}
+
+/** What the screens task's `pages` step writes, read from a derivation: `undefined` for a plan without screens first. */
+export function planScreensWrites(plan: PlanDraft, derivation: PlanTaskDerivation): (PlanScreensWrites & { step: PlanDerivedStep }) | undefined {
+  const step = derivation.tasks.find((task) => task.title.kind === 'screens')?.steps.find((candidate) => candidate.kind === 'pages')
+  if (!step) return undefined
+  const modelById = new Map(plan.models.map((model) => [model.id, model]))
+  const routeModel = (id: string): PlanModel | undefined => {
+    const title = derivation.tasks.find((task) => task.steps.some((candidate) => candidate.elementIds.includes(id)))?.title
+    return title?.kind === 'entity' ? modelById.get(title.model) : undefined
+  }
+  const validatorIds = new Set(plan.validators.map((validator) => validator.id).filter((id) => step.elementIds.includes(id)))
+  return { step, ...screensWritesWith(plan, new Set(step.creates ?? []), validatorIds, routeModel) }
 }
 
 /**
