@@ -587,7 +587,12 @@ interface NameBinding {
 }
 
 const WHOLE: Range = { start: 0, end: Number.MAX_SAFE_INTEGER }
-const FUNCTIONS: ReadonlySet<string> = new Set(['FunctionDeclaration', 'FunctionExpression', 'ArrowFunctionExpression', 'ClassMethod', 'ClassPrivateMethod', 'ObjectMethod'])
+
+/** A function of any form, methods included, by shape: the node that opens a scope for its parameters. A signature has no body. */
+function opensFunctionScope(node: BabelNode): boolean {
+  return Array.isArray(node.params) && node.body != null
+}
+
 const BLOCKS: ReadonlySet<string> = new Set(['BlockStatement', 'ForStatement', 'ForInStatement', 'ForOfStatement', 'SwitchStatement', 'CatchClause', 'StaticBlock', 'TSModuleBlock'])
 
 function patternNames(pattern: BabelNode | null | undefined): string[] {
@@ -607,8 +612,8 @@ function nameBindings(ast: File): Map<string, NameBinding[]> {
   walk(ast.program, (node) => {
     const range = rangeOf(node)
     if (!range) return
-    if (FUNCTIONS.has(node.type)) functions.push(range)
-    if (FUNCTIONS.has(node.type) || BLOCKS.has(node.type)) blocks.push(range)
+    if (opensFunctionScope(node)) functions.push(range)
+    if (opensFunctionScope(node) || BLOCKS.has(node.type)) blocks.push(range)
   })
   const innermost = (ranges: readonly Range[], at: number): Range =>
     ranges.filter((range) => at >= range.start && at < range.end).reduce((inner, range) => (range.end - range.start < inner.end - inner.start ? range : inner), WHOLE)
@@ -634,7 +639,7 @@ function nameBindings(ast: File): Map<string, NameBinding[]> {
     } else if (node.type === 'ClassDeclaration' && node.id) {
       bind([(node.id as BabelNode).name as string], { start, block: innermost(blocks, start) })
     }
-    if (!FUNCTIONS.has(node.type)) return
+    if (!opensFunctionScope(node)) return
     bind((node.params as BabelNode[]).flatMap(patternNames), { start, block: rangeOf(node) ?? WHOLE })
     // A declaration's own name is bound in the block around it, which is wider than the function.
     if (node.type === 'FunctionDeclaration' && node.id) bind([(node.id as BabelNode).name as string], { start, block: innermost(blocks.filter((range) => range.start !== start), start) })
