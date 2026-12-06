@@ -293,7 +293,7 @@ describe('plan:verify on a step that creates', () => {
 
     expect(step.record.outcome).toBe('verified')
     expect(step.record.incomplete).toEqual([])
-    expect(Object.keys(step.record.fingerprint.files).sort()).toEqual(['resources/js/pages/comments/Index.tsx', 'resources/js/prototype/index.ts', 'routes/comments.ts'])
+    expect(Object.keys(step.record.fingerprint.files).sort()).toEqual(['resources/js/pages/comments/Index.tsx', 'routes/comments.ts'])
   })
 
   test('should record a waived creation, so withdrawing the waiver expires the record', async () => {
