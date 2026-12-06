@@ -548,7 +548,10 @@ request, so one on a call the reader could not resolve is unreadable too.
 And more cases fail as unreadable beside the table's: a `console()` on a
 receiver the file does not type as a `TestApp` (what an imported helper
 returns), one whose arguments are spread ahead of the name, and an
-`assertOrdered()` whose receiver is none of the above. `plan:next` names the console name
+`assertOrdered()` whose receiver is none of the above. A function of the
+file a test calls is resolved by block scope as well, for a route's requests
+too: two suites that each declare a `run` do not lend each other's calls.
+`plan:next` names the console name
 on the `tests` step, since the behaviour carries the command's id. The
 prompt's rules for `command` and `expect.order` land here with the reader,
 as the amendment in §3 said they would.

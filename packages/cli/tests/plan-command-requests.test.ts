@@ -175,6 +175,19 @@ describe('a behaviour that runs a console command', () => {
     expect(beside.unreadOrders).toEqual([`[AC-scheduled-1] cannot tell whether its test asserts its order on ${RUN}: ${FILE}:${FIRST + 1} assertOrdered(…) (it is on a request or a console() call this reader cannot resolve)`])
   })
 
+  test('should follow a helper of a name two suites declare only into the suite of the call', async () => {
+    const suite = (name: string, title: string): string =>
+      [`describe('${name}', () => {`, `  const run = async () => (await app.console(kernel, '${name}')).assertOrdered(${LINES})`, `  test('${title}', async () => {`, '    await run()', '  })', '})'].join('\n')
+    const borrowed = await judge(`${suite('posts:due', '[AC-scheduled-1] lists them')}\n${suite('posts:scheduled', 'lists the rest')}\n`, ['AC-scheduled-1'])
+    const own = await judge(`${suite('posts:due', 'lists what is due')}\n${suite('posts:scheduled', '[AC-scheduled-1] lists them')}\n`, ['AC-scheduled-1'])
+    const shadowed = await judge("async function run() {\n  await app.console(kernel, 'posts:scheduled')\n}\ntest('[AC-scheduled-1] lists them', async () => {\n  const run = (): void => {}\n  run()\n})\n", ['AC-scheduled-1'])
+
+    expect(borrowed.unrun).toEqual([`[AC-scheduled-1] no test carrying it runs the console command posts:scheduled through TestApp.console(): ${FILE}:${FIRST + 2} runs console('posts:due')`])
+    expect({ ...borrowed, unrun: [] }).toEqual(NONE)
+    expect(own).toEqual(NONE)
+    expect(shadowed.unrun).toHaveLength(1)
+  })
+
   test('should say so when the plan names no console command for it', async () => {
     const against = plan((document) => { document.commands[0].command = 'guren make:factory Post' })
     const result = await command("  await app.console(kernel, 'posts:scheduled')", against)

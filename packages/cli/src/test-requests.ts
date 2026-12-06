@@ -507,12 +507,11 @@ function scanAssertion(
   return { kind: 'assertions', assertions }
 }
 
-function scanFile(ast: File, file: string, functions: ReadonlyMap<string, Range[]>): ScannedEntry[] {
-  const receivers = collectReceivers(ast, new Set(functions.keys()))
+function scanFile(ast: File, file: string, bindings: ReadonlyMap<string, readonly NameBinding[]>): ScannedEntry[] {
+  const receivers = collectReceivers(ast, localFunctions(bindings))
   const constants = stringConstants(ast)
   const classes = classImports(ast, file)
   const entries: ScannedEntry[] = []
-  const bindings = nameBindings(ast)
   const sent = (member: CalleeMember, args: BabelNode[]): ScannedCall | undefined => scanRequest(member, args, file, receivers, constants) ?? scanConsole(member, args, file, receivers)
 
   walk(ast.program, (node) => {
@@ -584,6 +583,8 @@ interface NameBinding {
   block: Range
   /** What a `const <name> = <init>` binds it to; absent for every other form. */
   init?: BabelNode
+  /** The function the name is declared as, or bound to where it is declared. */
+  fn?: Range
 }
 
 const WHOLE: Range = { start: 0, end: Number.MAX_SAFE_INTEGER }
@@ -632,7 +633,8 @@ function nameBindings(ast: File): Map<string, NameBinding[]> {
         const id = declarator.id as BabelNode
         const init = declarator.init as BabelNode | null
         const at = typeof declarator.start === 'number' ? declarator.start : start
-        bind(patternNames(id), { start: at, block: innermost(scopes, at), ...(node.kind === 'const' && id.type === 'Identifier' && init ? { init } : {}) })
+        const fn = id.type === 'Identifier' && isFunction(init) ? rangeOf(init) : undefined
+        bind(patternNames(id), { start: at, block: innermost(scopes, at), ...(node.kind === 'const' && id.type === 'Identifier' && init ? { init } : {}), ...(fn ? { fn } : {}) })
       }
     } else if (node.type === 'CatchClause') {
       bind(patternNames(node.param as BabelNode | null), { start, block: rangeOf(node) ?? WHOLE })
@@ -642,17 +644,25 @@ function nameBindings(ast: File): Map<string, NameBinding[]> {
     if (!opensFunctionScope(node)) return
     bind((node.params as BabelNode[]).flatMap(patternNames), { start, block: rangeOf(node) ?? WHOLE })
     // A declaration's own name is bound in the block around it, which is wider than the function.
-    if (node.type === 'FunctionDeclaration' && node.id) bind([(node.id as BabelNode).name as string], { start, block: innermost(blocks.filter((range) => range.start !== start), start) })
+    if (node.type === 'FunctionDeclaration' && node.id) {
+      const fn = rangeOf(node)
+      bind([(node.id as BabelNode).name as string], { start, block: innermost(blocks.filter((range) => range.start !== start), start), ...(fn ? { fn } : {}) })
+    }
   })
   return bindings
 }
 
-/** What `name` is at `at`: the binding of the innermost block holding it, when that is one `const` declared before it. */
-function constInScope(bindings: ReadonlyMap<string, readonly NameBinding[]>, name: string, at: number): NameBinding | undefined {
+/** What `name` is at `at`: its bindings in the innermost block that holds `at` and binds it. */
+function bindingsInScope(bindings: ReadonlyMap<string, readonly NameBinding[]>, name: string, at: number): NameBinding[] {
   const held = (bindings.get(name) ?? []).filter((binding) => at >= binding.block.start && at < binding.block.end)
   const size = (binding: NameBinding): number => binding.block.end - binding.block.start
   const smallest = Math.min(...held.map(size))
-  const nearest = held.filter((binding) => size(binding) === smallest)
+  return held.filter((binding) => size(binding) === smallest)
+}
+
+/** The `const` a name is at `at`, when that is its one binding in scope and it is declared before `at`. */
+function constInScope(bindings: ReadonlyMap<string, readonly NameBinding[]>, name: string, at: number): NameBinding | undefined {
+  const nearest = bindingsInScope(bindings, name, at)
   return nearest.length === 1 && nearest[0]!.init !== undefined && nearest[0]!.start < at ? nearest[0] : undefined
 }
 
@@ -732,7 +742,7 @@ export async function scanTestRequests(root: string, files: readonly string[], c
       if (outcome.status === 'unreadable' || outcome.source.includes('TestApp')) scan.unparsed.push(file)
       continue
     }
-    for (const { call } of scanFile(outcome.ast, file, localFunctions(outcome.ast))) {
+    for (const { call } of scanFile(outcome.ast, file, nameBindings(outcome.ast))) {
       if (call.kind === 'request') scan.requests.push(call.request)
       else if (call.kind === 'unresolved') scan.unresolved.push(call.request)
     }
@@ -804,37 +814,32 @@ function isFunction(node: BabelNode | undefined | null): node is BabelNode {
   return node?.type === 'ArrowFunctionExpression' || node?.type === 'FunctionExpression'
 }
 
-/** Same-file functions by name, matched by name as the receivers are, not by scope. */
-function localFunctions(ast: File): Map<string, Range[]> {
-  const functions = new Map<string, Range[]>()
-  const add = (name: string, node: BabelNode): void => {
-    const range = rangeOf(node)
-    if (range) functions.set(name, [...(functions.get(name) ?? []), range])
-  }
-  walk(ast.program, (node) => {
-    if (node.type === 'FunctionDeclaration' && node.id) add((node.id as BabelNode).name as string, node)
-    else if (node.type === 'VariableDeclarator' && (node.id as BabelNode).type === 'Identifier' && isFunction(node.init as BabelNode | null)) {
-      add((node.id as BabelNode).name as string, node.init as BabelNode)
-    }
-  })
-  return functions
+/** The names the file declares a function under, in any scope. */
+function localFunctions(bindings: ReadonlyMap<string, readonly NameBinding[]>): Set<string> {
+  return new Set([...bindings].filter(([, bound]) => bound.some((binding) => binding.fn !== undefined)).map(([name]) => name))
 }
 
 function within(ranges: readonly Range[], start: number): boolean {
   return ranges.some((range) => start >= range.start && start < range.end)
 }
 
-/** A case's body and, transitively, every same-file function called by name from inside it. */
-function caseRanges(body: Range, functions: ReadonlyMap<string, Range[]>, calls: ReadonlyArray<{ start: number; name: string }>): Range[] {
+/**
+ * A case's body and, transitively, every same-file function called by name from inside it. The
+ * name is read by scope: two suites that each declare a `run` do not lend each other's calls.
+ */
+function caseRanges(body: Range, bindings: ReadonlyMap<string, readonly NameBinding[]>, calls: ReadonlyArray<{ start: number; name: string }>): Range[] {
   const ranges = [body]
-  const followed = new Set<string>()
+  const followed = new Set<number>()
   for (let grew = true; grew;) {
     grew = false
     for (const { start, name } of calls) {
-      if (followed.has(name) || !within(ranges, start)) continue
-      followed.add(name)
-      ranges.push(...(functions.get(name) ?? []))
-      grew = true
+      if (!within(ranges, start)) continue
+      for (const { fn } of bindingsInScope(bindings, name, start)) {
+        if (!fn || followed.has(fn.start)) continue
+        followed.add(fn.start)
+        ranges.push(fn)
+        grew = true
+      }
     }
   }
   return ranges
@@ -862,8 +867,9 @@ export async function scanTestCaseRequests(root: string, files: readonly string[
 function scanCases(ast: File, file: string, accept: (token: string) => boolean, scan: TestCaseScan): void {
   const runner = new Set<string>(TEST_CALLEES)
   for (const name of TEST_CALLEES) for (const local of importedLocals(ast, { specifier: RUNNER, exportName: name })) runner.add(local)
-  const functions = localFunctions(ast)
-  const found = scanFile(ast, file, functions)
+  const bindings = nameBindings(ast)
+  const functions = localFunctions(bindings)
+  const found = scanFile(ast, file, bindings)
   const calls: Array<{ start: number; name: string }> = []
   walk(ast.program, (node) => {
     const callee = node.type === 'CallExpression' ? (node.callee as BabelNode) : undefined
@@ -889,7 +895,7 @@ function scanCases(ast: File, file: string, accept: (token: string) => boolean, 
       for (const token of tokens) scan.bodiless.set(token, [...(scan.bodiless.get(token) ?? []), { file, line, text: shown }])
       return
     }
-    const ranges = caseRanges(range, functions, calls)
+    const ranges = caseRanges(range, bindings, calls)
     const entry: TestCaseRequests = { file, line, title: shown, requests: [], unresolved: [], handedOff: [], assertions: [], unreadAssertions: [], consoleRuns: [], unreadConsoleRuns: [], orders: [], unreadOrders: [] }
     for (const { start, call } of found) {
       if (!within(ranges, start)) continue
@@ -901,7 +907,7 @@ function scanCases(ast: File, file: string, accept: (token: string) => boolean, 
       else if (call.kind === 'unreadConsole') entry.unreadConsoleRuns.push(call.run)
       else if (call.kind === 'order') entry.orders.push(call.order)
       else if (call.kind === 'unreadOrder') entry.unreadOrders.push(call.order)
-      else if (call.callee === undefined || !functions.has(call.callee)) entry.handedOff.push(call.site)
+      else if (call.callee === undefined || !bindingsInScope(bindings, call.callee, start).some((binding) => binding.fn !== undefined)) entry.handedOff.push(call.site)
     }
     for (const token of tokens) scan.cases.set(token, [...(scan.cases.get(token) ?? []), entry])
   })
