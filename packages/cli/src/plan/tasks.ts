@@ -11,6 +11,7 @@
 
 import { describeMethod } from '../http-methods'
 import { collectionName, collectionSlug } from '../inflect'
+import { consoleCommandTargets } from './app-targets'
 import { listPlanReferences, type PlanReference, type PlanReferenceField } from './references'
 import { planRelationshipKeys } from './relationship-keys'
 import { listPlanElements, type PlanChange, type PlanDraft, type PlanElementSection, type PlanModel, type PlanSideEffect } from './schema'
@@ -87,6 +88,8 @@ export type PlanTaskNoteKind =
   | 'element-unassigned'
   | 'foundation-reference'
   | 'action-route-split'
+  | 'command-reads-unstated'
+  | 'command-model-unwaited'
   | 'dependency-cycle'
   | 'hint-unreadable'
   | 'hint-contradiction'
@@ -96,6 +99,8 @@ export interface PlanTaskNote {
   message: string
   /** Plan ids, derived task ids, or for a hint its text. */
   ids: string[]
+  /** On a note about a command's task: the derived tasks it does not wait for. */
+  unwaited?: string[]
 }
 
 export interface PlanTaskDerivation {
@@ -279,6 +284,41 @@ const entityTaskId = (modelId: string): string => `task/entity/${modelId}`
 const storyTaskId = (intentId: string): string => `task/story/${intentId}`
 const crossTaskId = (modelIds: readonly string[]): string => `task/cross/${modelIds.join('+')}`
 
+/** The derived task an intent's behaviours are judged in: the slice of the model it names, else a story task of its own. */
+function intentTaskId(plan: Pick<PlanDraft, 'models'>, intent: Pick<PlanDraft['tasks'][number], 'id' | 'entity'>): string {
+  const model = modelNamed(plan.models, intent.entity)
+  return model ? entityTaskId(model.id) : storyTaskId(intent.id)
+}
+
+/**
+ * Command id → the derived tasks whose behaviours run it (RFC 0046 §3), in document order. A command
+ * one task runs is that task's work; one two tasks run has no one place, which the §2 checks refuse.
+ */
+export function planCommandTasks(plan: Pick<PlanDraft, 'models' | 'tasks'>): Map<string, string[]> {
+  const tasks = new Map<string, string[]>()
+  for (const intent of plan.tasks) {
+    const taskId = intentTaskId(plan, intent)
+    for (const { command } of intent.acceptance) {
+      if (command !== undefined && !tasks.get(command)?.includes(taskId)) push(tasks, command, taskId)
+    }
+  }
+  return tasks
+}
+
+/**
+ * Command id → the derived task that generates it in place of Foundation (RFC 0046 §3): the one task whose
+ * behaviours run it, for a call whose console name reads in the project root (`consoleCommandTargets()`).
+ */
+export function planCommandPlacements(plan: Pick<PlanDraft, 'models' | 'tasks' | 'commands'>): Map<string, string> {
+  const runners = planCommandTasks(plan)
+  return new Map(
+    consoleCommandTargets(plan).flatMap(({ id }): Array<[string, string]> => {
+      const tasks = runners.get(id) ?? []
+      return tasks.length === 1 ? [[id, tasks[0]]] : []
+    }),
+  )
+}
+
 function distinct<T>(values: Iterable<T | undefined>): T[] {
   const seen = new Set<T>()
   for (const value of values) {
@@ -416,7 +456,7 @@ export function derivePlanTasks(plan: PlanDraft, options: DerivePlanTasksOptions
     const model = modelNamed(plan.models, intent.entity)
     const task = model
       ? entityDraft(model.id)
-      : draft(storyTaskId(intent.id), { kind: 'story', intent: intent.id, name: intent.entity })
+      : draft(intentTaskId(plan, intent), { kind: 'story', intent: intent.id, name: intent.entity })
     intentTask.set(intent.id, task)
     task.intentIds.push(intent.id)
     for (const behaviour of intent.acceptance) {
@@ -493,7 +533,10 @@ export function derivePlanTasks(plan: PlanDraft, options: DerivePlanTasksOptions
     plan.views.map((view) => [view.id, distinct(view.props.map((prop) => resourceModel.get(prop.resource ?? '')))]),
   )
 
-  for (const command of plan.commands) place(foundation, 'commands', command)
+  // A command behaviours run lands with them, so their task has a step between the failing test and the
+  // passing one (RFC 0046 §3). Any other stays in Foundation, where every task waits for it.
+  const placements = planCommandPlacements(plan)
+  for (const command of plan.commands) place(drafts.get(placements.get(command.id) ?? '') ?? foundation, 'commands', command)
 
   for (const model of plan.models) {
     // An altered table one other slice covers is that slice's edit (the `hasMany` a new child needs);
@@ -824,6 +867,12 @@ export function derivePlanTasks(plan: PlanDraft, options: DerivePlanTasksOptions
     }
   }
 
+  // An intent naming a model is the plan's one way to say what its command reads, so the task waits for that model's edit wherever it landed.
+  for (const taskId of new Set(placements.values())) {
+    const task = drafts.get(taskId)
+    if (task?.title.kind === 'entity') depend(task, owner.get(task.title.model))
+  }
+
   const tasks = [...drafts.values()].filter(live)
   for (const task of tasks) {
     depend(task, foundation)
@@ -835,6 +884,7 @@ export function derivePlanTasks(plan: PlanDraft, options: DerivePlanTasksOptions
   }
 
   breakCycles(tasks, notes)
+  commandWaits(tasks, foundation, placements, owner, notes)
   const ordered = order(tasks, hintEdges(plan, tasks, intentTask, notes))
   const position = new Map(ordered.map((task, index) => [task.id, index]))
   const documentOrder = new Map(listPlanElements(plan).map((ref, index) => [ref.id, index]))
@@ -852,6 +902,53 @@ export function derivePlanTasks(plan: PlanDraft, options: DerivePlanTasksOptions
       steps: stepsOf(task, threshold, options.apiOnly === true, modelById),
     })),
     notes,
+  }
+}
+
+/**
+ * What the task of a command does not wait for, once the edges are final. No plan element says what a
+ * command reads, so a story task waits only for what its other work reads; a slice waits for the task
+ * that edits its model, unless the two depend on each other and that edge was the one dropped.
+ */
+function commandWaits(
+  tasks: readonly TaskDraft[],
+  foundation: TaskDraft,
+  placements: ReadonlyMap<string, string>,
+  owner: ReadonlyMap<string, TaskDraft>,
+  notes: PlanTaskNote[],
+): void {
+  const byId = new Map(tasks.map((task) => [task.id, task]))
+  const quoted = (ids: readonly string[]): string => ids.map((id) => `"${id}"`).join(', ')
+  for (const task of tasks) {
+    const commands = [...placements].filter(([, taskId]) => taskId === task.id).map(([commandId]) => commandId)
+    if (commands.length === 0) continue
+    const waited = new Set<string>()
+    const visit = (id: string): void => {
+      if (waited.has(id)) return
+      waited.add(id)
+      for (const on of byId.get(id)?.dependsOn ?? []) visit(on)
+    }
+    visit(task.id)
+    if (task.title.kind === 'entity') {
+      const edits = owner.get(task.title.model)
+      if (!edits || !byId.has(edits.id) || waited.has(edits.id)) continue
+      notes.push({
+        kind: 'command-model-unwaited',
+        message: `"${task.id}" runs ${quoted(commands)} and names the model "${task.title.model}", which "${edits.id}" edits, but the two tasks depend on each other and "${task.id}" comes first in the plan, so it does not wait for that edit. State the behaviours of the command in a task that does not come before the edit.`,
+        ids: [task.id, ...commands],
+        unwaited: [edits.id],
+      })
+      continue
+    }
+    if (task.title.kind !== 'story') continue
+    const others = tasks.filter((other) => other !== foundation && other.elements.length > 0 && !waited.has(other.id)).map((other) => other.id)
+    if (others.length === 0) continue
+    notes.push({
+      kind: 'command-reads-unstated',
+      message: `"${task.id}" runs ${quoted(commands)}, and a plan cannot say what a command reads, so the task does not wait for ${quoted(others)}. If a command reads a model one of them builds, name that model as the entity of the task stating its behaviours, which makes that task wait for the model's edit.`,
+      ids: [task.id, ...commands],
+      unwaited: others,
+    })
   }
 }
 

@@ -310,21 +310,24 @@ export function recordDrift(record: PlanStepRecord, digest: string, hashes: Read
 
 /**
  * A behaviour as its test is written from: every field but its description and `alreadyHolds`, with
- * the route and the expected page read through to what a test spells (method and path, page and
- * module). A red run seen for one shape says nothing of another; marking a behaviour changes no test,
- * so a red run outlives the mark. `undefined` for an id the plan does not declare.
+ * the route, the command and the expected page read through to what a test spells (method and path,
+ * the generator call, page and module). A red run seen for one shape says nothing of another; marking
+ * a behaviour changes no test, so a red run outlives the mark. `undefined` for an id the plan does not declare.
  */
 export function behaviourShape(plan: PlanDraft | Plan, id: string): string | undefined {
   const behaviour = plan.tasks.flatMap((task) => task.acceptance).find((candidate) => candidate.id === id)
   if (!behaviour) return undefined
-  const { description: _description, alreadyHolds: _alreadyHolds, route: routeId, expect, ...rest } = behaviour
+  const { description: _description, alreadyHolds: _alreadyHolds, route: routeId, command: commandId, expect, ...rest } = behaviour
   const route = plan.routes.find((candidate) => candidate.id === routeId)
+  // A revision that changes the generator under one id runs another command (RFC 0046 §3).
+  const command = plan.commands.find((candidate) => candidate.id === commandId)
   const view = expect.inertia === undefined ? undefined : plan.views.find((candidate) => candidate.id === expect.inertia)
   const page = view ? { page: view.page, ...(view.module === undefined ? {} : { module: view.module }) } : expect.inertia
   return sha256(
     canonicalJson({
       ...rest,
       route: route ? { method: route.method, path: route.path } : routeId,
+      command: command ? { call: command.command } : commandId,
       expect: { ...expect, ...(page === undefined ? {} : { inertia: page }) },
     }),
   )

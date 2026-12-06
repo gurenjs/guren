@@ -212,6 +212,7 @@ export async function observeRedRuns(
   const prepare = options.prepare ?? ((sha: string) => prepareCommit(cwd, change.appPrefix, sha))
   const run = options.run ?? runTests
   const holding = alreadyHoldingIds(plan as Pick<Plan, 'tasks'>)
+  const runsCommand = new Set((plan as Pick<Plan, 'tasks'>).tasks.flatMap((task) => task.acceptance.flatMap((behaviour) => (behaviour.command === undefined ? [] : [behaviour.id]))))
   const declared = planAcceptanceIds(plan as Pick<Plan, 'tasks'>)
   const scratch = await mkdtemp(join(tmpdir(), 'guren-red-runs-'))
   let exports = 0
@@ -280,7 +281,7 @@ export async function observeRedRuns(
       for (const id of await requesting(commit.sha, carriers)) first.set(id, { sha: commit.sha, files: carriers.get(id)! })
       pending = pending.filter((id) => !first.has(id))
     }
-    for (const id of pending) unobserved(id, 'no commit of the change has a test of it that requests its route')
+    for (const id of pending) unobserved(id, runsCommand.has(id) ? 'it runs a console command, and no reader follows the test of one yet' : 'no commit of the change has a test of it that requests its route')
 
     const atHead = await carriersAt(change.head, [...first.keys()])
     const bySha = new Map<string, string[]>()

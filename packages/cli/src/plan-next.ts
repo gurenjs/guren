@@ -33,7 +33,7 @@ import { describeDependency, HELD_STEP_REMEDY, judgeStepContext, stepInProgress,
 import { ensurePlanStateIgnored, PLAN_STATE_DIR, planDigest, planSlug, planStatePath, readPlanState, writePlanActiveStep, type PlanActiveStep, type PlanStall, type PlanStepRecord } from './plan/state'
 import { planScaffoldCommandLine, planScaffoldCoverage, planScaffoldEntriesCommandLine, planScaffoldMountCommandLine, planScaffoldMounts } from './plan/scaffold'
 import { closesPlan } from './plan/status'
-import { derivePlanTasks, describePlanTask, listPlanSteps, planLaterRelationships, type PlanDerivedStep, type PlanLaterRelationship, type PlanDerivedTask, type PlanTaskDerivation, type PlanTaskTitle } from './plan/tasks'
+import { derivePlanTasks, describePlanTask, listPlanSteps, planCommandPlacements, planLaterRelationships, type PlanDerivedStep, type PlanLaterRelationship, type PlanDerivedTask, type PlanTaskDerivation, type PlanTaskTitle } from './plan/tasks'
 import { validatePlan, type PlanCheckResult } from './plan/validate'
 import { hashFiles, readPlanWaivers, recordDrift, recordStillHolds, type PlanWaiversRead } from './plan/verification'
 import { readStepStart } from './plan/work'
@@ -75,6 +75,10 @@ export interface PlanNextStep extends Pick<PlanDerivedStep, 'id' | 'kind' | 'ver
   relationships?: PlanNextRelationship[]
   /** The behaviours the step writes or must see pass. */
   acceptance: PlanAcceptance[]
+  /** A commands step's: the commands a behaviour of its task runs (RFC 0046 §3), whose `handle()` is due where those behaviours must pass. */
+  runCommands?: string[]
+  /** Commands generated in an earlier step of the task whose `handle()` is this step's work, since its behaviours are judged here. */
+  handleDue?: string[]
   /** Where the Stop hook gave up on this step; cleared by this call, so the next run of the loop is asked again. */
   stalled?: PlanStall
   /** What the step depends on whose freshness is unstamped or unjudged (§4); it holds nothing. */
@@ -443,6 +447,8 @@ export async function planNextFile(planPath: string, options: PlanNextFileOption
       ...(step.creates && step.creates.length > 0 ? { creates: elementsOf(plan, step.creates, log.waivers) } : {}),
       ...relationshipsOf(plan, derivation, step.id),
       acceptance: plan.tasks.flatMap((intent) => intent.acceptance).filter((behaviour) => behaviours.has(behaviour.id)),
+      // A step verified before is re-checked, not built again: the generator would refuse the class, or overwrite its handle().
+      ...(drifted.length > 0 || verifiedAt !== undefined ? {} : planStepCommandWork(plan, task, step, log.waived)),
       ...stallOf(step.id),
       ...(unconfirmed.length > 0 ? { unconfirmed } : {}),
       ...(drifted.length > 0 ? { drifted } : {}),
@@ -454,6 +460,16 @@ export async function planNextFile(planPath: string, options: PlanNextFileOption
       ...pageStubsOf(plan, derivation, step),
     },
   }
+}
+
+/** The generators the step runs for its task's behaviours, and the commands generated in an earlier step whose `handle()` this step owes. */
+export function planStepCommandWork(plan: PlanDraft, task: PlanDerivedTask, step: PlanDerivedStep, waived: ReadonlySet<string>): Pick<PlanNextStep, 'runCommands' | 'handleDue'> {
+  const placed = [...planCommandPlacements(plan)].filter(([id, taskId]) => taskId === task.id && !waived.has(id)).map(([id]) => id)
+  const runCommands = step.kind === 'commands' ? placed.filter((id) => step.elementIds.includes(id)) : []
+  // Its behaviours are judged in the task's last step that carries them, and never in the `tests` step.
+  const judges = step.kind !== 'tests' && step.acceptanceIds.length > 0
+  const handleDue = judges ? placed.filter((id) => !runCommands.includes(id)) : []
+  return { ...(runCommands.length > 0 ? { runCommands } : {}), ...(handleDue.length > 0 ? { handleDue } : {}) }
 }
 
 function pageStubsOf(plan: PlanDraft, derivation: PlanTaskDerivation, step: PlanDerivedStep): Pick<PlanNextStep, 'pageStubs'> {
@@ -638,6 +654,18 @@ export function formatPlanNext(report: PlanNextReport, planArgument: string): st
       lines.push('', 'Elements the step completes:')
       for (const element of toImplement) lines.push(`  ${element.id} (${element.section})`)
     }
+    if (step.runCommands) {
+      const judgedHere = step.acceptance.length > 0
+      lines.push(
+        '',
+        `Behaviours of this task run ${step.runCommands.join(', ')}: run the generator, which registers the command in src/console.ts, and ${
+          judgedHere ? 'write its handle() in this step, where those behaviours must pass.' : 'leave handle() as generated. It is due in the step of this task where those behaviours must pass.'
+        }`,
+      )
+    }
+    if (step.handleDue) {
+      lines.push('', `Also this step's work: handle() of ${step.handleDue.join(', ')}, generated in an earlier step of this task, which the behaviours below run.`)
+    }
     if (step.creates) {
       lines.push('', 'Pages to write and routes to register on their prototype fixtures, which later steps complete:')
       for (const element of step.creates) lines.push(`  ${element.id} (${element.section})${element.waived ? ', waived' : ''}`)
@@ -680,7 +708,9 @@ export function formatPlanNext(report: PlanNextReport, planArgument: string): st
         lines.push(`      ${behaviour.kind}${behaviour.alreadyHolds ? ' (holds already)' : ''}; actor ${behaviour.actor}; ${behaviour.command === undefined ? `route ${behaviour.route}` : `command ${behaviour.command}`}${behaviour.given.length ? `; given ${behaviour.given.join(', ')}` : ''}; expect ${describeExpectation(behaviour)}`)
       }
       if (step.kind === 'tests') {
-        lines.push('  Each test requests its route through a TestApp, in its body or a function of its file it calls: plan:verify reads the requests before it runs them.')
+        if (step.acceptance.some((behaviour) => behaviour.route !== undefined)) {
+          lines.push('  Each test requests its route through a TestApp, in its body or a function of its file it calls: plan:verify reads the requests before it runs them.')
+        }
         if (step.acceptance.some((behaviour) => behaviour.command !== undefined || behaviour.expect.order !== undefined)) {
           lines.push('  A command runs through TestApp.console() and an order is asserted with assertOrdered(). plan:verify reads neither call yet, so it fails a behaviour with a command or an order without a run.')
         }
