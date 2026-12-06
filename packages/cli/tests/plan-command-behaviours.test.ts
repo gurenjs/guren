@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 
 import { consoleCommandName } from '../src/console-name'
 import { parsePlanDocument } from '../src/plan-render'
-import { judgeBehaviourRequests } from '../src/plan/behaviour-requests'
+import { behaviourRequestsHold, judgeBehaviourRequests } from '../src/plan/behaviour-requests'
 import { readPlanConsoleCommand } from '../src/plan/console-command'
 import type { PlanConsoleCommand } from '../src/plan/console-command'
 import { behaviourReach, planElementsWithoutBehaviour } from '../src/plan/reach'
@@ -296,35 +296,10 @@ describe('plan:order-rows and plan:order-given', () => {
   })
 })
 
-describe('the readers of a command behaviour before they run it', () => {
-  test('should fail its test as unreadable, since nothing reads a console() call yet', () => {
-    const plan = parse(document(4))
+describe('the tests step of a command behaviour', () => {
+  test('should leave a behaviour no test file carries to the run, which reports it pending', () => {
     const scan = { cases: new Map(), opaqueTitles: [], bodiless: new Map(), unparsed: [] }
-    const verdict = judgeBehaviourRequests(plan, ['AC-scheduled-1'], scan, new Map([['AC-scheduled-1', ['tests/plans/comments/posts.test.ts']]]))
-    expect(verdict).toEqual({
-      misses: [],
-      unreadable: ["[AC-scheduled-1] runs the console command command.postsScheduled, and this CLI does not read a command's test yet"],
-      unasserted: [],
-      unreadAssertions: [],
-    })
-  })
-
-  test('should fail it as unreadable also when no file carries its id', () => {
-    const scan = { cases: new Map(), opaqueTitles: [], bodiless: new Map(), unparsed: [] }
-    expect(judgeBehaviourRequests(parse(document(4)), ['AC-scheduled-1'], scan, new Map()).unreadable).toHaveLength(1)
-  })
-
-  test('should fail a route behaviour that expects an order, since nothing reads an assertOrdered() call yet', () => {
-    const plan = parse(document(4, (draft) => {
-      Object.assign(draft.tasks[0].acceptance[0].expect, { inertia: 'view.posts.show', order: { rows: { prop: 'comments' }, by: [{ key: 'id', direction: 'asc' }] } })
-    }))
-    const scan = { cases: new Map(), opaqueTitles: [], bodiless: new Map(), unparsed: [] }
-    expect(judgeBehaviourRequests(plan, ['AC-comments-1', 'AC-comments-2'], scan, new Map())).toEqual({
-      misses: [],
-      unreadable: ['[AC-comments-1] expects an order, and this CLI does not read an assertOrdered() call yet'],
-      unasserted: [],
-      unreadAssertions: [],
-    })
+    expect(behaviourRequestsHold(judgeBehaviourRequests(parse(document(4)), ['AC-scheduled-1'], scan, new Map()))).toBe(true)
   })
 
   test('should leave the order of a route behaviour as a call that fails until it is written', () => {

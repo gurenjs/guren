@@ -28,6 +28,11 @@ export const REQUEST_METHODS: Readonly<Record<string, string>> = { get: 'GET', h
 /** `TestApp` members returning a `TestApp` or a promise of one; `withCsrf(path = '/')` also GETs its path. */
 export const BUILDERS: ReadonlySet<string> = new Set(['actingAs', 'json', 'withHeaders', 'withHeader', 'withCsrf'])
 
+/** The `TestApp` member that runs a console command (RFC 0046 §1); `tests/test-requests.test.ts` pins it to the class. */
+export const CONSOLE_METHOD = 'console'
+/** The member asserting an order on a response or a console result (RFC 0046 §2), pinned to those classes by the same test. */
+export const ORDER_ASSERTION = 'assertOrdered'
+
 /** A `TestApp` fake an expected side effect is asserted on (RFC 0044 §4), by the member that binds it. */
 export type FakeKind = 'events' | 'broadcasts' | 'queue' | 'notifications'
 export const FAKE_METHODS: Readonly<Record<string, FakeKind>> = { fakeEvents: 'events', fakeBroadcasts: 'broadcasts', fakeQueue: 'queue', fakeNotifications: 'notifications' }
@@ -88,6 +93,37 @@ export interface FakeAssertion extends TestRequestSite {
 /** An assertion on a fake whose class or count the file does not spell. */
 export interface UnreadFakeAssertion extends TestRequestSite {
   fake: FakeKind
+  reason: string
+}
+
+/** A `console()` call on a `TestApp` whose command name the file spells. */
+export interface ConsoleRun extends TestRequestSite {
+  name: string
+}
+
+/** A `console()` call whose name or receiver the file does not spell. */
+export interface UnreadConsoleRun extends TestRequestSite {
+  reason: string
+}
+
+/** What an `assertOrdered()` argument may spell: strings, numbers, arrays and objects of them. */
+export type OrderLiteral = string | number | OrderLiteral[] | { [key: string]: OrderLiteral }
+
+/** The request or `console()` call an assertion is made on the result of, by that call's line and text. */
+export interface OrderTarget {
+  line: number
+  text: string
+}
+
+/** An `assertOrdered()` on the result of a request or a `console()` call: chained on it, or on a `const` bound to it. */
+export interface OrderAssertion extends TestRequestSite {
+  on: OrderTarget
+  literal: OrderLiteral
+}
+
+/** An `assertOrdered()` whose argument is outside the literal grammar, or whose receiver is no call the reader binds. */
+export interface UnreadOrderAssertion extends TestRequestSite {
+  on?: OrderTarget
   reason: string
 }
 
@@ -208,7 +244,13 @@ function stringConstants(ast: File): Map<string, string> {
   return constants
 }
 
-function calleeMember(node: BabelNode): { object: BabelNode; name: string; line: number } | undefined {
+interface CalleeMember {
+  object: BabelNode
+  name: string
+  line: number
+}
+
+function calleeMember(node: BabelNode): CalleeMember | undefined {
   if (node.type !== 'CallExpression') return undefined
   const callee = node.callee as BabelNode
   if (callee.type !== 'MemberExpression' && callee.type !== 'OptionalMemberExpression') return undefined
@@ -383,6 +425,10 @@ type ScannedCall =
   | { kind: 'handoff'; site: TestRequestSite; callee?: string }
   | { kind: 'assertions'; assertions: FakeAssertion[] }
   | { kind: 'unreadAssertions'; assertions: UnreadFakeAssertion[] }
+  | { kind: 'console'; run: ConsoleRun }
+  | { kind: 'unreadConsole'; run: UnreadConsoleRun }
+  | { kind: 'order'; order: OrderAssertion }
+  | { kind: 'unreadOrder'; order: UnreadOrderAssertion }
 
 function calleeText(callee: BabelNode): string | undefined {
   if (callee.type === 'Identifier') return callee.name as string
@@ -466,12 +512,14 @@ function scanFile(ast: File, file: string, functions: ReadonlyMap<string, Range[
   const constants = stringConstants(ast)
   const classes = classImports(ast, file)
   const entries: ScannedEntry[] = []
+  const bindings = nameBindings(ast)
+  const sent = (member: CalleeMember, args: BabelNode[]): ScannedCall | undefined => scanRequest(member, args, file, receivers, constants) ?? scanConsole(member, args, file, receivers)
 
   walk(ast.program, (node) => {
     if (node.type !== 'CallExpression' || typeof node.start !== 'number') return
     const args = node.arguments as BabelNode[]
     const member = calleeMember(node)
-    const call = member && (scanRequest(member, args, file, receivers, constants) ?? scanAssertion(member, args, file, receivers, classes))
+    const call = member && (sent(member, args) ?? scanAssertion(member, args, file, receivers, classes) ?? scanOrder(member, args, file, node.start, bindings, sent))
     if (call) entries.push({ start: node.start, call })
     if (member && (isTestApp(member.object, receivers) || isAgent(member.object, receivers))) return
     if (args.some((arg) => isTestApp(arg, receivers) || isAgent(arg, receivers))) {
@@ -513,6 +561,161 @@ function scanRequest(
   return undefined
 }
 
+/** A `console()` call on a `TestApp`, the command's name a string literal in its second argument (RFC 0046 §4). */
+function scanConsole(member: CalleeMember, args: BabelNode[], file: string, receivers: Receivers): ScannedCall | undefined {
+  if (member.name !== CONSOLE_METHOD) return undefined
+  const site = { file, line: member.line }
+  // A spread ahead of the name moves it off the second argument.
+  const spread = args.slice(0, 2).some((argument) => argument.type === 'SpreadElement')
+  const name = args.length < 2 || spread ? null : literalString(unwrapTypeAssertion(args[1]!))
+  if (isTestApp(member.object, receivers)) {
+    if (name === null) return { kind: 'unreadConsole', run: { ...site, text: 'console(<runtime>)', reason: spread ? 'its arguments are spread, so the name has no fixed place' : 'its command name is not a string literal' } }
+    return { kind: 'console', run: { ...site, text: `console('${name}')`, name } }
+  }
+  const reason = foreignReason(member.object, receivers)
+  if (reason === undefined) return undefined
+  const receiver = reason === 'unknownReceiver' ? 'what an imported helper returns' : 'what a function of the file returns with no `TestApp` return type'
+  return { kind: 'unreadConsole', run: { ...site, text: name === null ? 'console(<runtime>)' : `console('${name}')`, reason: `its receiver is ${receiver}` } }
+}
+
+interface NameBinding {
+  start: number
+  /** The block the name is bound in: a function for a parameter or a `var`, the file for an import. */
+  block: Range
+  /** What a `const <name> = <init>` binds it to; absent for every other form. */
+  init?: BabelNode
+}
+
+const WHOLE: Range = { start: 0, end: Number.MAX_SAFE_INTEGER }
+const FUNCTIONS: ReadonlySet<string> = new Set(['FunctionDeclaration', 'FunctionExpression', 'ArrowFunctionExpression', 'ClassMethod', 'ClassPrivateMethod', 'ObjectMethod'])
+const BLOCKS: ReadonlySet<string> = new Set(['BlockStatement', 'ForStatement', 'ForInStatement', 'ForOfStatement', 'SwitchStatement', 'CatchClause', 'StaticBlock', 'TSModuleBlock'])
+
+function patternNames(pattern: BabelNode | null | undefined): string[] {
+  if (!pattern) return []
+  if (pattern.type === 'Identifier') return [pattern.name as string]
+  if (pattern.type === 'ObjectPattern') return (pattern.properties as BabelNode[]).flatMap((property) => patternNames((property.type === 'RestElement' ? property.argument : property.value) as BabelNode))
+  if (pattern.type === 'ArrayPattern') return (pattern.elements as Array<BabelNode | null>).flatMap(patternNames)
+  if (pattern.type === 'AssignmentPattern') return patternNames(pattern.left as BabelNode)
+  if (pattern.type === 'RestElement') return patternNames(pattern.argument as BabelNode)
+  return pattern.type === 'TSParameterProperty' ? patternNames(pattern.parameter as BabelNode) : []
+}
+
+/** Every binding of a name the file makes, each with the block it holds in, so a name is read by scope and not by spelling. */
+function nameBindings(ast: File): Map<string, NameBinding[]> {
+  const functions: Range[] = []
+  const blocks: Range[] = []
+  walk(ast.program, (node) => {
+    const range = rangeOf(node)
+    if (!range) return
+    if (FUNCTIONS.has(node.type)) functions.push(range)
+    if (FUNCTIONS.has(node.type) || BLOCKS.has(node.type)) blocks.push(range)
+  })
+  const innermost = (ranges: readonly Range[], at: number): Range =>
+    ranges.filter((range) => at >= range.start && at < range.end).reduce((inner, range) => (range.end - range.start < inner.end - inner.start ? range : inner), WHOLE)
+  const bindings = new Map<string, NameBinding[]>()
+  const bind = (names: readonly string[], binding: NameBinding): void => {
+    for (const name of names) bindings.set(name, [...(bindings.get(name) ?? []), binding])
+  }
+  walk(ast.program, (node) => {
+    const start = node.start
+    if (typeof start !== 'number') return
+    if (node.type === 'ImportDeclaration') {
+      bind((node.specifiers as BabelNode[]).map((specifier) => (specifier.local as BabelNode).name as string), { start, block: WHOLE })
+    } else if (node.type === 'VariableDeclaration') {
+      const scopes = node.kind === 'var' ? functions : blocks
+      for (const declarator of node.declarations as BabelNode[]) {
+        const id = declarator.id as BabelNode
+        const init = declarator.init as BabelNode | null
+        const at = typeof declarator.start === 'number' ? declarator.start : start
+        bind(patternNames(id), { start: at, block: innermost(scopes, at), ...(node.kind === 'const' && id.type === 'Identifier' && init ? { init } : {}) })
+      }
+    } else if (node.type === 'CatchClause') {
+      bind(patternNames(node.param as BabelNode | null), { start, block: rangeOf(node) ?? WHOLE })
+    } else if (node.type === 'ClassDeclaration' && node.id) {
+      bind([(node.id as BabelNode).name as string], { start, block: innermost(blocks, start) })
+    }
+    if (!FUNCTIONS.has(node.type)) return
+    bind((node.params as BabelNode[]).flatMap(patternNames), { start, block: rangeOf(node) ?? WHOLE })
+    // A declaration's own name is bound in the block around it, which is wider than the function.
+    if (node.type === 'FunctionDeclaration' && node.id) bind([(node.id as BabelNode).name as string], { start, block: innermost(blocks.filter((range) => range.start !== start), start) })
+  })
+  return bindings
+}
+
+/** What `name` is at `at`: the binding of the innermost block holding it, when that is one `const` declared before it. */
+function constInScope(bindings: ReadonlyMap<string, readonly NameBinding[]>, name: string, at: number): NameBinding | undefined {
+  const held = (bindings.get(name) ?? []).filter((binding) => at >= binding.block.start && at < binding.block.end)
+  const size = (binding: NameBinding): number => binding.block.end - binding.block.start
+  const smallest = Math.min(...held.map(size))
+  const nearest = held.filter((binding) => size(binding) === smallest)
+  return nearest.length === 1 && nearest[0]!.init !== undefined && nearest[0]!.start < at ? nearest[0] : undefined
+}
+
+/** The value an `assertOrdered()` argument spells, or `undefined` outside the literal grammar. */
+function orderLiteral(value: unknown): OrderLiteral | undefined {
+  const node = unwrapTypeAssertion(value as BabelNode)
+  if (!node) return undefined
+  const text = literalString(node)
+  if (text !== null) return text
+  if (node.type === 'NumericLiteral') return node.value as number
+  if (node.type === 'ArrayExpression') {
+    const entries = (node.elements as Array<BabelNode | null>).map((element) => (element ? orderLiteral(element) : undefined))
+    return entries.some((entry) => entry === undefined) ? undefined : (entries as OrderLiteral[])
+  }
+  if (node.type !== 'ObjectExpression') return undefined
+  const fields: Array<[string, OrderLiteral]> = []
+  for (const property of node.properties as BabelNode[]) {
+    if (property.type !== 'ObjectProperty' || property.computed) return undefined
+    const key = property.key as BabelNode
+    const name = key.type === 'Identifier' ? (key.name as string) : literalString(key)
+    const field = orderLiteral(property.value)
+    // A key spelled twice leaves which value the call reads to the runtime.
+    if (name === null || field === undefined || fields.some(([seen]) => seen === name)) return undefined
+    fields.push([name, field])
+  }
+  return Object.fromEntries(fields)
+}
+
+/** The members a result returns itself from, so an assertion chained after one is still on that result. */
+const SAME_RESULT = /^assert[A-Z]/u
+
+/** An `assertOrdered()` call, bound to the request or `console()` call it is on the result of (RFC 0046 §4). */
+function scanOrder(
+  member: CalleeMember,
+  args: BabelNode[],
+  file: string,
+  start: number,
+  bindings: ReadonlyMap<string, readonly NameBinding[]>,
+  sent: (member: CalleeMember, args: BabelNode[]) => ScannedCall | undefined,
+): ScannedCall | undefined {
+  if (member.name !== ORDER_ASSERTION) return undefined
+  const site = { file, line: member.line, text: `${ORDER_ASSERTION}(…)` }
+  // The call the receiver is the result of: through an `await`, an assertion chained on it, or the `const` in scope.
+  const target = (value: unknown, at: number, depth = 0): OrderTarget | 'unresolved' | undefined => {
+    const node = unwrapTypeAssertion(value as BabelNode)
+    if (!node || depth > 32) return undefined
+    if (node.type === 'AwaitExpression') return target(node.argument, at, depth + 1)
+    if (node.type === 'Identifier') {
+      const bound = constInScope(bindings, node.name as string, at)
+      return bound === undefined ? undefined : target(bound.init, bound.start, depth + 1)
+    }
+    const callee = calleeMember(node)
+    if (!callee) return undefined
+    const call = sent(callee, node.arguments as BabelNode[])
+    if (call?.kind === 'request') return { line: call.request.line, text: call.request.text }
+    if (call?.kind === 'console') return { line: call.run.line, text: call.run.text }
+    // A call the reader could not resolve shares a line and a text with one it could.
+    if (call?.kind === 'unresolved' || call?.kind === 'unreadConsole') return 'unresolved'
+    return SAME_RESULT.test(callee.name) ? target(callee.object, at, depth + 1) : undefined
+  }
+  const on = target(member.object, start)
+  if (on === 'unresolved') return { kind: 'unreadOrder', order: { ...site, reason: 'it is on a request or a console() call this reader cannot resolve' } }
+  if (on === undefined) return { kind: 'unreadOrder', order: { ...site, reason: 'its receiver is not a request or a console() call of the test, an assertion chained on one, nor a const bound to one' } }
+  const literal = args.length === 0 ? undefined : orderLiteral(args[0])
+  if (literal === undefined) return { kind: 'unreadOrder', order: { ...site, on, reason: 'its argument is not a literal of strings, numbers, arrays and objects' } }
+  return { kind: 'order', order: { ...site, on, literal } }
+}
+
 /** Every `TestApp` request the given test files spell. `files` are absolute. */
 export async function scanTestRequests(root: string, files: readonly string[], cache: ParseCache): Promise<TestRequestScan> {
   const scan: TestRequestScan = { requests: [], unresolved: [], unparsed: [] }
@@ -542,6 +745,11 @@ export interface TestCaseRequests extends Omit<TestRequestScan, 'unparsed'> {
   /** Assertions on a fake a `TestApp` bound (RFC 0044 §4). */
   assertions: FakeAssertion[]
   unreadAssertions: UnreadFakeAssertion[]
+  /** The console commands the case runs through `TestApp.console()` (RFC 0046 §4), kept out of the route requests. */
+  consoleRuns: ConsoleRun[]
+  unreadConsoleRuns: UnreadConsoleRun[]
+  orders: OrderAssertion[]
+  unreadOrders: UnreadOrderAssertion[]
 }
 
 export interface TestCaseScan {
@@ -677,13 +885,17 @@ function scanCases(ast: File, file: string, accept: (token: string) => boolean, 
       return
     }
     const ranges = caseRanges(range, functions, calls)
-    const entry: TestCaseRequests = { file, line, title: shown, requests: [], unresolved: [], handedOff: [], assertions: [], unreadAssertions: [] }
+    const entry: TestCaseRequests = { file, line, title: shown, requests: [], unresolved: [], handedOff: [], assertions: [], unreadAssertions: [], consoleRuns: [], unreadConsoleRuns: [], orders: [], unreadOrders: [] }
     for (const { start, call } of found) {
       if (!within(ranges, start)) continue
       if (call.kind === 'request') entry.requests.push(call.request)
       else if (call.kind === 'unresolved') entry.unresolved.push(call.request)
       else if (call.kind === 'assertions') entry.assertions.push(...call.assertions)
       else if (call.kind === 'unreadAssertions') entry.unreadAssertions.push(...call.assertions)
+      else if (call.kind === 'console') entry.consoleRuns.push(call.run)
+      else if (call.kind === 'unreadConsole') entry.unreadConsoleRuns.push(call.run)
+      else if (call.kind === 'order') entry.orders.push(call.order)
+      else if (call.kind === 'unreadOrder') entry.unreadOrders.push(call.order)
       else if (call.callee === undefined || !functions.has(call.callee)) entry.handedOff.push(call.site)
     }
     for (const token of tokens) scan.cases.set(token, [...(scan.cases.get(token) ?? []), entry])

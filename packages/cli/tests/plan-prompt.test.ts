@@ -42,9 +42,13 @@ const RULES = [
   'An `existing` route needs no `unauthenticated` behaviour',
   'Mark a behaviour that holds before the plan\'s work with `"alreadyHolds": true`',
   'Leave the mark off when the plan adds the guard',
+  'A behaviour runs one thing: a `route`, or a `command`',
+  'State every behaviour of one command in one task',
+  'An order the request states becomes `expect.order`',
   'the value written as JSON text',
   '`"status": 303`',
   'an absolute path or a `..` segment fails the check',
+  'A command a behaviour runs is generated in the task of that behaviour',
   'Keep `commands` for what the plan does not declare',
   'Do not run `plan:approve`',
 ]

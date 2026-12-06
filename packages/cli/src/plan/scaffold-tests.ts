@@ -317,7 +317,7 @@ class TestsEmitter {
     const lines: string[] = []
     this.placeholder = false
     if (behaviour.route === undefined) {
-      // Nothing writes the `console()` call or reads it back yet, so the case says what to write and fails (RFC 0046 §4).
+      // Nothing writes the `console()` call yet, so the case says what to write and fails (RFC 0046 §4).
       for (const setup of behaviour.given) lines.push(this.given(setup))
       this.leave(behaviour, `command ${behaviour.command}`, 'run it through TestApp.console() and assert what the behaviour expects', lines)
       return `  test(${title}, async () => {\n${lines.join('\n')}\n  })`
@@ -414,7 +414,7 @@ class TestsEmitter {
       if (this.databaseRow(behaviour, row, lines)) failsUnrouted = true
     }
     lines.push(...asserted)
-    // Nothing writes the `assertOrdered()` call or reads it back yet (RFC 0046 §4).
+    // Nothing writes the `assertOrdered()` call yet (RFC 0046 §4).
     if (behaviour.expect.order !== undefined) this.leave(behaviour, 'order', 'assert it with assertOrdered() on the response', lines)
     if (effectsFailUnrouted) failsUnrouted = true
     if (status === 404) {
