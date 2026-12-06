@@ -39,7 +39,7 @@ import { serveAmplify } from '@guren/plugin-amplify/server'
 await serveAmplify(app)
 ```
 
-インストールの最後に、このあと説明する設定と環境変数が表示されます。`amplify.jsonc` は書き換えません。このファイルには AWS アカウント内で重複しないアプリ名が必要で、バックエンドの設定がすでに入っていることもあるからです。
+インストールの最後に、`amplify.jsonc` の設定、環境変数 `APP_URL`、`APP_KEY`、`TRUST_PROXY_HOPS`、デプロイのコマンドが表示されます。`amplify.jsonc` は作成も変更もしません。このファイルには AWS アカウント内で重複しないアプリ名が必要で、バックエンドの設定がすでに入っていることもあるからです。
 
 ## `amplify.jsonc` を設定する
 
@@ -63,17 +63,19 @@ Amplify 側でビルドするときは、`aws amplifygen3 app get` が表示す�
 ```bash
 bunx guren key:generate | aws amplifygen3 var set APP_KEY --secret -e production
 printf '%s' "$DATABASE_URL" | aws amplifygen3 var set DATABASE_URL --secret -e production
-aws amplifygen3 var set APP_URL https://<app>.amplify.app -e production
+aws amplifygen3 var set APP_URL https://my-app.amplify.app -e production
 aws amplifygen3 var set TRUST_PROXY_HOPS 4 -e production
 ```
 
-- `APP_KEY` はセッションと署名付きの値を暗号化する鍵です。環境ごとに 1 つの鍵を使い続けてください。鍵を変えると、全員がログアウトします。
+`my-app` はアプリの名前に置き換えてください。
+
+- `APP_KEY` はセッションの Cookie に署名する鍵で、Cookie のセッションドライバーではセッションそのものの暗号化にも使います。環境ごとに 1 つの鍵を使い続けてください。鍵を入れ替えるときは古い鍵を `APP_PREVIOUS_KEYS` に残します。そのまま差し替えると、全員がログアウトします。
 - `APP_URL` には、その環境の正規の HTTPS の URL を設定します。本番でこれがないとアプリは起動に失敗しますが、Amplify はデプロイを成功と報告したうえで、すべてのリクエストに 502 を返します。
 - `TRUST_PROXY_HOPS` は、ログインのスロットルにクライアントのアドレスの位置を伝えます（[クライアントの IP とレート制限](#クライアントの-ip-とレート制限)）。
 
 変更した環境変数がアプリに届くのは次のデプロイからなので、`var set` のあとはもう一度デプロイします。
 
-本番の URL は `https://<app>.amplify.app` と前もって分かります。それ以外の環境の URL にはランダムな部分が入り（`https://<env>-<random>--<app>.amplify.app`）、最初のデプロイが終わるまで分かりません。一度デプロイして URL を確かめ、`APP_URL` を設定してから、もう一度デプロイしてください。
+本番の URL は、アプリの名前を入れた `https://<app>.amplify.app` だと前もって分かります。それ以外の環境の URL にはランダムな部分が入り（`https://<env>-<random>--<app>.amplify.app`）、最初のデプロイが終わるまで分かりません。一度デプロイして URL を確かめ、`APP_URL` を設定してから、もう一度デプロイしてください。
 
 `GUREN_TESTING` は、プレビューを含めてどの環境にも設定しないでください。設定すると、リクエストがサインインするユーザーを自分で選べるようになります。
 
@@ -88,9 +90,9 @@ aws amplifygen3 deploy --prebuilt -e production
 
 `--prebuilt` にパスを渡さなければ、`deploy.output_directory` のディレクトリがアップロードされます。`--prebuilt` を付けずに `aws amplifygen3 deploy` を実行するとソースがアップロードされ、Amplify 側で `deploy.build` が実行されます。
 
-`amplify:build` は、アプリの `build` スクリプトを実行してから、SSR のチャンクとマイグレーションを含めてサーバーをバンドルし、静的ファイルをそろえて、マニフェストを検証します。出力を書き出す前に `guren doctor` と同じデプロイ先ランタイムのチェックを実行し、インメモリのストア、Bun でしか読めないパスワードハッシャー、ファイルシステムを走査するプロバイダ探索が見つかると警告を出します（ビルドは止めません）。未適用のマイグレーションは、手元と同じくサーバーの起動時に適用されます。
+`amplify:build` は、アプリに `build` スクリプトがあればそれを実行してから、SSR のチャンクとマイグレーションを含めてサーバーをバンドルし、静的ファイルをそろえて、マニフェストを検証します。成果物をそろえる前に `guren doctor` と同じデプロイ先ランタイムのチェックを実行し、インメモリのストア、Bun でしか読めないパスワードハッシャー、ファイルシステムを走査するプロバイダ探索が見つかると警告を出します（ビルドは止めません）。未適用のマイグレーションは、手元と同じくサーバーの起動時に適用されます。
 
-バンドルには、`config/database.ts` が使うデータベースのクライアントだけが入ります。複数のデータベースに接続するアプリは、使うものを指定してください。
+バンドルには、`config/database.ts` が作るデータベースのクライアントだけが入り、ほかは除かれます。入れるクライアントを自分で選ぶときは、次のように指定します。
 
 ```bash
 bunx guren amplify:build --database postgres,mysql
@@ -102,15 +104,15 @@ bunx guren amplify:build --database postgres,mysql
 
 - **セッション**: `bunx guren add session` を実行します。生成される `config/session.ts` は、`SESSION_DRIVER` が未設定なら `database` のストアを使います。Redis や Cookie のドライバーでもかまいません。
 - **OAuth state**: [Cloudflare のガイド](./cloudflare.md#セッションと-oauth-state-はデータベースに保存する)にあるとおり、`config/oauth.ts` で `DatabaseOAuthStateStore` を渡します。
-- **レート制限**: 既定のストアはプロセスごとに数えます。`app/Http/Middleware/AuthThrottle.ts` のログインのスロットルと、すべての `createRateLimitMiddleware()` に、`@guren/core/redis` の `store: new RedisRateLimitStore(redis)` を渡してください。
+- **レート制限**: 既定のストアはプロセスごとに数えます。`app/Http/Middleware/AuthThrottle.ts` の `authThrottle()` の中にある `createRateLimitMiddleware()` の呼び出しと、アプリで宣言しているすべてのリミッターに、`@guren/core/redis` の `store: new RedisRateLimitStore(redis)` を足してください。
 
 インメモリのセッションストアや OAuth state のストアは、`guren doctor` が報告します。
 
 ## クライアントの IP とレート制限
 
-サーバーから見ると、どのリクエストも Amplify のプロキシから届きます。クライアントのアドレスは `X-Forwarded-For` の末尾から 4 番目にあります。後ろの 3 つは Amplify のプロキシで、クライアントが自分で送った値はその前に付くので、クライアントがこの位置をずらすことはできません。
+サーバーから見ると、どのリクエストも Amplify のプロキシから届きます。既定のドメイン（本番の `<app>.amplify.app` と、各環境の `amplify.app` の URL）では、クライアントのアドレスは `X-Forwarded-For` の末尾から 4 番目にあります。後ろの 3 つは Amplify のプロキシで、クライアントが自分で送った値はその前に付くので、クライアントがこの位置をずらすことはできません。カスタムドメインとデプロイ固有の URL ではまだ測っていません。そこでこの設定に頼る前に、`X-Forwarded-For` を自分で付けたリクエストを送り、アプリが末尾から 4 番目に自分のアドレスを見つけることを確かめてください。
 
-`guren add auth` が生成するログインのスロットルは `TRUST_PROXY_HOPS` を読みます。上のとおり Amplify では `4` を設定してください。設定しないと、スロットルはすべてのログインを 1 つの共有アドレスとして数えるので、数回の失敗でそのメールアドレスが全員に対してロックされます。
+`guren add auth` が生成するログインのスロットルは `TRUST_PROXY_HOPS` を読みます。上のとおり Amplify では `4` を設定してください。設定しないと、スロットルにはクライアントのアドレスが見えず、同じメールアドレスへの試行をまとめて数えるので、数回の失敗でそのメールアドレスが全員に対してロックされます。
 
 アプリで宣言しているリミッターにも、同じ設定を渡します。
 
@@ -124,7 +126,7 @@ Amplify では `GUREN_ALLOW_UNVERIFIED_PEER` を設定しないでください�
 
 ## ホストと HTTPS
 
-`config/http.ts` の本番のホスト認可は `APP_URL` のホスト名だけを受け付け、それ以外の `Host` には 403 を返します。環境にはカスタムドメインやデプロイ固有の URL でもアクセスできるので、アプリで受け付けるホスト名はすべて明示してください。
+`config/http.ts` の本番のホスト認可は `APP_URL` のホスト名だけを受け付け、それ以外の `Host` には 403 を返します（`/health` は対象外です）。環境にはカスタムドメインやデプロイ固有の URL でもアクセスできるので、アプリで受け付けるホスト名はすべて明示してください。
 
 ```ts
 : { allowedHosts: [`${new URL(env.APP_URL).hostname}:*`, 'www.example.com:*'], exclude }
@@ -132,17 +134,19 @@ Amplify では `GUREN_ALLOW_UNVERIFIED_PEER` を設定しないでください�
 
 `*.amplify.app` のようなワイルドカードは使わないでください。ほかの Amplify アプリまですべて受け付けてしまいます。OAuth のプロバイダには、環境ごとにリダイレクト URI を 1 つずつ登録します。
 
-平文の HTTP は、アプリに届く前に CDN が HTTPS へリダイレクトします。プラグインは各リクエストを `https:` の URL で Guren に渡すので、`createForceHttpsMiddleware()` は要りません。
+平文の HTTP は、アプリに届く前に CDN が HTTPS へリダイレクトします。プラグインは各リクエストを `https:` の URL で Guren に渡し、本番のアプリは `Strict-Transport-Security` を最初から送るので、`createForceHttpsMiddleware()` は要りません。
 
 ## キャッシュ
 
 CDN がサーバーのレスポンスをキャッシュするのは、`Cache-Control` が共有キャッシュを許しているときだけです。また、Cookie はキャッシュのキーに含まれません。そこで `serveAmplify()` は、`Cache-Control` を付けていないレスポンスに、リダイレクトも含めて `Cache-Control: private, no-store` を付けます。
 
-エッジでキャッシュさせたいレスポンスには、`s-maxage` を含む `Cache-Control` を自分で付けます。このヘッダーを付けたレスポンスは、どの訪問者にも同じ内容を返すものとして扱われます。Inertia の部分リロードや、Bearer トークンへの JSON レスポンスは Cookie を設定しないので、同じ URL を次に開いた訪問者にそのまま返されてしまいます。
+エッジでキャッシュさせたいレスポンスには、`s-maxage` を含む `Cache-Control` を自分で付けます。このヘッダーを付けたレスポンスは、どの訪問者にも同じ内容を返すものとして扱われます。Inertia の部分リロードや、Bearer トークンへの JSON レスポンスは Cookie を設定しないことがあり、その場合は同じ URL を次に開いた訪問者にそのまま返されてしまいます。
 
 ## 静的アセット
 
-`public/` と Vite のビルドは、アプリより手前で CDN が配信します。Vite のハッシュ付きチャンクには `Cache-Control: public, max-age=31536000, immutable` が付き、存在しないチャンクはこのヘッダーなしの 404 になります。ブラウザがドキュメントとして描画する形式（`.html`、`.htm`、`.svg`、`.xhtml`、`.xml`）には、フレームワークが自分で `public/` を配信するときと同じく `Content-Disposition: attachment` と `X-Content-Type-Options: nosniff` が付きます。静的ディレクトリと同じ名前の下にアプリがルートを登録していても、そのリクエストはアプリに届きます。
+`public/` と Vite のビルドは、アプリより手前で CDN が配信します。Vite のハッシュ付きチャンクには `Cache-Control: public, max-age=31536000, immutable` が付き、存在しないチャンクはこのヘッダーなしの 404 になります。`/public/assets/` の外にある、ブラウザがドキュメントとして描画する形式（`.html`、`.htm`、`.svg`、`.xhtml`、`.xml`）には、フレームワークが自分で `public/` を配信するときと同じく `Content-Disposition: attachment` と `X-Content-Type-Options: nosniff` が付きます。
+
+`GET` と `HEAD` では、同じパスの静的ファイルがアプリのルートより優先されます。静的ディレクトリと同じ名前の下にアプリがルートを登録している場合、一致するファイルがなければリクエストはアプリに届きます。ただし `/public/assets/` の下では、ファイルがなければ 404 になります。
 
 ## 制限
 
@@ -152,7 +156,7 @@ Basic プランの ap-northeast-1 で測った値です。
 |---|---|
 | 最初のバイトを返すまでの時間 | 25 秒。超えると CDN が 504 を返します。それより前にストリーミングを始めたレスポンスは、もっと長く続けられます |
 | リクエストボディ | 約 6 MB を超えると 400 で断られます |
-| レスポンスボディ | 20 MB まで、バッファしてもストリーミングでも返せました |
+| レスポンスボディ | 少なくとも 20 MB は、バッファしてもストリーミングでも返せました |
 | コンピュートのパッケージ | 512 MB（AWS のクォータ） |
 | メモリ | 2,048 MB（AWS のクォータ） |
 

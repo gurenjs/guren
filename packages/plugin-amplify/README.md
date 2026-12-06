@@ -33,7 +33,7 @@ Set `APP_KEY` (as a secret), `APP_URL`, `DATABASE_URL` and `TRUST_PROXY_HOPS=4` 
 
 ## API
 
-- **`serveAmplify(app, options?)`** from `@guren/plugin-amplify/server`: boots the app once and serves it with `@hono/node-server` on the `HOST` and `PORT` Amplify assigns. Each request reaches Guren with an `https:` URL, a response without its own `Cache-Control` gets `private, no-store`, and `SIGTERM` drains the server and calls `app.stop()`.
+- **`serveAmplify(app, options?)`** from `@guren/plugin-amplify/server`: boots the app once and serves it with `@hono/node-server` on the `HOST` and `PORT` Amplify assigns. Each request reaches Guren with an `https:` URL, a response without its own `Cache-Control` gets `private, no-store`, and `SIGTERM` drains the server and calls `app.stop()` when the app has one, within the grace period Amplify allows.
 
   ```ts
   // src/amplify.ts
@@ -43,15 +43,15 @@ Set `APP_KEY` (as a secret), `APP_URL`, `DATABASE_URL` and `TRUST_PROXY_HOPS=4` 
   await serveAmplify(app)
   ```
 
-- **`buildAmplifyOutput(options?)`** from `@guren/plugin-amplify/build`: what `amplify:build` runs. It builds the app, bundles the server with its SSR chunks and migrations, stages the static files, and validates the deployment manifest.
+- **`buildAmplifyOutput(options?)`** from `@guren/plugin-amplify/build`: what `amplify:build` runs. It runs the app's `build` script when there is one, bundles the server with its SSR chunks and migrations, stages the static files, and validates the deployment manifest.
 - **`amplifyPlugin()`**: the service provider factory, registered by `guren plugin`.
 
 ## Notes
 
 - **HTTP only.** Amplify refuses WebSocket upgrades, so `webSocketMiddleware()` and live props do not run there. Run queue workers and schedules on Lambda with `@guren/plugin-lambda`.
 - **PostgreSQL or MySQL.** The SQLite driver needs Bun, so the build refuses an app on SQLite.
-- **Shared state.** Amplify runs more than one instance: keep sessions, OAuth state and rate-limit counts in the database or Redis.
-- **The client's IP** is the fourth `X-Forwarded-For` entry from the end. Set `TRUST_PROXY_HOPS=4` for the login throttle, and pass `trustProxy: { hops: 4 }` to `createRateLimitMiddleware()`.
+- **Shared state.** Amplify runs more than one instance: use a database, Redis or cookie session driver, a shared OAuth state store, and `RedisRateLimitStore` for rate limits.
+- **The client's IP** is the fourth `X-Forwarded-For` entry from the end on the default domain; check it on a custom domain before relying on it. Set `TRUST_PROXY_HOPS=4` for the login throttle, and pass `trustProxy: { hops: 4 }` to `createRateLimitMiddleware()`.
 - **25 s to the first byte.** Longer work goes to a queue or to a response that starts streaming early.
 
 See the [AWS Amplify deployment guide](https://guren.dev/docs/guides/amplify) for the full setup.

@@ -43,7 +43,7 @@ Open http://localhost:3333 and sign in with `demo@example.com` / `secret`. SQLit
 - **No API layer.** Inertia.js passes controller data straight to React pages.
 - **Batteries included.** Auth, queues, mail, cache, storage, notifications, real-time and scheduling are one command away.
 - **Agent-ready.** Every app ships a harness for coding agents (`CLAUDE.md`, rules, hooks) and commands that check their work.
-- **Fast, and deploys anywhere.** Runs on Bun; ships to Cloudflare Workers, Vercel or AWS Lambda.
+- **Fast, and deploys anywhere.** Runs on Bun; ships to Cloudflare Workers, Vercel, AWS Lambda or AWS Amplify.
 - **Secure by default.** CSRF, security headers and same-origin CORS are on before you configure anything.
 
 ## Add what you need

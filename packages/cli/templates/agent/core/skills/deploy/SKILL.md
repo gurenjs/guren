@@ -19,6 +19,7 @@ Bun project; the generated one copies exactly what `bun bin/serve.ts` reads.
 | Vercel (SSR apps only; API-only apps use Docker or Lambda) | `@guren/plugin-vercel` | `bun run vercel:build` |
 | AWS Lambda | `@guren/plugin-lambda` | `bunx guren lambda:build` |
 | Cloudflare Workers + D1 | `@guren/plugin-cloudflare` | `bunx guren cloudflare:build` |
+| AWS Amplify (HTTP only; PostgreSQL or MySQL) | `@guren/plugin-amplify` | `bunx guren amplify:build` |
 
 ## 2a. Container recipes (Docker, Fly.io, Railway)
 
@@ -53,7 +54,7 @@ docker run -p 3333:3333 --env-file .env.production my-app
 ## 2b. Serverless plugins
 
 ```bash
-bunx guren plugin @guren/plugin-vercel       # or plugin-lambda, plugin-cloudflare
+bunx guren plugin @guren/plugin-vercel       # or plugin-lambda, plugin-cloudflare, plugin-amplify
 bun add @guren/plugin-vercel
 ```
 
@@ -74,6 +75,10 @@ bunx guren cloudflare:build
 bunx wrangler deploy
 bunx guren cloudflare:deploy --plan  # plan the one-run deploy (build, D1, migrations), deploy nothing
 bunx guren cloudflare:deploy --yes   # that deploy, no prompt (--ci in CI)
+
+# Amplify: src/amplify.ts; amplify.jsonc sets deploy.build and output_directory (.amplify)
+bunx guren amplify:build
+aws amplifygen3 deploy --prebuilt -e production
 ```
 
 On Workers, switch `config/database.ts` before the first build: `createD1Database({ binding: 'DB', … })`
@@ -82,7 +87,7 @@ otherwise, and write `db/schema.ts` in the SQLite dialect. The build stubs every
 client, so a config that never calls `createD1Database()` deploys and throws on its first query
 (`cloudflare:build` warns). The Cloudflare guide has the full file.
 
-Keep `.lambda/` and `.cloudflare/` out of git; rebuild before every deploy.
+Keep `.lambda/`, `.cloudflare/` and `.amplify/` out of git; rebuild before every deploy.
 Each build runs the deploy-runtime checks from step 4 and warns without failing.
 
 ## 3. Production checklist
