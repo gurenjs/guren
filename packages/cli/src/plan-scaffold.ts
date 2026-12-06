@@ -71,6 +71,7 @@ import { isUnreadable } from './plan/unreadable'
 import { composeAppProviderRegistration, resolveAppEntry } from './provider-registrar'
 import { composeRouteRegistrarCall, resolveRoutesEntry } from './route-registrar'
 import { isRoutesFileMounted } from './routes-check'
+import { CONSOLE_ENTRY } from './console-commands'
 import { appendEnvEntries } from './plugin-manifest'
 import { PROTOTYPE_FIXTURE_FILE, PROTOTYPE_OPTION_PATTERN } from './prototype-check'
 import { parseSchemaTables, schemaPathFor } from './schema-parser'
@@ -377,10 +378,12 @@ async function planScaffoldTests(
     else if (!(exportedNames(ast, 'anywhere') ?? []).includes('default')) refusals.push(`The tests boot the application ${entry} exports by default, and ${entry} has no default export.`)
   }
 
+  const consoleEntry = await consoleKernelEntry(root)
   const output = emitPlanTests(plan, derivation, task, step, { slug: planSlug(path), planFile: basename(path) }, {
     entry: entry ?? 'src/app.ts',
     modelFiles: await rootModelFiles(root, new ParseCache()),
     sideEffectFiles: await rootSideEffectFiles(root),
+    ...(consoleEntry === undefined ? {} : { consoleEntry }),
   })
   refusals.push(...output.refusals)
   if (await pathExists(resolve(root, output.file.path))) refusals.push(`${output.file.path} already exists.`)
@@ -540,6 +543,13 @@ function formatPlanScreensScaffold(report: PlanScaffoldScreensReport, planArgume
   }
   lines.push('', 'Write the pages and the fixture entries, then:', `  bunx guren plan:verify ${planArgument} --step ${report.step}, and commit once it is verified.`)
   return lines.join('\n')
+}
+
+/** `src/console.ts` when it exports the kernel as `kernel`, as the templates do: what a command behaviour's test imports (RFC 0046 §4). */
+async function consoleKernelEntry(root: string): Promise<string | undefined> {
+  const source = await readIfExists(root, CONSOLE_ENTRY)
+  const ast = source === null ? null : parseSourceFile(source, CONSOLE_ENTRY)
+  return ast !== null && (exportedNames(ast, 'anywhere') ?? []).includes('kernel') ? CONSOLE_ENTRY : undefined
 }
 
 /** What the write that threw left behind, for the partial-write message. */

@@ -597,6 +597,20 @@ A reviewer can then tell five states of one condition apart by its id:
 the plan's `expect.order` as the literal. The prose `given` stays a `given()`
 call that throws until written.
 
+**Amended in implementation:** the kernel is imported by a helper that
+awaits the application's boot first, never by a static import:
+`src/console.ts` imports the application, so a static import would turn a
+failed boot into a file that does not load, with no case named, where the
+skeleton reports it on each case. The call is written only where the task
+generates the command after its `tests` step, which §2 holds for an
+approved plan, so the case fails first because the kernel has no command of
+that name; anywhere else (a module's command, one another task generates,
+no `kernel` export) the case is an `unwritten()` call naming why. A command
+behaviour is therefore not listed as one whose test may pass before its
+implementation; a name a package's command registers is the exception §2
+cannot see, which the `tests:fail` run still catches. An order on a route is chained on the planned request, so it
+stays on that request when the response is read again for its errors.
+
 ### Package boundaries
 
 - `@guren/testing`: `TestApp.console()`, `ConsoleResult`, `assertOrdered()` on

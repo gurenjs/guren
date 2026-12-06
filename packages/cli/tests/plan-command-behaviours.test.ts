@@ -302,24 +302,25 @@ describe('the tests step of a command behaviour', () => {
     expect(behaviourRequestsHold(judgeBehaviourRequests(parse(document(4)), ['AC-scheduled-1'], scan, new Map()))).toBe(true)
   })
 
-  test('should leave the order of a route behaviour as a call that fails until it is written', () => {
+  test('should chain the order of a route behaviour on its request', () => {
     const plan = parsePlanDocument(approvedAgainst(document(4, (draft) => {
       Object.assign(draft.tasks[0].acceptance[0].expect, { inertia: 'view.posts.show', order: { rows: { prop: 'comments' }, by: [{ key: 'id', direction: 'asc' }] } })
     })))
     const derivation = derivePlanTasks(plan)
     const found = listPlanSteps(derivation).find(({ step }) => step.kind === 'tests' && step.acceptanceIds.includes('AC-comments-1'))!
     const output = emitPlanTests(plan, derivation, found.task, found.step, { slug: 'comments', planFile: 'comments.plan.json' }, { entry: 'src/app.ts', modelFiles: { Comment: 'app/Models/Comment.ts', Post: 'app/Models/Post.ts' } })
-    expect(output.unwritten).toContainEqual({ element: 'AC-comments-1', detail: 'order', reason: 'assert it with assertOrdered() on the response' })
-    expect(output.file.contents).toContain("    unwritten('order: assert it with assertOrdered() on the response')")
+    expect(output.unwritten.map((entry) => entry.detail)).not.toContain('order')
+    expect(output.file.contents).toContain(".assertOrdered({ rows: { prop: 'comments' }, by: [{ key: 'id', direction: 'asc' }] })")
   })
 
-  test('should write its test as a case that fails until the run is written, with no request client', () => {
+  test('should leave the run unwritten for an application whose src/console.ts exports no kernel, with no request client', () => {
     const plan = parsePlanDocument(approvedAgainst(document(4)))
     const derivation = derivePlanTasks(plan)
     const found = listPlanSteps(derivation).find(({ step }) => step.kind === 'tests' && step.acceptanceIds.includes('AC-scheduled-1'))!
     const output = emitPlanTests(plan, derivation, found.task, found.step, { slug: 'comments', planFile: 'comments.plan.json' }, { entry: 'src/app.ts', modelFiles: { Comment: 'app/Models/Comment.ts', Post: 'app/Models/Post.ts' } })
-    expect(output.unwritten).toEqual([{ element: 'AC-scheduled-1', detail: 'command command.postsScheduled', reason: 'run it through TestApp.console() and assert what the behaviour expects' }])
-    expect(output.file.contents).toContain("  test('[AC-scheduled-1] posts:scheduled prints the scheduled posts soonest first.', async () => {\n    given('three scheduled posts, inserted latest first')\n    unwritten('command command.postsScheduled: run it through TestApp.console() and assert what the behaviour expects')\n  })")
+    const reason = 'the application has no src/console.ts that parses and exports the console kernel as kernel: run it through TestApp.console() and assert what the behaviour expects'
+    expect(output.unwritten).toEqual([{ element: 'AC-scheduled-1', detail: 'command posts:scheduled', reason }])
+    expect(output.file.contents).toContain(`  test('[AC-scheduled-1] posts:scheduled prints the scheduled posts soonest first.', async () => {\n    given('three scheduled posts, inserted latest first')\n    unwritten('command posts:scheduled: ${reason}')\n  })`)
     expect(output.file.contents).not.toContain('function client(')
     expect(output.mayPassNow).toEqual([])
   })
