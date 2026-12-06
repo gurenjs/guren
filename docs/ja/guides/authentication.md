@@ -69,7 +69,7 @@ bunx guren make:auth
 
 上限を超えると、Inertia のフォームには `errors.message` のバリデーションエラーとしてメッセージが表示され、それ以外のクライアントには `Retry-After` ヘッダー付きの `429` が返ります。メッセージは `lang/en/auth.json` の `auth.throttle`（ログイン）か `auth.too_many_requests` から読みます。このファイルは、アプリにまだ無い場合にだけコマンドが書き込みます。
 
-上限の変更などは、このファイルを直接編集してください。デフォルトのストアはプロセスのメモリにあるので、複数のインスタンスで回数を共有するには `@guren/core/redis` の `store: new RedisRateLimitStore(redis)` を渡します。プロキシや CDN の後ろでは、どのクライアントもプロキシのアドレスから届くため、`clientIp()` でプロキシが設定するヘッダーを読むように変えてください。オプションの一覧は[レート制限ガイド](./rate-limiting.md)にあります。
+上限の変更などは、このファイルを直接編集してください。デフォルトのストアはプロセスのメモリにあるので、複数のインスタンスで回数を共有するには `@guren/core/redis` の `store: new RedisRateLimitStore(redis)` を渡します。プロキシや CDN の後ろでは、どのクライアントもプロキシのアドレスから届きます。`X-Forwarded-For` に追記するプロキシの数を `TRUST_PROXY_HOPS` に設定すると（[AWS Amplify](./amplify.md#クライアントの-ip-とレート制限) では 4）、`clientIp()` はそこからクライアントを読みます。オプションの一覧は[レート制限ガイド](./rate-limiting.md)にあります。
 
 ### パスワードリセット
 

@@ -2,6 +2,8 @@
 
 Guren runs on AWS Lambda's Node.js runtime. The official `@guren/plugin-lambda` plugin handles bundling, and a CDK construct provisions the full stack: HTTP, queues, scheduled tasks, CLI commands, and static assets.
 
+To host the app's HTTP side on AWS without managing the stack yourself, use [AWS Amplify](./amplify.md) instead. Amplify answers requests only, so an app that needs queue workers or schedules runs those here and its pages on Amplify.
+
 ## Setup
 
 ```bash

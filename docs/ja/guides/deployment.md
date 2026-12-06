@@ -168,6 +168,22 @@ bunx wrangler deploy
 
 Workers にはファイルシステムがなく、リクエストの間でメモリも共有されません。そのため、セッションと OAuth の state はデータベースに保存する必要があり、マイグレーションはアプリとは別の手順で適用します。D1、シークレット、無料プランの制限、ローカル開発まで含めた手順は **[Cloudflare Workers へのデプロイ](./cloudflare.md)** を参照してください。
 
+## AWS Amplify
+
+公式プラグインを使うと、AWS Amplify のホスティングで動かせます。Amplify はアプリを CDN の後ろの Node.js 24 で配信します。
+
+```bash
+bunx guren plugin @guren/plugin-amplify
+bun add @guren/plugin-amplify
+```
+
+```bash
+bunx guren amplify:build
+aws amplifygen3 deploy --prebuilt -e production
+```
+
+Amplify が受け付けるのは HTTP だけなので、WebSocket、キューのワーカー、スケジュールは別の場所で動かします。データベースは PostgreSQL か MySQL です。クライアントのアドレスは `X-Forwarded-For` で届き、`TRUST_PROXY_HOPS=4` を設定するとログインのスロットルがそこから読みます。`amplify.jsonc`、環境変数、共有する状態、プラットフォームの制限は、**[AWS Amplify デプロイガイド](./amplify.md)**で説明しています。
+
 ## デプロイ後の作業
 - HTTPS を設定する（Nginx や Caddy などのリバースプロキシ、またはクラウドの機能を使う）
 - ログとモニタリングを整える（Bun は stdout と stderr に出力するので、集約先へ送る）
