@@ -101,19 +101,19 @@ describe('plan:verify on the screens pages step', () => {
     return { elements, summary: summarize(elements) }
   })()
 
-  function verifier(scripts: Record<string, string>, ran: string[][] = []): PlanVerifier {
+  function verifier(scripts: Record<string, string>, ran: string[][] = [], at = root): PlanVerifier {
     const exec: CapturedExec = async (command) => {
       ran.push(command)
       return { exitCode: 0, stdout: '', stderr: '' }
     }
     return new PlanVerifier(commentsPlan(true), DERIVATION, {
-      root,
+      root: at,
       planDigest: 'digest',
       status: async () => JUDGED,
       exec,
       timeoutMs: 1000,
       scripts,
-      check: async () => ({ cwd: root, checks: [], passCount: 0, warnCount: 0, failCount: 0 }),
+      check: async () => ({ cwd: at, checks: [], passCount: 0, warnCount: 0, failCount: 0 }),
       drizzleKit: async () => ({ bin: 'drizzle-kit', config: 'drizzle.config.ts' }),
       now: () => new Date('2026-12-05T00:00:00Z'),
     })
@@ -136,6 +136,24 @@ describe('plan:verify on the screens pages step', () => {
 
     expect(record.outcome).toBe('blocked')
     expect(record.commands.find((command) => command.command === 'build:prototype')).toMatchObject({ status: 'blocked', reason: 'no "build:prototype" script in package.json' })
+  })
+
+  test('should leave out a fixture that is not there, which would keep the record from ever standing', async () => {
+    const bare = await mkdtemp(join(tmpdir(), 'guren-plan-screens-bare-'))
+    try {
+      for (const [file, text] of Object.entries(FILES)) {
+        if (file === PROTOTYPE_FIXTURE_FILE) continue
+        await mkdir(dirname(join(bare, file)), { recursive: true })
+        await writeFile(join(bare, file), text, 'utf8')
+      }
+      const { record } = await verifier(SCRIPTS, [], bare).verify(STEP.id)
+
+      expect(record.outcome).toBe('verified')
+      expect(Object.keys(record.fingerprint.files)).not.toContain(PROTOTYPE_FIXTURE_FILE)
+      expect(recordDrift(record, 'digest', await hashFiles(bare, Object.keys(record.fingerprint.files)))).toEqual([])
+    } finally {
+      await rm(bare, { recursive: true, force: true })
+    }
   })
 
   test('should fingerprint the fixture, so editing it expires the record', async () => {

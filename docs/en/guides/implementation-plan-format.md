@@ -302,7 +302,7 @@ The task derivation then puts one `task/screens` task after Foundation and ahead
 
 The screens task's `pages` step also runs `build:prototype` after `guren check`. That script is the static build a person walks, which `guren add prototype` writes into `package.json`, and an application without it is `blocked`. The step's record fingerprints the fixture (`resources/js/prototype/index.ts`), so an edit to the fixture expires it. The test skeleton `plan:scaffold` writes for such a plan takes its `TestApp` with `TestApp.fromApp(app, { prototypeFixtures: false })`. A route still on its fixture then answers 501 once its middleware and contract pass, so a fixture never answers a behaviour that needs the action.
 
-`screens` needs `planVersion` `5`, and `plan:revise` moves a plan to `5` when it turns it on. This release derives the tasks and judges them. `plan:scaffold` writes nothing of the screens task yet, and the commands that build the screens of a proposed plan and walk them before approval are not available yet, so `guren plan --print-prompt` tells the producer to leave `screens` out.
+`screens` needs `planVersion` `5`, and `plan:revise` moves a plan to `5` when it turns it on. This release derives the tasks and judges them. `plan:scaffold` writes only the test skeleton of the screens task's `tests` step yet, and the commands that build the screens of a proposed plan and walk them before approval are not available yet, so `guren plan --print-prompt` tells the producer to leave `screens` out.
 
 ## Commands
 

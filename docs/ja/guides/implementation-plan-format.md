@@ -304,7 +304,7 @@ id では書けない条件があるので、`trigger` は引き続き必須で�
 
 screens タスクの `pages` ステップでは、`guren check` の後に `build:prototype` も実行します。このスクリプトは、人が確かめる静的なビルドを作るもので、`guren add prototype` が `package.json` に書きます。スクリプトが無いアプリでは `blocked` になります。このステップの記録にはフィクスチャ（`resources/js/prototype/index.ts`）の指紋も入るので、フィクスチャを編集すると記録が失効します。こうした計画のために `plan:scaffold` が書くテストの雛形は、`TestApp.fromApp(app, { prototypeFixtures: false })` で `TestApp` を作ります。フィクスチャに載ったままのルートは、ミドルウェアと契約を通った後で 501 を返すので、アクションが要る振る舞いにフィクスチャが答えることはありません。
 
-`screens` を持つ計画は `planVersion` を `5` にします。`plan:revise` で `screens` を付けると、計画は `5` に上がります。このリリースでできるのは、タスクの組み立てと判定までです。`plan:scaffold` は screens タスクのものをまだ何も書かず、提案中の計画の画面を作って承認前に確かめるコマンドもまだありません。そのため `guren plan --print-prompt` は、`screens` を書かないよう指示します。
+`screens` を持つ計画は `planVersion` を `5` にします。`plan:revise` で `screens` を付けると、計画は `5` に上がります。このリリースでできるのは、タスクの組み立てと判定までです。`plan:scaffold` が screens タスクについて書くのは、まだ `tests` ステップのテストの雛形だけで、提案中の計画の画面を作って承認前に確かめるコマンドもまだありません。そのため `guren plan --print-prompt` は、`screens` を書かないよう指示します。
 
 ## コマンド
 
