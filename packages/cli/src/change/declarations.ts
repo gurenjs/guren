@@ -23,14 +23,14 @@ import { readPolicyAbilities } from '../plan/policy-abilities'
 import { planApprovalsPath } from '../plan/approvals'
 import { planCommandClaims, planCommandFiles } from '../plan/command-files'
 import { listPlanElementEntries, type PlanController, type PlanDraft, type PlanElementEntry, type PlanNavigation, type PlanPolicy, type PlanRoute } from '../plan/schema'
-import { plannedSqlDefault, type PlanScaffoldApp, planScaffoldMounts, planScaffoldOutput, sqlNameOf, TWIN_EXTENSIONS } from '../plan/scaffold'
+import { plannedSqlDefault, type PlanScaffoldApp, planScaffoldMounts, planScaffoldOutput, planScreensValidatorFiles, sqlNameOf, TWIN_EXTENSIONS } from '../plan/scaffold'
 import { CONFIG_DIR, MODELS_DIR, PROVIDERS_DIR } from '../discovery'
 import { defaultImportBinding } from '../patch-helpers'
 import { DIALECT_BARRELS, DRIZZLE_CORE_SUBPATHS } from '../drizzle-specifiers'
 import { isAutoIncrementPrimaryKey, migrationSqlType } from '../schema-columns'
 import { policyFilePath, policyProviderName, providerFilePath, resourceFilePath, validatorFilePath } from '../plan/scaffold-http'
 import { asksPolicyOfRecord, controllerFilePath, plannedAgentMetadata, plannedRouteMiddleware, scaffoldRoutesFile, sideEffectFilePath } from '../plan/scaffold-controller'
-import { derivePlanTasks, type PlanDerivedStep } from '../plan/tasks'
+import { derivePlanTasks, planScreensWrites, type PlanDerivedStep } from '../plan/tasks'
 import { composeRouteRegistrarCall, findRouteRegistrar } from '../route-registrar'
 import { parseSchemaSource, type SchemaDialect, type SchemaTable } from '../schema-parser'
 import { registeredBefore, routePathsMayOverlap } from '../test-requests'
@@ -148,6 +148,16 @@ function scaffoldSteps(plan: PlanDraft): PlanDerivedStep[] {
   return derivePlanTasks(plan).tasks.flatMap((task) => task.steps.filter((step) => step.kind === 'scaffold'))
 }
 
+/** Each scaffold step with the files it writes, then the screens task's `pages` step with the validator files it writes. */
+function scaffoldedFiles(plan: PlanDraft): Array<{ step: PlanDerivedStep; files: Array<{ elements: string[]; path: string; contents: string }> }> {
+  const screens = planScreensWrites(plan, derivePlanTasks(plan))
+  return [
+    ...scaffoldSteps(plan).map((step) => ({ step, files: planScaffoldOutput(plan, step).files })),
+    // Its routes files answer from fixtures, which no declaration matches yet, so they stay with a person.
+    ...(screens ? [{ step: screens.step, files: planScreensValidatorFiles(plan, screens) }] : []),
+  ]
+}
+
 function checkOf(path: string, owners: readonly PlanElementEntry[], step: PlanDerivedStep): DeclaredFileCheck {
   // Unmounted, a routes file registers nothing; what it registers once mounted is read off the records.
   if (owners.some((entry) => entry.section === 'routes')) return { kind: 'routes', step }
@@ -161,8 +171,8 @@ function checkOf(path: string, owners: readonly PlanElementEntry[], step: PlanDe
 export function planDeclaredFiles(plan: PlanDraft): Map<string, DeclaredFile> {
   const entries = new Map(listPlanElementEntries(plan).map((entry) => [entry.id, entry]))
   const files = new Map<string, DeclaredFile | null>()
-  for (const step of scaffoldSteps(plan)) {
-    for (const file of planScaffoldOutput(plan, step).files) {
+  for (const { step, files: written } of scaffoldedFiles(plan)) {
+    for (const file of written) {
       const owners = file.elements.map((id) => entries.get(id))
       const owned = owners.length > 0 && owners.every((entry) => entry !== undefined && changeKind(entry) === 'add' && entry.element.module === undefined)
       const ast = owned ? parseSourceFile(file.contents, file.path) : null

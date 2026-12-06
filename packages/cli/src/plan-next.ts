@@ -18,7 +18,7 @@ import { devCenterPlanLine, planPagePath } from './dev-center-links'
 import { toPosixRelative } from './discovery'
 import { refuseSharedPlanSlug } from './plan-check'
 import { readPlanFile } from './plan-render'
-import { planScaffoldEntriesWork, planScaffoldTargets, type PlanScaffoldTargets } from './plan-scaffold'
+import { planScaffoldEntriesWork, planScaffoldTargets, planScreensPromotion, type PlanScaffoldTargets, type PlanScreensPromotion } from './plan-scaffold'
 import { planStatusFile } from './plan-status'
 import { loadPlanAppState, type PlanAppState } from './plan/app-state'
 import { approvedAcceptance, requirePlanApproval, type PlanApprovedStanding } from './plan/approvals'
@@ -31,10 +31,10 @@ import { hasBaseline } from './plan/render'
 import { listPlanElements, type PlanAcceptance, type PlanDraft, type PlanElementSection, type PlanOrder } from './plan/schema'
 import { describeDependency, HELD_STEP_REMEDY, judgeStepContext, stepInProgress, type PlanStepContext, type PlanStepContextElement } from './plan/step-context'
 import { ensurePlanStateIgnored, PLAN_STATE_DIR, planDigest, planSlug, planStatePath, readPlanState, writePlanActiveStep, type PlanActiveStep, type PlanStall, type PlanStepRecord } from './plan/state'
-import { planScaffoldCommandLine, planScaffoldCoverage, planScaffoldEntriesCommandLine, planScaffoldMountCommandLine, planScaffoldMounts } from './plan/scaffold'
+import { planScaffoldCommandLine, planScaffoldCoverage, planScaffoldEntriesCommandLine, planScaffoldMountCommandLine, planScaffoldMounts, emitScreensScaffold } from './plan/scaffold'
 import { closesPlan } from './plan/status'
 import { readPlanConsoleCommand } from './plan/console-command'
-import { derivePlanTasks, describePlanTask, listPlanSteps, planCommandPlacements, planLaterRelationships, type PlanDerivedStep, type PlanLaterRelationship, type PlanDerivedTask, type PlanTaskDerivation, type PlanTaskTitle } from './plan/tasks'
+import { derivePlanTasks, describePlanTask, listPlanSteps, planCommandPlacements, planLaterRelationships, planScreensWrites, type PlanDerivedStep, type PlanLaterRelationship, type PlanDerivedTask, type PlanTaskDerivation, type PlanTaskTitle } from './plan/tasks'
 import { validatePlan, type PlanCheckResult } from './plan/validate'
 import { hashFiles, readPlanWaivers, recordDrift, recordStillHolds, type PlanWaiversRead } from './plan/verification'
 import { readStepStart } from './plan/work'
@@ -106,6 +106,11 @@ export interface PlanNextStep extends Pick<PlanDerivedStep, 'id' | 'kind' | 'ver
    * the step's elements that scaffold wrote as stubs, and those it left to write by hand.
    */
   mount?: { command: string; file: string; scaffolded: string[]; byHand: string[] }
+  /**
+   * An http step of an entity whose routes file the screens task wrote (RFC 0040 §5): the step's routes in it on their
+   * fixtures, the file once every route names its action, binds and declares its tool, and what the step writes by hand.
+   */
+  promote?: PlanScreensPromotion
   /**
    * An http step of an approved plan owning added providers or env keys still missing: the command that writes
    * them (each provider an empty shell registered in `createApp()`, each key in `config/env.ts`), and what it writes.
@@ -431,6 +436,7 @@ export async function planNextFile(planPath: string, options: PlanNextFileOption
   // Named only while there is something to mount: a slice an older CLI scaffolded has no routes file.
   const mount = mountOf(plan, derivation, task, step, planPath)
   const mountable = mount && (await pathExists(resolve(root, mount.file))) && !(await isRoutesFileMounted(root, mount.file)) ? { mount } : {}
+  const promote = approval ? await planScreensPromotion(root, plan, derivation, step).catch(() => undefined) : undefined
   // Named only while something is missing: a provider a command wrote, or a key it declared, is left to plan:status.
   const entries = approval ? await entriesOf(root, plan, step, planPath) : undefined
   // As the entries' command, named for an approved plan only: a draft's entry may yet fail the plan's checks.
@@ -457,8 +463,9 @@ export async function planNextFile(planPath: string, options: PlanNextFileOption
       ...(unconfirmed.length > 0 ? { unconfirmed } : {}),
       ...(drifted.length > 0 ? { drifted } : {}),
       ...(verifiedAt === undefined ? {} : { verifiedAt }),
-      ...(scaffolded ? { scaffolded } : step.kind === 'scaffold' || step.kind === 'tests' ? { scaffold: scaffoldOf(plan, step, planPath) } : {}),
+      ...(scaffolded ? { scaffolded } : scaffoldOf(plan, derivation, task, step, planPath)),
       ...mountable,
+      ...(promote ? { promote } : {}),
       ...(entries ? { entries } : {}),
       ...(navigation ? { navigation } : {}),
       ...pageStubsOf(plan, derivation, step),
@@ -502,11 +509,20 @@ function pageStubsOf(plan: PlanDraft, derivation: PlanTaskDerivation, step: Plan
   return pageStubs.length > 0 ? { pageStubs } : {}
 }
 
-function scaffoldOf(plan: PlanDraft, step: PlanDerivedStep, planArgument: string): NonNullable<PlanNextStep['scaffold']> {
+/** A scaffold or tests step's command, and the screens task's pages step's while it has anything to write. */
+function scaffoldOf(plan: PlanDraft, derivation: PlanTaskDerivation, task: PlanDerivedTask, step: PlanDerivedStep, planArgument: string): Pick<PlanNextStep, 'scaffold'> {
   const command = planScaffoldCommandLine(planArgument, step.id)
-  if (step.kind === 'tests') return { command, writes: [...step.acceptanceIds], leaves: [] }
+  if (step.kind === 'tests') return { scaffold: { command, writes: [...step.acceptanceIds], leaves: [] } }
+  if (step.kind === 'pages' && task.title.kind === 'screens') {
+    const writes = planScreensWrites(plan, derivation)
+    const output = writes ? emitScreensScaffold(plan, writes, { validators: [], validatorFiles: {}, modelFiles: {}, docs: [] }) : undefined
+    // With nothing to write, plan:scaffold leaves no file that would read the step as scaffolded, and would be named forever.
+    if (!output || output.files.length === 0) return {}
+    return { scaffold: { command, writes: output.emitted, leaves: output.left.map((element) => element.id) } }
+  }
+  if (step.kind !== 'scaffold') return {}
   const { emitted, left } = planScaffoldCoverage(plan, step)
-  return { command, writes: emitted, leaves: left.map((element) => element.id) }
+  return { scaffold: { command, writes: emitted, leaves: left.map((element) => element.id) } }
 }
 
 function mountOf(plan: PlanDraft, derivation: PlanTaskDerivation, task: PlanDerivedTask, step: PlanDerivedStep, planArgument: string): PlanNextStep['mount'] {
@@ -550,6 +566,26 @@ function entriesLines(step: PlanNextStep, entries: NonNullable<PlanNextStep['ent
     ...(entries.providers.length > 0 ? [`  Each provider as an empty shell under app/Providers/, registered in createApp(): ${entries.providers.join(', ')}. Write its register() and boot() after.`] : []),
     ...(entries.env.length > 0 ? [`  Each key declared in config/env.ts as the plan states it, and listed in .env.example: ${entries.env.join(', ')}.`] : []),
   ]
+}
+
+function promoteLines(promote: PlanScreensPromotion): string[] {
+  const lines: string[] = []
+  if (promote.routes.length > 0) {
+    lines.push(
+      `Promote ${promote.routes.join(', ')} in ${promote.file}, which the screens task wrote on their fixtures: replace \`prototype\` with the action, add the planned \`bind\` and \`agent\` options, and import what they name.`,
+      promote.promoted === undefined
+        ? '  The change lane lowers a promoted route to its plan element, and drops the routes file edit when it holds nothing else. The file was edited since the screens task wrote it, so change only those registrations and keep the rest as it is.'
+        : '  The change lane lowers a promoted route to its plan element, and drops the routes file edit when it holds nothing else. Once every route is promoted, the file reads:',
+      ...(promote.promoted === undefined ? [] : promote.promoted.trimEnd().split('\n').map((line) => (line ? `    ${line}` : ''))),
+    )
+  }
+  if (promote.byHand.length > 0) {
+    lines.push(
+      `${lines.length > 0 ? '  ' : ''}The screens task wrote this entity's routes or validator file, so the scaffold step left these to write here by hand: ${promote.byHand.join(', ')}.`,
+      '  An edit adding them is more than a promotion, so the routes file edit stays with a person, at medium.',
+    )
+  }
+  return lines
 }
 
 /** The command is spelled with the plan argument the text is formatted for, as the scaffold step's is. */
@@ -630,6 +666,16 @@ function scaffoldLines(step: PlanNextStep, scaffold: NonNullable<PlanNextStep['s
     )
     return lines
   }
+  if (step.kind === 'pages') {
+    if (scaffold.writes.length > 0) {
+      lines.push(
+        `  It writes each entity's routes file with the routes this step creates on the prototype handler, calls it first from the entry registrar, and writes the validators those routes and forms name: ${scaffold.writes.join(', ')}`,
+        '  Then write the pages, and a fixture entry per route in resources/js/prototype/index.ts.',
+      )
+    }
+    if (scaffold.leaves.length > 0) lines.push(`  It does not write ${scaffold.leaves.join(', ')}; write them by hand in this step.`)
+    return lines
+  }
   if (scaffold.writes.length > 0) {
     lines.push(
       `  It writes each added model (table and class), its validators and resources, each policy with a provider registering it, each added controller with its actions as stubs, the routes to them in a file of their own that the http step mounts, and the side-effect classes: ${scaffold.writes.join(', ')}`,
@@ -696,6 +742,7 @@ export function formatPlanNext(report: PlanNextReport, planArgument: string): st
     }
     // A draft is never scaffolded (plan:scaffold refuses it), so it has nothing to mount.
     if (step.mount && report.plan.hash !== null) lines.push('', ...mountLines(step, step.mount, planArgument))
+    if (step.promote) lines.push('', ...promoteLines(step.promote))
     if (step.entries) lines.push('', ...entriesLines(step, step.entries, planArgument))
     if (step.navigation?.blocked) {
       lines.push('', `The layout links of this step go through the navigation writer, which cannot run yet: ${step.navigation.blocked}.`)
