@@ -1091,12 +1091,12 @@ Widget.belongsToMany('tags', () => import('./Tag.js').then((module) => module.Ta
 
     test('should refuse another step kind and name the task’s scaffold step', async () => {
       const message = await refusedWithNothingWritten('wrong-kind', { mark: 'task/entity/model.widget/data' }, 'task/entity/model.widget/data')
-      expect(message).toContain('task/entity/model.widget/data is a data step, and plan:scaffold writes a scaffold or tests step only. The scaffold step of task/entity/model.widget is task/entity/model.widget/scaffold.')
+      expect(message).toContain('task/entity/model.widget/data is a data step, and plan:scaffold writes a scaffold, tests or screens pages step only. The scaffold step of task/entity/model.widget is task/entity/model.widget/scaffold.')
     })
 
     test('should refuse a step the plan does not derive and list its scaffold steps', async () => {
       const message = await refusedWithNothingWritten('no-step', { mark: 'task/entity/model.gadget/scaffold' }, 'task/entity/model.gadget/scaffold')
-      expect(message).toContain(`task/entity/model.gadget/scaffold is no step of the plan, and plan:scaffold writes a scaffold or tests step only. Its scaffold steps: ${STEP}.`)
+      expect(message).toContain(`task/entity/model.gadget/scaffold is no step of the plan, and plan:scaffold writes a scaffold, tests or screens pages step only. Its scaffold steps: ${STEP}.`)
     })
 
     test('should refuse a step plan:next has not marked, so the writes count as that step’s work', async () => {
