@@ -196,7 +196,7 @@ const caseKeys = (cases: readonly CaseOutcome[]): string => cases.map((entry) =>
 
 /**
  * Each behaviour's red run among `ids`: `exempt` when marked `alreadyHolds`, `landed` when a case titled with it
- * requests its route at the merge base and the base plan states the same behaviour, else run at the first commit of
+ * requests its route or runs its command at the merge base and the base plan states the same behaviour, else run at the first commit of
  * the change where such a case exists and in an export of the head. Commits are read once each for every behaviour.
  */
 export async function observeRedRuns(
@@ -232,7 +232,7 @@ export async function observeRedRuns(
     }
     return { carriers, sources }
   }
-  /** The ids among `carriers` whose case at `sha` requests the behaviour's route, read from those files written out. */
+  /** The ids among `carriers` whose case at `sha` requests the behaviour's route or runs its command, read from those files written out. */
   const requesting = async (sha: string, carriers: ReadonlyMap<string, string[]>): Promise<Set<string>> => {
     const files = [...new Set([...carriers.values()].flat())]
     if (files.length === 0) return new Set()
@@ -281,7 +281,7 @@ export async function observeRedRuns(
       for (const id of await requesting(commit.sha, carriers)) first.set(id, { sha: commit.sha, files: carriers.get(id)! })
       pending = pending.filter((id) => !first.has(id))
     }
-    for (const id of pending) unobserved(id, runsCommand.has(id) ? 'it runs a console command, and no reader follows the test of one yet' : 'no commit of the change has a test of it that requests its route')
+    for (const id of pending) unobserved(id, runsCommand.has(id) ? 'no commit of the change has a test of it that runs its console command' : 'no commit of the change has a test of it that requests its route')
 
     const atHead = await carriersAt(change.head, [...first.keys()])
     const bySha = new Map<string, string[]>()

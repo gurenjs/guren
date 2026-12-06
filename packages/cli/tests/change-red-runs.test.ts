@@ -112,6 +112,27 @@ describe('observeRedRuns (RFC 0040 §4)', () => {
     expect(fake.runs).toEqual(['commit:tests/comments.test.ts', 'head:tests/comments.test.ts'])
   })
 
+  test('should follow a behaviour that runs a console command by the console() call of its test', async () => {
+    const scheduled = (id: string): Record<string, unknown> => ({ id, description: 'Lists the scheduled posts.', kind: 'success', actor: 'ops', command: 'command.postsScheduled', given: ['two scheduled posts'], expect: { exitCode: 0 } })
+    const commands = PlanSchema.parse({
+      ...loadApprovedCommentsPlan(),
+      planVersion: 4,
+      commands: [{ id: 'command.postsScheduled', command: 'guren make:command PostsScheduled --command posts:scheduled', reason: 'ops list them' }],
+      tasks: [...(loadApprovedCommentsPlan().tasks as unknown[]), { id: 'task.scheduled', entity: 'Scheduled posts', summary: 'List them.', covers: [], acceptance: [scheduled('AC-scheduled-1'), scheduled('AC-scheduled-2')] }],
+    })
+    const runs = (id: string, name: string): string => `test('[${id}] behaves', () => {\n  void ((app: TestApp, kernel: never) => app.console(kernel, '${name}'))\n})\n`
+    const { dir, commit } = await repo()
+    const base = await commit('init', { 'README.md': '# app\n' })
+    const red = await commit('test: scheduled (task/story/task.scheduled/tests)', { 'tests/comments.test.ts': testFile(runs('AC-scheduled-1', 'posts:scheduled'), runs('AC-scheduled-2', 'posts:due')) })
+    const head = await commit('feat: scheduled (task/story/task.scheduled/commands)', { 'app/Console/Commands/PostsScheduledCommand.ts': 'export class PostsScheduledCommand {}\n' })
+    const fake = runner(head, { 'AC-scheduled-1': 'failed' })
+
+    expect(await observeRedRuns(dir, { mergeBase: base, head, appPrefix: '' }, commands, ['AC-scheduled-1', 'AC-scheduled-2'], await changeCommits(dir, base, head), fake)).toEqual([
+      { id: 'AC-scheduled-1', state: 'reproduced', commit: red },
+      { id: 'AC-scheduled-2', state: 'unobserved', reason: 'no commit of the change has a test of it that runs its console command' },
+    ])
+  })
+
   test('should read a behaviour already tested at the merge base as landed, and one marked alreadyHolds as exempt', async () => {
     const { dir, commit } = await repo()
     const base = await commit('init', { 'tests/comments.test.ts': testFile(testCase('AC-comments-1')) })

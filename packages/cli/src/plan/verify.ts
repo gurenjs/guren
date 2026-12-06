@@ -600,8 +600,9 @@ export class PlanVerifier {
   }
 
   /**
-   * Whether each behaviour's test still requests its route, and with `sideEffects` asserts what it expects on a
-   * fake, read once per test-file set: `undefined` when all do. Only `tests` asks for the assertions (RFC 0044 §4).
+   * Whether each behaviour's test still requests its route or runs its command and asserts its order, and with
+   * `sideEffects` asserts what it expects on a fake, read once per test-file set: `undefined` when all do. Only
+   * `tests` asks for the fakes' assertions (RFC 0044 §4).
    */
   private requestCheck(step: PlanDerivedStep, sideEffects: boolean): Promise<ReturnType<typeof behaviourRequestFailure>> {
     return memoized(this.requestChecks, `${this.testKey(step)}\0${sideEffects}`, async () =>

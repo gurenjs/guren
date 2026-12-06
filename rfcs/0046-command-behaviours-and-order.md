@@ -534,6 +534,28 @@ does (the `measured()` rule for an absence included).
 `plan-expected-side-effects.test.ts` pins `FAKE_ASSERTIONS` to
 `@guren/testing`. `console()` and `assertOrdered()` each get the same pin.
 
+**Amended in implementation:** four readings the text above left open.
+The name an assertion is called on is read by block scope: the binding of
+the innermost block that holds the assertion, when that is one `const`
+declared before it. The rest of the reader matches names across the file,
+and here two tests that each bind `const result` would otherwise share one;
+any other binding of the name in that block (a parameter, a `let`, a
+pattern, a loop variable) is unreadable. A chain is followed only through
+an `await` and an `assert*` member, which return the same result: a
+`.then()` may hand back another. An assertion is tied to its call by that
+call's line and text, since the reader keeps no other identity of a
+request, so one on a call the reader could not resolve is unreadable too.
+And more cases fail as unreadable beside the table's: a `console()` on a
+receiver the file does not type as a `TestApp` (what an imported helper
+returns), one whose arguments are spread ahead of the name, and an
+`assertOrdered()` whose receiver is none of the above. A function of the
+file a test calls is resolved by block scope as well, for a route's requests
+too: two suites that each declare a `run` do not lend each other's calls.
+`plan:next` names the console name
+on the `tests` step, since the behaviour carries the command's id. The
+prompt's rules for `command` and `expect.order` land here with the reader,
+as the amendment in §3 said they would.
+
 **The report.** After the run, the rows come from the junit report. Measured
 on Bun 1.4.0, 1.4.2, 1.4.4 and 1.4.5, a failed case's `<failure message="…">`
 holds the whole thrown message, the `guren:order` line included. On 1.3.0,

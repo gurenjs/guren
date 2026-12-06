@@ -33,6 +33,7 @@ import { describeDependency, HELD_STEP_REMEDY, judgeStepContext, stepInProgress,
 import { ensurePlanStateIgnored, PLAN_STATE_DIR, planDigest, planSlug, planStatePath, readPlanState, writePlanActiveStep, type PlanActiveStep, type PlanStall, type PlanStepRecord } from './plan/state'
 import { planScaffoldCommandLine, planScaffoldCoverage, planScaffoldEntriesCommandLine, planScaffoldMountCommandLine, planScaffoldMounts } from './plan/scaffold'
 import { closesPlan } from './plan/status'
+import { readPlanConsoleCommand } from './plan/console-command'
 import { derivePlanTasks, describePlanTask, listPlanSteps, planCommandPlacements, planLaterRelationships, type PlanDerivedStep, type PlanLaterRelationship, type PlanDerivedTask, type PlanTaskDerivation, type PlanTaskTitle } from './plan/tasks'
 import { validatePlan, type PlanCheckResult } from './plan/validate'
 import { hashFiles, readPlanWaivers, recordDrift, recordStillHolds, type PlanWaiversRead } from './plan/verification'
@@ -79,6 +80,8 @@ export interface PlanNextStep extends Pick<PlanDerivedStep, 'id' | 'kind' | 'ver
   runCommands?: string[]
   /** Commands generated in an earlier step of the task whose `handle()` is this step's work, since its behaviours are judged here. */
   handleDue?: string[]
+  /** Per command a behaviour of the step runs, the name its test passes to `TestApp.console()`; absent where the call names none. */
+  consoleNames?: Record<string, string>
   /** Where the Stop hook gave up on this step; cleared by this call, so the next run of the loop is asked again. */
   stalled?: PlanStall
   /** What the step depends on whose freshness is unstamped or unjudged (§4); it holds nothing. */
@@ -447,6 +450,7 @@ export async function planNextFile(planPath: string, options: PlanNextFileOption
       ...(step.creates && step.creates.length > 0 ? { creates: elementsOf(plan, step.creates, log.waivers) } : {}),
       ...relationshipsOf(plan, derivation, step.id),
       acceptance: plan.tasks.flatMap((intent) => intent.acceptance).filter((behaviour) => behaviours.has(behaviour.id)),
+      ...consoleNamesOf(plan, behaviours),
       // A step verified before is re-checked, not built again: the generator would refuse the class, or overwrite its handle().
       ...(drifted.length > 0 || verifiedAt !== undefined ? {} : planStepCommandWork(plan, task, step, log.waived)),
       ...stallOf(step.id),
@@ -460,6 +464,15 @@ export async function planNextFile(planPath: string, options: PlanNextFileOption
       ...pageStubsOf(plan, derivation, step),
     },
   }
+}
+
+function consoleNamesOf(plan: PlanDraft, behaviours: ReadonlySet<string>): Pick<PlanNextStep, 'consoleNames'> {
+  const run = new Set(plan.tasks.flatMap((intent) => intent.acceptance).flatMap((behaviour) => (behaviours.has(behaviour.id) && behaviour.command !== undefined ? [behaviour.command] : [])))
+  const names = plan.commands.flatMap((command): Array<[string, string]> => {
+    const call = run.has(command.id) ? readPlanConsoleCommand(command.command) : undefined
+    return call !== undefined && 'name' in call ? [[command.id, call.name]] : []
+  })
+  return names.length > 0 ? { consoleNames: Object.fromEntries(names) } : {}
 }
 
 /** The generators the step runs for its task's behaviours, and the commands generated in an earlier step whose `handle()` this step owes. */
@@ -711,8 +724,11 @@ export function formatPlanNext(report: PlanNextReport, planArgument: string): st
         if (step.acceptance.some((behaviour) => behaviour.route !== undefined)) {
           lines.push('  Each test requests its route through a TestApp, in its body or a function of its file it calls: plan:verify reads the requests before it runs them.')
         }
-        if (step.acceptance.some((behaviour) => behaviour.command !== undefined || behaviour.expect.order !== undefined)) {
-          lines.push('  A command runs through TestApp.console() and an order is asserted with assertOrdered(). plan:verify reads neither call yet, so it fails a behaviour with a command or an order without a run.')
+        for (const [command, name] of Object.entries(step.consoleNames ?? {})) {
+          lines.push(`  A test of ${command} runs it through TestApp.console() by name, console(<kernel>, '${name}'), in its body or a function of its file it calls: plan:verify reads the call before it runs the test.`)
+        }
+        if (step.acceptance.some((behaviour) => behaviour.expect.order !== undefined)) {
+          lines.push('  An order is asserted with assertOrdered() on the result of that request or command, chained on the call or on a const bound to it, with expect.order written as a literal: plan:verify reads it too.')
         }
         if (step.verify.includes('tests:fail') && step.acceptance.some((behaviour) => behaviour.alreadyHolds)) {
           lines.push('  A behaviour that holds already guards what the application does today: tests:fail does not ask it to fail, and the step that runs the tests needs it to pass.')
