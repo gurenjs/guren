@@ -104,8 +104,8 @@ export interface PlanNextStep extends Pick<PlanDerivedStep, 'id' | 'kind' | 'ver
    */
   mount?: { command: string; file: string; scaffolded: string[]; byHand: string[] }
   /**
-   * An http step owning routes the screens task wrote on their fixtures (RFC 0040 §5): the file, the step's routes in it,
-   * and the file once every route names its action, binds and declares its tool, which is the only edit the change lane reads as a promotion.
+   * An http step of an entity whose routes file the screens task wrote (RFC 0040 §5): the step's routes in it on their
+   * fixtures, the file once every route names its action, binds and declares its tool, and what the step writes by hand.
    */
   promote?: PlanScreensPromotion
   /**
@@ -459,7 +459,7 @@ export async function planNextFile(planPath: string, options: PlanNextFileOption
       ...(unconfirmed.length > 0 ? { unconfirmed } : {}),
       ...(drifted.length > 0 ? { drifted } : {}),
       ...(verifiedAt === undefined ? {} : { verifiedAt }),
-      ...(scaffolded ? { scaffolded } : step.kind === 'scaffold' || step.kind === 'tests' || isScreensPages(task, step) ? { scaffold: scaffoldOf(plan, derivation, step, planPath) } : {}),
+      ...(scaffolded ? { scaffolded } : scaffoldOf(plan, derivation, task, step, planPath)),
       ...mountable,
       ...(promote ? { promote } : {}),
       ...(entries ? { entries } : {}),
@@ -496,20 +496,20 @@ function pageStubsOf(plan: PlanDraft, derivation: PlanTaskDerivation, step: Plan
   return pageStubs.length > 0 ? { pageStubs } : {}
 }
 
-function isScreensPages(task: PlanDerivedTask, step: PlanDerivedStep): boolean {
-  return task.title.kind === 'screens' && step.kind === 'pages'
-}
-
-function scaffoldOf(plan: PlanDraft, derivation: PlanTaskDerivation, step: PlanDerivedStep, planArgument: string): NonNullable<PlanNextStep['scaffold']> {
+/** A scaffold or tests step's command, and the screens task's pages step's while it has anything to write. */
+function scaffoldOf(plan: PlanDraft, derivation: PlanTaskDerivation, task: PlanDerivedTask, step: PlanDerivedStep, planArgument: string): Pick<PlanNextStep, 'scaffold'> {
   const command = planScaffoldCommandLine(planArgument, step.id)
-  if (step.kind === 'tests') return { command, writes: [...step.acceptanceIds], leaves: [] }
-  if (step.kind === 'pages') {
+  if (step.kind === 'tests') return { scaffold: { command, writes: [...step.acceptanceIds], leaves: [] } }
+  if (step.kind === 'pages' && task.title.kind === 'screens') {
     const writes = planScreensWrites(plan, derivation)
     const output = writes ? emitScreensScaffold(plan, writes, { validators: [], validatorFiles: {}, modelFiles: {}, docs: [] }) : undefined
-    return { command, writes: output?.emitted ?? [], leaves: output?.left.map((element) => element.id) ?? [] }
+    // With nothing to write, plan:scaffold leaves no file that would read the step as scaffolded, and would be named forever.
+    if (!output || output.files.length === 0) return {}
+    return { scaffold: { command, writes: output.emitted, leaves: output.left.map((element) => element.id) } }
   }
+  if (step.kind !== 'scaffold') return {}
   const { emitted, left } = planScaffoldCoverage(plan, step)
-  return { command, writes: emitted, leaves: left.map((element) => element.id) }
+  return { scaffold: { command, writes: emitted, leaves: left.map((element) => element.id) } }
 }
 
 function mountOf(plan: PlanDraft, derivation: PlanTaskDerivation, task: PlanDerivedTask, step: PlanDerivedStep, planArgument: string): PlanNextStep['mount'] {
@@ -556,11 +556,21 @@ function entriesLines(step: PlanNextStep, entries: NonNullable<PlanNextStep['ent
 }
 
 function promoteLines(promote: PlanScreensPromotion): string[] {
-  return [
-    `Promote ${promote.routes.join(', ')} in ${promote.file}, which the screens task wrote on their fixtures: replace \`prototype\` with the action, add the planned \`bind\` and \`agent\` options, and import what they name.`,
-    '  Change nothing else in the file: the change lane reads only that edit as a promotion. Once every route is promoted, the file reads:',
-    ...promote.promoted.trimEnd().split('\n').map((line) => (line ? `    ${line}` : '')),
-  ]
+  const lines: string[] = []
+  if (promote.routes.length > 0) {
+    lines.push(
+      `Promote ${promote.routes.join(', ')} in ${promote.file}, which the screens task wrote on their fixtures: replace \`prototype\` with the action, add the planned \`bind\` and \`agent\` options, and import what they name.`,
+      '  The change lane lowers a promoted route to its plan element, and drops the routes file edit when it holds nothing else. Once every route is promoted, the file reads:',
+      ...promote.promoted.trimEnd().split('\n').map((line) => (line ? `    ${line}` : '')),
+    )
+  }
+  if (promote.byHand.length > 0) {
+    lines.push(
+      `${lines.length > 0 ? '  ' : ''}The screens task wrote this entity's routes or validator file, so the scaffold step left these to write here by hand: ${promote.byHand.join(', ')}.`,
+      '  An edit adding them is more than a promotion, so the routes file edit stays with a person, at medium.',
+    )
+  }
+  return lines
 }
 
 /** The command is spelled with the plan argument the text is formatted for, as the scaffold step's is. */

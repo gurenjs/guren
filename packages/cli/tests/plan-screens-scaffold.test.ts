@@ -1,11 +1,14 @@
 import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
 
 import { applyPlanDeclarations, type DeclarationSubject } from '../src/change/declarations'
 import type { ChangeFact } from '../src/change/lane'
 import { routePromotions } from '../src/change/route-promotion'
 import type { RouteSecurityRecord } from '../src/change/security-records'
+import { planScreensPromotion } from '../src/plan-scaffold'
 import { emitScreensScaffold, planScaffoldCoverage, planScreensFilePaths, promotedScreensRoutes } from '../src/plan/scaffold'
 import { PlanSchema, type PlanDraft } from '../src/plan/schema'
 import { derivePlanTasks, planScreensWrites, SCREENS_TASK_ID, type PlanDerivedStep, type PlanTaskDerivation } from '../src/plan/tasks'
@@ -128,5 +131,29 @@ describe('the promotion of a screens routes file', () => {
       ['route-changed', 'low', `${PLAN_FILE}#route.comments.store`],
       ['route-changed', 'low', `${PLAN_FILE}#route.comments.destroy`],
     ])
+  })
+})
+
+describe('planScreensPromotion', () => {
+  test('should name the routes to promote, and the JSON route the entity scaffold left to write by hand', async () => {
+    const plan = screensPlan()
+    const derivation = derivePlanTasks(plan)
+    const { output } = screensOutput(plan)
+    const root = await mkdtemp(join(tmpdir(), 'guren-screens-promotion-'))
+    try {
+      for (const file of output.files) {
+        await mkdir(dirname(join(root, file.path)), { recursive: true })
+        await writeFile(join(root, file.path), file.contents)
+      }
+      const http = derivation.tasks.flatMap((task) => task.steps).find((step) => step.kind === 'http' && step.elementIds.includes('route.comments.store'))!
+      const promotion = await planScreensPromotion(root, plan, derivation, http)
+
+      expect(promotion?.file).toBe(ROUTES_PATH)
+      expect(promotion?.routes).toEqual(['route.comments.store', 'route.comments.destroy'])
+      expect(promotion?.byHand).toEqual(['route.comments.count'])
+      expect(routePromotions(output.files.find((file) => file.path === ROUTES_PATH)!.contents, promotion!.promoted, ROUTES_PATH)).toHaveLength(2)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
   })
 })

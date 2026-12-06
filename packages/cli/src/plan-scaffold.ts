@@ -481,28 +481,43 @@ async function planScaffoldScreens(approved: { root: string; path: string; plan:
   }
 }
 
-/** A routes file the screens task wrote whose routes an http step promotes, and the file once every route names its action. */
+/**
+ * A routes file the screens task wrote that an http step promotes: its routes there, the file once every route names
+ * its action, and what the step writes by hand into the files the screens task took from the entity's scaffold.
+ */
 export interface PlanScreensPromotion {
   file: string
   routes: string[]
   promoted: string
+  byHand: string[]
 }
 
-/** For an http step owning routes the screens scaffold wrote, while that file is on disk: what `plan:next` shows. */
+/** For an http step of an entity whose routes file the screens scaffold wrote, while that file is on disk: what `plan:next` shows. */
 export async function planScreensPromotion(root: string, plan: PlanDraft, derivation: PlanTaskDerivation, step: PlanDerivedStep): Promise<PlanScreensPromotion | undefined> {
   if (step.kind !== 'http') return undefined
-  const files = planScreensWrites(plan, derivation)?.files.find((candidate) => candidate.routes.some((route) => step.elementIds.includes(route.id)))
-  if (!files) return undefined
+  const title = derivation.tasks.find((task) => task.steps.some((candidate) => candidate.id === step.id))?.title
+  const files = title?.kind === 'entity' ? planScreensWrites(plan, derivation)?.files.find((candidate) => candidate.model.id === title.model) : undefined
+  if (!files || files.routes.length === 0) return undefined
   const file = scaffoldRoutesFile(files.model).path
-  if (!(await pathExists(resolve(root, file)))) return undefined
+  const onDisk = await readIfExists(root, file)
+  if (onDisk === null) return undefined
   const cache = new ParseCache()
   const validators = await rootValidatorExports(root, cache)
+  // The tag as the screens task wrote it, whatever entity documents exist now: the change lane compares the comments.
+  const doc = entityDocPath(files.model)
   const promoted = promotedScreensRoutes(plan, files, {
     modelFiles: await rootModelFiles(root, cache),
     validatorFiles: 'unreadable' in validators ? {} : validators.files,
-    docs: await existingEntityDocs(root, plan as Plan),
+    docs: onDisk.includes(`@docs ${doc}`) ? [doc] : [],
   })
-  return { file, routes: files.routes.map((route) => route.id).filter((id) => step.elementIds.includes(id)), promoted }
+  const owned = new Set(step.elementIds)
+  const screensRoutes = new Set(files.routes.map((route) => route.id))
+  const byHand = [
+    ...plan.routes.filter((route) => owned.has(route.id) && route.change.kind === 'add' && !screensRoutes.has(route.id)),
+    ...(files.validators.length > 0 ? plan.validators.filter((validator) => owned.has(validator.id) && validator.change.kind === 'add') : []),
+  ].map((element) => element.id)
+  const routes = files.routes.map((route) => route.id).filter((id) => owned.has(id))
+  return routes.length + byHand.length > 0 ? { file, routes, promoted, byHand } : undefined
 }
 
 function formatPlanScreensScaffold(report: PlanScaffoldScreensReport, planArgument: string): string {
