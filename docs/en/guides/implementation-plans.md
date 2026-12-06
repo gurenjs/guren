@@ -212,7 +212,7 @@ Guren derives the work from the plan, and the order does not depend on a model. 
 | `tests` | One test per acceptance behaviour, written as a skeleton by `plan:scaffold`, failing | `codegen`, the tests failing |
 | `data` | Table, migration, model relationships and fillable; after a scaffold, the migration and what `plan:scaffold` left out | `codegen`, `db:migrate`, `typecheck` |
 | `http` | Controllers and routes; validators, resources and policies, or after a scaffold, what `plan:scaffold` left as a stub or unwritten | `codegen`, `typecheck`, `guren check`, the tests passing |
-| `pages` | Page components | `codegen`, `typecheck`, `guren check` |
+| `pages` | Page components | `codegen`, `typecheck`, `guren check`, and in the screens task `build:prototype` |
 
 How the work is divided:
 

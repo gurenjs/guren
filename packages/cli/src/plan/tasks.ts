@@ -18,7 +18,7 @@ import { listPlanElements, type PlanChange, type PlanDraft, type PlanElementSect
 export type PlanStepKind = 'commands' | 'scaffold' | 'tests' | 'data' | 'http' | 'pages'
 
 /** A verify command by name. `plan:verify` owns what each one spawns; a plan string never does (§8). */
-export const PLAN_VERIFY_COMMANDS = ['codegen', 'typecheck', 'db:migrate', 'check', 'tests', 'tests:fail'] as const
+export const PLAN_VERIFY_COMMANDS = ['codegen', 'typecheck', 'db:migrate', 'check', 'build:prototype', 'tests', 'tests:fail'] as const
 
 export type PlanVerifyCommand = (typeof PLAN_VERIFY_COMMANDS)[number]
 
@@ -1166,6 +1166,8 @@ function screensSteps(task: TaskDraft, step: (kind: PlanStepKind, fields?: Parti
   const steps: PlanDerivedStep[] = []
   if (task.acceptanceIds.length > 0) steps.push(step('tests', { acceptanceIds: [...task.acceptanceIds] }))
   const pages = step('pages', { elementIds: task.elements.map((element) => element.id), creates: [...task.creates] })
+  // The static build is what a person walks, and needs no database or environment to make.
+  pages.verify.push('build:prototype')
   if (task.acceptanceIds.length > 0) {
     pages.acceptanceIds = [...task.acceptanceIds]
     pages.verify.push('tests')

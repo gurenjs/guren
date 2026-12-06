@@ -236,7 +236,7 @@ bunx guren plan:revise docs/plans/comments/plan.json --edited /tmp/comments.edit
 | `tests` | 受け入れ振る舞いごとのテスト。`plan:scaffold` が雛形を書き、失敗する状態にする | `codegen`、テストが失敗すること |
 | `data` | テーブル、マイグレーション、モデルのリレーションと fillable。scaffold 済みなら、マイグレーションと、`plan:scaffold` が書かなかったもの | `codegen`、`db:migrate`、`typecheck` |
 | `http` | コントローラーとルート。validator、Resource、Policy も含む。scaffold 済みなら、`plan:scaffold` がスタブにしたものと書かなかったもの | `codegen`、`typecheck`、`guren check`、テストが通ること |
-| `pages` | ページコンポーネント | `codegen`、`typecheck`、`guren check` |
+| `pages` | ページコンポーネント | `codegen`、`typecheck`、`guren check`。screens タスクではさらに `build:prototype` |
 
 作業は次のように分かれます。
 
