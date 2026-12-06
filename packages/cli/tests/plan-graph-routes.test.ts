@@ -8,8 +8,10 @@ import { readRouteGraph, readRoutesFileGraph, type RouteGraphSource, type Routes
 import { routeDefinitionToContextRoute } from '../src/context-route'
 import { parseControllerMethods } from '../src/controller-methods'
 import { loadRouteDefinitions, resolveRoutesFile } from '../src/load-routes'
+import { readAppConsoleCommands } from '../src/console-commands'
 import { ParseCache } from '../src/parse-cache'
 import { loadPlanAppDetail, readValidatorExports } from '../src/plan/app-detail'
+import { discoverSectionFiles } from '../src/plan/discovery'
 import { appNames, isUnreadable, loadPlanAppState } from '../src/plan/app-state'
 import { judgeFreshness, stampContextHash } from '../src/plan/freshness'
 import { PlanDraftSchema } from '../src/plan/schema'
@@ -94,6 +96,7 @@ for (const [description, scenario] of Object.entries(scenarios)) {
         definitions: legacy.definitions, ...(bindingLookups ? { bindingLookups } : {}), provenance: legacy.provenance, moduleWarnings: legacy.moduleWarnings,
         controllers: await parseControllerMethods(workspace.dir).catch((error: unknown) => ({ unreadable: error instanceof Error ? error.message : String(error) })), pages: isUnreadable(current.pages) ? current.pages : appNames(current.pages),
         models: isUnreadable(current.models) ? current.models : undefined, validators: await readValidatorExports(workspace.dir, new ParseCache()),
+        consoleCommands: await discoverSectionFiles(workspace.dir, (root) => readAppConsoleCommands(root, new ParseCache())),
       })
       const legacyRoutes = Array.isArray(legacy.routes) ? legacy.routes.map(({ name, method, path }) => ({ name, method, path })) : legacy.routes
       // Each route also carries its registered middleware, which the legacy reading left out; no routes file means no definitions and no routes.

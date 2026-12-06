@@ -97,6 +97,11 @@ export type RouteEntry = Omit<RouteDefinition, 'schemas' | 'controller' | 'middl
   /** In the order `mount()` runs them: named, then group-scoped inline, then route-local inline. */
   middleware: MiddlewareEntry[]
   schemas: Partial<Record<'params' | 'query' | 'body' | 'output', RouteSchemaEntry>>
+  /**
+   * On a route still on its fixture: what a production boot does with it. `refuse` fails the boot, `skip` answers it
+   * 404. What a deployed process does also depends on `GUREN_PROTOTYPE_ROUTES`, which this cannot read.
+   */
+  prototypeInProduction?: 'refuse' | 'skip'
 }
 
 /** `driver` and `perProcess` are null for an `auth.sessionOptions.store` thunk, which only calling it would answer. */

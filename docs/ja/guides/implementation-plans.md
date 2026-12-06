@@ -231,12 +231,12 @@ bunx guren plan:revise docs/plans/comments/plan.json --edited /tmp/comments.edit
 
 | ステップ | 作業 | 検証 |
 |---|---|---|
-| `commands` | 計画の `commands` (`guren add attachments` など)。`task/foundation` に入る | `codegen`、`typecheck` |
+| `commands` | 計画の `commands` (`guren add attachments` など)。`task/foundation` に入る。振る舞いが実行するコマンドは、その振る舞いのタスクに入る | `codegen`、`typecheck` |
 | `scaffold` | 新しいエンティティの最初の版。`plan:scaffold` が書く | `codegen`、`typecheck` |
 | `tests` | 受け入れ振る舞いごとのテスト。`plan:scaffold` が雛形を書き、失敗する状態にする | `codegen`、テストが失敗すること |
 | `data` | テーブル、マイグレーション、モデルのリレーションと fillable。scaffold 済みなら、マイグレーションと、`plan:scaffold` が書かなかったもの | `codegen`、`db:migrate`、`typecheck` |
 | `http` | コントローラーとルート。validator、Resource、Policy も含む。scaffold 済みなら、`plan:scaffold` がスタブにしたものと書かなかったもの | `codegen`、`typecheck`、`guren check`、テストが通ること |
-| `pages` | ページコンポーネント | `codegen`、`typecheck`、`guren check` |
+| `pages` | ページコンポーネント | `codegen`、`typecheck`、`guren check`。screens タスクではさらに `build:prototype` |
 
 作業は次のように分かれます。
 
@@ -245,6 +245,7 @@ bunx guren plan:revise docs/plans/comments/plan.json --edited /tmp/comments.edit
 - **`http` のアクションが描画するページ**のうち `pages` ステップで追加するものは、ファイルができるまで `.guren/pages.gen.ts` に載りません。そこで `plan:next` はそのページを `http` ステップと一緒に表示します。このステップでは default export と計画の `Props` だけを持つスタブを作り、残りは `pages` ステップで書きます。
 - **共有する作業**は `task/foundation` に入ります。ただしアクションは、コントローラーのクラスを複数のタスクで共有していても、そのアクションかそこへのルートを `covers` に挙げたタスクに入ります。そのため、タスクの `tests` ステップは、ルートやバリデーター、ミドルウェアをつなぐステップより先に来ます。複数のタスクが使うバリデーターやページも Foundation には入らず、それを使う最初のタスクに入り、ほかのタスクはそのタスクを待ちます。
 - **副作用の `triggeredBy` は、import の向きで作業の順番を決めます**。リスナーはそのイベントを待ち、クラスを発行する、積む、送る側は、そのクラスを待ちます。`triggeredBy` を持つリスナーが Foundation に入りそうなときは、代わりにイベントのタスクに入ります。そのため、import するイベントより先にリスナーが scaffold されることはありません。どのタスクも `covers` に挙げていない追加のイベント、ジョブ、メール、通知は、作業のある最初のきっかけと同じタスクに入ります。`wired` になる根拠はそのきっかけの呼び出しなので、きっかけのタスクが待つ別のタスクに入ると、そのステップの検証が通らなくなるためです。
+- **`"screens": "first"` の計画**には、Foundation の後、ほかのどのタスクよりも前に `task/screens` タスクが入ります。その `pages` ステップで、足すページを書き、そのルートをプロトタイプのフィクスチャで登録します。それを完了させるのは、各タスクの `http` ステップです（[画面先行](./implementation-plan-format.md#画面先行)）。
 - **ステップの id** は `task/entity/model.comment/http` のような形です。`commands`、`data`、`http`、`pages` のステップは、担当する要素が 5 つを超えるファイルにまたがると、`task/entity/model.comment/http/1`、`/2` のように分かれます。`scaffold` と `tests` は分かれません。`--step` に渡す正確な id は `plan:next` が表示します。
 
 ```bash
@@ -309,7 +310,7 @@ Recorded in .guren/plans/comments.state.json
 
 `tests` ステップの検証が通るのは、すべての振る舞いにテストがあり、そのすべてが失敗したときだけです。コードより先に通ってしまうテストは何も証明しませんし、skip したテストは失敗に数えません。`plan:verify` は、ステップの id がソースに書かれたテストファイルを選んで `bun test` で実行します。後のステップでも同じファイルを実行し、今度は通ることを求めます。検証結果のあとには計画の状態が表示されますが、その読み方は後で説明します。
 
-`plan:verify` は、テストを実行する前に、各振る舞いのテストがその振る舞いのルートにリクエストしているか、振る舞いが期待する副作用を偽物で確かめているかを確認します（[`plan:verify` によるテストのリクエストの読み取り](./implementation-plan-verification.md#planverify-によるテストのリクエストの読み取り)）。
+`plan:verify` は、テストを実行する前に、各振る舞いのテストがその振る舞いのルートにリクエストしているか、またはコンソールコマンドを実行しているかを確認します。あわせて、振る舞いが期待する副作用を偽物で確かめているか、期待する並び順をその結果に対して確かめているかも見ます（[`plan:verify` によるテストのリクエストの読み取り](./implementation-plan-verification.md#planverify-によるテストのリクエストの読み取り)）。
 
 ### scaffold と tests のステップ
 

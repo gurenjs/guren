@@ -6,7 +6,7 @@ This page describes the plan file itself: its sections, element ids and changes,
 
 | Field | Holds |
 |---|---|
-| `planVersion` | `3`; a plan with no `triggeredBy`, `event` flow node or `expect.sideEffects` may keep `2`, and one with no `providers`, `config`, `env` or `navigation` either may keep `1` |
+| `planVersion` | `5`; a plan with no `screens` may keep `4`, one with no behaviour `command`, `expect.exitCode` or `expect.order` either may keep `3`, one with no `triggeredBy`, `event` flow node or `expect.sideEffects` either may keep `2`, and one with no `providers`, `config`, `env` or `navigation` either may keep `1` |
 | `title`, `summary`, `locale` | What the plan is about, and the language its prose is written in (`en`, `ja`), view labels excepted |
 | `scope` | `goals` and `nonGoals` |
 | `assumptions`, `questions` | What the plan decided without being told, and what it could not decide |
@@ -15,6 +15,7 @@ This page describes the plan file itself: its sections, element ids and changes,
 | `env` | The environment keys the change declares (see [Environment keys](#environment-keys)) |
 | `navigation` | The layout links the change adds, alters or drops (see [Navigation entries](#navigation-entries)) |
 | `flows` | How a request moves through what the plan adds, as nodes and edges |
+| `screens` | `first` builds the screens the plan adds before their backend (see [Screens first](#screens-first)) |
 | `commands` | Commands such as `guren add attachments` the change needs first |
 | `tasks` | What each slice must achieve, and its acceptance behaviours |
 | `hints` | Ordering advice, such as `task/entity/model.tag before task/entity/model.comment` |
@@ -100,7 +101,7 @@ A task intent names an entity, the elements it covers, and the behaviours that p
 }
 ```
 
-`kind` is one of `success`, `validation`, `unauthenticated`, `forbidden`, `not-found` and `state`. The checks count them on the routes the plan adds or alters: a route with a validator and no `validation` behaviour, or with authentication and no `unauthenticated` one, is reported. `expect` takes `status`, `redirect`, `inertia`, `errors`, `database` and `sideEffects` (see [Side effects and their triggers](#side-effects-and-their-triggers)); request `input` and database values are written as `{ "name": "body", "json": "\"Nice post\"" }`, the value as JSON text.
+`kind` is one of `success`, `validation`, `unauthenticated`, `forbidden`, `not-found` and `state`. The checks count them on the routes the plan adds or alters: a route with a validator and no `validation` behaviour, or with authentication and no `unauthenticated` one, is reported. `expect` takes `status`, `redirect`, `inertia`, `errors`, `database` and `sideEffects` (see [Side effects and their triggers](#side-effects-and-their-triggers)), and `exitCode` and `order` (see [Console commands and an order](#console-commands-and-an-order)); request `input` and database values are written as `{ "name": "body", "json": "\"Nice post\"" }`, the value as JSON text.
 
 Each behaviour becomes a test whose title carries its id in brackets. Start acceptance ids with `AC-`: `plan:verify` reports a bracketed `AC-` token that the plan does not declare, which is how a mistyped id gets caught.
 
@@ -161,6 +162,63 @@ A behaviour can expect a side effect in `expect.sideEffects`, by id: `{ "element
 A flow can draw an event as an `event` node naming its side effect, which has to be an event.
 
 These three need `planVersion` `3`, and a release that reads only versions 1 and 2 refuses them. `plan:revise` moves a plan to `3` when it adds one. `plan:status` reads each trigger against the code: it matches where the action itself, or the class it names, emits, dispatches or sends the side effect, or, for a listener, where the listener handles its event (its `static event`, or an `on()` handler). A call made from a helper method or a service does not count as the action's. A side effect with `triggeredBy` is `wired` once every trigger matches, and a listener once something also registers it for that event: an `events.listen()` of it, or an `on()` handler for the event running it. An `on()` handler for another event does not count. While a trigger has no such call it stays `present`, with a note naming the trigger (an `alter` whose triggers all lack one reads `planned`). One without `triggeredBy` is `wired` by any use of its class. A call found in the source shows the side effect is wired, never that it runs, so a match alone does not make it `verified`.
+
+## Console commands and an order
+
+A behaviour runs one thing. In place of a `route` it can name a `command`: the `commands` entry whose `make:command` call writes the console command its test runs.
+
+```json
+{ "id": "command.postsScheduled", "command": "guren make:command PostsScheduled --command posts:scheduled", "reason": "Ops list what is about to publish." }
+```
+
+```json
+{
+  "id": "AC-scheduled-publish-14",
+  "description": "posts:scheduled prints the scheduled posts soonest first, ties by id.",
+  "kind": "success",
+  "actor": "ops",
+  "command": "command.postsScheduled",
+  "given": ["a post scheduled for Friday, then two scheduled for the same time on Thursday, inserted in that order"],
+  "expect": {
+    "exitCode": 0,
+    "order": {
+      "rows": { "lines": { "separator": "tab", "fields": ["id", "title", "publishedAt"] } },
+      "by": [{ "key": "publishedAt", "direction": "asc" }, { "key": "id", "direction": "asc", "as": "number" }]
+    }
+  }
+}
+```
+
+The console name comes from the call: the name in `--command`, else the class name in kebab case without `Command`. The test runs the command through `TestApp.console()` ([Console Commands](./testing.md#console-commands)). The checks refuse a behaviour whose `command`:
+
+- is not a `make:command` call, or writes into a module (`--module`);
+- is spelled another way than the name followed by its flags, as in the example above (`-c` for `--command` and `--force` are read too);
+- registers a name the kernel answers itself (`help`, `list`, `--help`, `-h`), or one a second command of the plan also writes;
+- writes the same class as a second `make:command` call of the plan, or stands beside one whose name cannot be read.
+
+Two more refusals read the application. One is a name a command class of the application already registers: the classes under `app/Console/Commands`, in the project root and in each module, are read from source by their `static signature`, so a command a package registers is not seen. The other is an application with no `src/console.ts`, the file a generated command is registered in. Once the plan's own `make:command` has run, approving the plan again reads the name as built by the plan, as long as the file that call writes is the only one declaring it.
+
+A command behaviour is `success` or `state`, and cannot be marked `alreadyHolds`, since the plan generates the command it runs. It takes no `input` and expects `exitCode`, `order`, `database` and `sideEffects`; `status`, `redirect`, `inertia` and `errors` belong to a request, and `exitCode` to a command.
+
+`expect.order` states the order of a list, on a command or on a route. It is the object `assertOrdered()` takes ([Asserting an Order](./testing.md#asserting-an-order)).
+
+| `rows` | The rows are | Allowed on |
+| --- | --- | --- |
+| `{ "lines": { "separator": "tab", "fields": [...] } }` | The lines the command prints, split on `tab`, `comma` or `space` into the named fields | A command |
+| `{ "prop": "comments" }` | A dot path into the props of the page in `expect.inertia`, whose first segment the view declares | A route that renders a page |
+| `{ "json": "data" }` | A dot path into the JSON body, `""` for the body itself | A route that renders none |
+
+`by` lists the keys in order, each with a `direction` of `asc` or `desc`; a later key breaks the ties of the ones before it. `"as": "number"` compares a printed number as a number. A key of `by` has to be one of the `fields`, and no key or field is named twice.
+
+The assertion fails on rows that could not have shown a wrong order, so the `given` decides whether the test can pass: insert the rows in another order than the expected one and, for every key after the first, include two rows equal on the keys before it. The checks warn about an order with an empty `given`.
+
+A command a behaviour runs is generated in the task of that behaviour, in a `commands` step after the task's `tests` step. The test fails before the generator has run and passes once `handle()` is written, in the step where the task's behaviours are judged (its last `http` step, else its last step). The behaviours of one command therefore sit in one task, and the checks refuse a command that behaviours of two tasks run. Tasks that name the same model as their `entity` are one task. A command no behaviour runs stays in `task/foundation`.
+
+A plan has no field for what a command reads. State the behaviours in a task whose `entity` is the model the command reads, and that task waits for the model's edit. A task whose `entity` is no model of the plan waits only for what its other behaviours request, so `plan:render` warns about the tasks with work it does not wait for. It also warns when a task that names a model and the task editing that model depend on each other and the command's task comes first in the plan, since that task then cannot wait for the edit.
+
+`plan:status` reads a command a behaviour runs. It is `planned` until `app/Console/Commands/<Class>.ts` declares the class, `present` once the class's `static signature` registers the planned name, and `wired` once `src/console.ts` imports the class from that file and uses it, as `kernel.registerMany([PostsScheduledCommand])` does. A signature that registers another name makes it `drifted`, and one that is no string literal makes it `blocked`. A plan revised to run a command it has already generated gets a warning in place of the refusal, since the approval that stamped the plan did not record the name. Both files are fingerprinted, so an edit to either expires the record that verified the command. A command no behaviour runs stays `unjudged`, since nothing reads whether a command has been run.
+
+These three (`command`, `expect.exitCode`, `expect.order`) need `planVersion` `4`, and a release that reads only versions 1 to 3 refuses them. `plan:revise` moves a plan to `4` when it adds one. The `tests` step writes a command's run and an order's assertion as calls that fail until they are written. `plan:verify` reads a test before it runs it. A behaviour that names a command needs a test carrying its id that calls `console()` on the `TestApp` with the command's name as a string literal. A behaviour that expects an order needs `assertOrdered()` on the result of that request or command, with the same order written as a literal: chain it on the call, or call it on a `const` the call was bound to. A test missing either fails the step before any test runs.
 
 ## Questions
 
@@ -232,6 +290,28 @@ A plan with an open question cannot be approved. Answer it by editing the plan: 
 - `guren change:lane` reads an edit to `config/navigation.ts` that only adds, alters or removes entries, with the import of each `can` model, as `nav-added`, `nav-changed` and `nav-removed`, one per route. Each is `low` when one open plan has an element of that route and that change: an added entry showing what the element states and nothing more, an altered one showing what it states and keeping the rest as it was, a removed one by its route. A `can` model is declared only when the class is imported by name from `app/Models/<Name>`, or `modules/<module>/app/Models/<Name>` for a module's, and the head's file exports it. Entries kept in another order or changed as other code, a key the reader passes over or names twice, any other import or statement, and a comment keep the file `source-edited`.
 - `navigation` needs `planVersion` `2` too.
 
+## Screens first
+
+`"screens": "first"` orders the screens the plan adds ahead of their backend, so a person can walk them on prototype fixtures ([Prototype First](./prototype-first.md)) before any action exists. It reaches only what the plan adds. An altered page, route or validator stays in its task, since putting a live route on a fixture would take it out of production.
+
+The task derivation then puts one `task/screens` task after Foundation and ahead of every other task, which all wait for it:
+
+- Its `pages` step writes each added page and registers each added route whose action renders a page or redirects, on the `prototype` handler and without its `bind` and `.agent()`. These are listed under `creates`: the step is done with them once they exist, and the `http` step of their own task completes them, at `wired`. A route that returns JSON is not created there.
+- The same step completes the added validators a created route's action names, or a created page's form that submits to a created route, and the added navigation entries with no `can`. An entry with `can` goes to the `http` step of the task that adds its policy, since the screens are built before any policy.
+- A behaviour on a created route that its middleware or contract answers with no action behind it, an `unauthenticated` one on a route with the `auth` middleware or a `validation` one expecting `errors` from the request's own schema (`body` for a method that sends one, `query` otherwise) and no `expect.database` or `expect.sideEffects`, moves to the screens task's `tests` step. The other behaviours stay in their task.
+- The other tasks complete an added page in their `http` step, in the task of the action that renders it, and have no `pages` step for it.
+- Foundation comes before the screens task, so a route or page Foundation completes is built there as without screens first, with its validator and behaviours.
+
+`plan:status` reads an added route on the `prototype` handler as `present`, waiting for promotion to its planned action, and not as drifted. The bindings and agent tool its promotion adds are held the same way.
+
+The screens task's `pages` step also runs `build:prototype` after `guren check`. That script is the static build a person walks, which `guren add prototype` writes into `package.json`, and an application without it is `blocked`. The step's record fingerprints the fixture (`resources/js/prototype/index.ts`), so an edit to the fixture expires it. The test skeleton `plan:scaffold` writes for such a plan takes its `TestApp` with `TestApp.fromApp(app, { prototypeFixtures: false })`. A route still on its fixture then answers 501 once its middleware and contract pass, so a fixture never answers a behaviour that needs the action.
+
+`plan:scaffold` writes the screens task's `pages` step. Each created route whose action an entity's task completes goes into that entity's routes file (`routes/<collection>.ts`) on the `prototype` handler, with its name, method, path, `auth` middleware and contract schemas and without its `bind` or agent tool, and the command calls the file first from the entry registrar. The validators the step completes go into that entity's validator file. The command refuses, with nothing written, an application without the fixture module and the `createApp({ prototype })` loader that `guren add prototype` writes. A created route of another task, of a module or of an existing entity, and a validator of a module, are listed for the step to write by hand. The entity's own scaffold step then writes neither file, so its other routes and validators are written in its `http` step.
+
+That `http` step promotes each route: it names the action in place of `prototype`, adds the planned `bind` and `agent` options, and imports what they name. While the file is as the screens task wrote it, `plan:next` prints it as it reads once every route is promoted. Change nothing else in it, since the change lane reads only that edit as a promotion.
+
+`screens` needs `planVersion` `5`, and `plan:revise` moves a plan to `5` when it turns it on. `plan:scaffold` writes the test skeleton of the screens task's `tests` step and the routes and validators of its `pages` step, not yet the fixture entries or the pages' data types, and the commands that build the screens of a proposed plan and walk them before approval are not available yet, so `guren plan --print-prompt` tells the producer to leave `screens` out.
+
 ## Commands
 
 `plan:next` hands a plan's `commands` to the implementing agent, which runs them as written. Each one therefore has to be a Guren generator:
@@ -242,7 +322,7 @@ A plan with an open question cannot be approved. Answer it by editing the plan: 
 
 A command passes when it reads `guren <subcommand>` or `bunx guren <subcommand>` and the subcommand is a `make:*` generator other than `make:migration`, `lang:publish`, `nav:add`, `nav:remove`, or `add <blueprint>` other than `add plugin`. Arguments may hold letters, digits and `_-.,:/=@+%`, with single or double quotes around a value that has spaces (`--fields "title:string,body:text?"`). A shell operator, `$`, a backslash or an unclosed quote fails the check, and so does an argument that is an absolute path or climbs out with `..` (`--path /etc`, `--app=../other`). The check bounds shell syntax and where a generator may write; it does not judge each generator's other flags, such as `--force`. Every other command fails too: `bun run db:migrate` runs as the `data` step's verify command, not from the plan. `plan:approve` refuses while this check fails, and `plan:next` hands out no step of a plan that carries such a command, draft or not.
 
-The commands run first, before any step builds what the plan declares, so `commands` are for what the plan does not declare. A second check fails a generator for an element the plan adds or renames where running it first breaks a later step:
+The commands run first, before any step builds what the plan declares, so `commands` are for what the plan does not declare. The one exception is a command a behaviour runs, which is generated in that behaviour's task ([Console commands and an order](#console-commands-and-an-order)). A second check fails a generator for an element the plan adds or renames where running it first breaks a later step:
 
 - In an app that is not API-only, `plan:scaffold` writes each model the plan adds in the project root, with its table, validators, resources, policies, controllers, routes and side effects, and refuses a target that already exists. `guren make:model Comment` beside an added `Comment` model is refused there.
 - A blueprint that declares an added model's table in `db/schema.ts` makes a second declaration beside the data step's, and some blueprints generate a migration for it too: `guren add session` beside an added model on the `sessions` table does both.

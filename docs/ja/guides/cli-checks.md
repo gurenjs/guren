@@ -318,7 +318,7 @@ bunx guren audit --no-introspect
 
 `guren context <Entity>` は、2 つのファイルが宣言するコントローラクラスにルートが届く場合にだけイントロスペクションを行い、`--routes` を付けた場合は行いません。
 
-`guren doctor` の `prototype-routes` は、ルートファイルが `prototype` ハンドラを使っている場合に、イントロスペクションで得たルートを数えます。
+`guren doctor` の `prototype-routes` は、ルートファイルが `prototype` ハンドラを使っている場合に、イントロスペクションで得たルートを数えます。本番の boot がそれらを拒否する間は失敗とし、manifest ですべてのルートに `prototypeInProduction: 'skip'` が付いていれば警告にします。ルートファイルだけを読んだ場合はこの指定が読めないので、失敗のままです。
 
 `guren codegen` は、`--introspect` を付けない限りルートファイルを読みます。Vite プラグインが編集のたびに codegen を実行し、`guren check`、`doctor`、`guren gate` もデフォルトの codegen の出力を基準にしているからです。
 

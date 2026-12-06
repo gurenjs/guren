@@ -210,6 +210,7 @@ export function planLinks(plan: PlanDraft): PlanLink[] {
     for (const covered of task.covers) link(task.id, covered, 'covers')
     for (const acceptance of task.acceptance) {
       link(acceptance.id, acceptance.route, 'route')
+      link(acceptance.id, acceptance.command, 'command')
       link(acceptance.id, acceptance.expect.inertia, 'expects page')
       for (const effect of acceptance.expect.sideEffects ?? []) link(acceptance.id, effect.element, 'expects side effect')
     }

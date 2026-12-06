@@ -6,6 +6,7 @@
  * could not be read; a reader that answers a lower bound says so beside its list.
  */
 
+import type { AppConsoleCommands } from '../console-commands'
 import { relative, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { RouteDefinition } from '@guren/server'
@@ -228,6 +229,8 @@ export interface PlanAppDetail {
   sideEffectUsesUnread?: Partial<Record<PlanAppSideEffectKind, string>>
   /** Every site with the class member holding it, from the same pass as `sideEffects` (RFC 0044 §1); absent where a caller built the detail without it. */
   eventFlow?: EventFlow | PlanAppUnreadable
+  /** The application's console commands with what `src/console.ts` registers (RFC 0046 §3); absent where a caller built the detail without them. */
+  consoleCommands?: AppConsoleCommands | PlanAppUnreadable
 }
 
 /** What `loadPlanAppState()` already holds when it asks for the detail. */
@@ -253,6 +256,8 @@ export interface PlanAppDetailInput {
   modelReading?: Promise<ModelSourceReading>
   /** {@link readValidatorExports} as the §2 checks read it, so both judge one reading. */
   validators: PlanAppValidatorExports[] | PlanAppUnreadable
+  /** `readAppConsoleCommands()` as the §2 checks read it. */
+  consoleCommands?: AppConsoleCommands | PlanAppUnreadable
 }
 
 const IDENTIFIER_PATTERN = /[A-Za-z_$][\w$]*/g
@@ -310,6 +315,7 @@ export async function loadPlanAppDetail(input: PlanAppDetailInput): Promise<Plan
     entryLists,
     env,
     navigation,
+    ...(input.consoleCommands === undefined ? {} : { consoleCommands: input.consoleCommands }),
   }
 }
 

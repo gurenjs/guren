@@ -234,9 +234,11 @@ function entityDocBlocks(context: PlanCloseContext, model: PlanModel): Partial<R
  */
 function entityRules(plan: Plan, model: PlanModel, behaviours: readonly PlanAcceptance[]): string[] {
   const actionOfRoute = new Map(plan.routes.map((route) => [route.id, route.action]))
+  // A behaviour that runs a console command reaches no action.
+  const actionOf = (behaviour: PlanAcceptance): string | undefined => (behaviour.route === undefined ? undefined : actionOfRoute.get(behaviour.route))
   const byAction = new Map<string, string[]>()
   for (const behaviour of behaviours) {
-    const action = actionOfRoute.get(behaviour.route)
+    const action = actionOf(behaviour)
     if (action) byAction.set(action, [...(byAction.get(action) ?? []), behaviour.id])
   }
   const allBehaviours = plan.tasks.flatMap((task) => task.acceptance)
@@ -259,7 +261,7 @@ function entityRules(plan: Plan, model: PlanModel, behaviours: readonly PlanAcce
         .flatMap((controller) => controller.actions)
         .filter((action) => action.authorization.policy?.id === policy.id && action.authorization.policy.ability === ability.name)
         .map((action) => action.id)
-      const ids = allBehaviours.filter((behaviour) => actions.includes(actionOfRoute.get(behaviour.route) ?? '')).map((behaviour) => behaviour.id)
+      const ids = allBehaviours.filter((behaviour) => actions.includes(actionOf(behaviour) ?? '')).map((behaviour) => behaviour.id)
       push(`- ${cite(ability.rule, ids)}`)
     }
   }

@@ -13,7 +13,7 @@ import type { ChangeFact } from './lane'
  * Bumped whenever a field's meaning changes, a digest's inputs included: a stored record of another
  * version is not compared, and a differing `@guren/cli` is only named, so this is the one guard.
  */
-export const SECURITY_RECORD_VERSION = 4
+export const SECURITY_RECORD_VERSION = 5
 
 const CONTRACT_KEYS = CONTRACT_SEGMENTS
 type ContractKey = ContractSegment
@@ -73,6 +73,11 @@ export interface RouteSecurityRecord {
   module: string | null
   /** `file#export.action` (or `Class.action` where introspection placed no file), what a route is matched to its base counterpart by first. */
   action?: string
+  /**
+   * On the `prototype` handler (RFC 0021): its fixture enforces the contracts and nothing else, so `handler` is an
+   * action that authorizes and validates nothing, and promoting the route compares like adding those checks.
+   */
+  prototype?: true
   middleware: MiddlewareRecord[]
   contracts: Partial<Record<ContractKey, ContractRecord>>
   handler: ActionRecord

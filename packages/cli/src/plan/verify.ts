@@ -18,6 +18,7 @@ import { discoverTestFiles } from '../discovery'
 import { readBracketedTokenFiles } from '../docs-acceptance'
 import { resolveAppDrizzleKit, type AppDrizzleKit } from '../make-migration'
 import { advisoryCheckResults } from '../manifest-section'
+import { PROTOTYPE_FIXTURE_FILE } from '../prototype-check'
 import { bunExecutable, type CapturedExec, type CapturedRun } from '../subprocess'
 import {
   acceptanceStatus,
@@ -33,7 +34,7 @@ import { assertedSideEffectIds } from './expected-side-effects'
 import { discoverSectionFiles } from './discovery'
 import type { Plan, PlanDraft } from './schema'
 import type { PlanCommandRecord, PlanFingerprint, PlanRedRun, PlanStepRecord } from './state'
-import { awaitsVerification, type PlanElementStatus, type PlanStatus } from './status'
+import { awaitsVerification, createdByStep, type PlanElementStatus, type PlanStatus } from './status'
 import { findPlanStep, type PlanDerivedStep, type PlanTaskDerivation, type PlanVerifyCommand } from './tasks'
 import { isUnreadable, type PlanAppUnreadable } from './unreadable'
 import { behaviourShape, carriedRedRuns, hashFiles } from './verification'
@@ -388,11 +389,26 @@ export class PlanVerifier {
       else if (!awaitsVerification(element)) incomplete.push(`${id}: ${element.state}`)
       else owned.push(element)
     }
+    // Created here and completed later: fingerprinted, so a change to the page or route expires this record, and never lifted by it.
+    for (const id of step.creates ?? []) {
+      const element = elements.get(id)
+      if (this.options.waived?.has(id)) waived.push(id)
+      else if (!element) incomplete.push(`${id}: not judged by plan:status`)
+      else if (!createdByStep(element)) incomplete.push(`${id}: ${element.state}`)
+      else owned.push(element)
+    }
 
     const selection = await this.selection(step)
     const files = [...new Set([...owned.flatMap((element) => element.files), ...selection.files])].sort()
+    const hashes = await hashFiles(this.options.root, files)
+    // The screens a person walks are served from the fixture, so editing it expires what this step verified.
+    // Absent, it is left out: a file recorded unreadable never matches, and the record would never stand.
+    if (step.creates !== undefined) {
+      const [fixture] = await hashFiles(this.options.root, [PROTOTYPE_FIXTURE_FILE])
+      if (fixture?.[1]) hashes.set(...fixture)
+    }
     const fingerprint: PlanFingerprint = {
-      files: Object.fromEntries(await hashFiles(this.options.root, files)),
+      files: Object.fromEntries([...hashes].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))),
       environment: currentEnvironment(),
     }
 
@@ -472,6 +488,8 @@ export class PlanVerifier {
         return this.migrate()
       case 'check':
         return this.runCheck()
+      case 'build:prototype':
+        return this.script('build:prototype', null, OUTPUT_ERROR_PATTERN)
       case 'tests':
       case 'tests:fail':
         if (!step) throw new Error(`${command} runs for a step`)
@@ -582,8 +600,9 @@ export class PlanVerifier {
   }
 
   /**
-   * Whether each behaviour's test still requests its route, and with `sideEffects` asserts what it expects on a
-   * fake, read once per test-file set: `undefined` when all do. Only `tests` asks for the assertions (RFC 0044 §4).
+   * Whether each behaviour's test still requests its route or runs its command and asserts its order, and with
+   * `sideEffects` asserts what it expects on a fake, read once per test-file set: `undefined` when all do. Only
+   * `tests` asks for the fakes' assertions (RFC 0044 §4).
    */
   private requestCheck(step: PlanDerivedStep, sideEffects: boolean): Promise<ReturnType<typeof behaviourRequestFailure>> {
     return memoized(this.requestChecks, `${this.testKey(step)}\0${sideEffects}`, async () =>

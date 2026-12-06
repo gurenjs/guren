@@ -44,6 +44,7 @@ import { parseSourceFile } from './parse-cache'
 import { resolveRoutesEntry } from './route-registrar'
 import { DEFAULT_ROUTES_FILE, loadRouteDefinitions, resolveRoutesFile, type RoutesFileTarget } from './load-routes'
 import { appDeclaresPrototypeRoutes } from './prototype-check'
+import { describePrototypeRoute, judgePrototypeRoutes } from './release-check'
 import type { RouteDefinition } from '@guren/server'
 import { judgeDeployVerdicts, readDeployRuntime } from './deploy-runtime'
 import { checkIntrospection, type Introspection } from './introspect'
@@ -428,7 +429,7 @@ async function detectPrototypeRoutes(context: DoctorRuleContext): Promise<Doctor
 
   // The introspected app's routes when it registers cleanly (RFC 0026 §5), the routes file's otherwise.
   const introspected = await introspectedRoutes(context.introspection)
-  let definitions: Array<Pick<RouteDefinition, 'method' | 'path' | 'name' | 'prototype'>>
+  let definitions: Array<Pick<RouteDefinition, 'method' | 'path' | 'name' | 'prototype'> & { prototypeInProduction?: 'refuse' | 'skip' }>
   try {
     definitions = introspected.status === 'described' ? introspected.manifest.routes : await context.routeGraph()
   } catch (error) {
@@ -447,20 +448,29 @@ async function detectPrototypeRoutes(context: DoctorRuleContext): Promise<Doctor
       evidenceReason: introspected.failure ? `introspection failed with ${describeIntrospectionFailure(introspected.failure)}` : introspected.reason,
     }
 
-  const backlog = definitions.filter((route) => route.prototype)
-  if (backlog.length === 0) {
+  const verdict = judgePrototypeRoutes(definitions, introspected.status === 'described')
+  if (verdict.status === 'none') {
     return { ...createCheck(key, title, 'pass', 'No route answers from the prototype fixture.'), ...evidence }
   }
 
-  const listed = backlog.map((route) => `${route.method} ${route.path}${route.name ? ` (${route.name})` : ''}`).join(', ')
+  const listed = verdict.routes.map(describePrototypeRoute).join(', ')
+  if (verdict.status === 'dark') {
+    return { ...createCheck(
+      key,
+      title,
+      'warn',
+      `${verdict.routes.length} route(s) still answer from resources/js/prototype/index.ts (${listed}); under prototype: { inProduction: 'skip' } a production boot answers them 404 until each is promoted.`,
+      { manualFix: 'Replace each prototype handler with a controller before its feature is meant to be live.' },
+    ), ...evidence }
+  }
   return { ...createCheck(
     key,
     title,
     'fail',
-    `${backlog.length} route(s) still answer from resources/js/prototype/index.ts (${listed}); a production boot refuses them.`,
+    `${verdict.routes.length} route(s) still answer from resources/js/prototype/index.ts (${listed}); a production boot refuses them.`,
     {
       fix: 'Replace each prototype handler with a controller (`bunx guren make:feature <Entity>`), or ship the static build (`bun run build:prototype`) instead of the server.',
-      manualFix: 'Replace each prototype handler with a controller, or set GUREN_PROTOTYPE_ROUTES=1 for a deliberately fixture-backed server.',
+      manualFix: "Replace each prototype handler with a controller, pass prototype: { load, inProduction: 'skip' } to createApp() to answer them 404 in production, or set GUREN_PROTOTYPE_ROUTES=1 for a deliberately fixture-backed server.",
     },
   ), ...evidence }
 }

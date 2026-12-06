@@ -210,6 +210,14 @@ boot 時には次の 3 つのルールが検査されます。違反はどれも
 
 **本番では使えない。** サーバー側の状態はプロセスごとに 1 つのオブジェクトで、すべてのリクエストが共有します。手元の開発サーバーならこれで十分ですが、それ以外の用途には向きません。本番の boot（`NODE_ENV=production`）では、`prototype` ハンドラーのルートが 1 つでも残っていると起動を拒否し、`bunx guren doctor` もそれらのルートをデプロイを妨げる問題として報告します。あえて fixture で動くサーバーを立てたい場合は、`GUREN_PROTOTYPE_ROUTES=1` でこの拒否を上書きできます。ただし、顧客に見せるのはこのサーバーではなく静的ビルドのほうです。
 
+**一部の画面だけ先に出す。** できあがった機能をデプロイしたいのに、ほかの画面がまだ fixture のままなら、ローダーを `inProduction: 'skip'` と一緒に渡します。
+
+```ts
+prototype: { load: () => import('../resources/js/prototype/index.js'), inProduction: 'skip' },
+```
+
+こうすると、本番の boot では fixture を読み込みません。`prototype` ルートは登録された位置に残ったまま、そのルートのミドルウェアや契約より前に、何も登録されていないパスと同じく 404 を返します。そのため、後ろに登録したルート（`/posts/new` の後の `/posts/:id`）がそのリクエストを横取りすることはありません。boot はこうして止めたルートをログに出し、そこへのナビゲーションの項目は隠れます。introspect したアプリがこの指定を示していれば、`bunx guren doctor` もこれらのルートをデプロイを妨げる問題ではなく警告として報告します。`GUREN_PROTOTYPE_ROUTES=1` を付ければ従来どおり fixture で答え、本番以外では何も変わりません。テストでは、`TestApp.fromApp(app, { prototypeFixtures: false })` で自分のリクエストだけ fixture を切れます（[テスト](./testing.md#prototype-の-fixture-を切る)）。`guren add review` が書く Deploy ワークフローは、デプロイの前に [`release:check`](./change-review.md#releasecheck) を実行します。本番の起動がこれらのルートを拒否する間はデプロイを止め、止めたまま出したルートはリリースの記録に並ぶので、昇格し忘れたルートはそこで分かります。
+
 `bunx guren context` は、まだ fixture で応答しているルートを **prototype backlog** として一覧にします。次の画面の実装を頼まれたエージェントは、コントローラーとルートを突き合わせなくても、この一覧を読めば済みます。
 
 ## `guren check --prototype`

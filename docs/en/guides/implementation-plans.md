@@ -207,12 +207,12 @@ Guren derives the work from the plan, and the order does not depend on a model. 
 
 | Step | Work | Verified by |
 |---|---|---|
-| `commands` | The plan's `commands`, such as `guren add attachments`, in `task/foundation` | `codegen`, `typecheck` |
+| `commands` | The plan's `commands`, such as `guren add attachments`, in `task/foundation`; a command a behaviour runs, in that behaviour's task | `codegen`, `typecheck` |
 | `scaffold` | The first version of a new entity, written by `plan:scaffold` | `codegen`, `typecheck` |
 | `tests` | One test per acceptance behaviour, written as a skeleton by `plan:scaffold`, failing | `codegen`, the tests failing |
 | `data` | Table, migration, model relationships and fillable; after a scaffold, the migration and what `plan:scaffold` left out | `codegen`, `db:migrate`, `typecheck` |
 | `http` | Controllers and routes; validators, resources and policies, or after a scaffold, what `plan:scaffold` left as a stub or unwritten | `codegen`, `typecheck`, `guren check`, the tests passing |
-| `pages` | Page components | `codegen`, `typecheck`, `guren check` |
+| `pages` | Page components | `codegen`, `typecheck`, `guren check`, and in the screens task `build:prototype` |
 
 How the work is divided:
 
@@ -221,6 +221,7 @@ How the work is divided:
 - **A page an `http` action renders** is not in `.guren/pages.gen.ts` until its file exists, so `plan:next` lists it with the `http` step: create it there as a stub with a default export and the plan's `Props`, and write the rest in the `pages` step.
 - **Shared work** goes to a `task/foundation` task. An action stays with the task that covers it or the routes to it, even when its controller class is shared, so a task's `tests` step runs before the step that mounts its routes, validators and middleware. A validator or page several tasks use goes to the first of them rather than to Foundation, and the others wait for that task.
 - **A side effect's `triggeredBy` orders the work** by imports: a listener waits for its event, and what emits, dispatches or sends a class waits for that class. A listener with `triggeredBy` that would land in Foundation goes to its event's task instead, so it is never scaffolded before the event it imports. An added event, job, mail or notification that no task `covers` goes to the task of its first trigger with work, since that trigger's call is what makes it `wired`: in a task the trigger's task waits for, its step could not verify.
+- **A plan with `"screens": "first"`** gets a `task/screens` task after Foundation and ahead of every other task: its `pages` step writes the added pages and registers their routes on prototype fixtures, which the `http` step of each task completes ([Screens first](./implementation-plan-format.md#screens-first)).
 - **Step ids** read `task/entity/model.comment/http`. A `commands`, `data`, `http` or `pages` step whose elements span more than five files is split into parts such as `task/entity/model.comment/http/1` and `/2`; `scaffold` and `tests` are never split. `plan:next` prints the exact id to pass to `--step`.
 
 ```bash
@@ -285,7 +286,7 @@ The `work:` line counts the files and lines the step changed since `plan:next` m
 
 The `tests` step passes only when every behaviour has a test and each one fails: a test that passes before the code exists proves nothing, and a skipped test is not a failing one. `plan:verify` selects the test files whose source carries the step's ids, and runs them with `bun test`. Later steps run the same files and need them to pass. After the verify output it prints the plan's status, described below.
 
-Before it runs the tests, `plan:verify` checks that each behaviour's test requests the route the behaviour names, and asserts on a fake each side effect the behaviour expects ([How `plan:verify` reads test requests](./implementation-plan-verification.md#how-planverify-reads-test-requests)).
+Before it runs the tests, `plan:verify` checks that each behaviour's test requests the route the behaviour names, or runs its console command, and that it asserts each side effect the behaviour expects on a fake and the order it expects on that result ([How `plan:verify` reads test requests](./implementation-plan-verification.md#how-planverify-reads-test-requests)).
 
 ### Scaffold and tests steps
 

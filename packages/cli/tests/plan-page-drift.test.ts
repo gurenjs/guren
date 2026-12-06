@@ -100,7 +100,10 @@ function everyBranch(): Loose[] {
   plan.tasks[0].acceptance[0].alreadyHolds = true
   plan.tasks[0].acceptance[0].expect.sideEffects = [{ element: 'effect.comment.notify', times: 1 }]
   plan.sideEffects[0].triggeredBy = ['action.comments.store']
-  plan.planVersion = 3
+  plan.tasks[0].acceptance[0].expect.exitCode = 0
+  plan.tasks[0].acceptance[0].expect.order = { rows: { prop: 'comments' }, by: [{ key: 'id', direction: 'asc', as: 'number' }] }
+  plan.planVersion = 5
+  plan.screens = 'first'
   plan.providers = [{ id: 'provider.jobs', change: { kind: 'add' }, className: 'JobsProvider', purpose: 'Registers the queue jobs.' }]
   plan.config = [{ id: 'config.queue', change: { kind: 'add' }, name: 'queue' }]
   plan.env = [
@@ -126,6 +129,9 @@ function everyBranch(): Loose[] {
     plan,
     rewrite(plan, 'change', () => ({ kind: 'rename', from: 'Before' })),
     rewrite(plan, 'change', () => ({ kind: 'drop', reason: 'Unused.' })),
+    rewrite(plan, 'order', (old) => ({ ...old, rows: { lines: { separator: 'tab', fields: ['id', 'title'] } } })),
+    rewrite(plan, 'order', (old) => ({ ...old, rows: { json: 'data' } })),
+    rewrite(plan, 'acceptance', (old) => old.map(({ route: _route, ...behaviour }: Loose) => ({ ...behaviour, command: 'command.migrate' }))),
     rewrite(plan, 'dataMigration', (old) =>
       old.kind === 'none' ? { kind: 'manual', description: 'By hand.' } : { kind: 'none', reason: 'Nothing moves.' },
     ),

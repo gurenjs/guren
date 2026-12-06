@@ -24,7 +24,8 @@ import { validatorFile } from '../make-validator'
 import { kebabCase, type ScaffoldFileEntry, type WriterOptions } from '../utils'
 import { namedTargets } from './app-targets'
 import { judgePlanCommand } from './command-allowlist'
-import { PLAN_GENERATOR_TARGETS, readPlanGeneratorCall, type PlanGeneratorCall, type PlanGeneratorTarget } from './command-targets'
+import { canonicalCall, readPlanGeneratorCall, type PlanGeneratorCall } from './command-call'
+import { PLAN_GENERATOR_TARGETS, type PlanGeneratorTarget } from './command-targets'
 import type { PlanController, PlanDraft, PlanPolicy } from './schema'
 
 export interface PlanCommandFileRule {
@@ -121,37 +122,6 @@ export interface PlanCommandFile {
 /** A flag's long name for each alias the registry gives it: citty keeps whichever spelling comes first, the reader the long one. */
 export const PLAN_COMMAND_FLAG_ALIASES: Readonly<Record<string, string>> = { M: 'module', f: 'force', e: 'event', m: 'model', F: 'fields', p: 'private' }
 
-const NAME_WORD = /^[A-Za-z][A-Za-z0-9_-]*$/u
-const FLAG_WORD = /^(?:--([a-z][a-z-]*)|-([A-Za-z]))(?:=(.*))?$/su
-const VALUE_WORD = /^[^\s'"`-][^\s'"`]*$/u
-
-/**
- * Whether the call has the one form the reader and the registry's parser read alike: the name first, then
- * flags the generator takes, a value flag's value in the same word after `=` or in the next word, a boolean
- * followed by another flag or by nothing. A second parser cannot follow every spelling the first accepts
- * (an empty word after a boolean is its value there), so any other form declares nothing.
- */
-function canonicalCall(rule: PlanCommandFileRule, args: readonly string[]): boolean {
-  if (args.length === 0 || !NAME_WORD.test(args[0]!)) return false
-  for (let index = 1; index < args.length; index += 1) {
-    const shape = FLAG_WORD.exec(args[index]!)
-    if (!shape) return false
-    const flag = shape[1] ?? shape[2]!
-    const inline = shape[3]
-    if (rule.valueFlags.includes(flag)) {
-      if (inline !== undefined) {
-        if (!VALUE_WORD.test(inline)) return false
-        continue
-      }
-      if (!VALUE_WORD.test(args[index + 1] ?? '')) return false
-      index += 1
-    } else if (!rule.booleanFlags.includes(flag) || inline !== undefined || (index + 1 < args.length && !FLAG_WORD.test(args[index + 1]!))) {
-      return false
-    }
-  }
-  return true
-}
-
 /** The flags as the generator's command reads them, or `undefined` when the call sets one the rule does not list. */
 function readFlags(rule: PlanCommandFileRule, call: PlanGeneratorCall): CommandFlags | undefined {
   for (const [alias, long] of Object.entries(PLAN_COMMAND_FLAG_ALIASES)) if (call.flags.has(alias) && call.flags.has(long)) return undefined
@@ -197,7 +167,7 @@ export function planCommandFiles(plan: PlanDraft): PlanCommandFile[] {
     const verdict = judgePlanCommand(command.command)
     const rule = verdict.allowed ? PLAN_COMMAND_FILES[verdict.subcommand] : undefined
     if (!verdict.allowed || rule === undefined || !canonicalCall(rule, verdict.args)) return []
-    const call = readPlanGeneratorCall({ valueFlags: rule.valueFlags, positional: true, targets: () => ({ writes: [], imports: [] }) }, verdict.args)
+    const call = readPlanGeneratorCall({ valueFlags: rule.valueFlags, positional: true }, verdict.args)
     const flags = call && readFlags(rule, call)
     if (!call?.name || !flags) return []
     const moduleFlag = flags.string(...MODULE)

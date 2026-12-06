@@ -18,7 +18,7 @@ import { devCenterPlanLine, planPagePath } from './dev-center-links'
 import { toPosixRelative } from './discovery'
 import { refuseSharedPlanSlug } from './plan-check'
 import { readPlanFile } from './plan-render'
-import { planScaffoldEntriesWork, planScaffoldTargets, type PlanScaffoldTargets } from './plan-scaffold'
+import { planScaffoldEntriesWork, planScaffoldTargets, planScreensPromotion, type PlanScaffoldTargets, type PlanScreensPromotion } from './plan-scaffold'
 import { planStatusFile } from './plan-status'
 import { loadPlanAppState, type PlanAppState } from './plan/app-state'
 import { approvedAcceptance, requirePlanApproval, type PlanApprovedStanding } from './plan/approvals'
@@ -28,12 +28,13 @@ import { PLAN_COMMAND_FORM, refusedPlanCommands } from './plan/command-allowlist
 import { planDecisionsPath, type PlanWaiver } from './plan/decisions'
 import { judgeFreshness } from './plan/freshness'
 import { hasBaseline } from './plan/render'
-import { listPlanElements, type PlanAcceptance, type PlanDraft, type PlanElementSection } from './plan/schema'
+import { listPlanElements, type PlanAcceptance, type PlanDraft, type PlanElementSection, type PlanOrder } from './plan/schema'
 import { describeDependency, HELD_STEP_REMEDY, judgeStepContext, stepInProgress, type PlanStepContext, type PlanStepContextElement } from './plan/step-context'
 import { ensurePlanStateIgnored, PLAN_STATE_DIR, planDigest, planSlug, planStatePath, readPlanState, writePlanActiveStep, type PlanActiveStep, type PlanStall, type PlanStepRecord } from './plan/state'
-import { planScaffoldCommandLine, planScaffoldCoverage, planScaffoldEntriesCommandLine, planScaffoldMountCommandLine, planScaffoldMounts } from './plan/scaffold'
+import { planScaffoldCommandLine, planScaffoldCoverage, planScaffoldEntriesCommandLine, planScaffoldMountCommandLine, planScaffoldMounts, emitScreensScaffold } from './plan/scaffold'
 import { closesPlan } from './plan/status'
-import { derivePlanTasks, describePlanTask, listPlanSteps, planLaterRelationships, type PlanDerivedStep, type PlanLaterRelationship, type PlanDerivedTask, type PlanTaskDerivation, type PlanTaskTitle } from './plan/tasks'
+import { readPlanConsoleCommand } from './plan/console-command'
+import { derivePlanTasks, describePlanTask, listPlanSteps, planCommandPlacements, planLaterRelationships, planScreensWrites, type PlanDerivedStep, type PlanLaterRelationship, type PlanDerivedTask, type PlanTaskDerivation, type PlanTaskTitle } from './plan/tasks'
 import { validatePlan, type PlanCheckResult } from './plan/validate'
 import { hashFiles, readPlanWaivers, recordDrift, recordStillHolds, type PlanWaiversRead } from './plan/verification'
 import { readStepStart } from './plan/work'
@@ -66,6 +67,8 @@ export interface PlanNextStep extends Pick<PlanDerivedStep, 'id' | 'kind' | 'ver
   task: PlanTaskTitle
   /** The elements the step completes. */
   elements: PlanNextElement[]
+  /** The screens task's (RFC 0040 §5): the pages it writes and the routes it registers on their prototype fixtures, which later steps complete. */
+  creates?: PlanNextElement[]
   /**
    * Relationships an earlier task's model declares that wait on this step's work (RFC 0030 §5,
    * Order): written in the declaring model's file, judged here.
@@ -73,6 +76,12 @@ export interface PlanNextStep extends Pick<PlanDerivedStep, 'id' | 'kind' | 'ver
   relationships?: PlanNextRelationship[]
   /** The behaviours the step writes or must see pass. */
   acceptance: PlanAcceptance[]
+  /** A commands step's: the commands a behaviour of its task runs (RFC 0046 §3), whose `handle()` is due where those behaviours must pass. */
+  runCommands?: string[]
+  /** Commands generated in an earlier step of the task whose `handle()` is this step's work, since its behaviours are judged here. */
+  handleDue?: string[]
+  /** Per command a behaviour of the step runs, the name its test passes to `TestApp.console()`; absent where the call names none. */
+  consoleNames?: Record<string, string>
   /** Where the Stop hook gave up on this step; cleared by this call, so the next run of the loop is asked again. */
   stalled?: PlanStall
   /** What the step depends on whose freshness is unstamped or unjudged (§4); it holds nothing. */
@@ -97,6 +106,11 @@ export interface PlanNextStep extends Pick<PlanDerivedStep, 'id' | 'kind' | 'ver
    * the step's elements that scaffold wrote as stubs, and those it left to write by hand.
    */
   mount?: { command: string; file: string; scaffolded: string[]; byHand: string[] }
+  /**
+   * An http step of an entity whose routes file the screens task wrote (RFC 0040 §5): the step's routes in it on their
+   * fixtures, the file once every route names its action, binds and declares its tool, and what the step writes by hand.
+   */
+  promote?: PlanScreensPromotion
   /**
    * An http step of an approved plan owning added providers or env keys still missing: the command that writes
    * them (each provider an empty shell registered in `createApp()`, each key in `config/env.ts`), and what it writes.
@@ -422,6 +436,7 @@ export async function planNextFile(planPath: string, options: PlanNextFileOption
   // Named only while there is something to mount: a slice an older CLI scaffolded has no routes file.
   const mount = mountOf(plan, derivation, task, step, planPath)
   const mountable = mount && (await pathExists(resolve(root, mount.file))) && !(await isRoutesFileMounted(root, mount.file)) ? { mount } : {}
+  const promote = approval ? await planScreensPromotion(root, plan, derivation, step).catch(() => undefined) : undefined
   // Named only while something is missing: a provider a command wrote, or a key it declared, is left to plan:status.
   const entries = approval ? await entriesOf(root, plan, step, planPath) : undefined
   // As the entries' command, named for an approved plan only: a draft's entry may yet fail the plan's checks.
@@ -438,24 +453,50 @@ export async function planNextFile(planPath: string, options: PlanNextFileOption
       taskId: task.id,
       task: task.title,
       elements: elementsOf(plan, step.elementIds, log.waivers),
+      ...(step.creates && step.creates.length > 0 ? { creates: elementsOf(plan, step.creates, log.waivers) } : {}),
       ...relationshipsOf(plan, derivation, step.id),
       acceptance: plan.tasks.flatMap((intent) => intent.acceptance).filter((behaviour) => behaviours.has(behaviour.id)),
+      ...consoleNamesOf(plan, behaviours),
+      // A step verified before is re-checked, not built again: the generator would refuse the class, or overwrite its handle().
+      ...(drifted.length > 0 || verifiedAt !== undefined ? {} : planStepCommandWork(plan, task, step, log.waived)),
       ...stallOf(step.id),
       ...(unconfirmed.length > 0 ? { unconfirmed } : {}),
       ...(drifted.length > 0 ? { drifted } : {}),
       ...(verifiedAt === undefined ? {} : { verifiedAt }),
-      ...(scaffolded ? { scaffolded } : step.kind === 'scaffold' || step.kind === 'tests' ? { scaffold: scaffoldOf(plan, step, planPath) } : {}),
+      ...(scaffolded ? { scaffolded } : scaffoldOf(plan, derivation, task, step, planPath)),
       ...mountable,
+      ...(promote ? { promote } : {}),
       ...(entries ? { entries } : {}),
       ...(navigation ? { navigation } : {}),
-      ...pageStubsOf(plan, step),
+      ...pageStubsOf(plan, derivation, step),
     },
   }
 }
 
-function pageStubsOf(plan: PlanDraft, step: PlanDerivedStep): Pick<PlanNextStep, 'pageStubs'> {
+function consoleNamesOf(plan: PlanDraft, behaviours: ReadonlySet<string>): Pick<PlanNextStep, 'consoleNames'> {
+  const run = new Set(plan.tasks.flatMap((intent) => intent.acceptance).flatMap((behaviour) => (behaviours.has(behaviour.id) && behaviour.command !== undefined ? [behaviour.command] : [])))
+  const names = plan.commands.flatMap((command): Array<[string, string]> => {
+    const call = run.has(command.id) ? readPlanConsoleCommand(command.command) : undefined
+    return call !== undefined && 'name' in call ? [[command.id, call.name]] : []
+  })
+  return names.length > 0 ? { consoleNames: Object.fromEntries(names) } : {}
+}
+
+/** The generators the step runs for its task's behaviours, and the commands generated in an earlier step whose `handle()` this step owes. */
+export function planStepCommandWork(plan: PlanDraft, task: PlanDerivedTask, step: PlanDerivedStep, waived: ReadonlySet<string>): Pick<PlanNextStep, 'runCommands' | 'handleDue'> {
+  const placed = [...planCommandPlacements(plan)].filter(([id, taskId]) => taskId === task.id && !waived.has(id)).map(([id]) => id)
+  const runCommands = step.kind === 'commands' ? placed.filter((id) => step.elementIds.includes(id)) : []
+  // Its behaviours are judged in the task's last step that carries them, and never in the `tests` step.
+  const judges = step.kind !== 'tests' && step.acceptanceIds.length > 0
+  const handleDue = judges ? placed.filter((id) => !runCommands.includes(id)) : []
+  return { ...(runCommands.length > 0 ? { runCommands } : {}), ...(handleDue.length > 0 ? { handleDue } : {}) }
+}
+
+function pageStubsOf(plan: PlanDraft, derivation: PlanTaskDerivation, step: PlanDerivedStep): Pick<PlanNextStep, 'pageStubs'> {
   if (step.kind !== 'http') return {}
   const owned = new Set(step.elementIds)
+  // A page the screens task wrote is no stub to write.
+  const written = new Set(listPlanSteps(derivation).flatMap(({ step: other }) => other.creates ?? []))
   const views = new Set<string>()
   for (const controller of plan.controllers) {
     for (const action of controller.actions) {
@@ -463,16 +504,25 @@ function pageStubsOf(plan: PlanDraft, step: PlanDerivedStep): Pick<PlanNextStep,
     }
   }
   const pageStubs = plan.views
-    .filter((view) => views.has(view.id) && (view.change.kind === 'add' || view.change.kind === 'rename'))
+    .filter((view) => views.has(view.id) && !written.has(view.id) && (view.change.kind === 'add' || view.change.kind === 'rename'))
     .map((view) => ({ view: view.id, page: view.page }))
   return pageStubs.length > 0 ? { pageStubs } : {}
 }
 
-function scaffoldOf(plan: PlanDraft, step: PlanDerivedStep, planArgument: string): NonNullable<PlanNextStep['scaffold']> {
+/** A scaffold or tests step's command, and the screens task's pages step's while it has anything to write. */
+function scaffoldOf(plan: PlanDraft, derivation: PlanTaskDerivation, task: PlanDerivedTask, step: PlanDerivedStep, planArgument: string): Pick<PlanNextStep, 'scaffold'> {
   const command = planScaffoldCommandLine(planArgument, step.id)
-  if (step.kind === 'tests') return { command, writes: [...step.acceptanceIds], leaves: [] }
+  if (step.kind === 'tests') return { scaffold: { command, writes: [...step.acceptanceIds], leaves: [] } }
+  if (step.kind === 'pages' && task.title.kind === 'screens') {
+    const writes = planScreensWrites(plan, derivation)
+    const output = writes ? emitScreensScaffold(plan, writes, { validators: [], validatorFiles: {}, modelFiles: {}, docs: [] }) : undefined
+    // With nothing to write, plan:scaffold leaves no file that would read the step as scaffolded, and would be named forever.
+    if (!output || output.files.length === 0) return {}
+    return { scaffold: { command, writes: output.emitted, leaves: output.left.map((element) => element.id) } }
+  }
+  if (step.kind !== 'scaffold') return {}
   const { emitted, left } = planScaffoldCoverage(plan, step)
-  return { command, writes: emitted, leaves: left.map((element) => element.id) }
+  return { scaffold: { command, writes: emitted, leaves: left.map((element) => element.id) } }
 }
 
 function mountOf(plan: PlanDraft, derivation: PlanTaskDerivation, task: PlanDerivedTask, step: PlanDerivedStep, planArgument: string): PlanNextStep['mount'] {
@@ -518,6 +568,26 @@ function entriesLines(step: PlanNextStep, entries: NonNullable<PlanNextStep['ent
   ]
 }
 
+function promoteLines(promote: PlanScreensPromotion): string[] {
+  const lines: string[] = []
+  if (promote.routes.length > 0) {
+    lines.push(
+      `Promote ${promote.routes.join(', ')} in ${promote.file}, which the screens task wrote on their fixtures: replace \`prototype\` with the action, add the planned \`bind\` and \`agent\` options, and import what they name.`,
+      promote.promoted === undefined
+        ? '  The change lane lowers a promoted route to its plan element, and drops the routes file edit when it holds nothing else. The file was edited since the screens task wrote it, so change only those registrations and keep the rest as it is.'
+        : '  The change lane lowers a promoted route to its plan element, and drops the routes file edit when it holds nothing else. Once every route is promoted, the file reads:',
+      ...(promote.promoted === undefined ? [] : promote.promoted.trimEnd().split('\n').map((line) => (line ? `    ${line}` : ''))),
+    )
+  }
+  if (promote.byHand.length > 0) {
+    lines.push(
+      `${lines.length > 0 ? '  ' : ''}The screens task wrote this entity's routes or validator file, so the scaffold step left these to write here by hand: ${promote.byHand.join(', ')}.`,
+      '  An edit adding them is more than a promotion, so the routes file edit stays with a person, at medium.',
+    )
+  }
+  return lines
+}
+
 /** The command is spelled with the plan argument the text is formatted for, as the scaffold step's is. */
 function mountLines(step: PlanNextStep, mount: NonNullable<PlanNextStep['mount']>, planArgument: string): string[] {
   return [
@@ -530,6 +600,11 @@ function mountLines(step: PlanNextStep, mount: NonNullable<PlanNextStep['mount']
 /** A multi-line text under a line that already carries its first line. */
 function indent(text: string, pad: string): string {
   return text.split('\n').join(`\n${pad}`)
+}
+
+function describeOrder(order: PlanOrder): string {
+  const rows = 'lines' in order.rows ? `the printed lines (${order.rows.lines.fields.join(', ')}, split on ${order.rows.lines.separator})` : 'prop' in order.rows ? `the prop ${order.rows.prop}` : order.rows.json === '' ? 'the JSON body' : `the JSON body at ${order.rows.json}`
+  return `rows of ${rows} ordered by ${order.by.map((entry) => `${entry.key} ${entry.direction}${entry.as === undefined ? '' : ` as a ${entry.as}`}`).join(', then ')}`
 }
 
 function describeExpectation(behaviour: PlanAcceptance): string {
@@ -545,6 +620,8 @@ function describeExpectation(behaviour: PlanAcceptance): string {
   for (const effect of behaviour.expect.sideEffects ?? []) {
     parts.push(effect.times === undefined ? `${effect.element} happens` : effect.times === 0 ? `${effect.element} does not happen` : `${effect.element} happens ${effect.times} time(s)`)
   }
+  if (behaviour.expect.exitCode !== undefined) parts.push(`exit code ${behaviour.expect.exitCode}`)
+  if (behaviour.expect.order !== undefined) parts.push(describeOrder(behaviour.expect.order))
   return parts.join('; ')
 }
 
@@ -589,6 +666,16 @@ function scaffoldLines(step: PlanNextStep, scaffold: NonNullable<PlanNextStep['s
     )
     return lines
   }
+  if (step.kind === 'pages') {
+    if (scaffold.writes.length > 0) {
+      lines.push(
+        `  It writes each entity's routes file with the routes this step creates on the prototype handler, calls it first from the entry registrar, and writes the validators those routes and forms name: ${scaffold.writes.join(', ')}`,
+        '  Then write the pages, and a fixture entry per route in resources/js/prototype/index.ts.',
+      )
+    }
+    if (scaffold.leaves.length > 0) lines.push(`  It does not write ${scaffold.leaves.join(', ')}; write them by hand in this step.`)
+    return lines
+  }
   if (scaffold.writes.length > 0) {
     lines.push(
       `  It writes each added model (table and class), its validators and resources, each policy with a provider registering it, each added controller with its actions as stubs, the routes to them in a file of their own that the http step mounts, and the side-effect classes: ${scaffold.writes.join(', ')}`,
@@ -626,6 +713,22 @@ export function formatPlanNext(report: PlanNextReport, planArgument: string): st
       lines.push('', 'Elements the step completes:')
       for (const element of toImplement) lines.push(`  ${element.id} (${element.section})`)
     }
+    if (step.runCommands) {
+      const judgedHere = step.acceptance.length > 0
+      lines.push(
+        '',
+        `Behaviours of this task run ${step.runCommands.join(', ')}: run the generator, which registers the command in src/console.ts, and ${
+          judgedHere ? 'write its handle() in this step, where those behaviours must pass.' : 'leave handle() as generated. It is due in the step of this task where those behaviours must pass.'
+        }`,
+      )
+    }
+    if (step.handleDue) {
+      lines.push('', `Also this step's work: handle() of ${step.handleDue.join(', ')}, generated in an earlier step of this task, which the behaviours below run.`)
+    }
+    if (step.creates) {
+      lines.push('', 'Pages to write and routes to register on their prototype fixtures, which later steps complete:')
+      for (const element of step.creates) lines.push(`  ${element.id} (${element.section})${element.waived ? ', waived' : ''}`)
+    }
     if (step.relationships) {
       lines.push('', 'Relationships of earlier models the step completes, declared in those models\u2019 files:')
       for (const relationship of step.relationships) lines.push(`  ${relationship.model} ${relationship.name} (${relationship.type} ${relationship.target})`)
@@ -639,6 +742,7 @@ export function formatPlanNext(report: PlanNextReport, planArgument: string): st
     }
     // A draft is never scaffolded (plan:scaffold refuses it), so it has nothing to mount.
     if (step.mount && report.plan.hash !== null) lines.push('', ...mountLines(step, step.mount, planArgument))
+    if (step.promote) lines.push('', ...promoteLines(step.promote))
     if (step.entries) lines.push('', ...entriesLines(step, step.entries, planArgument))
     if (step.navigation?.blocked) {
       lines.push('', `The layout links of this step go through the navigation writer, which cannot run yet: ${step.navigation.blocked}.`)
@@ -661,10 +765,18 @@ export function formatPlanNext(report: PlanNextReport, planArgument: string): st
       lines.push('', `Behaviours${heading}:`)
       for (const behaviour of step.acceptance) {
         lines.push(`  [${behaviour.id}] ${behaviour.description}`)
-        lines.push(`      ${behaviour.kind}${behaviour.alreadyHolds ? ' (holds already)' : ''}; actor ${behaviour.actor}; route ${behaviour.route}${behaviour.given.length ? `; given ${behaviour.given.join(', ')}` : ''}; expect ${describeExpectation(behaviour)}`)
+        lines.push(`      ${behaviour.kind}${behaviour.alreadyHolds ? ' (holds already)' : ''}; actor ${behaviour.actor}; ${behaviour.command === undefined ? `route ${behaviour.route}` : `command ${behaviour.command}`}${behaviour.given.length ? `; given ${behaviour.given.join(', ')}` : ''}; expect ${describeExpectation(behaviour)}`)
       }
       if (step.kind === 'tests') {
-        lines.push('  Each test requests its route through a TestApp, in its body or a function of its file it calls: plan:verify reads the requests before it runs them.')
+        if (step.acceptance.some((behaviour) => behaviour.route !== undefined)) {
+          lines.push('  Each test requests its route through a TestApp, in its body or a function of its file it calls: plan:verify reads the requests before it runs them.')
+        }
+        for (const [command, name] of Object.entries(step.consoleNames ?? {})) {
+          lines.push(`  A test of ${command} runs it through TestApp.console() by name, console(<kernel>, '${name}'), in its body or a function of its file it calls: plan:verify reads the call before it runs the test.`)
+        }
+        if (step.acceptance.some((behaviour) => behaviour.expect.order !== undefined)) {
+          lines.push('  An order is asserted with assertOrdered() on the result of that request or command, chained on the call or on a const bound to it, with expect.order written as a literal: plan:verify reads it too.')
+        }
         if (step.verify.includes('tests:fail') && step.acceptance.some((behaviour) => behaviour.alreadyHolds)) {
           lines.push('  A behaviour that holds already guards what the application does today: tests:fail does not ask it to fail, and the step that runs the tests needs it to pass.')
         }

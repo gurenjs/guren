@@ -950,10 +950,31 @@ describe('judgePlan', () => {
       expect(only(judgePlan(route(ADD), app({ routes: [duplicate, duplicate] })), 'r').state).toBe('blocked')
     })
 
-    test('should report a route still on its prototype fixture as differing from its planned action', () => {
-      const routes = [{ name: 'posts.index', method: 'GET', path: '/posts', middleware: [], hasInlineMiddleware: false, bindings: {}, module: null, contractSchemas: [], prototype: true as const }]
+    describe('a route still on its prototype fixture (RFC 0040 §5)', () => {
+      const onFixture = [{ name: 'posts.index', method: 'GET', path: '/posts', middleware: [], hasInlineMiddleware: false, bindings: {}, module: null, contractSchemas: [], prototype: true as const }]
 
-      expect(only(judgePlan(route(ADD), app({ routes })), 'r').state).toBe('drifted')
+      test('should hold an added route at present, awaiting promotion to its planned action', () => {
+        const status = only(judgePlan(route(ADD), app({ routes: onFixture })), 'r')
+
+        expect(status.state).toBe('present')
+        expect(status.properties.find((property) => property.property === 'action')).toMatchObject({ verdict: 'differ', actual: 'the prototype handler' })
+        expect(status.notes.join(' ')).toContain('awaits promotion to PostController.index')
+      })
+
+      test('should hold the binding and agent tool the promotion adds at present too', () => {
+        const planned = plan({
+          models: [model(EXISTING)],
+          controllers: [controller(EXISTING, [action(EXISTING)])],
+          routes: [{ id: 'r', change: ADD, method: 'GET', path: '/posts/:post', name: 'posts.index', action: 'a', middleware: [], bind: [{ param: 'post', model: 'm' }], agent: { toolName: 'posts_show', readOnly: true } }],
+        })
+        const routes = [{ ...onFixture[0], path: '/posts/:post' }]
+
+        expect(only(judgePlan(planned, app({ routes })), 'r').state).toBe('present')
+      })
+
+      test('should drift an altered route on its fixture, which screens first never puts there', () => {
+        expect(only(judgePlan(route(ALTER, { method: 'GET' }), app({ routes: onFixture })), 'r').state).not.toBe('present')
+      })
     })
   })
 

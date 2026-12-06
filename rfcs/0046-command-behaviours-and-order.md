@@ -298,19 +298,31 @@ command the reader looks:
 
 - `present` when `app/Console/Commands/<Name>Command.ts` declares a class
   whose `static signature` is a literal of the planned name;
-- `wired` when `src/console.ts` registers it, by the reading
-  `registersCommandsOf()` in `console-check.ts` already makes;
+- `wired` when `src/console.ts` registers it, ~~by the reading
+  `registersCommandsOf()` in `console-check.ts` already makes~~
+  **Amended in implementation:** by its own reading
+  (`readAppConsoleCommands()` in `console-commands.ts`): the entry imports the
+  class from that file, by a binding the file exports it under, and reads it
+  as a value outside its imports, so a mention in a string or a type is none.
+  `registersCommandsOf()` asks whether an entry reaches a module's whole
+  `commands` list, which says nothing of one class;
 - both files are the element's `files`, so an edit to either expires the
   record that verified it.
 
 A command no behaviour names is read as today, so no approved plan's status
 changes.
 
+**Amended in implementation:** a class whose signature registers another name
+is `drifted`, and one whose signature is no string literal, or whose file
+does not parse, is `blocked`, since neither can be said to hold the planned
+name. The signature is an existence match: it lifts the command only together
+with a behaviour that reaches it.
+
 **The §2 checks** (`plan/validate.ts`), each a failure unless marked:
 
 | Check | Refuses |
 | --- | --- |
-| `plan:behaviour-command` | a `command` whose element is not a `make:command` call this reader reads; a call with `--module`; the names `help` and `list`; a name another call of the plan or a command class of the app already has; a behaviour of a kind other than `success` or `state`; an app with no `src/console.ts` |
+| `plan:behaviour-command` | a `command` whose element is not a `make:command` call this reader reads; a call with `--module`; the names ~~`help` and `list`~~ `help`, `--help`, `-h` and `list` (**Amended in implementation:** `ConsoleKernel.handle()` answers the two flags as a first word too, and `TestApp.console()` refuses all four); a name another call of the plan or a command class of the app already has; a behaviour of a kind other than `success` or `state`; an app with no `src/console.ts` |
 | `plan:behaviour-command-task` | behaviours of two derived tasks naming one command |
 | `plan:command-expect` | `status`, `redirect`, `inertia`, `errors` or `input` beside `command`; `exitCode` beside `route` |
 | `plan:order-rows` | `lines` beside `route`; `prop` without `expect.inertia`, or a path whose first segment the view's `props` do not declare; `json` beside `expect.inertia` or `command`; a `by` key outside `fields`; a key or a field named twice |
@@ -319,6 +331,47 @@ changes.
 A module's command is refused because its kernel registration goes through
 `defineModule({ commands })` and the project's entry, which the reader above
 does not follow yet.
+
+**Amended in implementation:** the checks land in the order their readers do.
+The first part holds what the plan alone decides: the schema, the reference,
+`plan:command-expect`, `plan:order-rows`, `plan:order-given` and the plan's
+side of `plan:behaviour-command`. The two refusals of that check that read
+the application (a command class that already has the name, an app with no
+`src/console.ts`) come with the `plan:status` reader above, and
+`plan:behaviour-command-task` with the placement below. Until `plan:verify`
+reads a `console()` and an `assertOrdered()` call (§4), it fails a behaviour
+that names a command or expects an order without a run, so no step holding
+one verifies on a test nothing checked, and the planning prompt tells a
+producer to leave both out until then. Four refusals join
+`plan:behaviour-command`: a call spelled another way than the name followed
+by its flags, the one form the reader and the registry's parser read alike
+(`canonicalCall()`), with no flag given twice; a second `make:command` call
+of the plan that writes the same class, whose file would replace the first's;
+a second one the reader cannot read, which may write the same name; and
+`alreadyHolds` on a command behaviour, since the plan generates the command
+it runs. The allowlist's character set has no
+braces, so `--command` carries a name and never a whole signature.
+
+**Amended in implementation:** the name a command class of the app already
+has is reported as `plan:app-collision`, not `plan:behaviour-command`. The
+console name of a command a behaviour runs is one more application target
+(`consoleCommandTargets()` in `plan/app-targets.ts`, read against the names
+`readAppConsoleCommands()` finds in every root), so the stamp at approval
+covers it and a plan approved again after its own `make:command` ran settles
+the collision as built, as it does for a model or a route. A refusal of its
+own would have refused that second approval. One name is one command of the
+kernel, so the stamp reads the name as the plan's only in the file its call
+writes: a declaration in a module or in another class of the project root is
+a collision the plan did not build. The names are a lower bound: a
+command a package registers, or a class inheriting its signature, is not
+seen, and one signature that is no literal makes the section unreadable for
+a plan that names a command, while a name a signature that did read
+registers still fails. The missing `src/console.ts` stays a
+`plan:behaviour-command` failure, once for each command. A revision may come
+to run a command the plan has generated already; no stamp covers that name
+and a baseline is never restamped, so where the application reads as the plan
+leaves it the collision is the warning `plan:app-unjudged`, as it is for a
+validator no stamp covers.
 
 **Where the work lands.** A command is placed in Foundation today
 (`place(foundation, 'commands', command)`), and a task with behaviours and no
@@ -343,6 +396,27 @@ the prompt's "The commands run before every other step"
 `commands` step it finds where it should name the owner's, and `plan:next`,
 which prints `route ${behaviour.route}` and tells the implementer to request
 it through a `TestApp`.
+
+**Amended in implementation:** the prompt keeps its sentence for now. It
+tells a producer to leave `command` out until `plan:verify` reads a
+`console()` call (§4), so a rule about a command a behaviour runs would name
+a field the same prompt forbids; both change together. The red-run reader's
+route-worded message changes with the reader of `console()` for the same
+reason: until then it says of a command behaviour that no reader follows its
+test. `plan:next` gains a
+line on a `commands` step that holds such a command: run the generator, and
+write `handle()` where the task's behaviours must pass. A command that
+behaviours of two tasks run stays in Foundation in the derivation, and
+`plan:behaviour-command-task` reports it on the command, once. Only a command
+whose call reads in the project root moves, the ones `plan:status` reads
+(`consoleCommandTargets()`); any other is refused before it could matter.
+`plan:next` leaves that line off a step it sends to be re-checked (a drifted
+record, or one verified at another plan hash) and off a waived command, and
+where the behaviours are judged in a later step of the task it lists the
+command there as that step's work (`handleDue`), since the implementing agent
+edits only what a step lists. The move needs no plan version of its own: only
+a plan with a command behaviour derives differently, and version 4 has not
+been released under the earlier placement, so no step record was made by it.
 
 Two limits come with the move. Both are accepted (Open Question 1, decided):
 
@@ -369,6 +443,21 @@ Two limits come with the move. Both are accepted (Open Question 1, decided):
   note and no refusal, since a command that reads no model is a fair plan.
   A step that runs before the work it reads fails its tests and stops
   there; it does not verify.
+
+  **Amended in implementation:** two cases the text above did not hold in.
+  An intent naming a model may find that model's edit in another slice (an
+  altered table a second intent covers is that slice's work), which left the
+  command's task ahead of the edit with nothing said. Such a task now waits
+  for the task that owns its model. And the note names only the tasks with
+  work that the story task does not already wait for, once the edges are
+  final: a route behaviour beside the command, or the screens task, makes it
+  wait for more than Foundation. No command prints a derivation note, so the
+  §2 checks carry this one to the page as the warning
+  `plan:command-reads-unstated`. Where the command's task and the task that
+  owns its model depend on each other, cycle breaking may drop the new wait
+  (the task that comes first in the plan loses its edge); the derivation
+  notes it as `command-model-unwaited`, and the checks warn with
+  `plan:command-model-unwaited`.
 
 No field is added for what a command reads. `covers` cannot carry it:
 `coveredOnce()` places an element by the one intent that covers it, so a
@@ -444,6 +533,28 @@ does (the `measured()` rule for an absence included).
 `test-requests.test.ts` pins `REQUEST_METHODS` to the `TestApp` class, and
 `plan-expected-side-effects.test.ts` pins `FAKE_ASSERTIONS` to
 `@guren/testing`. `console()` and `assertOrdered()` each get the same pin.
+
+**Amended in implementation:** four readings the text above left open.
+The name an assertion is called on is read by block scope: the binding of
+the innermost block that holds the assertion, when that is one `const`
+declared before it. The rest of the reader matches names across the file,
+and here two tests that each bind `const result` would otherwise share one;
+any other binding of the name in that block (a parameter, a `let`, a
+pattern, a loop variable) is unreadable. A chain is followed only through
+an `await` and an `assert*` member, which return the same result: a
+`.then()` may hand back another. An assertion is tied to its call by that
+call's line and text, since the reader keeps no other identity of a
+request, so one on a call the reader could not resolve is unreadable too.
+And more cases fail as unreadable beside the table's: a `console()` on a
+receiver the file does not type as a `TestApp` (what an imported helper
+returns), one whose arguments are spread ahead of the name, and an
+`assertOrdered()` whose receiver is none of the above. A function of the
+file a test calls is resolved by block scope as well, for a route's requests
+too: two suites that each declare a `run` do not lend each other's calls.
+`plan:next` names the console name
+on the `tests` step, since the behaviour carries the command's id. The
+prompt's rules for `command` and `expect.order` land here with the reader,
+as the amendment in §3 said they would.
 
 **The report.** After the run, the rows come from the junit report. Measured
 on Bun 1.4.0, 1.4.2, 1.4.4 and 1.4.5, a failed case's `<failure message="…">`

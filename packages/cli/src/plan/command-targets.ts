@@ -26,10 +26,13 @@ import { findTable, isUnreadable, type PlanAppState } from './app-state'
 import { namedTargets, routeTarget, tableTarget, type PlanAppTarget } from './app-targets'
 import { splitCanFlag } from '../navigation-file'
 import { judgePlanCommand, quotePlanCommand } from './command-allowlist'
+import { readPlanGeneratorCall, type PlanGeneratorCall, type PlanGeneratorWords } from './command-call'
+import { CONSOLE_COMMAND_VALUE_FLAGS } from './console-command'
 import { planScaffoldCoverage, planScaffoldMounts } from './scaffold'
+import { scaffoldRoutesFile } from './scaffold-controller'
 import { validatorFilePath } from './scaffold-http'
 import type { PlanDraft, PlanSideEffect } from './schema'
-import type { PlanTaskDerivation } from './tasks'
+import { planScreensWrites, type PlanTaskDerivation } from './tasks'
 
 type ClassSection = 'models' | 'controllers' | 'resources' | 'policies'
 
@@ -55,16 +58,10 @@ export interface PlanGeneratorTargets {
   imports: PlanGeneratorTarget[]
 }
 
-export interface PlanGeneratorCall {
-  /** The positional argument, absent for a generator that takes none. */
-  name?: string
-  flags: ReadonlyMap<string, string | true>
-}
 
-export interface PlanGeneratorRule {
-  /** Every flag the registry declares as taking a value, aliases included: the word after one is its value. */
-  valueFlags: readonly string[]
-  positional: boolean
+export { readPlanGeneratorCall, type PlanGeneratorCall } from './command-call'
+
+export interface PlanGeneratorRule extends PlanGeneratorWords {
   targets(call: PlanGeneratorCall): PlanGeneratorTargets
 }
 
@@ -185,7 +182,8 @@ export const PLAN_GENERATOR_TARGETS: Readonly<Record<string, PlanGeneratorRule |
   'make:ai-agent': 'an in-process agent, which no plan section declares',
   'make:module': 'a module skeleton, which elements in that module need before any step writes them',
   'make:channel': 'a broadcast channel, which no plan section declares',
-  'make:command': 'a console command, which no plan section declares',
+  // No section declares a console command; the rule exists so a behaviour's `command` reads the call (RFC 0046 §3).
+  'make:command': { valueFlags: CONSOLE_COMMAND_VALUE_FLAGS, positional: true, targets: () => writes() },
   'make:exception': 'an exception class, which no plan section declares',
   'make:factory': {
     valueFlags: ['model', 'm', ...MODULE],
@@ -281,34 +279,6 @@ export const PLAN_GENERATOR_TARGETS: Readonly<Record<string, PlanGeneratorRule |
     targets: (call) => (flagOn(call, 'no-conversations') ? writes() : writes({ section: 'tables', names: ['ai_conversations', 'ai_messages'], migration: true })),
   },
 } satisfies Record<string, PlanGeneratorRule | string>)
-
-/** The positional and flags as the registry's parser reads them; `undefined` when a word cannot be placed. */
-export function readPlanGeneratorCall(rule: PlanGeneratorRule, args: readonly string[]): PlanGeneratorCall | undefined {
-  const flags = new Map<string, string | true>()
-  const positionals: string[] = []
-  for (let index = 0; index < args.length; index += 1) {
-    const word = args[index]!
-    if (!word.startsWith('-')) {
-      positionals.push(word)
-      continue
-    }
-    const body = word.replace(/^--?/u, '')
-    const equals = body.indexOf('=')
-    if (equals !== -1) {
-      flags.set(body.slice(0, equals), body.slice(equals + 1))
-    } else if (rule.valueFlags.includes(body)) {
-      const value = args[index + 1]
-      if (value === undefined) return undefined
-      flags.set(body, value)
-      index += 1
-    } else {
-      flags.set(body, true)
-    }
-  }
-  if (!rule.positional) return { flags }
-  const [name] = positionals
-  return name === undefined || name === '' ? undefined : { name, flags }
-}
 
 /**
  * Why a command breaks the plan: `scaffold`, the step is `plan:scaffold`'s and refuses the target the
@@ -443,6 +413,13 @@ function indexPlanned(plan: PlanDraft, derivation: PlanTaskDerivation) {
     }
   }
   const routeFiles = new Map(planScaffoldMounts(plan, derivation).map((mount) => [mount.path, mount.routes]))
+  // Under screens first the pages step writes the entity's routes and validator files the scaffold step leaves.
+  const screens = planScreensWrites(plan, derivation)
+  for (const { model, routes: written, validators: owned } of screens?.files ?? []) {
+    for (const element of [...written, ...owned]) if (!scaffolded.has(element.id)) scaffolded.set(element.id, screens!.step.id)
+    if (owned.length > 0) validatorFiles.set(validatorFilePath(model), owned.map((validator) => validator.id))
+    if (written.length > 0) routeFiles.set(scaffoldRoutesFile(model).path, written.map((route) => route.id))
+  }
   const validatorById = new Map(validators.map((validator) => [validator.id, validator]))
 
   return {

@@ -53,7 +53,10 @@ import {
   type PlanView,
 } from './schema'
 import { NAVIGATION_CONFIG_FILE, type NavigationFileEntry } from '../navigation-file'
-import { navigationRouteName } from './app-targets'
+import { CONSOLE_ENTRY, unnamedCommandReason } from '../console-commands'
+import { commandClassFile } from '../console-name'
+import { consoleCommandTargets, navigationRouteName } from './app-targets'
+import { readPlanConsoleCommand } from './console-command'
 import { derivePlanTasks, planLaterRelationships, type PlanLaterRelationship, type PlanTaskDerivation } from './tasks'
 
 /**
@@ -184,6 +187,12 @@ interface Judgement {
 export function awaitsVerification(element: PlanElementStatus<PlanElementState>): boolean {
   if (element.change === 'existing') return false
   return element.state === 'unjudged' || element.state === element.completesAt
+}
+
+/** An element a step creates for a later one to complete (RFC 0040 §5, a step's `creates`) is done there once it exists. */
+export function createdByStep(element: PlanElementStatus<PlanElementState>): boolean {
+  if (element.change === 'existing') return false
+  return element.state === 'unjudged' || element.state === 'present' || element.state === 'wired'
 }
 
 /** The column `findOrFail()` looks a record up by when a binding names none (orm `Model.findOrFail`). */
@@ -611,6 +620,8 @@ class StatusContext {
   private readonly viewsById: Map<string, PlanView>
   private readonly namesById: Map<string, string>
   private readonly reachable: ReadonlySet<string>
+  /** The commands a behaviour runs whose call reads, in the project root: the ones a reader can find. */
+  private readonly runByBehaviour: ReadonlySet<string>
   /** Relationships a later task completes, by the relationship, then by the id of the model they are judged with. */
   private readonly deferred: Map<PlanModel['relationships'][number], PlanLaterRelationship>
   private readonly inbound = new Map<string, PlanLaterRelationship[]>()
@@ -622,6 +633,7 @@ class StatusContext {
     later: readonly PlanLaterRelationship[],
   ) {
     this.reachable = behaviourCanReach(plan)
+    this.runByBehaviour = new Set(consoleCommandTargets(plan).map((target) => target.id))
     this.detail = app.detail
     this.modelsById = new Map(plan.models.map((model) => [model.id, model]))
     this.actionKeys = new Map(
@@ -641,8 +653,36 @@ class StatusContext {
     return conclude(judgement, this.credit, this.reachable)
   }
 
+  /**
+   * A command a behaviour runs is found by the class its `make:command` call writes (RFC 0046 §3):
+   * present once that class registers the planned name, wired once `src/console.ts` registers the
+   * class. Both files are fingerprinted, or a record would outlive the command's deletion.
+   */
   command(command: PlanCommand): PlanElementStatus {
-    return this.conclude({ id: command.id, section: 'commands', change: { kind: 'add' }, label: command.command, exists: 'no', unjudged: 'Nothing reads whether a command has been run.' })
+    const base = { id: command.id, section: 'commands' as const, change: { kind: 'add' as const }, label: command.command }
+    const call = this.runByBehaviour.has(command.id) ? readPlanConsoleCommand(command.command) : undefined
+    if (call === undefined || 'unread' in call) return this.conclude({ ...base, exists: 'no', unjudged: 'Nothing reads whether a command has been run.' })
+
+    const reading = this.detail ? (this.detail.consoleCommands ?? { unreadable: 'the console commands were not read' }) : NO_DETAIL
+    if ('unreadable' in reading) return this.conclude({ ...base, exists: { unknown: reading.unreadable } })
+    const file = commandClassFile(call.className)
+    if (reading.unparsed.includes(file)) return this.conclude({ ...base, exists: { unknown: `${file} does not parse` } })
+    const found = reading.commands.find((candidate) => candidate.module === null && candidate.file === file && candidate.className === call.className)
+    const unregistered = (): string => {
+      if (reading.entry === 'absent') return `the application has no ${CONSOLE_ENTRY}`
+      return reading.entry === 'unparsed' ? `${CONSOLE_ENTRY} does not parse` : `${CONSOLE_ENTRY} does not import ${call.className} from ${file} and use it`
+    }
+    // A signature that is no literal may register any name, the planned one included.
+    if (found && found.name === undefined) return this.conclude({ ...base, exists: { unknown: unnamedCommandReason(found) } })
+    const registers = found?.name ?? call.name
+    return this.conclude({
+      ...base,
+      exists: found ? 'yes' : 'no',
+      // The generator writes the name, so it shows the call was run and nothing of what the command does.
+      properties: () => [registers === call.name ? existenceMatch('signature', call.name) : differ('signature', call.name, registers)],
+      mount: { verdict: () => (found?.registered === true ? 'mounted' : { unconfirmed: unregistered() }), files: () => (reading.entry === 'absent' ? [] : [CONSOLE_ENTRY]) },
+      files: () => [file],
+    })
   }
 
   private section<K extends 'routes' | 'tables' | 'models' | 'actions' | 'controllers' | 'pages' | 'validators'>(key: K): PlanAppDetail[K] | PlanAppUnreadable {
@@ -1206,11 +1246,18 @@ class StatusContext {
 
   private routeProperties(route: PlanRoute, actual: PlanAppRouteDetail): PlanPropertyStatus[] {
     const action = this.actionKeys.get(route.action) ?? route.action
+    // RFC 0040 §5: an added route on its fixture awaits promotion by its http step, which also adds what the
+    // fixture's registration leaves out (bindings, `.agent()`), so those differences hold it at `present`.
+    const awaitsPromotion = actual.prototype === true && route.change.kind === 'add'
+    const promoted = (property: PlanPropertyStatus): PlanPropertyStatus =>
+      awaitsPromotion && property.verdict === 'differ' ? withholding(property, `${property.property} is added when the route is promoted from its prototype fixture`) : property
     const properties = [
       compare('method', route.method, actual.method.toUpperCase(), ''),
       compare('path', route.path, actual.path, ''),
       actual.prototype
-        ? differ('action', action, 'the prototype handler')
+        ? awaitsPromotion
+          ? withholding(differ('action', action, 'the prototype handler'), `the route is on its prototype fixture and awaits promotion to ${action}`)
+          : differ('action', action, 'the prototype handler')
         : compare('action', action, actual.action, 'the route is served by an inline handler'),
     ]
     for (const name of route.middleware) {
@@ -1221,12 +1268,12 @@ class StatusContext {
     }
     for (const binding of route.bind) {
       const model = this.modelsById.get(binding.model)?.name ?? binding.model
-      properties.push(compare(`bind ${binding.param}`, model, actual.bindings[binding.param] ?? 'not bound', ''))
+      properties.push(promoted(compare(`bind ${binding.param}`, model, actual.bindings[binding.param] ?? 'not bound', '')))
       const key = this.bindingKey(binding.key, actual, binding.param)
-      if (key) properties.push(key)
+      if (key) properties.push(promoted(key))
     }
     if (route.agent) {
-      if (!actual.agent) properties.push(differ('agent', route.agent.toolName, 'not an agent tool'))
+      if (!actual.agent) properties.push(promoted(differ('agent', route.agent.toolName, 'not an agent tool')))
       else {
         properties.push(compare('agent toolName', route.agent.toolName, actual.agent.toolName ?? actual.name, ''))
         properties.push(compare('agent readOnly', String(route.agent.readOnly), actual.agent.readOnly === undefined ? undefined : String(actual.agent.readOnly), 'the route states no readOnlyHint, and the default is derived at runtime'))

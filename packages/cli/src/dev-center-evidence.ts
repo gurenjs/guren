@@ -67,14 +67,15 @@ function featureOfView(view: { page: string; module?: string }): string {
 }
 
 /** The plan routes and features a step's elements reach, read from the plan alone. */
-export function stepTargets(plan: PlanDraft, step: Pick<PlanDerivedStep, 'elementIds' | 'acceptanceIds'>): { routes: PlanRoute[]; features: string[] } {
-  const ids = new Set(step.elementIds)
+export function stepTargets(plan: PlanDraft, step: Pick<PlanDerivedStep, 'elementIds' | 'acceptanceIds' | 'creates'>): { routes: PlanRoute[]; features: string[] } {
+  // The screens task's pages and routes are what its browser runs walk.
+  const ids = new Set([...step.elementIds, ...(step.creates ?? [])])
   const actions = new Map(plan.controllers.flatMap((controller) => controller.actions.map((action) => [action.id, { action, controller: controller.id }] as const)))
   const views = new Map(plan.views.map((view) => [view.id, view]))
   const stepActions = new Set([...actions].filter(([id, { controller }]) => ids.has(id) || ids.has(controller)).map(([id]) => id))
   const stepViews = plan.views.filter((view) => ids.has(view.id))
   const viewRoutes = new Set(stepViews.flatMap((view) => [...(view.form ? [view.form.submitsTo] : []), ...view.actions.map((entry) => entry.route)]))
-  const behaviourRoutes = new Set(plan.tasks.flatMap((task) => task.acceptance).filter((behaviour) => step.acceptanceIds.includes(behaviour.id)).map((behaviour) => behaviour.route))
+  const behaviourRoutes = new Set(plan.tasks.flatMap((task) => task.acceptance).filter((behaviour) => step.acceptanceIds.includes(behaviour.id)).flatMap((behaviour) => (behaviour.route === undefined ? [] : [behaviour.route])))
   const rendered = (route: PlanRoute): string | undefined => {
     const response = actions.get(route.action)?.action.response
     return response?.kind === 'inertia' ? response.view : undefined

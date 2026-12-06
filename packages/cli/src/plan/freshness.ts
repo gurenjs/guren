@@ -9,7 +9,7 @@
 import { createHash } from 'node:crypto'
 
 import { declaresTable, findTable, isUnreadable, type PlanAppName, type PlanAppScope, type PlanAppState, type PlanAppUnreadable } from './app-state'
-import { endpointKey, listPlanAppTargets, type PlanAppTarget, type PlanAppTargetSection } from './app-targets'
+import { appSectionWords, endpointKey, listPlanAppTargets, type PlanAppTarget, type PlanAppTargetSection } from './app-targets'
 import { canonicalJson } from './identity'
 import { listPlanReferences } from './references'
 import type { PlanChange, PlanDraft, PlanElementSection } from './schema'
@@ -50,7 +50,8 @@ export interface PlanFreshness {
 
 /**
  * Whether the plan's own root declares a name, and for a table which other roots do: one
- * name is one SQL table across roots. A class elsewhere feeds only §2 message text.
+ * name is one SQL table across roots. A class elsewhere feeds only §2 message text. A console
+ * command is `here` in the file the plan's call writes, and `elsewhere` in every other file.
  */
 interface Presence {
   here: boolean
@@ -58,7 +59,7 @@ interface Presence {
 }
 
 type Facts =
-  | { section: 'named' | 'tables'; names: Record<string, Presence> }
+  | { section: 'named' | 'tables' | 'commands'; names: Record<string, Presence> }
   | { section: 'columns'; table: boolean; elsewhere: PlanAppScope[]; columns?: Record<string, boolean> }
   | { section: 'routes'; endpoints: Record<string, string[]>; registered?: boolean }
 
@@ -95,13 +96,19 @@ function aliasOf(target: PlanAppTarget, name: string): string | undefined {
   return renamed && name.startsWith(`${renamed.from}.`) ? `${renamed.to}${name.slice(renamed.from.length)}` : undefined
 }
 
-function namesFacts(section: 'named' | 'tables', target: PlanAppTarget, rootsOf: (name: string) => PlanAppScope[]): Facts {
+/** Own properties whatever the key: a console name may be `__proto__`, which an assignment would not store. */
+function byNameRecord<T>(entries: Array<[string, T]>): Record<string, T> {
+  return Object.fromEntries(entries)
+}
+
+function namesFacts(section: 'named' | 'tables' | 'commands', target: PlanAppTarget, rootsOf: (name: string) => PlanAppScope[]): Facts {
   const own = target.perRoot ? (target.module ?? null) : null
-  const names: Record<string, Presence> = {}
-  for (const name of namesOf(target)) {
-    const roots = sortedRoots(rootsOf(name))
-    names[name] = { here: roots.includes(own), ...(section === 'tables' ? { elsewhere: roots.filter((root) => root !== own) } : {}) }
-  }
+  const names = byNameRecord(
+    namesOf(target).map((name): [string, Presence] => {
+      const roots = sortedRoots(rootsOf(name))
+      return [name, { here: roots.includes(own), ...(section === 'named' ? {} : { elsewhere: roots.filter((root) => root !== own) }) }]
+    }),
+  )
   return { section, names }
 }
 
@@ -141,6 +148,10 @@ function targetFacts(target: PlanAppTarget, app: PlanAppState): Facts | PlanAppU
   const section = app[target.appSection]
   if (isUnreadable(section)) return section
   const entries: ReadonlyArray<PlanAppName> = section
+  if (target.appSection === 'consoleCommands') {
+    // One name is one command of the kernel, so a second declaration in any root is a collision the plan did not make.
+    return namesFacts('commands', target, (name) => entries.filter((entry) => entry.name === name).map((entry) => (entry.file === target.file ? null : (entry.file ?? ''))))
+  }
   return namesFacts('named', target, (name) => {
     const alias = aliasOf(target, name)
     return entries.filter((entry) => entry.name === name || entry.name === alias).map((entry) => entry.module)
@@ -148,9 +159,9 @@ function targetFacts(target: PlanAppTarget, app: PlanAppState): Facts | PlanAppU
 }
 
 /**
- * Whether the plan settles a table name in every root, not only its own: one name is one SQL
- * table, so a name it brings in was declared nowhere at approval (the §2 checks refuse it
- * otherwise) and a name it removes is left declared nowhere.
+ * Whether the plan settles a table or console name in every root, not only its own: one name is
+ * one SQL table or one command, so a name it brings in was declared nowhere at approval (the §2
+ * checks refuse it otherwise) and a name it removes is left declared nowhere.
  */
 function settlesTableName(target: PlanAppTarget, name: string): boolean {
   if (!presentAtEnd(target, name)) return true
@@ -165,12 +176,14 @@ function settlesTableName(target: PlanAppTarget, name: string): boolean {
 function plannedEnd(target: PlanAppTarget, facts: Facts): Facts {
   switch (facts.section) {
     case 'named':
-    case 'tables': {
-      const names: Record<string, Presence> = {}
-      for (const [name, found] of Object.entries(facts.names)) {
-        const elsewhere = facts.section === 'tables' && settlesTableName(target, name) ? { elsewhere: [] } : {}
-        names[name] = { ...found, here: presentAtEnd(target, name), ...elsewhere }
-      }
+    case 'tables':
+    case 'commands': {
+      const names = byNameRecord(
+        Object.entries(facts.names).map(([name, found]): [string, Presence] => {
+          const elsewhere = facts.section !== 'named' && settlesTableName(target, name) ? { elsewhere: [] } : {}
+          return [name, { ...found, here: presentAtEnd(target, name), ...elsewhere }]
+        }),
+      )
       return { section: facts.section, names }
     }
     case 'columns': {
@@ -196,9 +209,9 @@ function plannedEnd(target: PlanAppTarget, facts: Facts): Facts {
 function plannedStart(target: PlanAppTarget, facts: Facts): Facts {
   switch (facts.section) {
     case 'named':
-    case 'tables': {
-      const names: Record<string, Presence> = {}
-      for (const [name, found] of Object.entries(facts.names)) names[name] = { ...found, here: presentAtStart(target, name) }
+    case 'tables':
+    case 'commands': {
+      const names = byNameRecord(Object.entries(facts.names).map(([name, found]): [string, Presence] => [name, { ...found, here: presentAtStart(target, name) }]))
       return { section: facts.section, names }
     }
     case 'columns': {
@@ -233,7 +246,7 @@ function elementContexts(plan: PlanDraft, app: PlanAppState): ElementContext[] {
     byId.set(target.id, entry)
     const facts = targetFacts(target, app)
     if ('unreadable' in facts) {
-      entry.unreadable.push(`the application's ${target.appSection} could not be read (${facts.unreadable})`)
+      entry.unreadable.push(`the application's ${appSectionWords(target.appSection)} could not be read (${facts.unreadable})`)
       entry.sections.push(target.appSection)
       continue
     }

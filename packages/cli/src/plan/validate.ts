@@ -25,12 +25,14 @@ import {
   type PlanAppUnreadable,
   VALIDATORS_ARE_A_LOWER_BOUND,
 } from './app-state'
-import { actionTargets, columnTargets, endpointKey, NAMED_APP_SECTIONS, namedTargets, navigationRouteName, routeTarget, tableTarget, type PlanAppTarget } from './app-targets'
+import { actionTargets, appSectionWords, columnTargets, consoleCommandTargets, endpointKey, NAMED_APP_SECTIONS, namedTargets, navigationRouteName, routeTarget, tableTarget, type PlanAppTarget } from './app-targets'
 import { isParameterless } from '../utils'
 import { VALIDATORS_DIR } from '../discovery'
 import type { PlanLocale } from './locales'
 import { PLAN_COMMAND_FORM, refusedPlanCommands } from './command-allowlist'
 import { planCommandTargets, type PlanCommandTargetHit } from './command-targets'
+import { readPlanConsoleCommand } from './console-command'
+import { CONSOLE_ENTRY } from '../console-commands'
 import { elementsAtPlannedEnd, judgeFreshness } from './freshness'
 import { EXPECTABLE_SIDE_EFFECTS, fakedKinds, fakedUpstream } from './expected-side-effects'
 import { listPlanReferences } from './references'
@@ -39,7 +41,7 @@ import { isRawEnvKey } from '@guren/server'
 import { envEntryProblem } from '../plugin-manifest'
 import { policyProviderName } from './scaffold-http'
 import { planMayPassNow, routeAnswersBefore } from './scaffold-tests'
-import { derivePlanTasks, type PlanTaskDerivation } from './tasks'
+import { derivePlanTasks, planCommandTasks, type PlanTaskDerivation } from './tasks'
 import {
   findDuplicatePlanIds,
   hasBaseline,
@@ -123,21 +125,22 @@ const APP_FACT_FINDINGS: ReadonlySet<string> = new Set(['plan:app-collision', 'p
 /**
  * The findings with the plan's own finished work settled: on a plan with a baseline, an
  * app-fact finding on an element freshness calls `built` (stamped at the state the plan
- * starts it from, read now as the plan leaves it) becomes a `pass`, and one on a validator
- * {@link unstampedValidatorsAtEnd} names becomes a warning. A draft has no stamp.
+ * starts it from, read now as the plan leaves it) becomes a `pass`, and one on an element
+ * {@link unstampedAtEnd} names becomes a warning. A draft has no stamp.
  */
 export function settleBuiltFindings(plan: PlanDraft | Plan, app: PlanAppState, checks: PlanCheckResult[]): { checks: PlanCheckResult[]; built: string[] } {
   if (!hasBaseline(plan)) return { checks, built: [] }
   const builtIds = new Set(judgeFreshness(plan, app).elements.filter((element) => element.basis === 'built').map((element) => element.id))
-  const unstampedValidators = unstampedValidatorsAtEnd(plan, app)
+  const unstamped = unstampedAtEnd(plan, app)
   const built = new Set<string>()
   const settled = checks.map((result) => {
     if (result.status !== 'fail' || !APP_FACT_FINDINGS.has(result.key) || result.elementId === undefined) return result
-    if (unstampedValidators.has(result.elementId)) {
+    const note = unstamped.get(result.elementId)
+    if (note) {
       const ja = result.translations?.ja
       return withJapanese(
-        { ...result, key: 'plan:app-unjudged', status: 'warn' as const, message: `${result.message} ${UNSTAMPED_VALIDATOR_NOTE.en}` },
-        ja && { message: `${ja.message}${UNSTAMPED_VALIDATOR_NOTE.ja}` },
+        { ...result, key: 'plan:app-unjudged', status: 'warn' as const, message: `${result.message} ${note.en}` },
+        ja && { message: `${ja.message}${note.ja}` },
       )
     }
     if (!builtIds.has(result.elementId)) return result
@@ -164,11 +167,36 @@ const UNSTAMPED_VALIDATOR_NOTE: Bilingual = {
  * a warning rather than a pass, since the plan's own work and someone else's same-named export
  * look alike there; `plan:scaffold` still refuses to write over an export.
  */
-function unstampedValidatorsAtEnd(plan: Plan, app: PlanAppState): Set<string> {
+function unstampedValidatorsAtEnd(plan: Plan, atEnd: ReadonlySet<string>): string[] {
   const stamped = plan.baseline.contextHash
-  if (plan.validators.length === 0 || plan.validators.some((validator) => Object.hasOwn(stamped, validator.id))) return new Set()
+  if (plan.validators.length === 0 || plan.validators.some((validator) => Object.hasOwn(stamped, validator.id))) return []
+  return plan.validators.filter((validator) => atEnd.has(validator.id)).map((validator) => validator.id)
+}
+
+const UNSTAMPED_COMMAND_NOTE: Bilingual = {
+  en: 'The baseline holds no hash for this command, which no behaviour ran when the plan was stamped, so whether this plan generated it cannot be told; the application reads as the plan leaves it.',
+  ja: 'ベースラインを記録した時点ではどの振る舞いもこのコマンドを実行していなかったため、ベースラインはこのコマンドのハッシュを持ちません。そのため、このプランが生成したコマンドかどうかは判断できません。アプリケーションは、プランが残す状態のとおりに読めます。',
+}
+
+/**
+ * The elements no stamp covers that the application reads as the plan leaves them, each with why
+ * its finding is a warning: the validators above, and a command a revision's behaviour came to run
+ * after the baseline (RFC 0046 §3), whose name only the file its own call writes declares. A
+ * baseline is never restamped, so a failure there would refuse every later approval of the plan.
+ */
+function unstampedAtEnd(plan: Plan, app: PlanAppState): Map<string, Bilingual> {
   const atEnd = elementsAtPlannedEnd(plan, app)
-  return new Set(plan.validators.filter((validator) => atEnd.has(validator.id)).map((validator) => validator.id))
+  const declared = isUnreadable(app.consoleCommands) ? app.knownConsoleCommands : app.consoleCommands
+  // Read off the declarations, since the section stays unreadable beside one signature that is no literal.
+  const ownAlone = (target: PlanAppTarget): boolean => {
+    const holders = declared.filter((entry) => entry.name === target.current)
+    return holders.length === 1 && holders[0]!.file === target.file
+  }
+  const commands = consoleCommandTargets(plan).filter((target) => !Object.hasOwn(plan.baseline.contextHash, target.id) && ownAlone(target))
+  return new Map<string, Bilingual>([
+    ...unstampedValidatorsAtEnd(plan, atEnd).map((id) => [id, UNSTAMPED_VALIDATOR_NOTE] as const),
+    ...commands.map((target) => [target.id, UNSTAMPED_COMMAND_NOTE] as const),
+  ])
 }
 
 export function validatePlan(plan: PlanDraft, app: PlanAppState): PlanCheckResult[] {
@@ -180,6 +208,8 @@ export function validatePlan(plan: PlanDraft, app: PlanAppState): PlanCheckResul
   checkCommandTargets(plan, app, results)
   checkInternalReferences(plan, index, results)
   checkTriggers(plan, index, results)
+  checkCommandBehaviours(plan, app, results)
+  checkOrders(plan, results)
   checkChangeConsistency(plan, results)
   checkEntryNames(plan, results)
   checkEnvDeclarations(plan, results)
@@ -219,7 +249,7 @@ function indexPlan(plan: PlanDraft): PlanIndex {
 
   for (const task of plan.tasks) {
     for (const behaviour of task.acceptance) {
-      push(index.acceptanceByRoute, behaviour.route, behaviour)
+      if (behaviour.route !== undefined) push(index.acceptanceByRoute, behaviour.route, behaviour)
     }
   }
   for (const route of plan.routes) push(index.routesByAction, route.action, route)
@@ -257,6 +287,13 @@ const TITLES: Record<string, string> = {
   'plan:flow-self-loop': 'Plan flows',
   'plan:trigger-kind': 'Plan triggers',
   'plan:expected-side-effect': 'Plan acceptance coverage',
+  'plan:behaviour-command': 'Plan command behaviours',
+  'plan:behaviour-command-task': 'Plan command behaviours',
+  'plan:command-reads-unstated': 'Plan command behaviours',
+  'plan:command-model-unwaited': 'Plan command behaviours',
+  'plan:command-expect': 'Plan command behaviours',
+  'plan:order-rows': 'Plan order expectations',
+  'plan:order-given': 'Plan order expectations',
 }
 
 /** {@link TITLES} in Japanese, plus the keys that have no English title and print as the key itself. */
@@ -287,6 +324,13 @@ const TITLES_JA: Record<string, string> = {
   'plan:flow-self-loop': 'プランのフロー',
   'plan:trigger-kind': '副作用のきっかけ',
   'plan:expected-side-effect': '受け入れ条件の網羅',
+  'plan:behaviour-command': 'コマンドの振る舞い',
+  'plan:behaviour-command-task': 'コマンドの振る舞い',
+  'plan:command-reads-unstated': 'コマンドの振る舞い',
+  'plan:command-model-unwaited': 'コマンドの振る舞い',
+  'plan:command-expect': 'コマンドの振る舞い',
+  'plan:order-rows': '並び順の期待',
+  'plan:order-given': '並び順の期待',
 }
 
 /** `result` with its Japanese replaced; `undefined` drops it, so the page falls back to the English. */
@@ -380,7 +424,8 @@ function checkCommandTargets(plan: PlanDraft, app: PlanAppState, results: PlanCh
   let derived: PlanTaskDerivation | undefined
   const derivation = (): PlanTaskDerivation => (derived ??= derivePlanTasks(plan, { apiOnly: app.apiOnly }))
   for (const { id, quoted, hits } of planCommandTargets(plan, app, derivation)) {
-    const commandsStep = derivation().tasks.flatMap((task) => task.steps).find((step) => step.kind === 'commands')?.id
+    // The step that runs this command: Foundation's, or the one of the task whose behaviours run it.
+    const commandsStep = derivation().tasks.flatMap((task) => task.steps).find((step) => step.kind === 'commands' && step.elementIds.includes(id))?.id
     results.push(
       finding('plan:command-target', 'fail', `The command ${quoted} runs before the steps that build what the plan adds: ${targetClauses(hits, commandsStep).join('; ')}.`, {
         elementId: id,
@@ -586,6 +631,213 @@ function checkTriggers(plan: PlanDraft, index: PlanIndex, results: PlanCheckResu
           }))
         }
       }
+    }
+  }
+}
+
+/** `ConsoleKernel.handle()` answers these itself, so `TestApp.console()` refuses them (RFC 0046 §1). */
+const KERNEL_ANSWERED_NAMES: ReadonlySet<string> = new Set(['help', '--help', '-h', 'list'])
+
+/** The expectations and the field only a request has, which a behaviour running a command cannot state. */
+const REQUEST_ONLY_EXPECTATIONS = ['status', 'redirect', 'inertia', 'errors'] as const
+
+const UNREAD_COMMAND: Record<'generator' | 'words' | 'module', Bilingual> = {
+  generator: {
+    en: 'is not a `make:command` call, so the plan writes no console command a test could run',
+    ja: 'は `make:command` の呼び出しではないため、テストで実行できるコンソールコマンドをプランが生成しません',
+  },
+  words: {
+    en: 'is a `make:command` call whose console name cannot be read',
+    ja: 'は `make:command` の呼び出しですが、コンソールコマンドの名前を読み取れません',
+  },
+  module: {
+    en: 'writes the command into a module, whose kernel registration no reader follows yet',
+    ja: 'はコマンドをモジュールに生成します。モジュールのコマンドの登録は、まだ読み取りの対象外です',
+  },
+}
+
+/**
+ * A behaviour that runs a console command (RFC 0046 §3): the element it names is a `make:command`
+ * call whose console name reads, in the project root, under a name of its own, and the behaviour
+ * states only what a command run can show. Of the application it reads only whether `src/console.ts`
+ * exists; a name the application already holds is `checkAgainstApp()`'s, as for every other target.
+ */
+function checkCommandBehaviours(plan: PlanDraft, app: PlanAppState, results: PlanCheckResult[]): void {
+  const calls = new Map(plan.commands.map((command) => [command.id, readPlanConsoleCommand(command.command)] as const))
+  // The generator runs once, in the task whose behaviours run the command: two tasks leave it no one step.
+  for (const [commandId, taskIds] of planCommandTasks(plan)) {
+    if (taskIds.length < 2 || !calls.has(commandId)) continue
+    const tasks = taskIds.map((id) => `"${id}"`).join(', ')
+    results.push(
+      finding('plan:behaviour-command-task', 'fail', `Behaviours of ${taskIds.length} tasks run "${commandId}" (${tasks}), and a command is generated in the one task whose behaviours run it.`, {
+        elementId: commandId,
+        section: 'commands',
+        suggestion: 'State every behaviour of the command in one task, or in tasks that name the same model as their entity.',
+        ja: {
+          message: `${taskIds.length} つのタスク（${tasks}）の振る舞いが「${commandId}」を実行しています。コマンドは、それを実行する振る舞いのタスク 1 つの中で生成されます。`,
+          suggestion: 'このコマンドの振る舞いは 1 つのタスクにまとめるか、entity に同じモデルを書いたタスクに置いてください。',
+        },
+      }),
+    )
+  }
+
+  // Advisory: a command that reads no model is a fair plan, and the derivation cannot tell.
+  for (const note of planCommandTasks(plan).size === 0 ? [] : derivePlanTasks(plan, { apiOnly: app.apiOnly }).notes) {
+    if (note.kind !== 'command-reads-unstated' && note.kind !== 'command-model-unwaited') continue
+    const [taskId, ...commandIds] = note.ids
+    const commands = commandIds.map((id) => `「${id}」`).join('、')
+    const unwaited = (note.unwaited ?? []).map((id) => `"${id}"`).join('、')
+    const message =
+      note.kind === 'command-reads-unstated'
+        ? `タスク "${taskId}" は ${commands} を実行しますが、プランにはコマンドが読むものを書けないため、このタスクは ${unwaited} の作業を待ちません。コマンドがそのタスクの作るモデルを読む場合は、振る舞いを書くタスクの entity にそのモデルを書いてください。そのタスクがモデルの変更を待つようになります。`
+        : `タスク "${taskId}" は ${commands} を実行し、entity のモデルは ${unwaited} が変更します。2 つのタスクが互いに依存していて、プランでは "${taskId}" が先にあるため、このタスクはモデルの変更を待ちません。コマンドの振る舞いは、モデルの変更より前に来ないタスクに書いてください。`
+    results.push(finding(note.kind === 'command-reads-unstated' ? 'plan:command-reads-unstated' : 'plan:command-model-unwaited', 'warn', note.message, { elementId: commandIds[0], section: 'commands', ja: { message } }))
+  }
+
+  // What is wrong with a command is said once, on the first behaviour that runs it.
+  const judged = new Set<string>()
+  const fail = (key: string, behaviour: PlanAcceptance, message: string, ja: Japanese, suggestion?: string): void => {
+    results.push(finding(key, 'fail', message, { elementId: behaviour.id, section: 'acceptance', suggestion, ja }))
+  }
+
+  for (const behaviour of plan.tasks.flatMap((task) => task.acceptance)) {
+    if (behaviour.command === undefined) {
+      if (behaviour.expect.exitCode !== undefined) {
+        fail('plan:command-expect', behaviour, `Behaviour "${behaviour.id}" expects an exit code, which only a console command has; it requests a route.`, {
+          message: `振る舞い「${behaviour.id}」は終了コードを期待していますが、終了コードがあるのはコンソールコマンドだけです。この振る舞いはルートをリクエストします。`,
+        })
+      }
+      continue
+    }
+
+    const stated = [
+      ...REQUEST_ONLY_EXPECTATIONS.filter((key) => behaviour.expect[key] !== undefined).map((key) => `expect.${key}`),
+      ...(behaviour.input === undefined ? [] : ['input']),
+    ]
+    if (stated.length > 0) {
+      fail('plan:command-expect', behaviour, `Behaviour "${behaviour.id}" runs a console command and states ${stated.join(', ')}, which only a request has.`, {
+        message: `振る舞い「${behaviour.id}」はコンソールコマンドを実行しますが、リクエストにしかない ${stated.join('、')} を書いています。`,
+        suggestion: 'コマンドの振る舞いに書けるのは expect.exitCode、expect.order、expect.database、expect.sideEffects です。input は書けません。',
+      }, 'A command behaviour states expect.exitCode, expect.order, expect.database and expect.sideEffects, and carries no input.')
+    }
+    if (behaviour.kind !== 'success' && behaviour.kind !== 'state') {
+      fail('plan:behaviour-command', behaviour, `Behaviour "${behaviour.id}" runs a console command and is of kind "${behaviour.kind}", which describes a request; a command behaviour is "success" or "state".`, {
+        message: `振る舞い「${behaviour.id}」はコンソールコマンドを実行しますが、種類「${behaviour.kind}」はリクエストについてのものです。コマンドの振る舞いの種類は "success" か "state" です。`,
+      })
+    }
+
+    if (behaviour.alreadyHolds === true) {
+      fail('plan:behaviour-command', behaviour, `Behaviour "${behaviour.id}" is marked "alreadyHolds" and runs a console command the plan itself generates, which nothing can run before that work.`, {
+        message: `振る舞い「${behaviour.id}」には "alreadyHolds" が付いていますが、実行するコンソールコマンドはこのプランが生成するもので、その作業の前には実行できません。`,
+      })
+    }
+
+    const call = calls.get(behaviour.command)
+    // An id no command declares is `plan:reference`'s, and a command the allowlist refuses `plan:command`'s.
+    if (call === undefined || ('unread' in call && call.unread === 'refused') || judged.has(behaviour.command)) continue
+    judged.add(behaviour.command)
+    const unread = 'unread' in call ? call.unread : call.module === undefined ? undefined : 'module'
+    if (unread !== undefined) {
+      const why = UNREAD_COMMAND[unread as keyof typeof UNREAD_COMMAND]
+      fail('plan:behaviour-command', behaviour, `Behaviour "${behaviour.id}" runs "${behaviour.command}", which ${why.en}.`, {
+        message: `振る舞い「${behaviour.id}」が実行する「${behaviour.command}」${why.ja}。`,
+        suggestion: '`guren make:command <Name> --command <name>` を、プロジェクト直下に生成する形で commands に書いてください。',
+      }, 'State it in `commands` as `guren make:command <Name> --command <name>`, written into the project root.')
+      continue
+    }
+    if ('unread' in call) continue
+    // `make:command` registers the class there and only warns when it cannot, so the command would never run.
+    if (app.consoleEntry === 'absent') {
+      fail('plan:behaviour-command', behaviour, `Behaviour "${behaviour.id}" runs "${behaviour.command}", and the application has no ${CONSOLE_ENTRY}, where a generated command is registered.`, {
+        message: `振る舞い「${behaviour.id}」は「${behaviour.command}」を実行しますが、生成したコマンドを登録する ${CONSOLE_ENTRY} がアプリケーションにありません。`,
+        suggestion: `${CONSOLE_ENTRY} で ConsoleKernel を作ってエクスポートしてください。`,
+      }, `Create ${CONSOLE_ENTRY} exporting a ConsoleKernel.`)
+    }
+    if (KERNEL_ANSWERED_NAMES.has(call.name)) {
+      fail('plan:behaviour-command', behaviour, `Behaviour "${behaviour.id}" runs the console command "${call.name}", which the kernel answers itself, so no generated command runs under that name.`, {
+        message: `振る舞い「${behaviour.id}」が実行するコンソールコマンド「${call.name}」は、カーネル自身が応答する名前です。生成したコマンドがその名前で実行されることはありません。`,
+      })
+    }
+    for (const other of plan.commands) {
+      const competitor = other.id === behaviour.command ? undefined : calls.get(other.id)
+      if (competitor === undefined) continue
+      if ('unread' in competitor) {
+        // A call the reader cannot place still runs, and may register this name or write this class.
+        if (competitor.unread === 'words') {
+          fail('plan:behaviour-command', behaviour, `Behaviour "${behaviour.id}" runs the console command "${call.name}", and "${other.id}" is a \`make:command\` call whose console name cannot be read, so nothing says it writes another one.`, {
+            message: `振る舞い「${behaviour.id}」はコンソールコマンド「${call.name}」を実行しますが、「${other.id}」は名前を読み取れない \`make:command\` の呼び出しです。別のコマンドを生成するとは言い切れません。`,
+          })
+        }
+      } else if (competitor.name === call.name) {
+        fail('plan:behaviour-command', behaviour, `Behaviour "${behaviour.id}" runs the console command "${call.name}", which "${other.id}" also writes; a kernel registers one command under a name.`, {
+          message: `振る舞い「${behaviour.id}」が実行するコンソールコマンド「${call.name}」は、「${other.id}」も生成します。カーネルが 1 つの名前で登録できるコマンドは 1 つです。`,
+        })
+      } else if (competitor.className === call.className && competitor.module === undefined) {
+        fail('plan:behaviour-command', behaviour, `Behaviour "${behaviour.id}" runs "${behaviour.command}", and "${other.id}" writes the same class, ${call.className}, into the same file, so one call replaces the other's command or is refused.`, {
+          message: `振る舞い「${behaviour.id}」が実行する「${behaviour.command}」と「${other.id}」は、同じクラス ${call.className} を同じファイルに生成します。片方がもう片方のコマンドを上書きするか、生成を断られます。`,
+        })
+      }
+    }
+  }
+}
+
+/**
+ * An `expect.order` (RFC 0046 §3) reads its rows from where the behaviour's target puts them: the
+ * lines of a command's output, a prop of the page a route renders, or the JSON body of one that renders none.
+ */
+function checkOrders(plan: PlanDraft, results: PlanCheckResult[]): void {
+  const views = new Map(plan.views.map((view) => [view.id, view]))
+  for (const behaviour of plan.tasks.flatMap((task) => task.acceptance)) {
+    const order = behaviour.expect.order
+    if (order === undefined) continue
+    const fail = (message: string, ja: string): void => {
+      results.push(finding('plan:order-rows', 'fail', `Behaviour "${behaviour.id}" ${message}`, {
+        elementId: behaviour.id,
+        section: 'acceptance',
+        ja: { message: `振る舞い「${behaviour.id}」${ja}` },
+      }))
+    }
+    const command = behaviour.command !== undefined
+    const page = behaviour.expect.inertia
+
+    if ('lines' in order.rows) {
+      const { fields } = order.rows.lines
+      if (!command) fail('reads its rows from printed lines, which only a console command writes; it requests a route.', 'は出力の行から並びを読みますが、行を出力するのはコンソールコマンドだけです。この振る舞いはルートをリクエストします。')
+      const repeated = fields.find((field, index) => fields.indexOf(field) !== index)
+      if (repeated !== undefined) fail(`names the field "${repeated}" twice in its lines.`, `は、行のフィールド「${repeated}」を二度書いています。`)
+      for (const { key } of order.by) {
+        if (!fields.includes(key)) fail(`orders by "${key}", which is not one of the fields of its lines (${fields.join(', ')}).`, `は「${key}」で並べますが、行のフィールド (${fields.join('、')}) にありません。`)
+      }
+    } else if ('prop' in order.rows) {
+      const [first] = order.rows.prop.split('.')
+      const view = page === undefined ? undefined : views.get(page)
+      if (command) {
+        fail(`reads its rows from the prop "${order.rows.prop}", and a console command answers with printed lines.`, `は prop「${order.rows.prop}」から並びを読みますが、コンソールコマンドが返すのは出力の行です。`)
+      } else if (page === undefined) {
+        fail(`reads its rows from the prop "${order.rows.prop}" and expects no page (expect.inertia), so nothing says which page holds it.`, `は prop「${order.rows.prop}」から並びを読みますが、期待するページ (expect.inertia) がないため、どのページの prop かが決まりません。`)
+      } else if (view && !view.props.some((prop) => prop.name === first)) {
+        fail(`reads its rows from the prop "${order.rows.prop}", and the page "${view.page}" declares no prop "${first}".`, `は prop「${order.rows.prop}」から並びを読みますが、ページ「${view.page}」に「${first}」という prop がありません。`)
+      }
+    } else if (command || page !== undefined) {
+      fail(
+        command ? 'reads its rows from a JSON body, and a console command answers with printed lines.' : 'reads its rows from a JSON body and expects a page (expect.inertia), whose rows are a prop.',
+        command ? 'は JSON のボディから並びを読みますが、コンソールコマンドが返すのは出力の行です。' : 'は JSON のボディから並びを読みますが、ページ (expect.inertia) を期待しています。ページの行は prop から読みます。',
+      )
+    }
+
+    const twice = order.by.find((entry, index) => order.by.findIndex((other) => other.key === entry.key) !== index)
+    if (twice) fail(`orders by "${twice.key}" twice.`, `は「${twice.key}」での並びを二度書いています。`)
+
+    if (behaviour.given.length === 0) {
+      results.push(finding('plan:order-given', 'warn', `Behaviour "${behaviour.id}" expects an order and gives no rows; a test passes an order only on rows that could have broken it.`, {
+        elementId: behaviour.id,
+        section: 'acceptance',
+        suggestion: 'Give rows inserted in another order than the expected one, with a tie on every key before the last.',
+        ja: {
+          message: `振る舞い「${behaviour.id}」は並び順を期待していますが、行の準備 (given) がありません。並び順のテストは、順序を崩しうる行があって初めて通ります。`,
+          suggestion: '期待する順とは別の順で挿入した行を、最後のキーより前の各キーが同じ値になる組を含めて書いてください。',
+        },
+      }))
     }
   }
 }
@@ -941,6 +1193,7 @@ const NOUN_JA: Record<string, string> = {
   'environment key': '環境変数',
   'navigation entry for route': 'ナビゲーションエントリ',
   page: 'ページ',
+  'console command': 'コンソールコマンド',
   table: 'テーブル',
   column: 'カラム',
   action: 'アクション',
@@ -1040,6 +1293,7 @@ const APP_SECTION_JA: Record<string, string> = {
   env: '環境変数',
   navigation: 'ナビゲーション',
   pages: 'ページ',
+  'console commands': 'コンソールコマンド',
   tables: 'テーブル',
   actions: 'アクション',
   routes: 'ルート',
@@ -1096,9 +1350,9 @@ function withSection<T>(
 function checkAgainstApp(plan: PlanDraft, app: PlanAppState, results: PlanCheckResult[]): void {
   const targets = namedTargets(plan)
   for (const appSection of NAMED_APP_SECTIONS) {
-    // A `defineEnv()` or navigation file the reader cannot read whole is a legitimate shape, so it warns only a plan stating one.
-    if ((appSection === 'env' || appSection === 'navigation') && !targets.some((target) => target.appSection === appSection)) continue
-    withSection(appSection, app[appSection], results, (entries) => {
+    // A `defineEnv()` or navigation file, or a command's signature, the reader cannot read whole is a legitimate shape, so it warns only a plan stating one.
+    if ((appSection === 'env' || appSection === 'navigation' || appSection === 'consoleCommands') && !targets.some((target) => target.appSection === appSection)) continue
+    withSection(appSectionWords(appSection), app[appSection], results, (entries) => {
       for (const target of targets) {
         if (target.appSection !== appSection) continue
         const { names, ...placement } = target.perRoot
@@ -1107,6 +1361,10 @@ function checkAgainstApp(plan: PlanDraft, app: PlanAppState, results: PlanCheckR
         const unconfirmedBecause = appSection === 'validators' ? VALIDATORS_LOWER_BOUND : undefined
         checkTarget({ ...target, ...placement, unconfirmedBecause }, names, results)
       }
+    }, () => {
+      if (appSection !== 'consoleCommands') return
+      // A name a signature that did read registers is a collision whatever the unread ones hold.
+      for (const target of targets) if (target.appSection === appSection) checkTarget(target, appNames(app.knownConsoleCommands), results)
     })
   }
 
@@ -1480,7 +1738,7 @@ function checkRedRuns(plan: PlanDraft, app: PlanAppState, results: PlanCheckResu
     if (!step?.verify.includes('tests:fail')) continue
     for (const behaviour of plan.tasks.flatMap((intent) => intent.acceptance)) {
       if (behaviour.alreadyHolds !== true || !step.acceptanceIds.includes(behaviour.id)) continue
-      const route = routes.get(behaviour.route)
+      const route = behaviour.route === undefined ? undefined : routes.get(behaviour.route)
       if (!route) continue
       const before = routeAnswersBefore(plan, derivation, task, route)
       const unheld = (why: Bilingual, suggestion: Bilingual): void => {

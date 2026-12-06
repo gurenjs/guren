@@ -2,7 +2,7 @@ import { Hono } from 'hono'
 import type { MiddlewareHandler, ExecutionContext } from 'hono'
 import { Router, type RouteDefinition } from '../mvc/Router'
 import { BootSequence } from './boot-sequence'
-import { loadPrototypeFixture, PROTOTYPE_FIXTURE_BINDING, type PrototypeFixtureLoader } from '../mvc/prototype'
+import { loadPrototypeFixture, PROTOTYPE_FIXTURE_BINDING, PROTOTYPE_FIXTURE_LOADER_BINDING, prototypeInProduction, prototypeLoader, type PrototypeOption } from '../mvc/prototype'
 import { Container, mountModuleRoutes, type ServiceProvider, type GurenModule } from '../container'
 import { ProviderManager, type ServiceProviderConstructor } from '../container/ServiceProvider'
 import { AuthManager, DEFAULT_GUARD, DEFAULT_PROVIDER } from '../auth/AuthManager'
@@ -180,10 +180,11 @@ export interface ApplicationOptions {
   readonly hostAuthorization?: HostAuthorizationOptions | false
   /**
    * The fixture module routes registered with the `prototype` handler answer
-   * from (RFC 0021): `() => import('../resources/js/prototype/index.js')`.
+   * from (RFC 0021): `() => import('../resources/js/prototype/index.js')`, or
+   * `{ load, inProduction: 'skip' }` to boot in production with those routes dark (RFC 0040 §5).
    * Loaded at boot only when such a route exists.
    */
-  readonly prototype?: PrototypeFixtureLoader
+  readonly prototype?: PrototypeOption
   /**
    * App-wide Inertia rendering defaults, bound as `inertia.document` and
    * `inertia.ssrRenderer` on this app's container (RFC 0023 §1) and read by
@@ -303,6 +304,8 @@ export class Application {
   private autoSessionAttached = false
   private readonly cookielessAuthPaths = new Set<string>()
   private readonly agentEndpointPaths = new Set<string>()
+  private darkRoutes: Array<{ method: string; path: string; name?: string }> = []
+  private prototypeFixtureDeferred = false
   /** {@link configDefinitions} with where each was listed, which ConfigServiceProvider's errors name. */
   readonly configEntries: ReadonlyArray<ConfiguredDefinition>
   private routeRegistration?: BootSequence
@@ -529,7 +532,24 @@ export class Application {
   async mountRoutes(): Promise<void> {
     await this.registerRoutes()
     await this.preparePrototypeRoutes()
-    this.router.mount(this.hono, { container: this.container })
+    this.router.mount(this.hono, { container: this.container, darkPrototypes: this.darkRoutes.length > 0 })
+  }
+
+  /**
+   * The routes still on their fixture that this process does not serve: a production boot under
+   * `prototype: { inProduction: 'skip' }`. Empty before routes are mounted, and wherever fixtures are served.
+   */
+  darkPrototypeRoutes(): ReadonlyArray<{ method: string; path: string; name?: string }> {
+    return this.darkRoutes
+  }
+
+  /**
+   * Load the prototype fixture on the first request that reads it rather than at boot (RFC 0040 §5), so a boot
+   * evaluates no fixture. `TestApp.fromApp(app, { prototypeFixtures: false })` calls it; after boot it changes nothing.
+   * An entry the fixture lacks then fails that request instead of the boot.
+   */
+  deferPrototypeFixture(): void {
+    this.prototypeFixtureDeferred = true
   }
 
   /** Runs the registrars once; `introspect()` stops here, since mounting refuses an unregistered alias it reports. */
@@ -550,7 +570,6 @@ export class Application {
    * production refusal; `GUREN_PROTOTYPE_ROUTES=1` overrides it deliberately.
    */
   private async preparePrototypeRoutes(): Promise<void> {
-    if (this.container.has(PROTOTYPE_FIXTURE_BINDING)) return
     const routes = this.router.definitions().filter((route) => route.prototype)
     if (routes.length === 0) return
 
@@ -564,13 +583,23 @@ export class Application {
     }
 
     if (typeof process !== 'undefined' && process.env.NODE_ENV === 'production' && process.env.GUREN_PROTOTYPE_ROUTES !== '1') {
+      if (this.options.prototype !== undefined && prototypeInProduction(this.options.prototype) === 'skip') {
+        // The fixture is never evaluated: these routes answer as paths nothing registers.
+        const warned = this.darkRoutes.length > 0
+        this.darkRoutes = routes.map((route) => ({ method: route.method, path: route.path, ...(route.name ? { name: route.name } : {}) }))
+        if (!warned) console.warn(`[guren] ${routes.length} route(s) on the prototype fixture are not served in production and answer 404: ${routes.map(describe).join(', ')}.`)
+        return
+      }
       throw new Error(
         `${routes.length} route(s) still answer from the prototype fixture (${routes.map(describe).join(', ')}), `
           + 'whose state is shared by every request of this process. Replace them with controllers before deploying, '
+          + "pass `prototype: { load, inProduction: 'skip' }` to createApp() to answer them with 404 until they are, "
           + 'or set GUREN_PROTOTYPE_ROUTES=1 to run a deliberately fixture-backed server.',
       )
     }
 
+    // A retry after a failed mount reuses the bound fixture, judged against the production rule above first.
+    if (this.container.has(PROTOTYPE_FIXTURE_BINDING) || this.container.has(PROTOTYPE_FIXTURE_LOADER_BINDING)) return
     if (!this.options.prototype) {
       throw new Error(
         `Route ${describe(routes[0]!)} uses the prototype handler, but createApp() has no \`prototype\` option. `
@@ -578,16 +607,34 @@ export class Application {
       )
     }
 
-    const fixture = await loadPrototypeFixture(this.options.prototype)
-    const missing = routes.filter((route) => typeof fixture.routes[route.name!] !== 'function')
-    if (missing.length > 0) {
-      throw new Error(
-        `The prototype fixture has no entry for ${missing.map(describe).join(', ')}. `
-          + 'Add the route name to `routes` in resources/js/prototype/index.ts, or replace the handler with a controller.',
-      )
+    const option = this.options.prototype
+    const load = async () => {
+      const fixture = await loadPrototypeFixture(prototypeLoader(option))
+      // Read again: a deferred load runs after a retried mount may have registered other routes.
+      const missing = this.router.definitions().filter((route) => route.prototype && typeof fixture.routes[route.name!] !== 'function')
+      if (missing.length > 0) {
+        throw new Error(
+          `The prototype fixture has no entry for ${missing.map(describe).join(', ')}. `
+            + 'Add the route name to `routes` in resources/js/prototype/index.ts, or replace the handler with a controller.',
+        )
+      }
+      this.container.instance(PROTOTYPE_FIXTURE_BINDING, fixture)
+      return fixture
     }
 
-    this.container.instance(PROTOTYPE_FIXTURE_BINDING, fixture)
+    if (this.prototypeFixtureDeferred) {
+      // One load shared by concurrent first requests; a failed one is tried again by the next.
+      let pending: Promise<unknown> | undefined
+      this.container.instance(PROTOTYPE_FIXTURE_LOADER_BINDING, () => {
+        pending ??= load().catch((error: unknown) => {
+          pending = undefined
+          throw error
+        })
+        return pending
+      })
+      return
+    }
+    await load()
   }
 
   use(path: string, ...middleware: MiddlewareHandler[]): void {
@@ -662,6 +709,7 @@ export class Application {
       modules: this.options.modules ?? [],
       authOptions: this.options.auth,
       hasBootCallback: this.options.boot !== undefined,
+      ...(this.options.prototype !== undefined ? { prototypeInProduction: prototypeInProduction(this.options.prototype) } : {}),
     })
   }
 
