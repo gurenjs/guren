@@ -310,9 +310,11 @@ screens タスクの `pages` ステップでは、`guren check` の後に `build
 
 screens タスクの `pages` ステップは `plan:scaffold` で書けます。作るルートのうち、アクションを entity のタスクが完了させるものは、その entity の routes ファイル（`routes/<collection>.ts`）に `prototype` ハンドラーで書かれます。名前、メソッド、パス、`auth` ミドルウェア、契約のスキーマは付きますが、`bind` とエージェントのツールは付きません。書いたファイルは、エントリの registrar の先頭から呼ばれるようになります。このステップが完了させるバリデーターは、その entity のバリデーターファイルに書かれます。`guren add prototype` が書くフィクスチャのモジュールと `createApp({ prototype })` のローダーが無いアプリでは、何も書かずに拒否します。ほかのタスク、モジュール、既存の entity のルートと、モジュールのバリデーターは書かずに一覧に出すので、このステップで手で書きます。entity 側の scaffold ステップはどちらのファイルも書かないので、その entity のほかのルートとバリデーターは `http` ステップで書きます。
 
+同じ実行で、ページのデータ型とフィクスチャも書きます。作る view の props が名指しする追加 resource ごとに、計画の fields から `resources/js/types/<Model>.ts` の `<Model>Data` を書きます。`Data.<Name>` は resource ができるまで存在しないので、ページはその prop をこのデータ型で型付けします。フィクスチャには、データ型ごとに 3 行の seed と、登録したルートごとのエントリを書きます。ページを返すエントリは、resource の prop を seed から埋めます。配列なら一覧をそのまま渡し、単数ならルートの 1 つのパラメーターで 1 行を探します。redirect は、`to` と形の合う名前付きの `GET` ルートへ飛ばします。候補は、この実行で登録するルートと `.guren/routes.gen.ts` に載っているルートです。合うものが無いときと、`to` にクエリが付いているときは、パスで飛ばします。書けない値は `resources/js/prototype/unwritten.ts` の `unwritten()` を呼ぶ形にします。型チェックは通り、画面を開いたときに例外を投げます。データ型のファイルがすでにあって型を export していれば（`make:feature --prototype` が書いたものなど）、そのまま残します。`definePrototype()` に、オブジェクトを返す `state` と `routes` のオブジェクトが無いフィクスチャと、seed のキーや登録するルートのエントリをすでに持っているフィクスチャでは拒否します。あとで entity の scaffold ステップが resource を書くときは、このデータ型を payload の型引数にします。そのため `toArray()` が画面と合わなくなると、型チェックで落ちます。
+
 その `http` ステップで、各ルートを昇格させます。`prototype` の代わりにアクションを書き、計画にある `bind` と `agent` のオプションを足して、それらが指すものを import します。ファイルが screens タスクの書いたままなら、すべてのルートを昇格させた後の形を `plan:next` が表示します。変更レーンが昇格として読むのはこの編集だけなので、ファイルのほかの部分は変えないでください。
 
-`screens` を持つ計画は `planVersion` を `5` にします。`plan:revise` で `screens` を付けると、計画は `5` に上がります。`plan:scaffold` が screens タスクについて書くのは、`tests` ステップのテストの雛形と、`pages` ステップのルートとバリデーターです。フィクスチャのエントリとページのデータ型はまだ書かず、提案中の計画の画面を作って承認前に確かめるコマンドもまだありません。そのため `guren plan --print-prompt` は、`screens` を書かないよう指示します。
+`screens` を持つ計画は `planVersion` を `5` にします。`plan:revise` で `screens` を付けると、計画は `5` に上がります。`plan:scaffold` が screens タスクについて書くのは、`tests` ステップのテストの雛形と、`pages` ステップのページ以外のすべてです。提案中の計画の画面を作って承認前に確かめるコマンドは、まだありません。そのため `guren plan --print-prompt` は、`screens` を書かないよう指示します。
 
 ## コマンド
 

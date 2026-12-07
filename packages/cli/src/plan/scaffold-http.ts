@@ -72,7 +72,7 @@ const GLOBAL_TYPES = new Set(['Array', 'ReadonlyArray', 'Record', 'Date'])
  * the file would have to import (`UserResourceData`), it does not parse as one type, or it holds
  * a comment, which would swallow the `,` written after the type in `toArray()`.
  */
-function unwritableType(text: string): string | undefined {
+export function unwritableType(text: string): string | undefined {
   const file = parseSourceFile(`type Planned = ${text}\n`, 'payload.ts')
   const alias = file?.program.body.length === 1 ? file.program.body[0] : undefined
   if (alias?.type !== 'TSTypeAliasDeclaration') return `its field type \`${text}\` does not parse as one type`
@@ -271,6 +271,7 @@ export function buildPlanResourceSource(
   columns: readonly PlanColumn[],
   dialect: SchemaDialect,
   unwritten: PlanScaffoldUnwritten[],
+  dataType?: { name: string; specifier: string },
 ): string {
   const primary = columns.filter((column) => column.primaryKey)
   let stubbed = false
@@ -291,6 +292,7 @@ export function buildPlanResourceSource(
     dataFields: resource.fields.map((field) => `${quoteObjectKey(field.name)}: ${field.type}`),
     toArrayFields: resource.fields.map((field, index) => `${quoteObjectKey(field.name)}: ${values[index]},`),
     ...(stubbed ? { declarations: unmappedDeclaration(resource.name) } : {}),
+    ...(dataType ? { dataType } : {}),
   })
 }
 

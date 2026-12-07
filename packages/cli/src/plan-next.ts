@@ -667,12 +667,10 @@ function scaffoldLines(step: PlanNextStep, scaffold: NonNullable<PlanNextStep['s
     return lines
   }
   if (step.kind === 'pages') {
-    if (scaffold.writes.length > 0) {
-      lines.push(
-        `  It writes each entity's routes file with the routes this step creates on the prototype handler, calls it first from the entry registrar, and writes the validators those routes and forms name: ${scaffold.writes.join(', ')}`,
-        '  Then write the pages, and a fixture entry per route in resources/js/prototype/index.ts.',
-      )
-    }
+    lines.push(
+      `  It writes each entity's routes file with the routes this step creates on the prototype handler, calls it first from the entry registrar, writes the validators those routes and forms name${scaffold.writes.length > 0 ? ` (${scaffold.writes.join(', ')})` : ''}, a data type under resources/js/types/ per resource a page's prop names, and the fixture's seed and an entry per route in resources/js/prototype/index.ts.`,
+      '  Then write the pages, typing such a prop with its data type rather than Data.<Name>, which exists once the resource does, and replace each unwritten() call the fixture entries make.',
+    )
     if (scaffold.leaves.length > 0) lines.push(`  It does not write ${scaffold.leaves.join(', ')}; write them by hand in this step.`)
     return lines
   }
