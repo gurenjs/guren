@@ -510,6 +510,14 @@ function ensureBuild(
       config.ssr.noExternal = true
     }
 
+    // Vite keeps `process.env` in server builds, so bundled CommonJS such as
+    // react-dom would carry its development and production builds both and
+    // pick one at run time. The value is Vite's own client-build expression.
+    const nodeEnv = process.env.NODE_ENV || env?.mode
+    if (nodeEnv) {
+      config.define['process.env.NODE_ENV'] ??= JSON.stringify(nodeEnv)
+    }
+
     if (config.build.outDir === undefined) {
       config.build.outDir = options.ssrOutDir
     }

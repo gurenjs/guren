@@ -67,6 +67,59 @@ describe('gurenVitePlugin', () => {
   })
 })
 
+describe('process.env.NODE_ENV in the SSR build', () => {
+  function withNodeEnv(value: string | undefined, run: () => void) {
+    const previous = process.env.NODE_ENV
+    if (value === undefined) delete process.env.NODE_ENV
+    else process.env.NODE_ENV = value
+    try {
+      run()
+    } finally {
+      if (previous === undefined) delete process.env.NODE_ENV
+      else process.env.NODE_ENV = previous
+    }
+  }
+
+  it('defines it from NODE_ENV for the SSR build', () => {
+    withNodeEnv('production', () => {
+      const config: Record<string, any> = {}
+      gurenVitePlugin().config?.(config, { command: 'build', mode: 'development', isSsrBuild: true })
+
+      expect(config.define['process.env.NODE_ENV']).toBe('"production"')
+    })
+  })
+
+  it('falls back to the mode when NODE_ENV is unset', () => {
+    withNodeEnv(undefined, () => {
+      const config: Record<string, any> = {}
+      gurenVitePlugin().config?.(config, { command: 'build', mode: 'staging', isSsrBuild: true })
+
+      expect(config.define['process.env.NODE_ENV']).toBe('"staging"')
+    })
+  })
+
+  it('keeps a define the app sets', () => {
+    withNodeEnv('production', () => {
+      const config: Record<string, any> = { define: { 'process.env.NODE_ENV': '"custom"' } }
+      gurenVitePlugin().config?.(config, { command: 'build', mode: 'production', isSsrBuild: true })
+
+      expect(config.define['process.env.NODE_ENV']).toBe('"custom"')
+    })
+  })
+
+  it('leaves the client build and the dev server alone', () => {
+    withNodeEnv('production', () => {
+      const client: Record<string, any> = {}
+      gurenVitePlugin().config?.(client, { command: 'build', mode: 'production' })
+      const serve: Record<string, any> = {}
+      gurenVitePlugin().config?.(serve, { command: 'serve', mode: 'development' })
+
+      expect(client.define).not.toHaveProperty(['process.env.NODE_ENV'])
+      expect(serve.define).not.toHaveProperty(['process.env.NODE_ENV'])
+    })
+  })
+})
+
 describe('the manualChunks option', () => {
   const splitZod = (id: string) => (id.includes('/node_modules/zod/') ? 'zod' : undefined)
 
