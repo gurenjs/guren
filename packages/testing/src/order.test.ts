@@ -71,7 +71,7 @@ describe('assertOrdered on a console result', () => {
         'Order violated: publishedAt asc, at rows 1 and 2',
         '  1: 12\\tFriday\\t2026-12-11T09:00:00.000Z',
         '  2: 14\\tThursday, later\\t2026-12-10T09:00:00.000Z',
-        'guren:order {"outcome":"violated","key":"publishedAt","at":1,"rows":["12\\tFriday\\t2026-12-11T09:00:00.000Z","14\\tThursday, later\\t2026-12-10T09:00:00.000Z"]}',
+        'guren:order {"outcome":"violated","key":"publishedAt","direction":"asc","at":1,"rows":["12\\tFriday\\t2026-12-11T09:00:00.000Z","14\\tThursday, later\\t2026-12-10T09:00:00.000Z"]}',
       ].join('\n'),
     )
   })
@@ -291,7 +291,7 @@ describe('assertOrdered on a response', () => {
       '  1: {"id":3}',
       '  2: {"id":5}',
     ])
-    expect(payloadOf(message)).toEqual({ outcome: 'violated', key: 'id', at: 1, rows: ['{"id":3}', '{"id":5}'] })
+    expect(payloadOf(message)).toEqual({ outcome: 'violated', key: 'id', direction: 'desc', at: 1, rows: ['{"id":3}', '{"id":5}'] })
   })
 
   it('should read rows from the JSON body, by path or as the body itself', async () => {

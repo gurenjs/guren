@@ -24,6 +24,12 @@ const ACCEPTANCE_ID_PREFIX = 'AC-'
  */
 export const SKELETON_BOOT_FAILED = 'Application boot failed:'
 
+/** `ORDER_PAYLOAD_PREFIX` of `@guren/testing`'s `order.ts`, which the CLI cannot import; a test pins the two. */
+export const ORDER_PAYLOAD_PREFIX = 'guren:order '
+
+/** `ROW_DISPLAY_LIMIT` of `order.ts`, pinned by the same test: a longer row is no payload `assertOrdered()` wrote. */
+export const ORDER_ROW_MAX_CHARS = 512
+
 /** An acceptance id by shape alone, the one grammar `plan:verify` and the docs checks read ids with. */
 export function isAcceptanceId(token: string): boolean {
   return token.startsWith(ACCEPTANCE_ID_PREFIX) && ID_PATTERN.test(token)
@@ -43,18 +49,34 @@ class JunitReportError extends Error {
 export type AcceptanceStatus = 'pending' | 'failing' | 'passing'
 export type AcceptanceCaseOutcome = 'passed' | 'failed' | 'skipped'
 
+/** The `guren:order` line of a failed `assertOrdered()` (RFC 0046 §4), as `@guren/testing`'s `OrderFailure`. */
+export interface OrderReport {
+  outcome: 'violated' | 'unexercised' | 'unreadable'
+  key?: string
+  /** The direction the broken key was asserted in; on a violated order only. */
+  direction?: 'asc' | 'desc'
+  /** 1-based number of the row the failure is at: the earlier row of a violated pair. */
+  at?: number
+  rows: string[]
+  reason?: string
+}
+
 export interface AcceptanceCase {
   /** `describe` names outermost first, then the test's own, joined by ` > `. */
   title: string
   /** As Bun wrote it: relative to the directory `bun test` ran in, or absolute if the path given was. */
   file: string
   outcome: AcceptanceCaseOutcome
+  /** Absent on Bun 1.3.x, whose report carries no failure message. */
+  order?: OrderReport
 }
 
 export interface AcceptanceBehaviourStatus {
   id: string
   status: AcceptanceStatus
   cases: AcceptanceCase[]
+  /** The first of its failed cases' order failures. */
+  order?: OrderReport
 }
 
 export type AcceptanceError =
@@ -114,6 +136,7 @@ export function acceptanceStatus(junit: string | undefined, declaredIds: readonl
       if (isDeclared) {
         // A behaviour's own object, since `cases` reaches a caller and every field is writable.
         const entry: AcceptanceCase = { title, file: junitCase.file, outcome: junitCase.outcome }
+        if (junitCase.order) entry.order = { ...junitCase.order, rows: [...junitCase.order.rows] }
         const list = casesById.get(token)
         if (list) list.push(entry)
         else casesById.set(token, [entry])
@@ -132,7 +155,8 @@ export function acceptanceStatus(junit: string | undefined, declaredIds: readonl
     const own = casesById.get(id) ?? []
     const files = [...new Set(own.map((entry) => entry.file))]
     if (files.length > 1) errors.push({ kind: 'id-in-several-files', id, files })
-    return { id, status: statusOf(own), cases: own }
+    const order = own.find((entry) => entry.order !== undefined)?.order
+    return { id, status: statusOf(own), cases: own, ...(order ? { order } : {}) }
   })
 
   return errors.length > 0 ? { state: 'invalid', errors, observed: behaviours } : { state: 'judged', behaviours }
@@ -174,6 +198,7 @@ interface JunitCase {
   title: () => string
   file: string
   outcome: AcceptanceCaseOutcome
+  order?: OrderReport
 }
 
 const REPORT_EXTRAS = ['properties', 'system-out', 'system-err']
@@ -233,9 +258,13 @@ function readJunitCases(text: string): JunitCase[] {
 
 function readCase(element: XmlElement, describes: readonly string[], inherited: ReadonlySet<string>): JunitCase {
   let outcome: AcceptanceCaseOutcome = 'passed'
+  let order: OrderReport | undefined
   for (const child of allowedChildren(element)) {
-    if (child.name === 'failure' || child.name === 'error') outcome = 'failed'
-    else if (child.name === 'skipped' && outcome === 'passed') outcome = 'skipped'
+    if (child.name === 'failure' || child.name === 'error') {
+      outcome = 'failed'
+      const message = child.attributes.get('message')
+      order ??= message === undefined ? undefined : readOrderPayload(message)
+    } else if (child.name === 'skipped' && outcome === 'passed') outcome = 'skipped'
   }
   const name = requiredAttribute(element, 'name')
   const own = bracketedTokens(name)
@@ -244,7 +273,51 @@ function readCase(element: XmlElement, describes: readonly string[], inherited: 
     title: () => [...describes, name].join(' > '),
     file: requiredAttribute(element, 'file'),
     outcome,
+    ...(order ? { order } : {}),
   }
+}
+
+/**
+ * The message's last line, when it opens with the prefix and holds the shape `assertOrdered()` writes
+ * there. Anything else is no order failure, never a blocked report: a test may throw any message.
+ */
+export function readOrderPayload(message: string): OrderReport | undefined {
+  const line = message.trimEnd().split('\n').pop() ?? ''
+  if (!line.startsWith(ORDER_PAYLOAD_PREFIX)) return undefined
+  let value: unknown
+  try {
+    value = JSON.parse(line.slice(ORDER_PAYLOAD_PREFIX.length))
+  } catch {
+    return undefined
+  }
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined
+  const { outcome, key, direction, at, rows, reason, ...rest } = value as Record<string, unknown>
+  if (Object.keys(rest).length > 0) return undefined
+  if (key !== undefined && typeof key !== 'string') return undefined
+  if (reason !== undefined && typeof reason !== 'string') return undefined
+  if (direction !== undefined && direction !== 'asc' && direction !== 'desc') return undefined
+  if (at !== undefined && !(typeof at === 'number' && Number.isSafeInteger(at) && at >= 1)) return undefined
+  if (!Array.isArray(rows) || !rows.every((row) => isBoundedText(row, ORDER_ROW_MAX_CHARS))) return undefined
+  // Each outcome as `order.ts` writes it: `judge()` for the first two, `unreadable()` for the last.
+  const shaped =
+    outcome === 'violated'
+      ? key !== undefined && direction !== undefined && at !== undefined && rows.length === 2 && reason === undefined
+      : outcome === 'unexercised'
+        ? key !== undefined && reason !== undefined && direction === undefined && at === undefined && rows.length === 0
+        : outcome === 'unreadable' && reason !== undefined && direction === undefined && rows.length <= 1
+  if (!shaped) return undefined
+  return {
+    outcome: outcome as OrderReport['outcome'],
+    ...(key === undefined ? {} : { key }),
+    ...(direction === undefined ? {} : { direction }),
+    ...(at === undefined ? {} : { at }),
+    rows: rows as string[],
+    ...(reason === undefined ? {} : { reason }),
+  }
+}
+
+function isBoundedText(value: unknown, max: number): value is string {
+  return typeof value === 'string' && value.length <= max
 }
 
 function requiredAttribute(element: XmlElement, name: string): string {

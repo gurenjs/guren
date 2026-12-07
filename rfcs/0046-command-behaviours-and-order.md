@@ -199,14 +199,16 @@ ends with one line a tool can parse, the `JSON.stringify()` of the payload:
 Order violated: publishedAt asc, at rows 1 and 2
   1: 12\tFriday\t2026-12-11T09:00:00.000Z
   2: 14\tThursday, later\t2026-12-10T09:00:00.000Z
-guren:order {"outcome":"violated","key":"publishedAt","at":1,"rows":["12\tFriday\t2026-12-11T09:00:00.000Z","14\tThursday, later\t2026-12-10T09:00:00.000Z"]}
+guren:order {"outcome":"violated","key":"publishedAt","direction":"asc","at":1,"rows":["12\tFriday\t2026-12-11T09:00:00.000Z","14\tThursday, later\t2026-12-10T09:00:00.000Z"]}
 ```
 
 **Amended in implementation:** the payload of an `unexercised` or
 `unreadable` failure also carries `reason`, the sentence its first line
 shows, since neither can be rebuilt from `key` and `at` (a body that is not
 JSON has neither). `at` is the 1-based number of the earlier row of a
-violated pair, and of the row an `unreadable` failure names.
+violated pair, and of the row an `unreadable` failure names. A violated
+order's payload also carries `direction`, the direction the broken key was
+asserted in, which a reader of the payload alone could not know.
 
 `outcome` is `violated`, `unexercised` or `unreadable`. A row from `lines` is
 the line; a row from `prop` or `json` is the values of the `by` keys, since
@@ -581,6 +583,20 @@ AC-scheduled-publish-14  failing  order violated: publishedAt asc, at rows 1 and
     1: 12\tFriday\t2026-12-11T09:00:00.000Z
     2: 14\tThursday, later\t2026-12-10T09:00:00.000Z
 ```
+
+**Amended in implementation:** the payload of a violated order carries the
+direction the broken key was asserted in (`direction`, see the amendment in
+§2), and `plan:verify` records that, never the plan's: a test may assert a
+second order the static check does not hold to the plan, and that one may be
+the one that failed. `readOrderPayload()` holds the line to the shape
+`assertOrdered()` writes for each outcome on the message's last line (no
+unknown field, rows of at most 512 characters; a violated order with its key,
+direction, row and pair and no reason; an unexercised one with its key and
+reason and no rows; an unreadable one with its reason and at most one row),
+and anything else is no order failure, so a test that throws its own message
+is never misread. `plan:verify` keeps no output tail for a failing behaviour,
+so on 1.3.x the rows are in `bun test`'s own output only, not in what
+`plan:verify` prints.
 
 A reviewer can then tell five states of one condition apart by its id:
 

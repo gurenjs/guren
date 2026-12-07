@@ -537,7 +537,7 @@ await http.json().get('/api/posts')
 Order violated: publishedAt asc, at rows 1 and 2
   1: 12\tFriday\t2026-12-11T09:00:00.000Z
   2: 14\tThursday, later\t2026-12-10T09:00:00.000Z
-guren:order {"outcome":"violated","key":"publishedAt","at":1,"rows":["12\tFriday\t2026-12-11T09:00:00.000Z","14\tThursday, later\t2026-12-10T09:00:00.000Z"]}
+guren:order {"outcome":"violated","key":"publishedAt","direction":"asc","at":1,"rows":["12\tFriday\t2026-12-11T09:00:00.000Z","14\tThursday, later\t2026-12-10T09:00:00.000Z"]}
 ```
 
 1 行目にキーと行の番号が、続く 2 行にその行の内容が表示されます。タブなどの制御文字はエスケープされます。レスポンスの場合、行として表示されるのは `by` のキーの値だけです。最後の行は、同じ内容をツール向けに JSON で書いたものです。`outcome` は `violated`（順序に反している）、`unexercised`（順序を決める組がない）、`unreadable`（読み取れない）のいずれかです。

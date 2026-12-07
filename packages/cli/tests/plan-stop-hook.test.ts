@@ -141,6 +141,17 @@ describe('judgeStopHook', () => {
     expect(recordSignature(record({ incomplete: [] }))).not.toBe(recordSignature(base))
     expect(recordSignature(record({ commands: [{ ...base.commands[0]!, status: 'fail' }] }))).not.toBe(recordSignature(base))
   })
+
+  test('should sign where an order broke but not the rows, which a test may reseed each run (RFC 0046 §4)', () => {
+    const ordered = (at: number, rows: string[]) =>
+      record({ acceptance: [{ id: 'AC-x-1', status: 'failing', order: { outcome: 'violated', key: 'createdAt', direction: 'asc', at, rows } }] })
+    const first = recordSignature(ordered(1, ['1\t2026-12-07T10:00:00.000Z', '2\t2026-12-07T09:59:59.000Z']))
+    expect(recordSignature(ordered(1, ['1\t2026-12-07T10:05:00.000Z', '2\t2026-12-07T10:04:59.000Z']))).toBe(first)
+    expect(recordSignature(ordered(2, ['1\t2026-12-07T10:00:00.000Z', '2\t2026-12-07T09:59:59.000Z']))).not.toBe(first)
+    const unreadable = (value: string) =>
+      record({ acceptance: [{ id: 'AC-x-1', status: 'failing', order: { outcome: 'unreadable', key: 'id', at: 1, rows: [value], reason: `row 1: id is "${value}", not a finite number` } }] })
+    expect(recordSignature(unreadable('bad-value-1'))).toBe(recordSignature(unreadable('bad-value-2')))
+  })
 })
 
 describe('planStopHookFindings', () => {

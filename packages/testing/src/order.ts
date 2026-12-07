@@ -28,6 +28,8 @@ export type OrderOutcome = 'violated' | 'unexercised' | 'unreadable'
 export interface OrderFailure {
   outcome: OrderOutcome
   key?: string
+  /** The direction the broken key was asserted in; on a violated order only. */
+  direction?: 'asc' | 'desc'
   /** 1-based number of the row the failure is at: the earlier row of a violated pair. */
   at?: number
   rows: string[]
@@ -41,7 +43,8 @@ export interface OrderFailure {
  */
 export const ORDER_PAYLOAD_PREFIX = 'guren:order '
 
-const ROW_DISPLAY_LIMIT = 512
+/** A row in the message and the payload is cut here; `plan:verify` restates it to judge a payload. */
+export const ROW_DISPLAY_LIMIT = 512
 
 type Comparable = number | string
 
@@ -231,7 +234,7 @@ function judge(rows: ReadRow[], by: readonly OrderKey[]): OrderFailure | undefin
     exercised[decided] = true
     const ascending = sortsBefore(earlier.values[decided], later.values[decided])
     if (ascending !== (by[decided].direction === 'asc')) {
-      return { outcome: 'violated', key: by[decided].key, at: index, rows: [earlier.display, later.display] }
+      return { outcome: 'violated', key: by[decided].key, direction: by[decided].direction, at: index, rows: [earlier.display, later.display] }
     }
   }
   const idle = exercised.indexOf(false)
@@ -245,19 +248,18 @@ function judge(rows: ReadRow[], by: readonly OrderKey[]): OrderFailure | undefin
   return { outcome: 'unexercised', key, rows: [], reason }
 }
 
-function headline(failure: OrderFailure, by: readonly OrderKey[]): string {
+function headline(failure: OrderFailure): string {
   if (failure.outcome === 'violated') {
     const at = failure.at ?? 0
-    const direction = by.find((spec) => spec.key === failure.key)?.direction ?? ''
-    return `Order violated: ${failure.key} ${direction}, at rows ${at} and ${at + 1}`
+    return `Order violated: ${failure.key} ${failure.direction}, at rows ${at} and ${at + 1}`
   }
   return `Order ${failure.outcome}: ${failure.reason}`
 }
 
-function failureMessage(failure: OrderFailure, by: readonly OrderKey[]): string {
+function failureMessage(failure: OrderFailure): string {
   const first = failure.at ?? 1
   return [
-    headline(failure, by),
+    headline(failure),
     ...failure.rows.map((row, offset) => `  ${first + offset}: ${escapeControls(row)}`),
     ORDER_PAYLOAD_PREFIX + JSON.stringify(failure),
   ].join('\n')
@@ -268,7 +270,7 @@ function check(read: Read, by: readonly OrderKey[]): void {
   const twice = by.find((spec, index) => by.findIndex((other) => other.key === spec.key) !== index)
   if (twice) throw new Error(`assertOrdered(): \`by\` names ${twice.key} twice`)
   const failure = 'failure' in read ? read.failure : judge(read.rows, by)
-  if (failure) throw new Error(failureMessage(failure, by))
+  if (failure) throw new Error(failureMessage(failure))
 }
 
 /** Throws unless the lines, read as rows of fields, could have broken the order and do not. */
@@ -277,8 +279,8 @@ export function assertLinesOrdered(stdout: readonly string[], expectation: Order
 }
 
 /** The failure of a source no rows can be read from at all, such as a body that is not JSON. */
-export function unreadableOrder(reason: string, by: readonly OrderKey[]): Error {
-  return new Error(failureMessage(unreadable(reason).failure, by))
+export function unreadableOrder(reason: string): Error {
+  return new Error(failureMessage(unreadable(reason).failure))
 }
 
 /** Throws unless `value`, read as an array of objects, could have broken the order and does not. */
