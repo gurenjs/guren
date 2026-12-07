@@ -125,7 +125,7 @@ try {
 
 Bun は `node:crypto` を実装しているので、`NodeHasher` もどちらのランタイムでも動きます。Bun 専用は `Argon2Hasher` だけです。
 
-アプリケーションではハッシャーを直接構築せず、`createApp({ auth: { hasher } })` で 1 回だけ選びます（[認証](/docs/guides/authentication#パスワードハッシャー)を参照）。
+アプリケーションではハッシャーを直接構築せず、`createApp({ auth: { hasher } })` で 1 回だけ選びます（[認証](./authentication.md#パスワードハッシャー)を参照）。
 
 > `Argon2Hasher` は 2.23.0 まで `ScryptHasher` という名前でした。実際に書き込む形式は scrypt ではないため、名前を変えています。旧名も同じクラスを指しますが、非推奨です。
 
@@ -152,7 +152,7 @@ const hashedPassword = await hash.hash('user-password')
 // $scrypt$N=16384,r=8,p=1$...
 ```
 
-`AuthenticatableModel` を継承したモデルでは、この処理が自動で行われます。`create()` に平文の `password` を渡すと、モデルがハッシュ化して `passwordHash` カラムに保存します。詳しくは[認証](/docs/guides/authentication)を参照してください。
+`AuthenticatableModel` を継承したモデルでは、この処理が自動で行われます。`create()` に平文の `password` を渡すと、モデルがハッシュ化して `passwordHash` カラムに保存します。詳しくは[認証](./authentication.md)を参照してください。
 
 ### パスワードの検証
 
