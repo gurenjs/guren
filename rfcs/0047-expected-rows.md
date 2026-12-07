@@ -2,7 +2,10 @@
 
 **Author:** Guren contributors
 **Date:** 2026-12-05
-**Status:** Draft
+**Status:** Accepted (2026-12-07; the deciding maintainer explicitly approved
+the proposal and shortened the standard discussion period before
+implementation. The six open questions were decided with the acceptance; each
+decision is recorded under Open Questions.)
 
 ## Problem
 
@@ -118,7 +121,9 @@ follows the prototype chain, so a path such as `constructor` would read as
 present on every row.
 
 `has` and `missing` each take one pattern: an object whose keys are dot paths
-into a row and whose values are JSON values. One call may carry both.
+into a row and whose values are JSON values. One call may carry both. A
+second row is a second call, so a call and a plan entry compare one to one
+(Open Question 6, decided).
 
 - A row matches a pattern when every path of the pattern holds a value equal
   to the stated one. Two values are equal when they are the same JSON: numbers
@@ -150,6 +155,19 @@ implementation that lists nothing passes every `missing`, so the assertion
 fails as `unexercised`. The example above therefore needs a comment that
 stays listed beside the one that is hidden. An object is always one row, so
 the rule does not apply to it.
+
+**Rows on a further page are a failure** (Open Question 2, decided). A
+paginated prop or body carries one page, so a `has` fails a correct
+implementation once the setup seeds more rows than a page, and a `missing`
+passes for a row that sits on the next page. When a `prop` or `json` path
+ends in `data` and the object holding that array also holds a `meta` (or a
+`pagination.meta`) that says there is a further page, the assertion fails as
+`unexercised` and names the page it read. A further page is `hasMore: true`,
+`currentPage` below `lastPage`, or `currentPage` below `totalPages`: the meta
+of the cursor paginator, the Resource paginator and the ORM's `paginate()`.
+A meta that holds none of the three reads as one page. A path that names the
+paginated object itself reads it as one row, which holds none of a pattern's
+paths, so the `unreadable` failure names the `data` path beside it.
 
 The assertion cannot know whether the row it expects to be left out exists
 at all. A test whose setup never created the hidden comment passes on an
@@ -250,21 +268,37 @@ person who approves the plan, where the page shows the two side by side: the
 columns of a table and the fields of a resource need not share names, and no
 reader here maps one onto the other.
 
+The check is a failure and not advisory (Open Question 4, decided). A list
+that is not built from table rows (a computed summary, an external feed) has
+no row to state, so a plan with such a `missing` cannot be approved until a
+structured `given` can carry the pairing. That case is rare in the plans
+measured here, and a `missing` with no row beside it passes on a correct and
+a wrong implementation alike, which `tests:fail` does not catch either: before
+the implementation the route answers 404 and the case fails for that reason.
+
 **The page and the prompt.** `plan:render` shows each entry as a sentence
 ("`comments` holds a row with body \"Still here\"", "`comments` leaves out a
 row with body \"Spam\""), in `en` and `ja`, and `plan-page-drift.test.ts`
-requires the member to be read. `buildPlanPrompt()` gains one rule: a
-sentence of the request that says what a page, a JSON body or a command's
-output shows or leaves out becomes `expect.rows`, never only the description;
-a `missing` comes with a `has` of the same source and with the
-`expect.database` row it leaves out.
+requires the member to be read. `buildPlanPrompt()` gains three rules:
+
+- A sentence of the request that says what a page, a JSON body or a
+  command's output shows or leaves out becomes `expect.rows`, never only the
+  description. A `missing` comes with a `has` of the same source and with the
+  `expect.database` row it leaves out.
+- The `given` of a behaviour with `expect.rows` seeds fewer rows than a page
+  of the list it reads (Open Question 2, decided). The assertion fails a
+  further page; the rule keeps a producer from writing one.
+- A number in the request that bounds what is accepted, listed or hidden (a
+  length, a count, a threshold) gets a behaviour at the bound and one on the
+  other side of it (Open Question 3, decided).
 
 **Until `plan:verify` reads the call.** The schema and the checks land before
 the reader of §3 does. In between, `judgeBehaviourRequests()` fails a
 behaviour with `expect.rows` without a run, as it fails one with
 `expect.order` today (`plan/behaviour-requests.ts`), so no step verifies on a
 test nothing held to the entry. The prompt tells a producer to leave the
-member out until then, and gains the rule above with §3.
+member out until then, and gains the first two rules above with §3. The rule
+on a bound depends on nothing here and lands with M2.
 
 **Red runs.** `behaviourShape()` (`plan/verification.ts`) already takes every
 field of a behaviour but the description and `alreadyHolds`, so a revision
@@ -282,7 +316,7 @@ other spacing in its JSON text, is another shape and another hash, although
 §3 reads the two as equal.
 
 **The plan version.** `VERSIONED_CONTENT` gains an entry that holds for a
-behaviour with `expect.rows`, at the version Open Question 1 settles. A CLI
+behaviour with `expect.rows`, at version 5 (Open Question 1, decided). A CLI
 older than this refuses such a plan by its version.
 
 ### 3. `plan:verify` requires and reports them
@@ -413,8 +447,9 @@ comments part of that is measured.
   tags on a post after an edit is of this kind and stays unseparated.
 - **The other side of a bound.** Two of the eight versions pass because no
   behaviour describes the value next to a limit (two reports, a name of 30
-  characters). An expectation cannot add a behaviour the plan lacks (Open
-  Question 3).
+  characters). An expectation cannot add a behaviour the plan lacks. The
+  prompt asks for one on each side of a stated bound, and no check holds a
+  plan to it (Open Question 3, decided).
 - **A pin in a browser spec.** An entry adds no locator to the behaviour
   specs of RFC 0033.
 - **Structured `given`.** The rows a test seeds stay prose, so nothing ties
@@ -483,12 +518,21 @@ Nothing breaks for an application that changes nothing:
    can join version 4's entry and no CLI ever reads a version 4 plan without
    it. Otherwise it is version 5. The default is 5: this proposal has its
    discussion period ahead of it and version 4 does not wait.
+
+   **Decided (2026-12-07): version 5.** Version 4 is still unreleased, but
+   M2 waits for M1, so nothing ensures it lands before the release that
+   carries version 4. One more version number is the whole cost.
 2. **A row on a later page.** A prop that holds a paginated list carries the
    first page. A `has` then fails a correct implementation once the setup
    seeds more rows than a page, and a `missing` passes for a row that is on
    page two. Is a prompt rule (seed fewer rows than a page) enough, or should
    the assertion read the paginator's metadata and fail as `unexercised` when
    there is a further page?
+
+   **Decided (2026-12-07): both.** The assertion reads the `meta` beside a
+   `data` path and fails as `unexercised` on a further page (§1), and the
+   prompt asks for fewer rows than a page (§2). The assertion catches a test
+   written by hand, and the prompt keeps a producer from writing one.
 3. **Who adds the other side of a bound.** One of the ten comments versions,
    and one of the eight tags versions, pass because the plan has a behaviour
    at the limit and none next to it. Candidates: a prompt rule (a number in
@@ -496,15 +540,32 @@ Nothing breaks for an application that changes nothing:
    on demand and reported as a list of versions no behaviour separates, or
    nothing. The sweep takes minutes per plan and needs a working reference,
    so it is no check of a plan before approval.
+
+   **Decided (2026-12-07): a prompt rule.** A number in the request that
+   bounds what is accepted, listed or hidden gets a behaviour at the bound and
+   one on the other side (§2). The sweep stays an evaluation tool outside
+   Guren, run when a change to Guren is to be measured.
 4. **Whether `plan:rows-missing` should fail.** It refuses a plan whose
    `missing` has no database row beside it. A list that is not built from
    table rows (a computed summary, an external feed) has no such row to
    state. Is that rare enough for a failure, or should the check be advisory
    until a structured `given` can carry the pairing?
+
+   **Decided (2026-12-07): a failure** (§2). The decision is to be revisited
+   when a structured `given` lands.
 5. **The names.** `expect.rows[n].rows` reads twice. The inner key is the one
    `expect.order` and both assertions use for the same object, which is the
    reason to keep it; the outer one could be `listed` or `holds`.
+
+   **Decided (2026-12-07): `expect.rows` and `assertRows()` stay.** An entry
+   is `{ rows, has, missing }` as an `expect.database` entry is
+   `{ table, has, missing }`, and the method keeps the name of the member it
+   is held to.
 6. **A second pattern per call.** The plan holds one row per entry, as
    `expect.database` does. Should `assertRows()` also take an array for
    `has`, for a test written by hand, or is one call per row the form to
    keep so a literal and an entry compare one to one?
+
+   **Decided (2026-12-07): one pattern per call** (§1). An array for `has`
+   can be added later without breaking a test, so it waits for a test written
+   by hand that needs it.
