@@ -1,5 +1,12 @@
 # @guren/testing
 
+## 1.17.0
+
+### Minor Changes
+
+- 99bd891: `TestApp.fromApp(app, { prototypeFixtures: false })` turns the prototype fixture off for one TestApp (RFC 0040 §5). Each of its requests is marked, and a route still on the `prototype` handler runs its middleware and its params, query and body contract and then answers 501, so a test cannot pass on fixture data. The app loads the fixture on its first unmarked request rather than at boot (`Application.deferPrototypeFixture()`), and other TestApps of the same app keep the fixture in either order. The mark is honoured only under `GUREN_TESTING`, and `fromApp()` refuses the option on an app that cannot turn its fixture off. `fromApp(app, baseUrl)` still takes a base URL; the object form names it `baseUrl`.
+- 58e658b: Add `TestApp.console()` and `assertOrdered()` (RFC 0046 §1, §2). `app.console(kernel, 'posts:scheduled', ...args)` runs a registered console command in process and returns a `ConsoleResult` with the exit code and what the command wrote to its output, `stdout` and `stderr` apart, one entry per line; the kernel's own output is put back afterwards, calls on one kernel run one at a time, and an unregistered name, `help` and `list` are rejected. `assertOrdered({ rows, by })` on a `ConsoleResult` (rows split from the printed lines) and on a response (an Inertia prop or a path into the JSON body) fails with the two rows that break the order, and also when the rows could not have shown a violation (fewer than two rows, or a key that decides no adjacent pair) or could not be read (a missing key, a `null`, mixed types, a wrong field count). The thrown message ends with a `guren:order` line carrying the same facts as JSON.
+
 ## 1.16.0
 
 ### Minor Changes
