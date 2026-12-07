@@ -164,6 +164,22 @@ bunx wrangler deploy
 
 Workers has no filesystem and shares no memory between requests, so sessions and OAuth state must be database-backed, and migrations are applied out of band. See the **[Cloudflare Workers Deployment Guide](./cloudflare.md)** for the full setup including D1, secrets, free-plan limits, and local development.
 
+## AWS Amplify
+
+Apps can run on AWS Amplify hosting, which serves them on Node.js 24 behind a CDN, via the official plugin.
+
+```bash
+bunx guren plugin @guren/plugin-amplify
+bun add @guren/plugin-amplify
+```
+
+```bash
+bunx guren amplify:build
+aws amplifygen3 deploy --prebuilt -e production
+```
+
+Amplify answers HTTP only, so WebSockets, queue workers and schedules stay elsewhere, and the database must be PostgreSQL or MySQL. The client's address arrives in `X-Forwarded-For`, which the login throttle reads once `TRUST_PROXY_HOPS=4` is set. See the **[AWS Amplify Deployment Guide](./amplify.md)** for `amplify.jsonc`, the environment variables, shared state and the platform's limits.
+
 ## Post-Deployment Tasks
 - Follow the [Production Operations Runbook](./operations.md) for SLO, incident response, and backup/restore drill policy.
 - Set up HTTPS (e.g. via a reverse proxy such as Nginx, Caddy, or your cloud platform).

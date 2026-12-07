@@ -19,7 +19,7 @@ From `1.0`, breaking changes ship only in major releases; minors and patches are
 | Bun `1.4.5` | Primary | Development, tests, CLI and self-hosted production; pinned in CI and release workflows |
 | Bun `1.4.4` | Trial | Non-blocking CI lane keeping the previous patch visible until it is dropped; not the release baseline. It is inside the HTTP/3 advisory GHSA-p268-p2w7-qr8x, so run `1.4.5` |
 | Bun `1.3.14` | Best-effort | No longer tested in CI; `guren doctor` warns below Bun 1.4.0 |
-| Node.js | Deployment adapters | AWS Lambda and Vercel builds use their adapter's supported runtime; development and CLI still require Bun |
+| Node.js | Deployment adapters | AWS Lambda, AWS Amplify and Vercel builds use their adapter's supported runtime; development and CLI still require Bun |
 | Cloudflare Workers | Deployment adapter | Requires the Cloudflare plugin and its generated compatibility settings |
 
 If the matrix changes, update this guide and the [Support Matrix](./support-matrix.md) in the same PR, and add a changeset that states the change so it reaches the release notes.
