@@ -58,8 +58,9 @@ import {
   type PlanValidator,
 } from './schema'
 import { hasReference, planRelationshipKeys, type ReferencingColumn } from './relationship-keys'
-import type { PlanScreensFiles, PlanScreensWrites } from './screens-writes'
-import type { PlanDerivedStep, PlanTaskDerivation } from './tasks'
+import { prototypeTypesSpecifier, screensDataTypeFile, screensDataTypeName } from './screens-fixture'
+import type { PlanScreensDataType, PlanScreensFiles, PlanScreensWrites } from './screens-writes'
+import { derivePlanTasks, planScreensWrites, type PlanDerivedStep, type PlanTaskDerivation } from './tasks'
 
 export interface PlanScaffoldApp {
   dialect: SchemaDialect
@@ -237,6 +238,8 @@ class Emitter {
   readonly refusals: string[] = []
   readonly omitted: PlanScaffoldOutput['omitted'] = []
   readonly unwritten: PlanScaffoldUnwritten[] = []
+  /** The page data types the screens task writes, which a resource of theirs is held to. */
+  private readonly dataTypes: PlanScreensDataType[]
 
   constructor(
     private readonly plan: PlanDraft,
@@ -244,6 +247,7 @@ class Emitter {
     models: readonly PlanModel[],
     private readonly app: PlanScaffoldApp,
   ) {
+    this.dataTypes = plan.screens === 'first' ? (planScreensWrites(plan, derivePlanTasks(plan))?.dataTypes ?? []) : []
     this.modelsById = new Map(plan.models.map((model) => [model.id, model]))
     this.generates = generates
     this.emittedModels = new Map(models.map((model) => [model.id, model]))
@@ -480,7 +484,9 @@ class Emitter {
     this.refuseModule(resource)
     this.refusals.push(...resourceRefusals(resource, this.app.resources))
     const model = this.emittedModels.get(resource.model)!
-    const contents = buildPlanResourceSource(resource, model, this.columnsOf(model), this.app.dialect, this.unwritten)
+    const type = this.dataTypes.find((candidate) => candidate.resource.id === resource.id)
+    const dataType = type ? { name: screensDataTypeName(type), specifier: prototypeTypesSpecifier(type.model.name) } : undefined
+    const contents = buildPlanResourceSource(resource, model, this.columnsOf(model), this.app.dialect, this.unwritten, dataType)
     return { elements: [resource.id], path: resourceFilePath(resource), contents }
   }
 
@@ -601,6 +607,7 @@ export function emitScreensScaffold(plan: PlanDraft, writes: PlanScreensWrites, 
     if (validatorFile) files.push(validatorFile)
     if (routes.length > 0) files.push({ elements: routes.map((route) => route.id), path: scaffoldRoutesFile(model).path, contents: emitter.routes(model, routes, 'screens') })
   }
+  files.push(...writes.dataTypes.map((type) => screensDataTypeFile(type)))
   const written = new Set(files.flatMap((file) => file.elements))
   const paths = new Map<string, string[]>()
   for (const file of files) paths.set(file.path, [...(paths.get(file.path) ?? []), ...file.elements])
@@ -638,7 +645,10 @@ export function screensRoutesSource(plan: PlanDraft, files: PlanScreensFiles, ap
 
 /** The files the screens task's `pages` step writes. The plan alone names them, as `planScaffoldFilePaths()` does a scaffold step's. */
 export function planScreensFilePaths(writes: PlanScreensWrites): string[] {
-  return writes.files.flatMap((file) => [...(file.validators.length > 0 ? [validatorFilePath(file.model)] : []), ...(file.routes.length > 0 ? [scaffoldRoutesFile(file.model).path] : [])])
+  return [
+    ...writes.files.flatMap((file) => [...(file.validators.length > 0 ? [validatorFilePath(file.model)] : []), ...(file.routes.length > 0 ? [scaffoldRoutesFile(file.model).path] : [])]),
+    ...writes.dataTypes.map((type) => screensDataTypeFile(type).path),
+  ]
 }
 
 /** A screens routes file as the http step leaves it once every route names its action: what `plan:next` shows to write. */

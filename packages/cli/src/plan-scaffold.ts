@@ -66,6 +66,7 @@ import { scaffoldRoutesFile } from './plan/scaffold-controller'
 import { emitPlanTests, planTestsFilePath, type PlanTestsOutput } from './plan/scaffold-tests'
 import type { Plan, PlanDraft, PlanEnv, PlanProvider } from './plan/schema'
 import { planSlug, readPlanState } from './plan/state'
+import { composeScreensFixture, PROTOTYPE_UNWRITTEN_FILE, PROTOTYPE_UNWRITTEN_SOURCE, readRouteManifest } from './plan/screens-fixture'
 import { derivePlanTasks, findPlanStep, listPlanSteps, planLaterRelationships, planScreensWrites, type PlanDerivedStep, type PlanDerivedTask, type PlanTaskDerivation } from './plan/tasks'
 import { isUnreadable } from './plan/unreadable'
 import { composeAppProviderRegistration, resolveAppEntry } from './provider-registrar'
@@ -112,6 +113,8 @@ export interface PlanScaffoldScreensReport extends PlanScaffoldReportBase {
   left: PlanScreensOutput['left']
   /** The entry registrar now calling each routes file first; `entry` is null when no routes file was written. */
   mounted: { entry: string | null; registrars: string[] }
+  /** The fixture once the seed and an entry per registered route are in it; null when it was left alone. */
+  fixture: string | null
 }
 
 export type PlanScaffoldReport = PlanScaffoldStepReport | PlanScaffoldTestsReport | PlanScaffoldScreensReport
@@ -425,8 +428,24 @@ async function planScaffoldScreens(approved: { root: string; path: string; plan:
 
   let entry: string | null = null
   let entryContent: string | undefined
+  const fixture = await readIfExists(root, PROTOTYPE_FIXTURE_FILE)
+  let fixtureContent: string | undefined
+  const unwritten = [...output.unwritten]
+  let helper = false
+  if (fixture !== null && (output.mounts.length > 0 || writes.dataTypes.length > 0)) {
+    const manifest = readRouteManifest((await readIfExists(root, '.guren/routes.gen.ts')) ?? '')
+    const edit = composeScreensFixture(plan, writes, fixture, manifest)
+    refusals.push(...edit.refusals.map((refusal) => `${PROTOTYPE_FIXTURE_FILE}: ${refusal}`))
+    unwritten.push(...edit.unwritten)
+    fixtureContent = edit.content
+    if (edit.usesUnwritten) {
+      const existing = await readIfExists(root, PROTOTYPE_UNWRITTEN_FILE)
+      if (existing === null) helper = true
+      else if (!/export function unwritten\(/u.test(existing)) refusals.push(`${PROTOTYPE_UNWRITTEN_FILE} exists without the unwritten() the fixture entries call.`)
+    }
+  }
   if (output.mounts.length > 0) {
-    if ((await readIfExists(root, PROTOTYPE_FIXTURE_FILE)) === null) refusals.push(`The routes answer from the fixture module ${PROTOTYPE_FIXTURE_FILE}, which this application does not have. Run bunx guren add prototype first.`)
+    if (fixture === null) refusals.push(`The routes answer from the fixture module ${PROTOTYPE_FIXTURE_FILE}, which this application does not have. Run bunx guren add prototype first.`)
     const appEntry = await resolveAppEntry(root)
     const app = appEntry === null ? null : await readIfExists(root, appEntry)
     if (app === null || !PROTOTYPE_OPTION_PATTERN.test(app)) refusals.push(`${appEntry ?? 'The app entry'} passes no \`prototype\` loader to createApp(), so the boot fails on the first fixture route. Run bunx guren add prototype first.`)
@@ -452,9 +471,13 @@ async function planScaffoldScreens(approved: { root: string; path: string; plan:
   const written: string[] = []
   let writing: string | undefined
   try {
-    for (const file of output.files) {
+    for (const file of [...output.files, ...(helper ? [{ path: PROTOTYPE_UNWRITTEN_FILE, contents: PROTOTYPE_UNWRITTEN_SOURCE }] : [])]) {
       writing = file.path
       for (const created of await writeScaffoldFiles([{ path: file.path, contents: file.contents }], { cwd: root })) written.push(toPosixRelative(root, created))
+    }
+    if (fixtureContent !== undefined) {
+      writing = PROTOTYPE_FIXTURE_FILE
+      await writeFileAtomic(resolve(root, PROTOTYPE_FIXTURE_FILE), fixtureContent)
     }
     if (entry !== null && entryContent !== undefined) {
       writing = entry
@@ -462,7 +485,9 @@ async function planScaffoldScreens(approved: { root: string; path: string; plan:
     }
   } catch (error) {
     if (written.length === 0) throw error
-    const failing = writing === entry ? ` ${entry} was left unchanged, so the routes files are not mounted.` : writing && !written.includes(writing) ? ` ${writing} failed and may exist, part written.` : ''
+    const failing = writing === entry ? ` ${entry} was left unchanged, so the routes files are not mounted.`
+      : writing === PROTOTYPE_FIXTURE_FILE ? ` ${PROTOTYPE_FIXTURE_FILE} was left unchanged, and ${entry ?? 'the entry'} too.`
+        : writing && !written.includes(writing) ? ` ${writing} failed and may exist, part written.` : ''
     throw new CliError(
       `plan:scaffold stopped part way through ${step.id}: ${error instanceof Error ? error.message : String(error)}\n`
         + `Already written: ${written.join(', ')}.${failing} The step is half scaffolded, and running plan:scaffold again refuses on these files.\n`
@@ -478,8 +503,9 @@ async function planScaffoldScreens(approved: { root: string; path: string; plan:
     created: written,
     emitted: output.emitted,
     left: output.left,
-    unwritten: output.unwritten,
+    unwritten,
     mounted: { entry, registrars: output.mounts.map((mount) => mount.registrar) },
+    fixture: fixtureContent === undefined ? null : PROTOTYPE_FIXTURE_FILE,
   }
 }
 
@@ -529,6 +555,7 @@ function formatPlanScreensScaffold(report: PlanScaffoldScreensReport, planArgume
   const lines = [`${report.plan.title} (${report.plan.file}): scaffolded ${report.step}`, '']
   if (report.created.length > 0) lines.push('Created:', ...report.created.map((file) => `  ${file}`))
   if (report.mounted.entry !== null) lines.push(`${report.mounted.entry} now calls ${report.mounted.registrars.map((name) => `${name}()`).join(', ')} first, so the routes answer from their fixtures.`)
+  if (report.fixture !== null) lines.push(`${report.fixture} now seeds the page data types and answers each route registered here.`)
   if (report.emitted.length > 0) lines.push('', `Elements written: ${report.emitted.join(', ')}`)
   if (report.left.length > 0) {
     lines.push('', 'Not written by plan:scaffold, to write in this step by hand:')
@@ -538,7 +565,7 @@ function formatPlanScreensScaffold(report: PlanScaffoldScreensReport, planArgume
     lines.push('', 'Written as a stub or not at all:')
     lines.push(...report.unwritten.map((entry) => `  ${entry.element} ${entry.detail}: ${entry.reason}`))
   }
-  lines.push('', 'Write the pages and the fixture entries, then:', `  bunx guren plan:verify ${planArgument} --step ${report.step}, and commit once it is verified.`)
+  lines.push('', 'Write the pages, typing a prop of a resource with its data type under resources/js/types/, and what the fixture entries leave to unwritten(), then:', `  bunx guren plan:verify ${planArgument} --step ${report.step}, and commit once it is verified.`)
   return lines.join('\n')
 }
 

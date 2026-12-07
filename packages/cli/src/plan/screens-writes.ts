@@ -5,7 +5,8 @@
  * scaffold to write them, so the two cannot disagree on who writes a file.
  */
 
-import type { PlanDraft, PlanModel, PlanRoute, PlanValidator } from './schema'
+import { unwritableType } from './scaffold-http'
+import type { PlanDraft, PlanModel, PlanResource, PlanRoute, PlanValidator } from './schema'
 
 export interface PlanScreensFiles {
   model: PlanModel
@@ -15,10 +16,18 @@ export interface PlanScreensFiles {
   validators: PlanValidator[]
 }
 
+/** A page data type (RFC 0021 §6): the shape the pages render, which the resource is later held to. */
+export interface PlanScreensDataType {
+  resource: PlanResource
+  model: PlanModel
+}
+
 export interface PlanScreensWrites {
   files: PlanScreensFiles[]
-  /** A created route or a screens validator no entity file takes, with why. */
-  left: Array<{ id: string; section: 'routes' | 'validators'; reason: string }>
+  /** One per resource a created view's prop names, in document order. */
+  dataTypes: PlanScreensDataType[]
+  /** A created route, a screens validator or a named resource no file takes, with why. */
+  left: Array<{ id: string; section: 'routes' | 'validators' | 'resources'; reason: string }>
 }
 
 /**
@@ -73,5 +82,24 @@ export function screensWritesWith(
     else if (files) files.validators.push(validator)
     else left.push({ id: validator.id, section: 'validators', reason: 'no route the screens scaffold writes, and no page form submitting to one, names it' })
   }
-  return { files: [...byModel.values()], left }
+  return { files: [...byModel.values()], dataTypes: screensDataTypes(plan, creates, left), left }
+}
+
+/** The resources a created view's prop names, each typed once from its planned fields in a file named after its model. */
+function screensDataTypes(plan: PlanDraft, creates: ReadonlySet<string>, left: PlanScreensWrites['left']): PlanScreensDataType[] {
+  const named = new Set(plan.views.filter((view) => creates.has(view.id)).flatMap((view) => view.props.flatMap((prop) => (prop.resource ? [prop.resource] : []))))
+  const typed = new Map<string, PlanScreensDataType>()
+  for (const resource of plan.resources) {
+    if (!named.has(resource.id)) continue
+    const model = plan.models.find((candidate) => candidate.id === resource.model)
+    let reason: string | undefined
+    if (resource.change.kind !== 'add') reason = 'it exists already, so the pages render what it serializes'
+    else if (resource.module || model?.module) reason = `it sits in module "${resource.module ?? model?.module}", and plan:scaffold writes to the project root only`
+    else if (!model) reason = `its model ${resource.model} is not in the plan`
+    else if (typed.has(model.id)) reason = `${typed.get(model.id)!.resource.id} types the pages of ${model.name} already`
+    else reason = resource.fields.map((field) => unwritableType(field.type)).find((why) => why !== undefined)
+    if (reason !== undefined || !model) left.push({ id: resource.id, section: 'resources', reason: reason as string })
+    else typed.set(model.id, { resource, model })
+  }
+  return [...typed.values()]
 }
