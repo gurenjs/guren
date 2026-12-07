@@ -645,10 +645,8 @@ export function screensRoutesSource(plan: PlanDraft, files: PlanScreensFiles, ap
 
 /** The files the screens task's `pages` step writes. The plan alone names them, as `planScaffoldFilePaths()` does a scaffold step's. */
 export function planScreensFilePaths(writes: PlanScreensWrites): string[] {
-  return [
-    ...writes.files.flatMap((file) => [...(file.validators.length > 0 ? [validatorFilePath(file.model)] : []), ...(file.routes.length > 0 ? [scaffoldRoutesFile(file.model).path] : [])]),
-    ...writes.dataTypes.map((type) => screensDataTypeFile(type).path),
-  ]
+  // A data type file may be `make:feature --prototype`'s, which plan:scaffold keeps, so it marks nothing as scaffolded.
+  return writes.files.flatMap((file) => [...(file.validators.length > 0 ? [validatorFilePath(file.model)] : []), ...(file.routes.length > 0 ? [scaffoldRoutesFile(file.model).path] : [])])
 }
 
 /** A screens routes file as the http step leaves it once every route names its action: what `plan:next` shows to write. */

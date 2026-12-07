@@ -66,7 +66,7 @@ import { scaffoldRoutesFile } from './plan/scaffold-controller'
 import { emitPlanTests, planTestsFilePath, type PlanTestsOutput } from './plan/scaffold-tests'
 import type { Plan, PlanDraft, PlanEnv, PlanProvider } from './plan/schema'
 import { planSlug, readPlanState } from './plan/state'
-import { composeScreensFixture, PROTOTYPE_UNWRITTEN_FILE, PROTOTYPE_UNWRITTEN_SOURCE, readRouteManifest } from './plan/screens-fixture'
+import { composeScreensFixture, PROTOTYPE_UNWRITTEN_FILE, PROTOTYPE_UNWRITTEN_SOURCE, readRouteManifest, screensDataTypeFile, screensDataTypeName } from './plan/screens-fixture'
 import { derivePlanTasks, findPlanStep, listPlanSteps, planLaterRelationships, planScreensWrites, type PlanDerivedStep, type PlanDerivedTask, type PlanTaskDerivation } from './plan/tasks'
 import { isUnreadable } from './plan/unreadable'
 import { composeAppProviderRegistration, resolveAppEntry } from './provider-registrar'
@@ -115,6 +115,8 @@ export interface PlanScaffoldScreensReport extends PlanScaffoldReportBase {
   mounted: { entry: string | null; registrars: string[] }
   /** The fixture once the seed and an entry per registered route are in it; null when it was left alone. */
   fixture: string | null
+  /** Data type files already on disk exporting the type, left as they are. */
+  kept: string[]
 }
 
 export type PlanScaffoldReport = PlanScaffoldStepReport | PlanScaffoldTestsReport | PlanScaffoldScreensReport
@@ -424,7 +426,17 @@ async function planScaffoldScreens(approved: { root: string; path: string; plan:
     modelFiles: await rootModelFiles(root, cache),
     docs: await existingEntityDocs(root, plan),
   })
-  refusals.push(...output.refusals, ...(await filesOnDisk(root, output.files.map((file) => file.path))).map((file) => `${file} already exists.`))
+  // A data type file already there (make:feature --prototype writes the same one) is kept when it exports the type.
+  const dataTypes = new Map(writes.dataTypes.map((type) => [screensDataTypeFile(type).path, screensDataTypeName(type)]))
+  const kept: string[] = []
+  for (const file of await filesOnDisk(root, output.files.map((candidate) => candidate.path))) {
+    const name = dataTypes.get(file)
+    const text = name === undefined ? null : await readIfExists(root, file)
+    if (name !== undefined && text !== null && new RegExp(`export (?:interface|type) ${name}\\b`, 'u').test(text)) kept.push(file)
+    else refusals.push(name === undefined ? `${file} already exists.` : `${file} already exists without exporting ${name}.`)
+  }
+  refusals.push(...output.refusals)
+  const toWrite = output.files.filter((file) => !kept.includes(file.path))
 
   let entry: string | null = null
   let entryContent: string | undefined
@@ -471,7 +483,7 @@ async function planScaffoldScreens(approved: { root: string; path: string; plan:
   const written: string[] = []
   let writing: string | undefined
   try {
-    for (const file of [...output.files, ...(helper ? [{ path: PROTOTYPE_UNWRITTEN_FILE, contents: PROTOTYPE_UNWRITTEN_SOURCE }] : [])]) {
+    for (const file of [...toWrite, ...(helper ? [{ path: PROTOTYPE_UNWRITTEN_FILE, contents: PROTOTYPE_UNWRITTEN_SOURCE }] : [])]) {
       writing = file.path
       for (const created of await writeScaffoldFiles([{ path: file.path, contents: file.contents }], { cwd: root })) written.push(toPosixRelative(root, created))
     }
@@ -508,6 +520,7 @@ async function planScaffoldScreens(approved: { root: string; path: string; plan:
     unwritten,
     mounted: { entry, registrars: output.mounts.map((mount) => mount.registrar) },
     fixture: fixtureContent === undefined ? null : PROTOTYPE_FIXTURE_FILE,
+    kept,
   }
 }
 
@@ -556,6 +569,7 @@ export async function planScreensPromotion(root: string, plan: PlanDraft, deriva
 function formatPlanScreensScaffold(report: PlanScaffoldScreensReport, planArgument: string): string {
   const lines = [`${report.plan.title} (${report.plan.file}): scaffolded ${report.step}`, '']
   if (report.created.length > 0) lines.push('Created:', ...report.created.map((file) => `  ${file}`))
+  if (report.kept.length > 0) lines.push('Kept, since it already exports its data type:', ...report.kept.map((file) => `  ${file}`))
   if (report.mounted.entry !== null) lines.push(`${report.mounted.entry} now calls ${report.mounted.registrars.map((name) => `${name}()`).join(', ')} first, so the routes answer from their fixtures.`)
   if (report.fixture !== null) lines.push(`${report.fixture} now seeds the page data types and answers each route registered here.`)
   if (report.emitted.length > 0) lines.push('', `Elements written: ${report.emitted.join(', ')}`)

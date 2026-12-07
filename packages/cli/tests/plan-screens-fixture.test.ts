@@ -99,9 +99,9 @@ describe('composeScreensFixture', () => {
     expect(edit.content).toContain("    'comments.destroy': () => unwritten('comments.destroy redirect to /posts/:postId'),")
     expect(edit.content).toContain([
       "    'comments.show': ({ notFound, page, params, state }) => {",
-      '      const comment = state.comments.find((item) => item.id === Number(params.id))',
-      '      if (!comment) return notFound()',
-      "      return page(pages.comments.Show, { comment, title: unwritten('comments.show prop title') })",
+      '      const row0 = state.comments.find((item) => item.id === Number(params.id))',
+      '      if (!row0) return notFound()',
+      "      return page(pages.comments.Show, { comment: row0, title: unwritten('comments.show prop title') })",
       '    },',
     ].join('\n'))
     expect(edit.usesUnwritten).toBe(true)
@@ -114,7 +114,29 @@ describe('composeScreensFixture', () => {
   test('should redirect by path where no named GET route takes the place of the target', () => {
     const edit = composeScreensFixture(plan, writes, TEMPLATE, [])
 
-    expect(edit.content).toContain("    'comments.store': ({ location, params }) => location(`/posts/${params.postId}`),")
+    expect(edit.content).toContain("    'comments.store': ({ location, params }) => location(`/posts/${encodeURIComponent(params.postId)}`),")
+  })
+
+  test('should redirect by path where the target carries a query', () => {
+    const withQuery = screensPlan((document) => {
+      document.controllers[0].actions[0].response = { kind: 'redirect', to: '/posts/:postId?tab=comments' }
+    })
+    const edit = composeScreensFixture(withQuery, writesOf(withQuery), TEMPLATE, [{ name: 'posts.show', method: 'GET', path: '/posts/:id' }])
+
+    expect(edit.content).toContain("    'comments.store': ({ location, params }) => location(`/posts/${encodeURIComponent(params.postId)}?tab=comments`),")
+  })
+
+  test('should read a parameter by its whole label, and give a list type the whole seed', () => {
+    const labelled = screensPlan((document) => {
+      document.routes.at(-1).path = '/comments/:comment-id{[0-9]+}'
+      document.resources[0].fields.push({ name: 'tags', type: 'string[]' })
+      document.views.at(-1).props.push({ name: 'page', type: 'ReadonlyArray<CommentData>', resource: 'resource.comment' })
+    })
+    const edit = composeScreensFixture(labelled, writesOf(labelled), TEMPLATE, [])
+
+    expect(edit.content).toContain("      const row0 = state.comments.find((item) => item.id === Number(params['comment-id']))")
+    expect(edit.content).toContain("      return page(pages.comments.Show, { comment: row0, title: unwritten('comments.show prop title'), page: state.comments })")
+    expect(edit.content).toContain("      { id: 1, body: 'Sample body 1', createdAt: '2026-01-01T09:00:00.000Z', tags: [] },")
   })
 
   test('should find no row by a string id, which Number(params.id) never equals', () => {
@@ -127,9 +149,10 @@ describe('composeScreensFixture', () => {
   })
 
   test('should refuse a fixture without the anchors, and a route it answers already', () => {
-    expect(composeScreensFixture(plan, writes, 'export default {}\n', []).refusals).toEqual(['The fixture has no `state: () => ({` ahead of `routes: {` to write the seed and entries at.'])
+    expect(composeScreensFixture(plan, writes, 'export default {}\n', []).refusals).toEqual(['The fixture has no definePrototype({ … }) whose `state` returns an object literal and whose `routes` is one, to write the seed and entries into.'])
+    expect(composeScreensFixture(plan, writes, TEMPLATE.replace('  state: () => ({\n', "  state: () => ({\n    'comments': [],\n"), []).refusals).toEqual(["The fixture's state already holds comments."])
 
-    const answered = TEMPLATE.replace('  routes: {\n', "  routes: {\n    'comments.store': ({ redirect }) => redirect('home'),\n")
+    const answered = TEMPLATE.replace('  routes: {\n', '  routes: {\n    "comments.store" : ({ redirect }) => redirect(\'home\'),\n')
     const edit = composeScreensFixture(plan, writes, answered, [])
     expect(edit.refusals).toEqual(['The fixture already answers comments.store.'])
     expect(edit.content).toBeUndefined()
