@@ -149,7 +149,7 @@ jobs:
       # publish can therefore turn these red with no change here — a canary
       # signal, not a reason to block a merge.
       - name: Deploy bundle gates
-        run: bun run test:bun plugin-cloudflare plugin-lambda plugin-vercel
+        run: bun run test:bun plugin-cloudflare plugin-lambda plugin-vercel plugin-amplify
         env:
           GUREN_TEST_WRANGLER: '1'
           GUREN_TEST_BUNDLE: '1'
