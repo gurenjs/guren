@@ -11,6 +11,7 @@ import type {
 import { TestResponse } from './http'
 import { runConsoleCommand, type ConsoleResult, type TestConsoleKernel } from './console'
 import type { OrderExpectation, OrderObjectRows } from './order'
+import type { RowsExpectation } from './rows'
 import { testingHeaderValue } from './testing-header'
 import { TestAgent, type AgentTestBridge } from './agent'
 import { createFakeAi, preloadFakeAiRuntime, type FakeAi } from './ai'
@@ -345,6 +346,14 @@ export class PendingTestResponse implements PromiseLike<TestResponse> {
    */
   assertOrdered(expectation: OrderExpectation<OrderObjectRows>): PendingTestResponse {
     return new PendingTestResponse(this.promise.then((r) => r.assertOrdered(expectation)))
+  }
+
+  /**
+   * Assert the rows of an Inertia prop or of the JSON body hold a row matching `has`
+   * and none matching `missing` (RFC 0047 §1).
+   */
+  assertRows(expectation: RowsExpectation<OrderObjectRows>): PendingTestResponse {
+    return new PendingTestResponse(this.promise.then((r) => r.assertRows(expectation)))
   }
 
   /**

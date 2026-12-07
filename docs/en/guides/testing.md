@@ -527,7 +527,7 @@ The assertion also fails when the rows could not have shown a wrong order. Every
 Two things stay outside what it can check:
 
 - Rows inserted in the expected order pass against a query with no ordering at all. Insert them in another order.
-- It says nothing about which rows are present. Assert that separately.
+- It says nothing about which rows are present. Assert that with [`assertRows()`](#asserting-rows).
 
 ### Reading a failure
 
@@ -539,6 +539,46 @@ guren:order {"outcome":"violated","key":"publishedAt","at":1,"rows":["12\tFriday
 ```
 
 The first line names the key and the pair, and the next two show the rows, with tabs and other control characters escaped. For a response, a row shows only the values of the `by` keys. The last line repeats the same facts as JSON for tools to read; its `outcome` is `violated`, `unexercised` or `unreadable`.
+
+## Asserting Rows
+
+`assertRows()` checks which rows a response or a command's output holds: `has` names a row that must be there, and `missing` one that must not. It reads rows from the same three places as `assertOrdered()`.
+
+```ts
+await http.json().get(`/posts/${post.id}`)
+  .assertInertia('posts/Show')
+  .assertRows({ rows: { prop: 'comments' }, has: { body: 'Still here' } })
+  .assertRows({ rows: { prop: 'comments' }, missing: { body: 'Spam' } })
+
+result.assertRows({
+  rows: { lines: { separator: 'tab', fields: ['id', 'title', 'publishedAt'] } },
+  missing: { title: 'Published last week' },
+})
+```
+
+A pattern maps dot paths into a row to the values the row holds there (`{ 'author.name': 'Ada' }`). A row matches when every path holds a value equal to the stated one, compared as JSON: numbers by value, strings exactly, arrays entry by entry, objects key by key in any order. Nothing is converted, so `'1'` does not match `1`, and a field of a printed line is a string. One call takes one pattern for each of `has` and `missing`; a second row is a second call.
+
+A prop or path that holds an object, such as `{ prop: 'post' }`, is read as one row, so the same call checks a field of a single record.
+
+### Rows that could not have failed
+
+- A `missing` on an empty list fails as unexercised: code that lists nothing would pass it. Seed a row that stays listed beside the one that is left out.
+- A path such as `posts.data` whose neighbouring `meta` (or `pagination.meta`) says there is a further page fails as unexercised too, since the row may be on the next page. Seed fewer rows than a page.
+- Every path of a pattern is read on every row, through the row's own properties. A row that does not hold a path fails as unreadable, so a misspelt key in a `missing` cannot pass unnoticed. A `null` is a value and compares as one.
+- A deferred prop is not in the first response, and asking for it fails as unreadable. Request it with a partial reload and assert on that response.
+
+`assertRows()` cannot tell whether the row a `missing` names was ever created. Assert it in the database too, in the same test.
+
+### Reading a failure
+
+```text
+Rows violated: the Inertia prop "comments" holds a row the test expects it to leave out, at row 2
+  missing: {"body":"Spam"}
+  2: {"body":"Spam"}
+guren:rows {"outcome":"violated","expected":"missing","pattern":{"body":"Spam"},"at":2,"count":2,"rows":["{\"body\":\"Spam\"}"]}
+```
+
+A row shows only the values of the pattern's paths. When no row matches a `has`, the failure shows the first five rows. The last line repeats the facts as JSON; `expected` is `has` or `missing`, and `outcome` is `violated`, `unexercised` or `unreadable`, as for an order.
 
 ## Running Tests
 

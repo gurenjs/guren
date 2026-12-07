@@ -23,6 +23,8 @@ export type {
   OrderOutcome,
   OrderRows,
 } from './order'
+export { ROWS_PAYLOAD_PREFIX } from './rows'
+export type { RowPattern, RowsExpectation, RowsFailure, RowsOutcome, RowValue } from './rows'
 export { TestAgent, AgentToolResult, PendingAgentToolResult } from './agent'
 export { FakeAi } from './ai'
 export type {
