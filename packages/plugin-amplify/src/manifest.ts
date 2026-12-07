@@ -91,7 +91,8 @@ function listFiles(dir: string): string[][] {
 
 /**
  * The routes for a staged static tree, first match wins (RFC 0045 §3): Vite's
- * metadata, the hashed chunks, every document file with the document headers
+ * metadata, the hashed chunks (a document among them also with the document
+ * headers), every other document file with the document headers
  * (a nested index.html also under its directory's URL), every other entry at the
  * root (and beside the hashed chunks under `public/`), then the app.
  */
@@ -105,6 +106,18 @@ export function buildRoutes(staticDir: string, computeName: string = COMPUTE_NAM
   const routes: RouteConfiguration[] = []
   for (const file of files.filter(underUnhashedAssets)) {
     routes.push({ source: exactSource(file), methods: GET_HEAD, target: { kind: 'static' }, ...documentHeaders(file[file.length - 1]!) })
+  }
+  // Vite emits an imported SVG among the hashed chunks; it gets the document headers too.
+  for (const file of files.filter((file) => underHashedAssets(file) && !underUnhashedAssets(file))) {
+    const name = file[file.length - 1]!
+    if (isDocument(name)) {
+      routes.push({
+        source: exactSource(file),
+        methods: GET_HEAD,
+        target: { kind: 'static', cacheControl: HASHED_ASSET_CACHE_CONTROL },
+        ...documentHeaders(name),
+      })
+    }
   }
   if (files.some(underHashedAssets)) {
     routes.push({

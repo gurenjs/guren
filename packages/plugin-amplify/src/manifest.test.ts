@@ -69,6 +69,21 @@ describe('buildRoutes', () => {
     }
   })
 
+  test('should give a document among the hashed chunks both the document headers and the immutable Cache-Control', () => {
+    touch('public/assets/app-Abc123.js')
+    touch('public/assets/logo-Def456.svg')
+    const routes = buildRoutes(staticDir)
+
+    const svg = routeFor(routes, '/public/assets/logo-Def456.svg')
+    expect(svg?.target).toEqual({ kind: 'static', cacheControl: HASHED_ASSET_CACHE_CONTROL })
+    expect(svg?.headers).toEqual({
+      'Content-Disposition': 'attachment',
+      'X-Content-Type-Options': 'nosniff',
+    })
+    expect(routeFor(routes, '/public/assets/app-Abc123.js')?.headers).toBeUndefined()
+    expect(routeFor(routes, '/public/assets/missing.svg')?.headers).toBeUndefined()
+  })
+
   test("should give a nested index.html the document headers under its directory's URL too", () => {
     touch('docs/index.html')
     const routes = buildRoutes(staticDir)
