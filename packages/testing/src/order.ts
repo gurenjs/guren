@@ -41,7 +41,8 @@ export interface OrderFailure {
  */
 export const ORDER_PAYLOAD_PREFIX = 'guren:order '
 
-const ROW_DISPLAY_LIMIT = 512
+/** A row in the message and the payload is cut here; `plan:verify` restates it to judge a payload. */
+export const ROW_DISPLAY_LIMIT = 512
 
 type Comparable = number | string
 

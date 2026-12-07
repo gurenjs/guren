@@ -8,10 +8,14 @@ import {
   JUNIT_MAX_ATTRIBUTE_CHARS,
   JUNIT_MAX_CHARS,
   JUNIT_MAX_DEPTH,
+  ORDER_PAYLOAD_PREFIX,
+  ORDER_ROW_MAX_CHARS,
   acceptanceStatus,
   planAcceptanceIds,
+  readOrderPayload,
   type AcceptanceBehaviourStatus,
   type AcceptanceError,
+  type OrderReport,
 } from '../src/plan/acceptance-status'
 import { PlanSchema } from '../src/plan/schema'
 import { TEST_BASELINE, loadCommentsPlan } from './plan-fixture'
@@ -416,6 +420,170 @@ describe('acceptanceStatus blocked', () => {
   test('should block on a second root', () => {
     expect(blockedReason(`${suites('')}<testsuites />`)).toContain('second root')
   })
+})
+
+const ORDER_SOURCE = join(import.meta.dir, '../../testing/src/order.ts')
+const LINES = { lines: { separator: 'tab', fields: ['id', 'title'] } } as const
+
+function xmlAttribute(text: string): string {
+  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/\n/g, '&#10;')
+}
+
+async function thrownMessage(lines: string[], by: { key: string; direction: 'asc' | 'desc'; as?: 'number' }[]): Promise<string> {
+  const { assertLinesOrdered } = (await import(ORDER_SOURCE)) as typeof import('../../testing/src/order')
+  try {
+    assertLinesOrdered(lines, { rows: LINES, by })
+  } catch (error) {
+    return (error as Error).message
+  }
+  throw new Error('expected the assertion to fail')
+}
+
+function failedWith(message: string, name = '[AC-a-1] ordered'): string {
+  return suites(testcase(name, `<failure type="Error" message="${xmlAttribute(message)}">Error</failure>`))
+}
+
+describe('order failures in a failure message (RFC 0046 §4)', () => {
+  test('should restate the prefix @guren/testing writes', async () => {
+    const order = (await import(ORDER_SOURCE)) as typeof import('../../testing/src/order')
+    expect(ORDER_PAYLOAD_PREFIX).toBe(order.ORDER_PAYLOAD_PREFIX)
+  })
+
+  test('should read the two rows of a violated order onto the case and the behaviour', async () => {
+    const message = await thrownMessage(['2\tb', '1\ta & <z> "q"'], [{ key: 'id', direction: 'asc', as: 'number' }])
+    const behaviour = behaviourOf(judged(failedWith(message), ['AC-a-1']), 'AC-a-1')
+    const expected: OrderReport = { outcome: 'violated', key: 'id', at: 1, rows: ['2\tb', '1\ta & <z> "q"'] }
+    expect(behaviour.status).toBe('failing')
+    expect(behaviour.order).toEqual(expected)
+    expect(behaviour.cases[0].order).toEqual(expected)
+  })
+
+  test('should read an unexercised order with its reason and no rows', async () => {
+    const message = await thrownMessage(['1\ta'], [{ key: 'id', direction: 'asc' }])
+    expect(behaviourOf(judged(failedWith(message), ['AC-a-1']), 'AC-a-1').order).toEqual({
+      outcome: 'unexercised',
+      key: 'id',
+      rows: [],
+      reason: '1 row cannot break an order by id',
+    })
+  })
+
+  test('should give a behaviour the order of its first failed case that carries one', async () => {
+    const first = await thrownMessage(['3\tc', '2\tb'], [{ key: 'id', direction: 'asc', as: 'number' }])
+    const second = await thrownMessage(['1\ta'], [{ key: 'id', direction: 'asc' }])
+    const junit = suites(
+      testcase('[AC-a-1] plain', '<failure type="Error" message="boom">Error</failure>') +
+        testcase('[AC-a-1] first', `<failure type="Error" message="${xmlAttribute(first)}">Error</failure>`) +
+        testcase('[AC-a-1] second', `<failure type="Error" message="${xmlAttribute(second)}">Error</failure>`),
+    )
+    expect(behaviourOf(judged(junit, ['AC-a-1']), 'AC-a-1').order?.rows).toEqual(['3\tc', '2\tb'])
+  })
+
+  test('should restate the row limit @guren/testing cuts at', async () => {
+    const order = (await import(ORDER_SOURCE)) as typeof import('../../testing/src/order')
+    expect(ORDER_ROW_MAX_CHARS).toBe(order.ROW_DISPLAY_LIMIT)
+  })
+
+  test('should read every unreadable shape the assertion writes', async () => {
+    const order = (await import(ORDER_SOURCE)) as typeof import('../../testing/src/order')
+    const thrown = (run: () => unknown): string => {
+      try {
+        run()
+      } catch (error) {
+        return (error as Error).message
+      }
+      throw new Error('expected the assertion to fail')
+    }
+    const longFields = Array.from({ length: 40 }, (_, index) => `field_with_a_long_name_${index}`)
+    const messages = [
+      await thrownMessage(['x\ta', 'y\tb'], [{ key: 'id', direction: 'asc', as: 'number' }]),
+      thrown(() => order.assertLinesOrdered(['1'], { rows: { lines: { separator: 'tab', fields: longFields } }, by: [{ key: longFields[0]!, direction: 'asc' }] })),
+      thrown(() => order.assertObjectsOrdered([{ id: 1 }, { id: null }], 'posts', [{ key: 'id', direction: 'asc' }])),
+      order.unreadableOrder('the body is not JSON', [{ key: 'id', direction: 'asc' }]).message,
+    ]
+    expect(readOrderPayload(messages[1]!)?.reason?.length).toBeGreaterThan(1024)
+    for (const message of messages) {
+      const behaviour = behaviourOf(judged(failedWith(message), ['AC-a-1']), 'AC-a-1')
+      expect(behaviour.order?.outcome).toBe('unreadable')
+      expect(behaviour.order?.reason).toBeDefined()
+    }
+  })
+
+  test('should read a row cut at the limit', async () => {
+    const long = `1\t${'x'.repeat(600)}`
+    const message = await thrownMessage([`2\tb`, long], [{ key: 'id', direction: 'asc', as: 'number' }])
+    expect(readOrderPayload(message)?.rows[1]).toHaveLength(ORDER_ROW_MAX_CHARS)
+  })
+
+  test('should read only the last line of a message', () => {
+    const early = `${ORDER_PAYLOAD_PREFIX}${JSON.stringify({ outcome: 'unexercised', rows: [], reason: 'early' })}`
+    const late = `${ORDER_PAYLOAD_PREFIX}${JSON.stringify({ outcome: 'unexercised', rows: [], reason: 'late' })}`
+    expect(readOrderPayload(`headline\n${early}\n${late}\n`)?.reason).toBe('late')
+    expect(readOrderPayload(`headline\n${early}\nreceived: something else`)).toBeUndefined()
+  })
+
+  test('should read a failure with no message as failing with no order, as Bun 1.3.x writes it', () => {
+    const behaviour = behaviourOf(judged(suites(testcase('[AC-a-1] x', '<failure type="Error" />')), ['AC-a-1']), 'AC-a-1')
+    expect(behaviour.status).toBe('failing')
+    expect(behaviour.order).toBeUndefined()
+    expect('order' in behaviour.cases[0]).toBe(false)
+  })
+
+  test.each([
+    ['no payload line', 'expected 1 to be 2'],
+    ['a payload that is not JSON', `${ORDER_PAYLOAD_PREFIX}{`],
+    ['an array', `${ORDER_PAYLOAD_PREFIX}[]`],
+    ['an unknown outcome', `${ORDER_PAYLOAD_PREFIX}{"outcome":"broken","rows":[]}`],
+    ['a field the assertion never writes', `${ORDER_PAYLOAD_PREFIX}{"outcome":"unexercised","rows":[],"extra":1}`],
+    ['a violated order without its pair', `${ORDER_PAYLOAD_PREFIX}{"outcome":"violated","key":"id","at":1,"rows":["1"]}`],
+    ['a violated order without its row number', `${ORDER_PAYLOAD_PREFIX}{"outcome":"violated","key":"id","rows":["2","1"]}`],
+    ['a row number of zero', `${ORDER_PAYLOAD_PREFIX}{"outcome":"unreadable","at":0,"rows":[]}`],
+    ['a row that is no string', `${ORDER_PAYLOAD_PREFIX}{"outcome":"unreadable","rows":[1]}`],
+    ['three rows', `${ORDER_PAYLOAD_PREFIX}{"outcome":"unreadable","rows":["a","b","c"]}`],
+    ['a row past 512 characters', `${ORDER_PAYLOAD_PREFIX}{"outcome":"unreadable","rows":["${'x'.repeat(513)}"]}`],
+    ['the prefix inside a line', `note: ${ORDER_PAYLOAD_PREFIX}{"outcome":"unexercised","rows":[]}`],
+  ])('should read %s as no order failure, leaving the case failing', (_label, message) => {
+    expect(readOrderPayload(message)).toBeUndefined()
+    const behaviour = behaviourOf(judged(failedWith(message), ['AC-a-1']), 'AC-a-1')
+    expect(behaviour.status).toBe('failing')
+    expect(behaviour.order).toBeUndefined()
+  })
+
+  test(
+    'should read the order failure back out of a report the running Bun writes',
+    async () => {
+      const dir = await mkdtemp(join(tmpdir(), 'guren-plan-junit-order-'))
+      try {
+        const probe = `import { test } from 'bun:test'
+import { assertLinesOrdered } from ${JSON.stringify(ORDER_SOURCE)}
+
+const rows = { lines: { separator: 'tab', fields: ['id', 'title'] } } as const
+test('[AC-order-1] violated', () => {
+  assertLinesOrdered(['2\\tb', '1\\ta'], { rows, by: [{ key: 'id', direction: 'asc', as: 'number' }] })
+})
+`
+        await writeFile(join(dir, 'order.test.ts'), probe, 'utf8')
+        const outfile = join(dir, 'junit.xml')
+        const child = Bun.spawn([process.execPath, 'test', './order.test.ts', '--reporter=junit', `--reporter-outfile=${outfile}`], {
+          cwd: dir,
+          stdout: 'ignore',
+          stderr: 'ignore',
+          stdin: 'ignore',
+          timeout: 60_000,
+        })
+        await child.exited
+
+        const behaviour = behaviourOf(judged(await readFile(outfile, 'utf8'), ['AC-order-1']), 'AC-order-1')
+        expect(behaviour.status).toBe('failing')
+        // 1.3.x writes no failure message (RFC 0046 Open Question 7); every later Bun must, or the record loses its rows.
+        if (Bun.version.startsWith('1.3.')) expect(behaviour.order).toBeUndefined()
+        else expect(behaviour.order).toEqual({ outcome: 'violated', key: 'id', at: 1, rows: ['2\tb', '1\ta'] })
+      } finally {
+        await rm(dir, { recursive: true, force: true })
+      }
+    },
+    90_000,
+  )
 })
 
 /**

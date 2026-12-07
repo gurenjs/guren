@@ -83,6 +83,19 @@ export const PlanStepWorkSchema = z.discriminatedUnion('measured', [
  */
 const PlanRedRunSchema = z.object({ shape: z.string(), ranAt: z.string() })
 
+/**
+ * The order failure a failed case's junit message carried (RFC 0046 §4, `readOrderPayload()`), with the
+ * direction the behaviour's `expect.order` gives its key. Absent where Bun wrote no message (1.3.x).
+ */
+const PlanOrderFailureSchema = z.object({
+  outcome: z.enum(['violated', 'unexercised', 'unreadable']),
+  key: z.string().optional(),
+  direction: z.enum(['asc', 'desc']).optional(),
+  at: z.number().int().positive().optional(),
+  rows: z.array(z.string()),
+  reason: z.string().optional(),
+})
+
 export const PlanStepRecordSchema = z.object({
   outcome: z.enum(['verified', 'failed', 'blocked', 'incomplete']),
   /** {@link planDigest} of the plan the step was verified against. */
@@ -90,7 +103,9 @@ export const PlanStepRecordSchema = z.object({
   ranAt: z.string(),
   durationMs: z.number().int().nonnegative(),
   commands: z.array(PlanCommandRecordSchema),
-  acceptance: z.array(z.object({ id: z.string(), status: z.enum(['pending', 'failing', 'passing']), red: PlanRedRunSchema.optional() })),
+  acceptance: z.array(
+    z.object({ id: z.string(), status: z.enum(['pending', 'failing', 'passing']), red: PlanRedRunSchema.optional(), order: PlanOrderFailureSchema.optional() }),
+  ),
   /** Elements the step owns that were not at their completion state, `id: state`; empty when a command failed or was blocked. */
   incomplete: z.array(z.string()),
   /**

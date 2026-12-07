@@ -582,6 +582,17 @@ AC-scheduled-publish-14  failing  order violated: publishedAt asc, at rows 1 and
     2: 14\tThursday, later\t2026-12-10T09:00:00.000Z
 ```
 
+**Amended in implementation:** the payload names the key that broke and not
+its direction, so `plan:verify` takes the direction from the behaviour's
+`expect.order` and records it beside the payload (`direction`). A key the plan
+does not state prints with none. `readOrderPayload()` holds the line to the
+shape `assertOrdered()` writes on the message's last line (no unknown field, at
+most two rows of 512 characters, a violated order with its key, row and pair),
+and anything else is no order failure, so a test that throws its own message
+is never misread. `plan:verify` keeps no output tail for a failing behaviour,
+so on 1.3.x the rows are in `bun test`'s own output only, not in what
+`plan:verify` prints.
+
 A reviewer can then tell five states of one condition apart by its id:
 
 | State | What `plan:verify` shows |

@@ -147,6 +147,16 @@ task/entity/model.comment/data: failed (1383 ms)
 
 Generate the migration (`bunx guren make:migration --name create_comments_table`), commit it and verify again. The dry run compares the whole schema with the migrations folder, so a schema change outside the plan fails the step too.
 
+A failed `assertOrdered()` ends its message with a `guren:order` line, which `plan:verify` reads from the junit report into the step's record (`acceptance[n].order`, in `--json` too). The behaviour's line then names the key that broke, with the direction the plan's `expect.order` gives it, and the two rows:
+
+```text
+  failing  [AC-scheduled-publish-14]  order violated: publishedAt asc, at rows 1 and 2
+      1: 12\tFriday\t2026-12-11T09:00:00.000Z
+      2: 14\tThursday, later\t2026-12-10T09:00:00.000Z
+```
+
+Rows that could not have shown a violation read `order unexercised:` with the reason, and rows the assertion could not read `order unreadable:` with the row it stopped at. Control characters in a row are printed escaped, so a newline in a value cannot pass for a second row. The record holds the rows only where Bun writes the failure message into the report, which 1.4 does and 1.3.x does not. On 1.3.x the behaviour still fails by its id, and `plan:verify` prints no rows: run the test file with `bun test <file>` to see them in Bun's own output.
+
 ## Files and lines per step
 
 Each record also carries the work that implemented the step, printed as its `work:` line: the files touched and the lines added and removed since the commit `HEAD` named when `plan:next` marked the step, commits and uncommitted changes alike. The plan and its records, `.guren/`, lockfiles and drizzle-kit snapshots are left out, and a migration's SQL counts. The first run that verifies the step settles the numbers, so a later re-check keeps them. A step `plan:next` did not mark, such as one a whole-plan `plan:verify` ran, reads `not measured` with the reason, and so does a start commit a rebase took out of the history. `plan:status --json` lists the numbers by step id under `verification.work`. Nothing refuses or waits on them: they are what the default step width will be retuned from.

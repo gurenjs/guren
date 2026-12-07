@@ -28,6 +28,7 @@ import {
   type AcceptanceBehaviourStatus,
   type AcceptanceError,
   type AcceptanceReport,
+  type OrderReport,
 } from './acceptance-status'
 import { behaviourRequestFailure, readBehaviourRequests } from './behaviour-requests'
 import { assertedSideEffectIds } from './expected-side-effects'
@@ -187,6 +188,13 @@ function notPassing(ids: readonly string[], behaviours: readonly AcceptanceBehav
     else if (behaviour.status !== 'passing') findings.push(`[${id}] is ${behaviour.status}${describeCases(behaviour.cases)}`)
   }
   return findings
+}
+
+/** The payload carries the key that broke, not its direction, which the behaviour's `expect.order` states. */
+function orderFailureRecord(plan: Plan | PlanDraft, id: string, order: OrderReport): NonNullable<PlanStepRecord['acceptance'][number]['order']> {
+  const behaviour = plan.tasks.flatMap((task) => task.acceptance).find((candidate) => candidate.id === id)
+  const direction = order.key === undefined ? undefined : behaviour?.expect.order?.by.find((spec) => spec.key === order.key)?.direction
+  return { ...order, rows: [...order.rows], ...(direction ? { direction } : {}) }
 }
 
 /** Every case of the behaviour ran and failed; a skipped case is not a run. */
@@ -365,7 +373,7 @@ export class PlanVerifier {
         ranAt,
         durationMs: Math.round(performance.now() - started),
         commands: [command],
-        acceptance: previous.acceptance.map((behaviour) => (missing.includes(behaviour.id) ? { ...behaviour, status: 'pending' as const } : behaviour)),
+        acceptance: previous.acceptance.map((behaviour) => (missing.includes(behaviour.id) ? { id: behaviour.id, status: 'pending' as const, ...(behaviour.red ? { red: behaviour.red } : {}) } : behaviour)),
         incomplete: [],
         waived: [],
         fingerprint: { files: Object.fromEntries(await hashFiles(this.options.root, files)), environment: currentEnvironment() },
@@ -426,7 +434,8 @@ export class PlanVerifier {
       // A marked behaviour was not asked to fail, so a verified run saw its red run only if it saw it fail.
       const observed = seenRed && (!this.holding.has(id) || seenFailing(behaviour))
       const shape = observed ? behaviourShape(this.plan, id) : undefined
-      return { id, status: behaviour?.status ?? 'pending', ...(shape === undefined ? {} : { red: { shape, ranAt } }) }
+      const order = behaviour?.order && orderFailureRecord(this.plan, id, behaviour.order)
+      return { id, status: behaviour?.status ?? 'pending', ...(shape === undefined ? {} : { red: { shape, ranAt } }), ...(order ? { order } : {}) }
     })
     // Only a run whose tests command read the assertions may lift what its behaviours expect (RFC 0044 §4).
     const asserted = outcome === 'verified' && step.verify.includes('tests') ? assertedSideEffectIds(this.plan, step.acceptanceIds) : []
@@ -676,7 +685,7 @@ export class PlanVerifier {
       return { label, status: 'fail', reason: 'the test report names behaviours the plan does not, or one behaviour in several files', findings: capFindings(report.errors.map(describeAcceptanceError)) }
     }
 
-    // The junit report carries no failure message, so the boot failure is read from an `error:` line: Bun's for a
+    // Bun 1.3.x writes no failure message into the junit report, so the boot failure is read from an `error:` line: Bun's for a
     // case that rethrew it, or the skeleton's beforeAll's, which prints it whatever the implementer's hooks do.
     if (command === 'tests:fail' && `${result.stdout}\n${result.stderr}`.split('\n').some((line) => line.startsWith(`error: ${SKELETON_BOOT_FAILED}`))) {
       return { label, status: 'blocked', reason: 'the application did not boot, so a case failed without reaching its route', findings: tail }
