@@ -57,12 +57,12 @@ type Read = { rows: ReadRow[] } | { failure: OrderFailure }
 
 const DECIMAL = /^[+-]?(\d+(\.\d*)?|\.\d+)(e[+-]?\d+)?$/i
 
-function cut(text: string): string {
+export function cut(text: string): string {
   return text.length > ROW_DISPLAY_LIMIT ? text.slice(0, ROW_DISPLAY_LIMIT) : text
 }
 
 /** A newline inside a value must not read as a second record in the message. */
-function escapeControls(text: string): string {
+export function escapeControls(text: string): string {
   let escaped = ''
   for (const char of text) {
     const code = char.charCodeAt(0)
@@ -76,7 +76,7 @@ function escapeControls(text: string): string {
   return escaped
 }
 
-function describeValue(value: unknown): string {
+export function describeValue(value: unknown): string {
   if (value === null) return 'null'
   if (Array.isArray(value)) return 'an array'
   return typeof value === 'object' ? 'an object' : `a ${typeof value}`
@@ -139,7 +139,7 @@ function sortsBefore(a: Comparable, b: Comparable): boolean {
   return typeof a === 'number' && typeof b === 'number' ? a < b : String(a) < String(b)
 }
 
-function splitLine(line: string, separator: OrderLineRows['lines']['separator']): string[] {
+export function splitLine(line: string, separator: OrderLineRows['lines']['separator']): string[] {
   if (separator === 'tab') return line.split('\t')
   if (separator === 'comma') return line.split(',')
   return line.replace(/^ +| +$/g, '').split(/ +/)

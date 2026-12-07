@@ -2,6 +2,8 @@ import type { OutputInterface } from '@guren/server'
 
 import { assertLinesOrdered } from './order'
 import type { OrderExpectation, OrderLineRows } from './order'
+import { assertLineRows } from './rows'
+import type { RowsExpectation } from './rows'
 
 /**
  * What `TestApp.console()` needs of a console kernel. Structural, so the kernel an
@@ -49,6 +51,18 @@ export class ConsoleResult {
       throw new Error('assertOrdered(): a console result is read with `rows: { lines: … }`')
     }
     assertLinesOrdered(this.stdout, expectation)
+    return this
+  }
+
+  /**
+   * Assert the rows the command printed hold a row matching `has` and none matching
+   * `missing` (RFC 0047 §1).
+   */
+  assertRows(expectation: RowsExpectation<OrderLineRows>): this {
+    if (!('lines' in expectation.rows)) {
+      throw new Error('assertRows(): a console result is read with `rows: { lines: … }`')
+    }
+    assertLineRows(this.stdout, expectation)
     return this
   }
 }

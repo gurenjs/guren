@@ -529,7 +529,7 @@ await http.json().get('/api/posts')
 次の 2 点は、このアサーションでは確かめられません。
 
 - 期待する順に挿入した行は、並び替えをまったくしていないクエリでも通ります。行は別の順で挿入してください。
-- どの行が含まれているかは確かめません。別のアサーションで確かめてください。
+- どの行が含まれているかは確かめません。[`assertRows()`](#行のアサーション) で確かめてください。
 
 ### 失敗の読み方
 
@@ -541,6 +541,46 @@ guren:order {"outcome":"violated","key":"publishedAt","direction":"asc","at":1,"
 ```
 
 1 行目にキーと行の番号が、続く 2 行にその行の内容が表示されます。タブなどの制御文字はエスケープされます。レスポンスの場合、行として表示されるのは `by` のキーの値だけです。最後の行は、同じ内容をツール向けに JSON で書いたものです。`outcome` は `violated`（順序に反している）、`unexercised`（順序を決める組がない）、`unreadable`（読み取れない）のいずれかです。
+
+## 行のアサーション
+
+`assertRows()` は、レスポンスやコマンドの出力にどの行が含まれるかを確かめます。`has` には含まれるべき行を、`missing` には含まれてはいけない行を書きます。行を読み取る場所は `assertOrdered()` と同じ 3 種類です。
+
+```ts
+await http.json().get(`/posts/${post.id}`)
+  .assertInertia('posts/Show')
+  .assertRows({ rows: { prop: 'comments' }, has: { body: 'Still here' } })
+  .assertRows({ rows: { prop: 'comments' }, missing: { body: 'Spam' } })
+
+result.assertRows({
+  rows: { lines: { separator: 'tab', fields: ['id', 'title', 'publishedAt'] } },
+  missing: { title: 'Published last week' },
+})
+```
+
+パターンは、行の中のドット区切りのパスと、そこにあるべき値の組です（`{ 'author.name': 'Ada' }`）。すべてのパスの値が書いた値と等しい行が、パターンに一致します。比較は JSON として行い、数値は値で、文字列は完全一致で、配列は要素ごとに、オブジェクトはキーの順を問わずキーごとに比べます。型の変換はしないので、`'1'` は `1` に一致しません。出力の行のフィールドは文字列です。1 回の呼び出しで書けるパターンは、`has` と `missing` それぞれ 1 つです。2 行目は別の呼び出しで確かめます。
+
+`{ prop: 'post' }` のようにオブジェクトを指すパスは、1 行として読み取ります。1 件のレコードの項目も同じ呼び出しで確かめられます。
+
+### 失敗しようのない行
+
+- 空の一覧に対する `missing` は、何も表示しない実装でも通るので、`unexercised`（確かめようがない）として失敗します。除かれる行のほかに、表示されたままの行も用意してください。
+- `posts.data` のようなパスで、隣の `meta`（または `pagination.meta`）に次のページがあると書かれている場合も、`unexercised` として失敗します。目的の行が次のページにあるかもしれないからです。用意する行は 1 ページに収まる件数にしてください。
+- パターンのパスは、すべての行で、行自身のプロパティとして読み取ります。パスを持たない行があると `unreadable`（読み取れない）として失敗するので、`missing` のキーの綴りを誤っても気づかずに通ることはありません。`null` は値として比べます。
+- 遅延 props は最初のレスポンスに含まれないので、指定すると `unreadable` として失敗します。部分リロードでその props を取得し、そのレスポンスに対して確かめてください。
+
+`missing` に書いた行がそもそも作られたかどうかは、`assertRows()` では分かりません。同じテストの中で、データベースにあることも確かめてください。
+
+### 失敗の読み方
+
+```text
+Rows violated: the Inertia prop "comments" holds a row the test expects it to leave out, at row 2
+  missing: {"body":"Spam"}
+  2: {"body":"Spam"}
+guren:rows {"outcome":"violated","expected":"missing","pattern":{"body":"Spam"},"at":2,"count":2,"rows":["{\"body\":\"Spam\"}"]}
+```
+
+`violated` の失敗で行として表示されるのは、パターンのパスの値だけです。`has` に一致する行がないときは、最初の 5 行を表示します。`unreadable` の失敗では、読み取れなかった行がそのまま表示されます。最後の行は、同じ内容をツール向けに JSON で書いたものです。`expected` は `has` か `missing`、`outcome` は並び順と同じく `violated`、`unexercised`、`unreadable` のいずれかです。
 
 ## テストの実行
 

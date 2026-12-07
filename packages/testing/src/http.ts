@@ -2,6 +2,8 @@ import type { Authenticatable } from '@guren/server'
 
 import { assertObjectsOrdered, unreadableOrder } from './order'
 import type { OrderExpectation, OrderObjectRows } from './order'
+import { assertResponseRows } from './rows'
+import type { RowsExpectation } from './rows'
 import { testingHeaderValue } from './testing-header'
 
 /**
@@ -269,6 +271,21 @@ export class TestResponse {
       throw new Error('assertOrdered(): a response is read with `rows: { prop: … }` or `rows: { json: … }`')
     }
 
+    return this
+  }
+
+  /**
+   * Assert the rows of an Inertia prop or of the JSON body hold a row matching `has`
+   * and none matching `missing` (RFC 0047 §1).
+   */
+  async assertRows(expectation: RowsExpectation<OrderObjectRows>): Promise<this> {
+    let read: { body: unknown } | undefined
+    try {
+      read = { body: await this.json() }
+    } catch {
+      read = undefined
+    }
+    assertResponseRows(read, expectation)
     return this
   }
 
