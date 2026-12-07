@@ -258,7 +258,7 @@ export class TestResponse {
     try {
       body = await this.json()
     } catch {
-      throw unreadableOrder('the response body is not JSON', by)
+      throw unreadableOrder('the response body is not JSON')
     }
 
     if ('prop' in rows) {

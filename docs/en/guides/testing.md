@@ -535,7 +535,7 @@ Two things stay outside what it can check:
 Order violated: publishedAt asc, at rows 1 and 2
   1: 12\tFriday\t2026-12-11T09:00:00.000Z
   2: 14\tThursday, later\t2026-12-10T09:00:00.000Z
-guren:order {"outcome":"violated","key":"publishedAt","at":1,"rows":["12\tFriday\t2026-12-11T09:00:00.000Z","14\tThursday, later\t2026-12-10T09:00:00.000Z"]}
+guren:order {"outcome":"violated","key":"publishedAt","direction":"asc","at":1,"rows":["12\tFriday\t2026-12-11T09:00:00.000Z","14\tThursday, later\t2026-12-10T09:00:00.000Z"]}
 ```
 
 The first line names the key and the pair, and the next two show the rows, with tabs and other control characters escaped. For a response, a row shows only the values of the `by` keys. The last line repeats the same facts as JSON for tools to read; its `outcome` is `violated`, `unexercised` or `unreadable`.

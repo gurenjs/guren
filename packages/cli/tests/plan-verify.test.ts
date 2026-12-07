@@ -203,6 +203,30 @@ describe('PlanVerifier', () => {
     expect(testCall.some((arg) => arg.startsWith('--reporter-outfile='))).toBe(true)
   })
 
+  test('should record the order failure a case carried, with the direction of the assertion that failed (RFC 0046 §4)', async () => {
+    const target = structuredClone(plan)
+    const ordered = target.tasks.flatMap((task) => task.acceptance).find((behaviour) => behaviour.id === IDS[0])!
+    ordered.expect.order = { rows: { prop: 'comments' }, by: [{ key: 'id', direction: 'asc', as: 'number' }] }
+    const payload = 'guren:order {&quot;outcome&quot;:&quot;violated&quot;,&quot;key&quot;:&quot;id&quot;,&quot;direction&quot;:&quot;desc&quot;,&quot;at&quot;:1,&quot;rows&quot;:[&quot;3&quot;,&quot;4&quot;]}'
+    const failing = `<failure type="Error" message="Order violated: id desc, at rows 1 and 2&#10;${payload}"/>`
+    const report = junit(IDS.map((id) => ({ name: `[${id}] x`, ...(id === IDS[0] ? { inner: failing } : {}) })))
+    // A behaviour stating an order runs only once its test asserts that order (RFC 0046 §4); a second assertion
+    // the static check does not hold to the plan may be the one that failed, so the payload's direction is recorded.
+    const asserting = (id: string) =>
+      id === IDS[0]
+        ? "void ((app: TestApp) => app.post('/posts/1/comments', { body: 'hi' }).assertOrdered({ rows: { prop: 'comments' }, by: [{ key: 'id', direction: 'asc', as: 'number' }] }))"
+        : requestsRoute(id)
+    const files = { 'tests/comments.test.ts': commentTests(IDS, asserting) }
+
+    await withTests(files, async (root) => {
+      const options = { root, testFiles: async () => Object.keys(files).map((file) => join(root, file)) }
+      const step = await verifier(statusOf(), fakeExec({ test: { exitCode: 1 } }, report), options, target).verify(HTTP)
+
+      expect(step.record.acceptance[0]).toEqual({ id: IDS[0], status: 'failing', order: { outcome: 'violated', key: 'id', direction: 'desc', at: 1, rows: ['3', '4'] } })
+      expect(step.record.acceptance.slice(1)).toEqual(IDS.slice(1).map((id) => ({ id, status: 'passing' })))
+    })
+  })
+
   test('should fingerprint the files that hold the elements and the tests by their bytes, keeping one it cannot read as null', async () => {
     const status = statusOf({ 'controller.comments': { files: ['app/Http/Controllers/CommentController.ts', 'app/Http/Controllers/Gone.ts'] } })
 
@@ -859,6 +883,44 @@ function record(overrides: Partial<PlanStepRecord> = {}): PlanStepRecord {
     ...overrides,
   }
 }
+
+describe('formatPlanStepRecord order failures (RFC 0046 §4)', () => {
+  test('should print a violated order with its key, direction and the two rows, control characters escaped', () => {
+    const lines = formatPlanStepRecord(
+      HTTP,
+      record({
+        acceptance: [
+          { id: 'AC-x-14', status: 'failing', order: { outcome: 'violated', key: 'publishedAt', direction: 'asc', at: 1, rows: ['12\tFriday', '14\tThursday\nlater'] } },
+        ],
+      }),
+    )
+    expect(lines.slice(1)).toEqual([
+      '  failing  [AC-x-14]  order violated: publishedAt asc, at rows 1 and 2',
+      '      1: 12\\tFriday',
+      '      2: 14\\tThursday\\nlater',
+    ])
+  })
+
+  test('should print the reason of an unexercised order and no rows', () => {
+    const lines = formatPlanStepRecord(
+      HTTP,
+      record({ acceptance: [{ id: 'AC-x-14', status: 'failing', order: { outcome: 'unexercised', key: 'id', rows: [], reason: '1 row cannot break an order by id' } }] }),
+    )
+    expect(lines.slice(1)).toEqual(['  failing  [AC-x-14]  order unexercised: 1 row cannot break an order by id'])
+  })
+
+  test('should number the row an unreadable order names from its position', () => {
+    const lines = formatPlanStepRecord(
+      HTTP,
+      record({ acceptance: [{ id: 'AC-x-14', status: 'failing', order: { outcome: 'unreadable', at: 3, rows: ['oops'], reason: 'row 3 has 1 field, not 2' } }] }),
+    )
+    expect(lines.slice(1)).toEqual(['  failing  [AC-x-14]  order unreadable: row 3 has 1 field, not 2', '      3: oops'])
+  })
+
+  test('should print a behaviour with no order as before', () => {
+    expect(formatPlanStepRecord(HTTP, record({ acceptance: [{ id: 'AC-x-14', status: 'failing' }] })).slice(1)).toEqual(['  failing  [AC-x-14]'])
+  })
+})
 
 const DATA_FILES = ['db/schema.ts', 'app/Models/Comment.ts']
 
