@@ -144,7 +144,7 @@ To have a response cached at the edge, send your own `Cache-Control` with `s-max
 
 ## Static assets
 
-`public/` and the Vite build are served by the CDN, ahead of the app. Vite's hashed chunks are sent with `Cache-Control: public, max-age=31536000, immutable`, and a missing chunk is a 404 without it. Outside `/public/assets/`, the types a browser renders as a document (`.html`, `.htm`, `.svg`, `.xhtml`, `.xml`) get `Content-Disposition: attachment` and `X-Content-Type-Options: nosniff`, as when the framework serves `public/` itself.
+`public/` and the Vite build are served by the CDN, ahead of the app. Vite's hashed chunks are sent with `Cache-Control: public, max-age=31536000, immutable`, and a missing chunk is a 404 without it. The types a browser renders as a document (`.html`, `.htm`, `.svg`, `.xhtml`, `.xml`) get `Content-Disposition: attachment` and `X-Content-Type-Options: nosniff`, as when the framework serves `public/` itself.
 
 For `GET` and `HEAD`, a static file wins over an app route at the same path. A route the app registers under a static directory's name still reaches the app when no file matches, except under `/public/assets/`, where a miss is a 404.
 

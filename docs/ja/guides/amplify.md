@@ -144,7 +144,7 @@ CDN がサーバーのレスポンスをキャッシュするのは、`Cache-Con
 
 ## 静的アセット
 
-`public/` と Vite のビルドは、アプリより手前で CDN が配信します。Vite のハッシュ付きチャンクには `Cache-Control: public, max-age=31536000, immutable` が付き、存在しないチャンクはこのヘッダーなしの 404 になります。`/public/assets/` の外にある、ブラウザがドキュメントとして描画する形式（`.html`、`.htm`、`.svg`、`.xhtml`、`.xml`）には、フレームワークが自分で `public/` を配信するときと同じく `Content-Disposition: attachment` と `X-Content-Type-Options: nosniff` が付きます。
+`public/` と Vite のビルドは、アプリより手前で CDN が配信します。Vite のハッシュ付きチャンクには `Cache-Control: public, max-age=31536000, immutable` が付き、存在しないチャンクはこのヘッダーなしの 404 になります。ブラウザがドキュメントとして描画する形式（`.html`、`.htm`、`.svg`、`.xhtml`、`.xml`）には、フレームワークが自分で `public/` を配信するときと同じく `Content-Disposition: attachment` と `X-Content-Type-Options: nosniff` が付きます。
 
 `GET` と `HEAD` では、同じパスの静的ファイルがアプリのルートより優先されます。静的ディレクトリと同じ名前の下にアプリがルートを登録している場合、一致するファイルがなければリクエストはアプリに届きます。ただし `/public/assets/` の下では、ファイルがなければ 404 になります。
 
