@@ -203,17 +203,18 @@ describe('PlanVerifier', () => {
     expect(testCall.some((arg) => arg.startsWith('--reporter-outfile='))).toBe(true)
   })
 
-  test('should record the order failure a case carried, with the direction the behaviour states for its key (RFC 0046 §4)', async () => {
+  test('should record the order failure a case carried, with the direction of the assertion that failed (RFC 0046 §4)', async () => {
     const target = structuredClone(plan)
     const ordered = target.tasks.flatMap((task) => task.acceptance).find((behaviour) => behaviour.id === IDS[0])!
-    ordered.expect.order = { rows: { prop: 'comments' }, by: [{ key: 'id', direction: 'desc', as: 'number' }] }
-    const payload = 'guren:order {&quot;outcome&quot;:&quot;violated&quot;,&quot;key&quot;:&quot;id&quot;,&quot;at&quot;:1,&quot;rows&quot;:[&quot;3&quot;,&quot;4&quot;]}'
+    ordered.expect.order = { rows: { prop: 'comments' }, by: [{ key: 'id', direction: 'asc', as: 'number' }] }
+    const payload = 'guren:order {&quot;outcome&quot;:&quot;violated&quot;,&quot;key&quot;:&quot;id&quot;,&quot;direction&quot;:&quot;desc&quot;,&quot;at&quot;:1,&quot;rows&quot;:[&quot;3&quot;,&quot;4&quot;]}'
     const failing = `<failure type="Error" message="Order violated: id desc, at rows 1 and 2&#10;${payload}"/>`
     const report = junit(IDS.map((id) => ({ name: `[${id}] x`, ...(id === IDS[0] ? { inner: failing } : {}) })))
-    // A behaviour stating an order runs only once its test asserts that order (RFC 0046 §4).
+    // A behaviour stating an order runs only once its test asserts that order (RFC 0046 §4); a second assertion
+    // the static check does not hold to the plan may be the one that failed, so the payload's direction is recorded.
     const asserting = (id: string) =>
       id === IDS[0]
-        ? "void ((app: TestApp) => app.post('/posts/1/comments', { body: 'hi' }).assertOrdered({ rows: { prop: 'comments' }, by: [{ key: 'id', direction: 'desc', as: 'number' }] }))"
+        ? "void ((app: TestApp) => app.post('/posts/1/comments', { body: 'hi' }).assertOrdered({ rows: { prop: 'comments' }, by: [{ key: 'id', direction: 'asc', as: 'number' }] }))"
         : requestsRoute(id)
     const files = { 'tests/comments.test.ts': commentTests(IDS, asserting) }
 

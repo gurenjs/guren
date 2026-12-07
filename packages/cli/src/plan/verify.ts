@@ -28,7 +28,6 @@ import {
   type AcceptanceBehaviourStatus,
   type AcceptanceError,
   type AcceptanceReport,
-  type OrderReport,
 } from './acceptance-status'
 import { behaviourRequestFailure, readBehaviourRequests } from './behaviour-requests'
 import { assertedSideEffectIds } from './expected-side-effects'
@@ -188,13 +187,6 @@ function notPassing(ids: readonly string[], behaviours: readonly AcceptanceBehav
     else if (behaviour.status !== 'passing') findings.push(`[${id}] is ${behaviour.status}${describeCases(behaviour.cases)}`)
   }
   return findings
-}
-
-/** The payload carries the key that broke, not its direction, which the behaviour's `expect.order` states. */
-function orderFailureRecord(plan: Plan | PlanDraft, id: string, order: OrderReport): NonNullable<PlanStepRecord['acceptance'][number]['order']> {
-  const behaviour = plan.tasks.flatMap((task) => task.acceptance).find((candidate) => candidate.id === id)
-  const direction = order.key === undefined ? undefined : behaviour?.expect.order?.by.find((spec) => spec.key === order.key)?.direction
-  return { ...order, rows: [...order.rows], ...(direction ? { direction } : {}) }
 }
 
 /** Every case of the behaviour ran and failed; a skipped case is not a run. */
@@ -434,7 +426,7 @@ export class PlanVerifier {
       // A marked behaviour was not asked to fail, so a verified run saw its red run only if it saw it fail.
       const observed = seenRed && (!this.holding.has(id) || seenFailing(behaviour))
       const shape = observed ? behaviourShape(this.plan, id) : undefined
-      const order = behaviour?.order && orderFailureRecord(this.plan, id, behaviour.order)
+      const order = behaviour?.order && { ...behaviour.order, rows: [...behaviour.order.rows] }
       return { id, status: behaviour?.status ?? 'pending', ...(shape === undefined ? {} : { red: { shape, ranAt } }), ...(order ? { order } : {}) }
     })
     // Only a run whose tests command read the assertions may lift what its behaviours expect (RFC 0044 §4).

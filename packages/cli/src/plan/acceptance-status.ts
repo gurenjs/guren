@@ -29,7 +29,6 @@ export const ORDER_PAYLOAD_PREFIX = 'guren:order '
 
 /** `ROW_DISPLAY_LIMIT` of `order.ts`, pinned by the same test: a longer row is no payload `assertOrdered()` wrote. */
 export const ORDER_ROW_MAX_CHARS = 512
-const ORDER_MAX_ROWS = 2
 
 /** An acceptance id by shape alone, the one grammar `plan:verify` and the docs checks read ids with. */
 export function isAcceptanceId(token: string): boolean {
@@ -54,6 +53,8 @@ export type AcceptanceCaseOutcome = 'passed' | 'failed' | 'skipped'
 export interface OrderReport {
   outcome: 'violated' | 'unexercised' | 'unreadable'
   key?: string
+  /** The direction the broken key was asserted in; on a violated order only. */
+  direction?: 'asc' | 'desc'
   /** 1-based number of the row the failure is at: the earlier row of a violated pair. */
   at?: number
   rows: string[]
@@ -290,17 +291,25 @@ export function readOrderPayload(message: string): OrderReport | undefined {
     return undefined
   }
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined
-  const { outcome, key, at, rows, reason, ...rest } = value as Record<string, unknown>
+  const { outcome, key, direction, at, rows, reason, ...rest } = value as Record<string, unknown>
   if (Object.keys(rest).length > 0) return undefined
-  if (outcome !== 'violated' && outcome !== 'unexercised' && outcome !== 'unreadable') return undefined
   if (key !== undefined && typeof key !== 'string') return undefined
   if (reason !== undefined && typeof reason !== 'string') return undefined
+  if (direction !== undefined && direction !== 'asc' && direction !== 'desc') return undefined
   if (at !== undefined && !(typeof at === 'number' && Number.isSafeInteger(at) && at >= 1)) return undefined
-  if (!Array.isArray(rows) || rows.length > ORDER_MAX_ROWS || !rows.every((row) => isBoundedText(row, ORDER_ROW_MAX_CHARS))) return undefined
-  if (outcome === 'violated' && (key === undefined || at === undefined || rows.length !== 2)) return undefined
+  if (!Array.isArray(rows) || !rows.every((row) => isBoundedText(row, ORDER_ROW_MAX_CHARS))) return undefined
+  // Each outcome as `order.ts` writes it: `judge()` for the first two, `unreadable()` for the last.
+  const shaped =
+    outcome === 'violated'
+      ? key !== undefined && direction !== undefined && at !== undefined && rows.length === 2 && reason === undefined
+      : outcome === 'unexercised'
+        ? key !== undefined && reason !== undefined && direction === undefined && at === undefined && rows.length === 0
+        : outcome === 'unreadable' && reason !== undefined && direction === undefined && rows.length <= 1
+  if (!shaped) return undefined
   return {
-    outcome,
+    outcome: outcome as OrderReport['outcome'],
     ...(key === undefined ? {} : { key }),
+    ...(direction === undefined ? {} : { direction }),
     ...(at === undefined ? {} : { at }),
     rows: rows as string[],
     ...(reason === undefined ? {} : { reason }),

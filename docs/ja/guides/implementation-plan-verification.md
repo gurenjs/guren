@@ -179,7 +179,7 @@ task/entity/model.comment/data: failed (1383 ms)
 
 マイグレーションを生成し (`bunx guren make:migration --name create_comments_table`)、コミットしてから検証し直してください。この試行はスキーマ全体をマイグレーションのフォルダーと比べるので、計画に含まれないスキーマの変更があってもステップは失敗します。
 
-`assertOrdered()` が失敗すると、メッセージの最後に `guren:order` 行が付きます。`plan:verify` はこの行を junit レポートから読み、ステップの記録（`acceptance[n].order`、`--json` にも出ます）に残します。振る舞いの行には、並びが崩れたキーと、計画の `expect.order` がそのキーに指定した向き、問題の 2 行が表示されます。
+`assertOrdered()` が失敗すると、メッセージの最後に `guren:order` 行が付きます。`plan:verify` はこの行を junit レポートから読み、ステップの記録（`acceptance[n].order`、`--json` にも出ます）に残します。振る舞いの行には、並びが崩れたキーと、アサーションがそのキーに指定した向き、問題の 2 行が表示されます。
 
 ```text
   failing  [AC-scheduled-publish-14]  order violated: publishedAt asc, at rows 1 and 2

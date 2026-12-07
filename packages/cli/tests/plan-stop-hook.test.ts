@@ -148,6 +148,9 @@ describe('judgeStopHook', () => {
     const first = recordSignature(ordered(1, ['1\t2026-12-07T10:00:00.000Z', '2\t2026-12-07T09:59:59.000Z']))
     expect(recordSignature(ordered(1, ['1\t2026-12-07T10:05:00.000Z', '2\t2026-12-07T10:04:59.000Z']))).toBe(first)
     expect(recordSignature(ordered(2, ['1\t2026-12-07T10:00:00.000Z', '2\t2026-12-07T09:59:59.000Z']))).not.toBe(first)
+    const unreadable = (value: string) =>
+      record({ acceptance: [{ id: 'AC-x-1', status: 'failing', order: { outcome: 'unreadable', key: 'id', at: 1, rows: [value], reason: `row 1: id is "${value}", not a finite number` } }] })
+    expect(recordSignature(unreadable('bad-value-1'))).toBe(recordSignature(unreadable('bad-value-2')))
   })
 })
 

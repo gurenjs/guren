@@ -147,7 +147,7 @@ task/entity/model.comment/data: failed (1383 ms)
 
 Generate the migration (`bunx guren make:migration --name create_comments_table`), commit it and verify again. The dry run compares the whole schema with the migrations folder, so a schema change outside the plan fails the step too.
 
-A failed `assertOrdered()` ends its message with a `guren:order` line, which `plan:verify` reads from the junit report into the step's record (`acceptance[n].order`, in `--json` too). The behaviour's line then names the key that broke, with the direction the plan's `expect.order` gives it, and the two rows:
+A failed `assertOrdered()` ends its message with a `guren:order` line, which `plan:verify` reads from the junit report into the step's record (`acceptance[n].order`, in `--json` too). The behaviour's line then names the key that broke, with the direction it was asserted in, and the two rows:
 
 ```text
   failing  [AC-scheduled-publish-14]  order violated: publishedAt asc, at rows 1 and 2

@@ -84,8 +84,8 @@ export const PlanStepWorkSchema = z.discriminatedUnion('measured', [
 const PlanRedRunSchema = z.object({ shape: z.string(), ranAt: z.string() })
 
 /**
- * The order failure a failed case's junit message carried (RFC 0046 §4, `readOrderPayload()`), with the
- * direction the behaviour's `expect.order` gives its key. Absent where Bun wrote no message (1.3.x).
+ * The order failure a failed case's junit message carried (RFC 0046 §4, `readOrderPayload()`).
+ * Absent where Bun wrote no message (1.3.x).
  */
 const PlanOrderFailureSchema = z.object({
   outcome: z.enum(['violated', 'unexercised', 'unreadable']),

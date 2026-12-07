@@ -452,7 +452,7 @@ describe('order failures in a failure message (RFC 0046 §4)', () => {
   test('should read the two rows of a violated order onto the case and the behaviour', async () => {
     const message = await thrownMessage(['2\tb', '1\ta & <z> "q"'], [{ key: 'id', direction: 'asc', as: 'number' }])
     const behaviour = behaviourOf(judged(failedWith(message), ['AC-a-1']), 'AC-a-1')
-    const expected: OrderReport = { outcome: 'violated', key: 'id', at: 1, rows: ['2\tb', '1\ta & <z> "q"'] }
+    const expected: OrderReport = { outcome: 'violated', key: 'id', direction: 'asc', at: 1, rows: ['2\tb', '1\ta & <z> "q"'] }
     expect(behaviour.status).toBe('failing')
     expect(behaviour.order).toEqual(expected)
     expect(behaviour.cases[0].order).toEqual(expected)
@@ -499,7 +499,7 @@ describe('order failures in a failure message (RFC 0046 §4)', () => {
       await thrownMessage(['x\ta', 'y\tb'], [{ key: 'id', direction: 'asc', as: 'number' }]),
       thrown(() => order.assertLinesOrdered(['1'], { rows: { lines: { separator: 'tab', fields: longFields } }, by: [{ key: longFields[0]!, direction: 'asc' }] })),
       thrown(() => order.assertObjectsOrdered([{ id: 1 }, { id: null }], 'posts', [{ key: 'id', direction: 'asc' }])),
-      order.unreadableOrder('the body is not JSON', [{ key: 'id', direction: 'asc' }]).message,
+      order.unreadableOrder('the body is not JSON').message,
     ]
     expect(readOrderPayload(messages[1]!)?.reason?.length).toBeGreaterThan(1024)
     for (const message of messages) {
@@ -516,8 +516,8 @@ describe('order failures in a failure message (RFC 0046 §4)', () => {
   })
 
   test('should read only the last line of a message', () => {
-    const early = `${ORDER_PAYLOAD_PREFIX}${JSON.stringify({ outcome: 'unexercised', rows: [], reason: 'early' })}`
-    const late = `${ORDER_PAYLOAD_PREFIX}${JSON.stringify({ outcome: 'unexercised', rows: [], reason: 'late' })}`
+    const early = `${ORDER_PAYLOAD_PREFIX}${JSON.stringify({ outcome: 'unexercised', key: 'id', rows: [], reason: 'early' })}`
+    const late = `${ORDER_PAYLOAD_PREFIX}${JSON.stringify({ outcome: 'unexercised', key: 'id', rows: [], reason: 'late' })}`
     expect(readOrderPayload(`headline\n${early}\n${late}\n`)?.reason).toBe('late')
     expect(readOrderPayload(`headline\n${early}\nreceived: something else`)).toBeUndefined()
   })
@@ -533,15 +533,23 @@ describe('order failures in a failure message (RFC 0046 §4)', () => {
     ['no payload line', 'expected 1 to be 2'],
     ['a payload that is not JSON', `${ORDER_PAYLOAD_PREFIX}{`],
     ['an array', `${ORDER_PAYLOAD_PREFIX}[]`],
-    ['an unknown outcome', `${ORDER_PAYLOAD_PREFIX}{"outcome":"broken","rows":[]}`],
-    ['a field the assertion never writes', `${ORDER_PAYLOAD_PREFIX}{"outcome":"unexercised","rows":[],"extra":1}`],
-    ['a violated order without its pair', `${ORDER_PAYLOAD_PREFIX}{"outcome":"violated","key":"id","at":1,"rows":["1"]}`],
-    ['a violated order without its row number', `${ORDER_PAYLOAD_PREFIX}{"outcome":"violated","key":"id","rows":["2","1"]}`],
-    ['a row number of zero', `${ORDER_PAYLOAD_PREFIX}{"outcome":"unreadable","at":0,"rows":[]}`],
-    ['a row that is no string', `${ORDER_PAYLOAD_PREFIX}{"outcome":"unreadable","rows":[1]}`],
-    ['three rows', `${ORDER_PAYLOAD_PREFIX}{"outcome":"unreadable","rows":["a","b","c"]}`],
-    ['a row past 512 characters', `${ORDER_PAYLOAD_PREFIX}{"outcome":"unreadable","rows":["${'x'.repeat(513)}"]}`],
-    ['the prefix inside a line', `note: ${ORDER_PAYLOAD_PREFIX}{"outcome":"unexercised","rows":[]}`],
+    ['an unknown outcome', `${ORDER_PAYLOAD_PREFIX}{"outcome":"broken","rows":[],"reason":"r"}`],
+    ['a field the assertion never writes', `${ORDER_PAYLOAD_PREFIX}{"outcome":"unexercised","key":"id","rows":[],"reason":"r","extra":1}`],
+    ['a violated order without its pair', `${ORDER_PAYLOAD_PREFIX}{"outcome":"violated","key":"id","direction":"asc","at":1,"rows":["1"]}`],
+    ['a violated order without its row number', `${ORDER_PAYLOAD_PREFIX}{"outcome":"violated","key":"id","direction":"asc","rows":["2","1"]}`],
+    ['a violated order without its direction', `${ORDER_PAYLOAD_PREFIX}{"outcome":"violated","key":"id","at":1,"rows":["2","1"]}`],
+    ['a violated order with a reason', `${ORDER_PAYLOAD_PREFIX}{"outcome":"violated","key":"id","direction":"asc","at":1,"rows":["2","1"],"reason":"r"}`],
+    ['an unexercised order with rows', `${ORDER_PAYLOAD_PREFIX}{"outcome":"unexercised","key":"id","rows":["unexpected"],"reason":"r"}`],
+    ['an unexercised order without its key', `${ORDER_PAYLOAD_PREFIX}{"outcome":"unexercised","rows":[],"reason":"r"}`],
+    ['an unexercised order without its reason', `${ORDER_PAYLOAD_PREFIX}{"outcome":"unexercised","key":"id","rows":[]}`],
+    ['an unreadable order without its reason', `${ORDER_PAYLOAD_PREFIX}{"outcome":"unreadable","rows":[]}`],
+    ['an unreadable order with a direction', `${ORDER_PAYLOAD_PREFIX}{"outcome":"unreadable","direction":"asc","rows":[],"reason":"r"}`],
+    ['a direction outside asc and desc', `${ORDER_PAYLOAD_PREFIX}{"outcome":"violated","key":"id","direction":"up","at":1,"rows":["2","1"]}`],
+    ['a row number of zero', `${ORDER_PAYLOAD_PREFIX}{"outcome":"unreadable","at":0,"rows":[],"reason":"r"}`],
+    ['a row that is no string', `${ORDER_PAYLOAD_PREFIX}{"outcome":"unreadable","rows":[1],"reason":"r"}`],
+    ['two unreadable rows', `${ORDER_PAYLOAD_PREFIX}{"outcome":"unreadable","rows":["a","b"],"reason":"r"}`],
+    ['a row past 512 characters', `${ORDER_PAYLOAD_PREFIX}{"outcome":"unreadable","rows":["${'x'.repeat(513)}"],"reason":"r"}`],
+    ['the prefix inside a line', `note: ${ORDER_PAYLOAD_PREFIX}{"outcome":"unexercised","key":"id","rows":[],"reason":"r"}`],
   ])('should read %s as no order failure, leaving the case failing', (_label, message) => {
     expect(readOrderPayload(message)).toBeUndefined()
     const behaviour = behaviourOf(judged(failedWith(message), ['AC-a-1']), 'AC-a-1')
@@ -577,7 +585,7 @@ test('[AC-order-1] violated', () => {
         expect(behaviour.status).toBe('failing')
         // 1.3.x writes no failure message (RFC 0046 Open Question 7); every later Bun must, or the record loses its rows.
         if (Bun.version.startsWith('1.3.')) expect(behaviour.order).toBeUndefined()
-        else expect(behaviour.order).toEqual({ outcome: 'violated', key: 'id', at: 1, rows: ['2\tb', '1\ta'] })
+        else expect(behaviour.order).toEqual({ outcome: 'violated', key: 'id', direction: 'asc', at: 1, rows: ['2\tb', '1\ta'] })
       } finally {
         await rm(dir, { recursive: true, force: true })
       }
