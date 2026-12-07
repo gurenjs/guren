@@ -4,7 +4,7 @@
  * could not establish is a hold, and the three files are written on every path.
  */
 import { execFile } from 'node:child_process'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, statSync } from 'node:fs'
 import { mkdir, realpath, writeFile } from 'node:fs/promises'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 
@@ -91,6 +91,15 @@ export interface PrototypeArtifact {
 
 /** Where `build:prototype` writes when `gurenPlugin({ prototype })` names no `outDir`; the workflow template uploads the same path. */
 export const PROTOTYPE_BUILD_DIR = 'dist/prototype'
+
+/** Whether `file` was written at or after `since` (ms), compared in whole seconds since some filesystems keep no finer mtime. */
+function builtSince(file: string, since: number): boolean {
+  try {
+    return Math.floor(statSync(file).mtimeMs / 1000) >= Math.floor(since / 1000)
+  } catch {
+    return false
+  }
+}
 
 /** The build of a verified screens pages step, named after the head it was built from; none when no such step verified or no build is there. */
 export function prototypeArtifact(plans: readonly PlanEvidence[], head: string, built: boolean): PrototypeArtifact | undefined {
@@ -572,6 +581,7 @@ export async function collectChangeEvidence(options: ChangeEvidenceOptions): Pro
   const readings = lane ? atHead.flatMap((plan) => (plan.mergeApproval ? [plan.mergeApproval] : [])) : gateReadings
   const openPlans = atHead.filter((plan) => plan.standing !== 'closed')
   let planEvidence: PlanEvidence[] = []
+  const plansStartedAt = Date.now()
   let plansStatus: ChangeEvidence['plans']['status'] = openPlans.length > 0 || lane === undefined ? 'not-gathered' : 'gathered'
   if (lane === undefined) hold('plan-evidence-unavailable', 'the change could not be read, so the plans it is under could not be judged')
   else if (openPlans.length > 0 && !options.audit) {
@@ -588,6 +598,9 @@ export async function collectChangeEvidence(options: ChangeEvidenceOptions): Pro
     // plan:verify runs codegen and the app's scripts in the checkout again, after the gate's checks of it.
     if (planEvidence.some((evidence) => evidence.steps.length > 0)) await recheckCheckout('the plans\' steps', 'plan-rewrote-tree')
   }
+
+  // Read before the browser specs run, and only a build written since the steps began, so no older or later build is named.
+  const prototype = headSha === undefined ? undefined : prototypeArtifact(planEvidence, headSha, builtSince(join(cwd, PROTOTYPE_BUILD_DIR, 'index.html'), plansStartedAt))
 
   const browser: BrowserEvidence = {
     configured: BROWSER_CONFIGS.some((file) => existsSync(join(cwd, file))),
@@ -670,8 +683,6 @@ export async function collectChangeEvidence(options: ChangeEvidenceOptions): Pro
   const migrationImpact = codes.has('migration-destructive') ? 'destructive' : codes.has('migration') ? 'additive' : 'none'
   const readingList = lane === undefined ? undefined
     : await (options.readingList ?? ((root, judged) => buildReadingList({ cwd: root, lane: judged })))(cwd, lane).catch((error: unknown): { unavailable: string } => ({ unavailable: firstLine(error) }))
-
-  const prototype = headSha === undefined ? undefined : prototypeArtifact(planEvidence, headSha, existsSync(join(cwd, PROTOTYPE_BUILD_DIR, 'index.html')))
 
   return {
     schemaVersion: 1,

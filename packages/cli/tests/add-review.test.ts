@@ -123,7 +123,7 @@ describe('guren add review', () => {
     expect(workflow).toContain('ref: ${{ env.HEAD }}')
     expect(workflow).toContain('fetch-depth: 0')
     expect(workflow).toContain('bunx guren change:evidence --base "$BASE" --head "$HEAD" "${args[@]}"\n')
-    expect(workflow.match(/if: \$\{\{ !cancelled\(\) && hashFiles\('\.guren\/evidence\/[a-z.]+'\) != '' \}\}\n {8}continue-on-error: true/g)).toHaveLength(3)
+    expect(workflow.match(/if: \$\{\{ !cancelled\(\) && hashFiles\('\.guren\/evidence\/[a-z.]+'\) != '' \}\}\n {8}continue-on-error: true/g)).toHaveLength(4)
     // The record is the base later changes are compared with, so only the evidence the change page reads expires.
     const record = workflow.slice(workflow.indexOf('- name: Record'), workflow.indexOf('- name: Change\n'))
     expect(record).not.toMatch(/^\s*retention-days:/m)

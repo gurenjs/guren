@@ -38,7 +38,7 @@ bunx guren add review
           overwrite: true
 ```
 
-実行の中で計画の screens の pages ステップが検証を通ると([画面先行](./implementation-plan-format.md#画面先行))、その `build:prototype` が `dist/prototype/` を残します。ワークフローはこれを `guren-prototype-<head の SHA>` として 30 日間アップロードし、証拠の Prototype の節にもそう書きます。ダウンロードしたディレクトリを静的に配信すれば、データベースを読む前の画面を歩けます。`prototype.outDir` で別のディレクトリを指定しているアプリは、ステップの `path` を変えてください。
+実行の中で計画の screens の pages ステップが検証を通ると([画面先行](./implementation-plan-format.md#画面先行))、その `build:prototype` が書いた `dist/prototype/` を証拠の Prototype の節に書き、ワークフローがそのディレクトリを `guren-prototype-<head の SHA>` として 30 日間アップロードします。ダウンロードしたディレクトリを静的に配信すれば、データベースを読む前の画面を歩けます。このファイルはリポジトリのワークフローの実行を読める人なら誰でもダウンロードでき、Vite はビルドが受け取った `VITE_*` の値を JavaScript に書き込むので、秘密の値はそこに置かないでください。`prototype.outDir` で別のディレクトリを指定しているアプリでは、アップロードされません。
 
 ジョブが失敗するのは gate が失敗したときだけです。失敗したときも要約と記録は残り、アップロードの失敗でジョブは失敗しません。ランナーから npm のレジストリに届かないときは、証拠のステップに `--no-deps` を足します。
 - `.github/workflows/sweep.yml` は、毎週月曜と手動の実行で `bunx guren sweep --file --numbers` を実行します。権限は `issues: write` と、プルリクエストとワークフローの artifact の読み取りで、履歴はすべて取得します([`sweep`](#sweep))。

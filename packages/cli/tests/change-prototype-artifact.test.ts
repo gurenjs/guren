@@ -59,11 +59,14 @@ describe('the prototype in the evidence', () => {
 
   test('should upload the directory the evidence names, under the name it gives, past a failed gate', () => {
     const workflow = reviewFileEntries().find((entry) => entry.path === '.github/workflows/change.yml')!.contents
-    const step = workflow.slice(workflow.indexOf('- name: Prototype\n'))
+    const read = workflow.slice(workflow.indexOf('- name: Prototype build\n'), workflow.indexOf('- name: Prototype\n'))
+    const upload = workflow.slice(workflow.indexOf('- name: Prototype\n'))
 
-    expect(step).toContain(`if: \${{ !cancelled() && hashFiles('${PROTOTYPE_BUILD_DIR}/index.html') != '' }}\n        continue-on-error: true`)
-    expect(step).toContain('name: guren-prototype-${{ env.HEAD }}')
-    expect(step).toContain(`path: ${PROTOTYPE_BUILD_DIR}\n`)
-    expect(step).toContain('retention-days: 30')
+    expect(read).toContain("run: echo \"dir=$(jq -r '.prototype.dir // empty' .guren/evidence/evidence.json)\" >> \"$GITHUB_OUTPUT\"")
+    expect(read).toContain('continue-on-error: true')
+    expect(upload).toContain("if: ${{ !cancelled() && steps.prototype.outputs.dir != '' }}\n        continue-on-error: true")
+    expect(upload).toContain('name: guren-prototype-${{ env.HEAD }}')
+    expect(upload).toContain('path: ${{ steps.prototype.outputs.dir }}\n')
+    expect(upload).toContain('retention-days: 30')
   })
 })
