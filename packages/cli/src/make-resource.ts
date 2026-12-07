@@ -12,6 +12,8 @@ export interface ResourceSourceOptions {
   toArrayFields: readonly string[]
   /** Top-level declarations between the imports and the interface. */
   declarations?: string
+  /** The page data type `toArray()` is held to (RFC 0021 §6), as the class's payload parameter; the interface stays what codegen reads. */
+  dataType?: { name: string; specifier: string }
 }
 
 /** The resource source `make:resource`, `make:feature` and `plan:scaffold` write. */
@@ -20,11 +22,11 @@ export function buildResourceSource(options: ResourceSourceOptions): string {
   const lines = (entries: readonly string[], pad: string): string => entries.map((entry) => `${pad}${entry}\n`).join('')
   return `import { Resource } from '@guren/core'
 import type { ${modelName}Record } from '../../Models/${modelName}.js'
-
+${options.dataType ? `import type { ${options.dataType.name} } from '${options.dataType.specifier}'\n` : ''}
 ${options.declarations ? `${options.declarations}\n` : ''}export interface ${className}Data extends Record<string, unknown> {
 ${lines(options.dataFields, '  ')}}
 
-export class ${className} extends Resource<${modelName}Record, ${className}Data> {
+export class ${className} extends Resource<${modelName}Record, ${options.dataType?.name ?? `${className}Data`}> {
   toArray(): ${className}Data {
     return {
 ${lines(options.toArrayFields, '      ')}    }
