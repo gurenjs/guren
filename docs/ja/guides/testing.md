@@ -580,7 +580,7 @@ Rows violated: the Inertia prop "comments" holds a row the test expects it to le
 guren:rows {"outcome":"violated","expected":"missing","pattern":{"body":"Spam"},"at":2,"count":2,"rows":["{\"body\":\"Spam\"}"]}
 ```
 
-行として表示されるのは、パターンのパスの値だけです。`has` に一致する行がないときは、最初の 5 行を表示します。最後の行は、同じ内容をツール向けに JSON で書いたものです。`expected` は `has` か `missing`、`outcome` は並び順と同じく `violated`、`unexercised`、`unreadable` のいずれかです。
+`violated` の失敗で行として表示されるのは、パターンのパスの値だけです。`has` に一致する行がないときは、最初の 5 行を表示します。`unreadable` の失敗では、読み取れなかった行がそのまま表示されます。最後の行は、同じ内容をツール向けに JSON で書いたものです。`expected` は `has` か `missing`、`outcome` は並び順と同じく `violated`、`unexercised`、`unreadable` のいずれかです。
 
 ## テストの実行
 

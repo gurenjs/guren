@@ -44,6 +44,8 @@ type Expected = RowsFailure['expected']
 
 interface Source {
   rows: unknown[]
+  /** Fields of a printed line are named literally: a name may hold a dot. */
+  literal?: boolean
   /** Where the rows of a paginated object read as one row are, for the failure. */
   pageHint?: string
 }
@@ -67,7 +69,7 @@ function readPath(value: unknown, path: string): { found: true; value: unknown }
 function isJsonValue(value: unknown): boolean {
   if (value === null || typeof value === 'string' || typeof value === 'boolean') return true
   if (typeof value === 'number') return Number.isFinite(value)
-  if (Array.isArray(value)) return value.every(isJsonValue)
+  if (Array.isArray(value)) return Object.keys(value).length === value.length && value.every(isJsonValue)
   if (!isRecord(value)) return false
   const prototype = Object.getPrototypeOf(value) as unknown
   return (prototype === Object.prototype || prototype === null) && Object.values(value).every(isJsonValue)
@@ -115,7 +117,11 @@ function display(values: Record<string, unknown>): string {
 /** The meta of the cursor paginator, the Resource paginator and the ORM's `paginate()`. */
 function furtherPage(holder: unknown): { page?: number } | undefined {
   if (!isRecord(holder)) return undefined
-  const meta = isRecord(holder.meta) ? holder.meta : isRecord(holder.pagination) ? holder.pagination.meta : undefined
+  const nested = isRecord(holder.pagination) ? holder.pagination.meta : undefined
+  return furtherPageIn(holder.meta) ?? furtherPageIn(nested)
+}
+
+function furtherPageIn(meta: unknown): { page?: number } | undefined {
   if (!isRecord(meta)) return undefined
   const current = typeof meta.currentPage === 'number' ? meta.currentPage : undefined
   const further =
@@ -129,11 +135,12 @@ function looksPaginated(value: Record<string, unknown>): boolean {
   return Array.isArray(value.data) && (isRecord(value.meta) || (isRecord(value.pagination) && isRecord(value.pagination.meta)))
 }
 
-function readObjectSource(root: unknown, path: string, where: string): SourceRead {
-  const read = path === '' ? { found: true as const, value: root } : readPath(root, path)
+/** `json: ''` is the body itself; a `prop` path is always a path, as `assertOrdered()` reads it. */
+function readObjectSource(root: unknown, path: string, where: string, emptyIsRoot: boolean): SourceRead {
+  const read = emptyIsRoot && path === '' ? { found: true as const, value: root } : readPath(root, path)
   if (!read.found) return { failure: { outcome: 'unreadable', rows: [], reason: `${where} is missing` } }
   const segments = path.split('.')
-  if (segments.at(-1) === 'data') {
+  if (Array.isArray(read.value) && segments.at(-1) === 'data') {
     let holder: unknown = root
     if (segments.length > 1) {
       const up = readPath(root, segments.slice(0, -1).join('.'))
@@ -145,6 +152,7 @@ function readObjectSource(root: unknown, path: string, where: string): SourceRea
       return {
         failure: {
           outcome: 'unexercised',
+          count: read.value.length,
           rows: [],
           reason: `${where} is ${page} of a paginated list with a further page, so a row the test names may be on another page`,
         },
@@ -172,11 +180,13 @@ function headline(failure: RowsFailure, where: string): string {
 
 function failureMessage(failure: RowsFailure, where: string): string {
   const first = failure.at ?? 1
+  // JSON.stringify leaves U+2028 and U+2029 raw, and a reader splitting lines on them would cut the payload.
+  const payload = JSON.stringify(failure).replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029')
   return [
-    headline(failure, where),
+    escapeControls(headline(failure, where)),
     `  ${failure.expected}: ${escapeControls(JSON.stringify(failure.pattern))}`,
     ...failure.rows.map((row, offset) => `  ${first + offset}: ${escapeControls(row)}`),
-    ROWS_PAYLOAD_PREFIX + JSON.stringify(failure),
+    ROWS_PAYLOAD_PREFIX + payload,
   ].join('\n')
 }
 
@@ -220,9 +230,14 @@ function readValues(
         },
       }
     }
-    const read: Record<string, unknown> = {}
+    // No prototype: an own `__proto__` field of a row must land as a value, not reach the setter.
+    const read = Object.create(null) as Record<string, unknown>
     for (const path of paths) {
-      const found = readPath(row, path)
+      const found = source.literal
+        ? Object.hasOwn(row, path)
+          ? { found: true as const, value: row[path] }
+          : { found: false as const }
+        : readPath(row, path)
       if (!found.found) {
         const hint = source.pageHint === undefined ? '' : `; the rows of a paginated list are at "${source.pageHint}"`
         return {
@@ -242,9 +257,12 @@ function readValues(
   return { values }
 }
 
-function judge(source: Source, expected: Expected, pattern: RowPattern, where: string): RowsFailure | undefined {
-  const read = readValues(source, pattern)
-  if ('failure' in read) return failureOf(expected, pattern, read.failure)
+function judge(
+  read: { values: Record<string, unknown>[] },
+  expected: Expected,
+  pattern: RowPattern,
+  where: string,
+): RowsFailure | undefined {
   const count = read.values.length
   const matches = (values: Record<string, unknown>): boolean =>
     Object.entries(pattern).every(([path, value]) => sameJson(values[path], value))
@@ -270,8 +288,14 @@ function check(read: SourceRead, patterns: [Expected, RowPattern][], where: stri
     const [expected, pattern] = patterns[0]
     fail(failureOf(expected, pattern, read.failure), where)
   }
-  for (const [expected, pattern] of patterns) {
-    const failure = judge(read.source, expected, pattern, where)
+  // Every pattern is read on every row before either is judged, so a violated `has` cannot hide an unreadable `missing`.
+  const reads = patterns.map(([expected, pattern]) => {
+    const values = readValues(read.source, pattern)
+    if ('failure' in values) fail(failureOf(expected, pattern, values.failure), where)
+    return values
+  })
+  for (const [index, [expected, pattern]] of patterns.entries()) {
+    const failure = judge(reads[index], expected, pattern, where)
     if (failure) fail(failure, where)
   }
 }
@@ -305,12 +329,12 @@ export function assertResponseRows(read: { body: unknown } | undefined, expectat
       )
     }
     const props = readPath(read.body, 'props')
-    return check(readObjectSource(props.found ? props.value : undefined, rows.prop, where), patterns, where)
+    return check(readObjectSource(props.found ? props.value : undefined, rows.prop, where, false), patterns, where)
   }
   if ('json' in rows) {
     const where = rows.json === '' ? 'the JSON body' : `the JSON body at "${rows.json}"`
     if (read === undefined) return check(unreadableRead('the response body is not JSON'), patterns, where)
-    return check(readObjectSource(read.body, rows.json, where), patterns, where)
+    return check(readObjectSource(read.body, rows.json, where, true), patterns, where)
   }
   throw new Error('assertRows(): a response is read with `rows: { prop: … }` or `rows: { json: … }`')
 }
@@ -351,7 +375,12 @@ export function assertLineRows(stdout: readonly string[], expectation: RowsExpec
         where,
       )
     }
-    rows.push(Object.fromEntries(fields.map((field, position) => [field, parts[position]])))
+    // The first column of a name wins, as `assertOrdered()` reads it by `fields.indexOf()`.
+    const row = Object.create(null) as Record<string, string>
+    for (const [position, field] of fields.entries()) {
+      if (!Object.hasOwn(row, field)) row[field] = parts[position]
+    }
+    rows.push(row)
   }
-  check({ source: { rows } }, patterns, where)
+  check({ source: { rows, literal: true } }, patterns, where)
 }

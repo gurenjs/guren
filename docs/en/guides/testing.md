@@ -578,7 +578,7 @@ Rows violated: the Inertia prop "comments" holds a row the test expects it to le
 guren:rows {"outcome":"violated","expected":"missing","pattern":{"body":"Spam"},"at":2,"count":2,"rows":["{\"body\":\"Spam\"}"]}
 ```
 
-A row shows only the values of the pattern's paths. When no row matches a `has`, the failure shows the first five rows. The last line repeats the facts as JSON; `expected` is `has` or `missing`, and `outcome` is `violated`, `unexercised` or `unreadable`, as for an order.
+In a violated failure a row shows only the values of the pattern's paths, and when no row matches a `has` the failure shows the first five rows. An unreadable failure shows the row or line it could not read. The last line repeats the facts as JSON; `expected` is `has` or `missing`, and `outcome` is `violated`, `unexercised` or `unreadable`, as for an order.
 
 ## Running Tests
 

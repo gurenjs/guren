@@ -161,6 +161,29 @@ describe('assertRows on a response', () => {
     await expect(response.assertRows({ rows: { prop: 'comments' }, has: { tags: ['b', 'a'] } })).rejects.toThrow('Rows violated')
   })
 
+  it('should read every pattern before judging either, so a violated has cannot hide an unreadable missing', async () => {
+    const message = await rejectedBy(() =>
+      page({ comments }).assertRows({ rows: { prop: 'comments' }, has: { body: 'Absent' }, missing: { typo: 1 } }),
+    )
+
+    expect(payloadOf(message)).toMatchObject({ outcome: 'unreadable', expected: 'missing', reason: 'row 1 does not hold typo' })
+  })
+
+  it('should compare an own __proto__ field of a row as a value', async () => {
+    const response = new TestResponse(new Response('[{"__proto__":"x"}]'))
+
+    await expect(response.assertRows({ rows: { json: '' }, has: JSON.parse('{"__proto__":"x"}') })).resolves.toBe(response)
+    await expect(response.assertRows({ rows: { json: '' }, missing: JSON.parse('{"__proto__":"x"}') })).rejects.toThrow(
+      'Rows violated',
+    )
+  })
+
+  it('should read an empty prop path as a key, not as the props object', async () => {
+    const message = await rejectedBy(() => page({ status: 'draft' }).assertRows({ rows: { prop: '' }, has: { status: 'draft' } }))
+
+    expect(payloadOf(message).reason).toBe('the Inertia prop "" is missing')
+  })
+
   it('should judge has before missing when a call carries both', async () => {
     const message = await rejectedBy(() =>
       page({ comments }).assertRows({ rows: { prop: 'comments' }, has: { body: 'Absent' }, missing: { body: 'Spam' } }),
@@ -195,6 +218,7 @@ describe('assertRows on a response', () => {
       outcome: 'unexercised',
       expected: 'has',
       pattern: { title: 'First' },
+      count: 1,
       rows: [],
       reason: `the Inertia prop "posts.data" is ${which} of a paginated list with a further page, so a row the test names may be on another page`,
     })
@@ -206,6 +230,23 @@ describe('assertRows on a response', () => {
 
     const last = page({ posts: { data: [{ id: 1 }], meta: { currentPage: 2, lastPage: 2, hasMore: false } } })
     await expect(last.assertRows({ rows: { prop: 'posts.data' }, has: { id: 1 } })).resolves.toBe(last)
+  })
+
+  it('should find a further page in pagination.meta beside an empty meta', async () => {
+    const response = jsonResponse({ data: [{ id: 1 }], meta: {}, pagination: { meta: { currentPage: 1, totalPages: 2 } } })
+
+    await expect(response.assertRows({ rows: { json: 'data' }, missing: { id: 9 } })).rejects.toThrow('Rows unexercised')
+  })
+
+  it('should fail a data path that holds no array as unreadable, whatever its meta says', async () => {
+    const message = await rejectedBy(() =>
+      jsonResponse({ data: 3, meta: { hasMore: true } }).assertRows({ rows: { json: 'data' }, has: { id: 1 } }),
+    )
+
+    expect(payloadOf(message)).toMatchObject({
+      outcome: 'unreadable',
+      reason: 'the JSON body at "data" holds a number, not an array or an object',
+    })
   })
 
   it('should point at the data path when the paginated object itself is read as a row', async () => {
@@ -308,6 +349,16 @@ describe('assertRows on a console result', () => {
     const message = thrownBy(() => printed(...output).assertRows({ rows: SCHEDULED, has }))
 
     expect(payloadOf(message)).toEqual({ outcome: 'unreadable', expected: 'has', pattern: has, rows: [], reason })
+  })
+
+  it('should read a field by its literal name, and the first column of a name declared twice', () => {
+    const dotted = printed('Ada')
+    expect(dotted.assertRows({ rows: { lines: { separator: 'tab', fields: ['author.name'] } }, has: { 'author.name': 'Ada' } })).toBe(
+      dotted,
+    )
+
+    const twice = printed('first\tsecond')
+    expect(twice.assertRows({ rows: { lines: { separator: 'tab', fields: ['name', 'name'] } }, has: { name: 'first' } })).toBe(twice)
   })
 
   it('should fail a line with the wrong number of fields as unreadable', () => {
