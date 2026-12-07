@@ -127,7 +127,7 @@ export default defineConfig({
 
 ### サーバーレスターゲット
 
-サーバーレスのバンドルはビルドの出力ディレクトリなしで配備されるので、実行時に読めるマニフェストのファイルがありません。そこでデプロイプラグイン（`@guren/plugin-cloudflare`、`@guren/plugin-vercel`、`@guren/plugin-lambda`）は、ビルドの段階でマニフェストの JSON を環境変数 `GUREN_VITE_MANIFEST` に注入します。`viteAsset()` はファイルシステムよりもこの環境変数を優先して読みます。アプリ側の設定は要らず、ランタイムが `public/assets/manifest.json` をまったく読まないターゲットでも `view()` のページは動きます。
+サーバーレスのバンドルはビルドの出力ディレクトリなしで配備されるので、実行時に読めるマニフェストのファイルがありません。そこでデプロイプラグイン（`@guren/plugin-cloudflare`、`@guren/plugin-vercel`、`@guren/plugin-lambda`、`@guren/plugin-amplify`）は、ビルドの段階でマニフェストの JSON を環境変数 `GUREN_VITE_MANIFEST` に注入します。`viteAsset()` はファイルシステムよりもこの環境変数を優先して読みます。アプリ側の設定は要らず、ランタイムが `public/assets/manifest.json` をまったく読まないターゲットでも `view()` のページは動きます。
 
 ## 完全なドキュメントとフラグメント
 

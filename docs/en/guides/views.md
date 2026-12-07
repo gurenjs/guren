@@ -123,7 +123,7 @@ export default defineConfig({
 
 ### Serverless targets
 
-Serverless bundles ship without the build output directory, so there is no manifest file to read at runtime. The deploy plugins (`@guren/plugin-cloudflare`, `@guren/plugin-vercel`, `@guren/plugin-lambda`) handle this during their build step by injecting the manifest JSON into the `GUREN_VITE_MANIFEST` environment variable; `viteAsset()` prefers it over the filesystem. No configuration on your side: `view()` pages work on targets whose runtime never sees `public/assets/manifest.json`.
+Serverless bundles ship without the build output directory, so there is no manifest file to read at runtime. The deploy plugins (`@guren/plugin-cloudflare`, `@guren/plugin-vercel`, `@guren/plugin-lambda`, `@guren/plugin-amplify`) handle this during their build step by injecting the manifest JSON into the `GUREN_VITE_MANIFEST` environment variable; `viteAsset()` prefers it over the filesystem. No configuration on your side: `view()` pages work on targets whose runtime never sees `public/assets/manifest.json`.
 
 ## Full documents and fragments
 

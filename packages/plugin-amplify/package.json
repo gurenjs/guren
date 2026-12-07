@@ -1,7 +1,6 @@
 {
   "name": "@guren/plugin-amplify",
   "version": "0.0.0",
-  "private": true,
   "description": "Deploy a Guren application to AWS Amplify hosting on the Node.js 24 runtime.",
   "keywords": [
     "guren",
