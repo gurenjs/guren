@@ -624,6 +624,64 @@ export const app = createApp({ providers: [DatabaseProvider] })
   })
 })
 
+const SOCKET_ROUTES = `import type { Router } from '@guren/core'
+import { broadcast } from '../config/broadcast'
+export function registerWebRoutes(router: Router): void {
+  router.get('/broadcasting/socket', broadcast.webSocketMiddleware())
+}
+`
+
+describe('Amplify deploy target (RFC 0045 §5)', () => {
+  it('detects the Amplify plugin from package.json dependencies as a Node.js runtime', async () => {
+    await withApp('guren-deploy-amplify-', {}, { '@guren/plugin-amplify': '^0.1.0' }, async (dir) => {
+      const { targets } = await readDeployRuntime(dir)
+
+      expect(targets).toHaveLength(1)
+      expect(targets[0].profile.label).toBe('AWS Amplify')
+      expect(targets[0].profile.hasBunRuntime).toBe(false)
+      expect(targets[0].detectedVia).toContain('@guren/plugin-amplify')
+    })
+  })
+
+  it('warns that a mounted webSocketMiddleware() never connects on Amplify', async () => {
+    await withApp('guren-deploy-amplify-ws-', { 'routes/web.ts': SOCKET_ROUTES }, { '@guren/plugin-amplify': '^0.1.0' }, async (dir) => {
+      const check = (await deployChecks(dir))['deploy-websocket-unsupported']
+
+      expect(check.status).toBe('warn')
+      expect(check.message).toContain('routes/web.ts')
+      expect(check.message).toContain('AWS Amplify')
+      expect(check.fix).toBeDefined()
+    })
+  })
+
+  it('passes the WebSocket verdict when no source mounts the socket route', async () => {
+    await withApp('guren-deploy-amplify-nows-', { 'src/app.ts': SESSION_APP }, { '@guren/plugin-amplify': '^0.1.0' }, async (dir) => {
+      expect((await deployChecks(dir))['deploy-websocket-unsupported']?.status).toBe('pass')
+    })
+  })
+
+  it('does not pass a socket route in a file it could not parse', async () => {
+    const files = { 'routes/web.ts': 'router.get("/socket", broadcast.webSocketMiddleware(\n' }
+    await withApp('guren-deploy-amplify-unparsed-', files, { '@guren/plugin-amplify': '^0.1.0' }, async (dir) => {
+      const check = (await deployChecks(dir))['deploy-websocket-unsupported']
+
+      expect(check.status).toBe('warn')
+      expect(check.message).toContain('routes/web.ts')
+    })
+  })
+
+  it('judges WebSocket support only when Amplify is a target, and once beside another target', async () => {
+    await withApp('guren-deploy-lambda-ws-', { 'routes/web.ts': SOCKET_ROUTES }, { '@guren/plugin-lambda': '^0.1.0' }, async (dir) => {
+      expect(Object.keys(await deployChecks(dir))).toEqual([...DEPLOY_CHECK_KEYS])
+    })
+    const both = { '@guren/plugin-lambda': '^0.1.0', '@guren/plugin-amplify': '^0.1.0' }
+    await withApp('guren-deploy-both-ws-', { 'routes/web.ts': SOCKET_ROUTES }, both, async (dir) => {
+      const verdicts = judgeDeployVerdicts(await readDeployRuntime(dir, { introspect: introspected(manifestFixture()) }))
+      expect(verdicts.filter((verdict) => verdict.key === 'deploy-websocket-unsupported')).toHaveLength(1)
+    })
+  })
+})
+
 describe('deploy-runtime checks without a deploy target', () => {
   it('all pass when no deploy plugin or Lambda adapter is present', async () => {
     const files = {

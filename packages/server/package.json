@@ -136,6 +136,10 @@
       "types": "./dist/internal/route-path.d.ts",
       "default": "./dist/internal/route-path.js"
     },
+    "./internal/serverless": {
+      "types": "./dist/internal/serverless.d.ts",
+      "default": "./dist/internal/serverless.js"
+    },
     "./internal/zod-compat": {
       "types": "./dist/internal/zod-compat.d.ts",
       "default": "./dist/internal/zod-compat.js"

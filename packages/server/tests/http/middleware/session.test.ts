@@ -772,7 +772,7 @@ describe('store resolution (RFC 0020)', () => {
 })
 
 describe('memory store warning on a serverless runtime (RFC 0020)', () => {
-  const OFF = { AWS_LAMBDA_FUNCTION_NAME: undefined, AWS_SAM_LOCAL: undefined, VERCEL: undefined, VERCEL_ENV: undefined }
+  const OFF = { GUREN_SERVERLESS_RUNTIME: undefined, AWS_LAMBDA_FUNCTION_NAME: undefined, AWS_SAM_LOCAL: undefined, VERCEL: undefined, VERCEL_ENV: undefined }
   let warn: Mock<typeof console.warn>
 
   afterEach(() => {
@@ -784,6 +784,15 @@ describe('memory store warning on a serverless runtime (RFC 0020)', () => {
     await app.request('/')
     await app.request('/')
   }
+
+  it('names AWS Amplify when the default memory store runs there (RFC 0045 §5)', async () => {
+    warn = spyOn(console, 'warn').mockImplementation(() => {})
+
+    await withEnv({ ...OFF, GUREN_SERVERLESS_RUNTIME: 'amplify', AWS_LAMBDA_FUNCTION_NAME: 'app' }, () => serve({}))
+
+    expect(warn).toHaveBeenCalledTimes(1)
+    expect(warn.mock.calls[0][0]).toContain('MemorySessionStore on AWS Amplify')
+  })
 
   it('warns once per middleware when the default memory store runs on Lambda', async () => {
     warn = spyOn(console, 'warn').mockImplementation(() => {})

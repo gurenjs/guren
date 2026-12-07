@@ -72,6 +72,7 @@ import { isUnreadable } from './plan/unreadable'
 import { composeAppProviderRegistration, resolveAppEntry } from './provider-registrar'
 import { composeRouteRegistrarCall, resolveRoutesEntry } from './route-registrar'
 import { isRoutesFileMounted } from './routes-check'
+import { CONSOLE_ENTRY } from './console-commands'
 import { appendEnvEntries } from './plugin-manifest'
 import { PROTOTYPE_FIXTURE_FILE, PROTOTYPE_OPTION_PATTERN } from './prototype-check'
 import { parseSchemaTables, schemaPathFor } from './schema-parser'
@@ -382,10 +383,13 @@ async function planScaffoldTests(
     else if (!(exportedNames(ast, 'anywhere') ?? []).includes('default')) refusals.push(`The tests boot the application ${entry} exports by default, and ${entry} has no default export.`)
   }
 
+  const runsCommand = plan.tasks.some((intent) => intent.acceptance.some((behaviour) => behaviour.command !== undefined && step.acceptanceIds.includes(behaviour.id)))
+  const consoleEntry = runsCommand ? await consoleKernelEntry(root) : undefined
   const output = emitPlanTests(plan, derivation, task, step, { slug: planSlug(path), planFile: basename(path) }, {
     entry: entry ?? 'src/app.ts',
     modelFiles: await rootModelFiles(root, new ParseCache()),
     sideEffectFiles: await rootSideEffectFiles(root),
+    ...(consoleEntry === undefined ? {} : { consoleEntry }),
   })
   refusals.push(...output.refusals)
   if (await pathExists(resolve(root, output.file.path))) refusals.push(`${output.file.path} already exists.`)
@@ -583,6 +587,40 @@ function formatPlanScreensScaffold(report: PlanScaffoldScreensReport, planArgume
   }
   lines.push('', 'Write the pages, typing a prop of a resource with its data type under resources/js/types/, and what the fixture entries leave to unwritten(), then:', `  bunx guren plan:verify ${planArgument} --step ${report.step}, and commit once it is verified.`)
   return lines.join('\n')
+}
+
+/**
+ * `src/console.ts` when it exports a value named `kernel`, as the templates do: what a command behaviour's
+ * test imports (RFC 0046 §4). A type-only export would hand `console()` nothing; a file it cannot read is none.
+ */
+export async function consoleKernelEntry(root: string): Promise<string | undefined> {
+  const source = await readIfExists(root, CONSOLE_ENTRY).catch(() => null)
+  const ast = source === null ? null : parseSourceFile(source, CONSOLE_ENTRY)
+  return ast !== null && exportsValue(ast, 'kernel') ? CONSOLE_ENTRY : undefined
+}
+
+/** Whether the module exports a value under `name`: a declaration, or a specifier no `type` marks whose local binding is no type. */
+function exportsValue(ast: File, name: string): boolean {
+  const types = new Set<string>()
+  for (const node of ast.program.body) {
+    if (node.type === 'ImportDeclaration') {
+      for (const specifier of node.specifiers) {
+        if (node.importKind === 'type' || (specifier.type === 'ImportSpecifier' && specifier.importKind === 'type')) types.add(specifier.local.name)
+      }
+    }
+    if (node.type === 'TSTypeAliasDeclaration' || node.type === 'TSInterfaceDeclaration') types.add(node.id.name)
+  }
+  return ast.program.body.some((node) => {
+    if (node.type !== 'ExportNamedDeclaration' || node.exportKind === 'type') return false
+    const declaration = node.declaration
+    if (declaration?.type === 'VariableDeclaration' && !declaration.declare) return declaration.declarations.some((declarator) => declarator.id.type === 'Identifier' && declarator.id.name === name)
+    if ((declaration?.type === 'FunctionDeclaration' || declaration?.type === 'ClassDeclaration') && !declaration.declare) return declaration.id?.name === name
+    return node.specifiers.some((specifier) => specifier.type === 'ExportSpecifier' && specifier.exportKind !== 'type' && specifierName(specifier.exported) === name && (node.source !== null && node.source !== undefined || !types.has(specifier.local.name)))
+  })
+}
+
+function specifierName(node: { type: string; name?: string; value?: string }): string {
+  return node.type === 'Identifier' ? (node.name ?? '') : (node.value ?? '')
 }
 
 /** What the write that threw left behind, for the partial-write message. */

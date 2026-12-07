@@ -7,6 +7,8 @@ const env = defineEnv({
   APP_URL: Env.url().requiredInProduction()
     .describe('Public base URL. Production host authorization answers only to its hostname.'),
   PORT: Env.port().default(3333),
+  TRUST_PROXY_HOPS: Env.number().optional()
+    .describe('Proxies that append to X-Forwarded-For; the login throttle keys on the client they report.'),
   HOST: Env.string().default('0.0.0.0'),
   // config/database.ts carries the fallbacks, which differ per driver.
   DATABASE_URL: Env.string().optional(),

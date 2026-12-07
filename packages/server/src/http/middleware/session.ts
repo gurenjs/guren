@@ -2,7 +2,7 @@ import { getCookie, setCookie, deleteCookie } from 'hono/cookie'
 import { createHmac, timingSafeEqual } from 'node:crypto'
 import type { MiddlewareHandler } from 'hono'
 import { deriveAppKeyring, getAppKeyringFromEnv } from '../../encryption/app-key'
-import { detectServerlessRuntime, SERVERLESS_RUNTIME_LABELS } from '../../runtime/serverless'
+import { DEPLOY_RUNTIME_LABELS, detectDeployRuntime } from '../../runtime/serverless'
 
 export type SessionData = Record<string, unknown>
 
@@ -414,12 +414,12 @@ function warnAboutMemoryStore(store: SessionStore): void {
   if (!(store instanceof MemorySessionStore)) {
     return
   }
-  const runtime = detectServerlessRuntime()
+  const runtime = detectDeployRuntime()
   if (!runtime || runtime.emulator === 'vercel-dev') {
     return
   }
   console.warn(
-    `[guren] Sessions use MemorySessionStore on ${SERVERLESS_RUNTIME_LABELS[runtime.id]}, which shares no memory between requests, `
+    `[guren] Sessions use MemorySessionStore on ${DEPLOY_RUNTIME_LABELS[runtime.id]}, which shares no memory between requests, `
     + 'so a login is lost on the very next request. Configure a persistent store: DatabaseSessionStore '
     + 'from @guren/core, or a SessionManager whose default store is database- or Redis-backed.',
   )
