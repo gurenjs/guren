@@ -27,7 +27,7 @@ import type { RedRunObservation } from './red-runs'
 import type { BehaviourFailure, BrowserEvidenceRun, BrowserEvidenceUnavailable, BrowserRunOptions } from './browser-evidence'
 import { BROWSER_MAP_DIR, BROWSER_MAP_INDEX } from '../browser-map'
 import type { PlanStepRecord } from '../plan/state'
-import type { PlanTaskDerivation } from '../plan/tasks'
+import { SCREENS_TASK_ID, type PlanTaskDerivation } from '../plan/tasks'
 import { TEST_FILE_PATTERN } from '../discovery'
 import { bracketedTokens } from '../plan/acceptance-status'
 
@@ -76,6 +76,28 @@ export interface ChangeEvidence {
   securityRecords: SecurityRecords | { unavailable: string; code: SecurityRecordsUnavailable }
   /** What a person reads of the change (RFC 0040 §12): absent when the change could not be read, `unavailable` when the list could not be built. */
   readingList?: ReadingList | { unavailable: string }
+  /** The prototype build a verified screens pages step left, which the Change workflow uploads under `artifact` (RFC 0040 §5). */
+  prototype?: PrototypeArtifact
+}
+
+export interface PrototypeArtifact {
+  /** The artifact name `guren add review`'s workflow uploads the build under. */
+  artifact: string
+  /** The build's directory, relative to the application. */
+  dir: string
+  /** The plans whose screens pages step verified. */
+  plans: string[]
+}
+
+/** Where `build:prototype` writes when `gurenPlugin({ prototype })` names no `outDir`; the workflow template uploads the same path. */
+export const PROTOTYPE_BUILD_DIR = 'dist/prototype'
+
+/** The build of a verified screens pages step, named after the head it was built from; none when no such step verified or no build is there. */
+export function prototypeArtifact(plans: readonly PlanEvidence[], head: string, built: boolean): PrototypeArtifact | undefined {
+  const pages = `${SCREENS_TASK_ID}/pages`
+  const verified = plans.filter((plan) => plan.steps.some((step) => step.id === pages && step.outcome === 'verified')).map((plan) => plan.file)
+  if (verified.length === 0 || !built) return undefined
+  return { artifact: `guren-prototype-${head}`, dir: PROTOTYPE_BUILD_DIR, plans: verified }
 }
 
 /**
@@ -649,6 +671,8 @@ export async function collectChangeEvidence(options: ChangeEvidenceOptions): Pro
   const readingList = lane === undefined ? undefined
     : await (options.readingList ?? ((root, judged) => buildReadingList({ cwd: root, lane: judged })))(cwd, lane).catch((error: unknown): { unavailable: string } => ({ unavailable: firstLine(error) }))
 
+  const prototype = headSha === undefined ? undefined : prototypeArtifact(planEvidence, headSha, existsSync(join(cwd, PROTOTYPE_BUILD_DIR, 'index.html')))
+
   return {
     schemaVersion: 1,
     ...(lane ? { lane } : {}),
@@ -660,6 +684,7 @@ export async function collectChangeEvidence(options: ChangeEvidenceOptions): Pro
     eligible: lane !== undefined && lane.floor === 'low' && holds.length === 0 && gate.ok,
     securityRecords,
     ...(readingList ? { readingList } : {}),
+    ...(prototype ? { prototype } : {}),
   }
 }
 
@@ -772,6 +797,9 @@ export function renderEvidenceMarkdown(evidence: ChangeEvidence): string {
       for (const run of plan.redRuns) lines.push(`  - red run of \`${run.id}\`: ${run.state}${run.commit ? ` at ${run.commit.slice(0, 12)}` : ''}${run.reason ? `: ${escapeCell(run.reason)}` : ''}`)
       for (const element of plan.open) lines.push(`  - \`${element.id}\`: ${element.state}`)
     }
+  }
+  if (evidence.prototype) {
+    lines.push('', '### Prototype', '', `The screens pages step verified, and its build (\`${evidence.prototype.dir}/\`) is what the Change workflow uploads as the \`${evidence.prototype.artifact}\` artifact, kept 30 days. Download it and serve the directory statically to walk the screens.`)
   }
   // The person's judgement beside the floor is what the shadow comparison of RFC 0040 §8 reads.
   lines.push('', 'Reviewer: before merging, label the pull request `lane:low`, `lane:medium` or `lane:high` for the review it needed in your judgement, whatever the floor above says.')

@@ -112,3 +112,15 @@ jobs:
           path: .guren/evidence/change.json
           retention-days: 30
           overwrite: true
+
+      # The prototype build a screens pages step's `build:prototype` left (RFC 0040 §5), for a reviewer to download and
+      # walk; the evidence names it once that step verified. An app whose `prototype.outDir` is elsewhere changes `path`.
+      - name: Prototype
+        if: ${{ !cancelled() && hashFiles('dist/prototype/index.html') != '' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: guren-prototype-${{ env.HEAD }}
+          path: dist/prototype
+          retention-days: 30
+          overwrite: true
