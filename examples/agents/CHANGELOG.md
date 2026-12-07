@@ -1,5 +1,49 @@
 # @guren/example-agents
 
+## 0.1.41
+
+### Patch Changes
+
+- Updated dependencies [fec3970]
+- Updated dependencies [2820a84]
+- Updated dependencies [2e9de84]
+- Updated dependencies [7a8e21c]
+- Updated dependencies [f8b6d34]
+- Updated dependencies [2ccc9e2]
+- Updated dependencies [31e89c9]
+- Updated dependencies [c62484b]
+- Updated dependencies [3b9493a]
+- Updated dependencies [cfc8316]
+- Updated dependencies [a3b25d9]
+- Updated dependencies [cc7c041]
+- Updated dependencies [145ac02]
+- Updated dependencies [1b34832]
+- Updated dependencies [31b00d0]
+- Updated dependencies [1aad61d]
+- Updated dependencies [37a1e75]
+- Updated dependencies [2437b05]
+- Updated dependencies [52b191f]
+- Updated dependencies [f6f17cc]
+- Updated dependencies [43aae41]
+- Updated dependencies [1cd1a4b]
+- Updated dependencies [640bd35]
+- Updated dependencies
+- Updated dependencies [312162f]
+- Updated dependencies [5619c0d]
+- Updated dependencies [99bd891]
+- Updated dependencies [08478ac]
+- Updated dependencies [f0aad65]
+- Updated dependencies [3bb7be1]
+- Updated dependencies [d58c4bc]
+- Updated dependencies [e85b020]
+- Updated dependencies [5307b29]
+- Updated dependencies [bdb1b5c]
+- Updated dependencies [2cf2917]
+- Updated dependencies [58e658b]
+  - @guren/cli@2.43.0
+  - @guren/orm@2.17.2
+  - @guren/testing@1.17.0
+
 ## 0.1.40
 
 ### Patch Changes

@@ -1,5 +1,34 @@
 # @guren/server
 
+## 2.42.0
+
+### Minor Changes
+
+- fec3970: The session middleware's per-process store warning names AWS Amplify when `@guren/plugin-amplify`'s build marks the process (`GUREN_SERVERLESS_RUNTIME=amplify`). `detectServerlessRuntime()` keeps its type and returns `undefined` there, so `isLambda()` stays false on Amplify compute even when `AWS_LAMBDA_FUNCTION_NAME` is set. The deploy runtimes beyond `ServerlessRuntimeId` are read through the internal `@guren/server/internal/serverless` subpath.
+- 31e89c9: The Dev Center shows one change at `/_guren/changes/<id>` (RFC 0040 §12). The page opens with the reading list, then shows:
+
+  - the floor and holds;
+  - the facts;
+  - the gate;
+  - the plans with their steps and red runs;
+  - the browser case counts;
+  - a link to the full diff.
+
+  `local` reads this checkout's last `change:evidence`, which the inbox lists when it is current and not eligible for low. A pull request's number reads, through `gh`, what the newest Change run of that pull request uploaded for its head and base. That is `change.json` where the workflow uploads it, and otherwise the codes and lanes of `record.json`. `change:evidence` writes `change.json` (the facts and the reading list, with no command output and no hold message), and the workflow `guren add review` writes uploads it for 30 days; the Change Review guide has the step for an earlier workflow. An artifact is size-checked before it is downloaded, and only its one file is read. The inbox opens each pull request on the page and keeps a GitHub link beside it. `@guren/server` mounts the two new routes.
+
+- cfc8316: The Dev Center gains a line page, `/_guren/line` (RFC 0040 §12). It shows each stage of `guren factory:status`, read with `--remote`, with what it read and the command that moves it on. The numbers of §11 are not counted yet, and the page says so.
+
+  `guren inbox` prints one line with how many decisions wait on a person, counted as the Dev Center's inbox counts them, and the Dev Center's address. It starts the Dev Center when none runs, except in CI, under `NODE_ENV=production` or outside an application, and names what it could not read; `--remote` also counts pull requests and issues. The agent harness tells the agent to end each hand-off with that line: a new harness in `CLAUDE.md` or `AGENTS.md`, an existing one through the `plan-implement` skill `agent:sync` refreshes. `@guren/server` mounts the two new routes.
+
+- a3b25d9: The Dev Center your dev server mounts can now take decisions. Run the dev server with `GUREN_DECISIONS=1` beside `GUREN_MCP=1`, and it opens the same loopback decisions listener `guren dev-center` does, the first time a page asks for its address; a `bun --hot` reload replaces it with a new token. `guren browser:serve` starts the app with `GUREN_DECISIONS=0`, so the instance an agent's browser drives never has a listener, and `guren add review` offers the flag for the `dev` script without writing it. `@guren/server` mounts `/_guren/decisions.json` behind the Dev Center's guard.
+- 99bd891: `TestApp.fromApp(app, { prototypeFixtures: false })` turns the prototype fixture off for one TestApp (RFC 0040 §5). Each of its requests is marked, and a route still on the `prototype` handler runs its middleware and its params, query and body contract and then answers 501, so a test cannot pass on fixture data. The app loads the fixture on its first unmarked request rather than at boot (`Application.deferPrototypeFixture()`), and other TestApps of the same app keep the fixture in either order. The mark is honoured only under `GUREN_TESTING`, and `fromApp()` refuses the option on an app that cannot turn its fixture off. `fromApp(app, baseUrl)` still takes a base URL; the object form names it `baseUrl`.
+- 08478ac: `createApp({ prototype: { load, inProduction: 'skip' } })` lets a production boot start while some routes are still on the prototype fixture (RFC 0040 §5). The fixture is never loaded; each `prototype` route answers 404 in place, before its route middleware and contract, so a route registered after it does not take its requests. The boot logs those routes, `app.darkPrototypeRoutes()` lists them, a navigation entry linking to one is hidden, and the introspection manifest carries `prototypeInProduction` on each prototype route. `guren doctor`'s `prototype-routes` warns instead of failing when the manifest shows `skip`. The loader passed alone keeps refusing a production boot, and `GUREN_PROTOTYPE_ROUTES=1` still serves the fixture.
+
+### Patch Changes
+
+- Updated dependencies [1b34832]
+  - @guren/orm@2.17.2
+
 ## 2.41.0
 
 ### Minor Changes

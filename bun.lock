@@ -19,7 +19,7 @@
     },
     "examples/agents": {
       "name": "@guren/example-agents",
-      "version": "0.1.40",
+      "version": "0.1.41",
       "dependencies": {
         "@ai-sdk/anthropic": "^4.0.78",
         "@ai-sdk/typesafe-ai": "^3.0.3",
@@ -53,7 +53,7 @@
     },
     "examples/api": {
       "name": "@guren/example-api",
-      "version": "0.1.72",
+      "version": "0.1.73",
       "dependencies": {
         "@guren/cli": "workspace:*",
         "@guren/core": "workspace:*",
@@ -108,14 +108,14 @@
     },
     "packages/cli": {
       "name": "@guren/cli",
-      "version": "2.42.0",
+      "version": "2.43.0",
       "bin": {
         "guren": "./dist/bin.js",
       },
       "dependencies": {
         "@babel/parser": "^7.24.7",
-        "@guren/orm": "^2.17.1",
-        "@guren/server": "^2.41.0",
+        "@guren/orm": "^2.17.2",
+        "@guren/server": "^2.42.0",
         "@modelcontextprotocol/server": "^2.4.0",
         "citty": "^0.1.6",
         "consola": "^3.4.2",
@@ -176,7 +176,7 @@
     },
     "packages/create-app": {
       "name": "create-guren-app",
-      "version": "1.22.5",
+      "version": "1.22.6",
       "bin": {
         "create-guren-app": "./dist/cli.js",
       },
@@ -230,7 +230,7 @@
     },
     "packages/orm": {
       "name": "@guren/orm",
-      "version": "2.17.1",
+      "version": "2.17.2",
       "dependencies": {
         "drizzle-orm": "1.0.0-rc.4",
       },
@@ -299,7 +299,7 @@
     },
     "packages/plugin-amplify": {
       "name": "@guren/plugin-amplify",
-      "version": "0.0.0",
+      "version": "0.1.0",
       "dependencies": {
         "@aws-amplifygen3/adapter-nodejs": "1.0.0",
         "@aws-amplifygen3/deployment-manifest": "1.0.0",
@@ -424,9 +424,9 @@
     },
     "packages/server": {
       "name": "@guren/server",
-      "version": "2.41.0",
+      "version": "2.42.0",
       "dependencies": {
-        "@guren/orm": "^2.17.1",
+        "@guren/orm": "^2.17.2",
         "chalk": "^5.3.0",
         "consola": "^3.4.2",
         "figlet": "^1.7.0",
@@ -459,7 +459,7 @@
     },
     "packages/testing": {
       "name": "@guren/testing",
-      "version": "1.16.0",
+      "version": "1.17.0",
       "devDependencies": {
         "@types/react": "^19.0.0",
         "tsdown": "^0.22.14",
@@ -489,7 +489,7 @@
     },
     "web": {
       "name": "web",
-      "version": "0.1.72",
+      "version": "0.1.73",
       "dependencies": {
         "@guren/cli": "workspace:*",
         "@guren/core": "workspace:*",
