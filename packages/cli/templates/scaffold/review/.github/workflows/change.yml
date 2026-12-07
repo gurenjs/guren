@@ -112,3 +112,21 @@ jobs:
           path: .guren/evidence/change.json
           retention-days: 30
           overwrite: true
+
+      # The prototype build of a screens pages step this run verified (RFC 0040 §5), for a reviewer to download and walk.
+      # Its directory comes from the evidence, which names a build only once that step verified.
+      - name: Prototype build
+        id: prototype
+        if: ${{ !cancelled() && hashFiles('.guren/evidence/evidence.json') != '' }}
+        continue-on-error: true
+        run: echo "dir=$(jq -r '.prototype.dir // empty' .guren/evidence/evidence.json)" >> "$GITHUB_OUTPUT"
+
+      - name: Prototype
+        if: ${{ !cancelled() && steps.prototype.outputs.dir != '' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: guren-prototype-${{ env.HEAD }}
+          path: ${{ steps.prototype.outputs.dir }}
+          retention-days: 30
+          overwrite: true

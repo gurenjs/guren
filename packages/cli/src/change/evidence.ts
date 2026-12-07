@@ -4,7 +4,7 @@
  * could not establish is a hold, and the three files are written on every path.
  */
 import { execFile } from 'node:child_process'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, statSync } from 'node:fs'
 import { mkdir, realpath, writeFile } from 'node:fs/promises'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 
@@ -27,7 +27,7 @@ import type { RedRunObservation } from './red-runs'
 import type { BehaviourFailure, BrowserEvidenceRun, BrowserEvidenceUnavailable, BrowserRunOptions } from './browser-evidence'
 import { BROWSER_MAP_DIR, BROWSER_MAP_INDEX } from '../browser-map'
 import type { PlanStepRecord } from '../plan/state'
-import type { PlanTaskDerivation } from '../plan/tasks'
+import { SCREENS_TASK_ID, type PlanTaskDerivation } from '../plan/tasks'
 import { TEST_FILE_PATTERN } from '../discovery'
 import { bracketedTokens } from '../plan/acceptance-status'
 
@@ -76,6 +76,37 @@ export interface ChangeEvidence {
   securityRecords: SecurityRecords | { unavailable: string; code: SecurityRecordsUnavailable }
   /** What a person reads of the change (RFC 0040 §12): absent when the change could not be read, `unavailable` when the list could not be built. */
   readingList?: ReadingList | { unavailable: string }
+  /** The prototype build a verified screens pages step left, which the Change workflow uploads under `artifact` (RFC 0040 §5). */
+  prototype?: PrototypeArtifact
+}
+
+export interface PrototypeArtifact {
+  /** The artifact name `guren add review`'s workflow uploads the build under. */
+  artifact: string
+  /** The build's directory, relative to the application. */
+  dir: string
+  /** The plans whose screens pages step verified. */
+  plans: string[]
+}
+
+/** Where `build:prototype` writes when `gurenPlugin({ prototype })` names no `outDir`; the workflow template uploads the same path. */
+export const PROTOTYPE_BUILD_DIR = 'dist/prototype'
+
+/** Whether `file` was written at or after `since` (ms), compared in whole seconds since some filesystems keep no finer mtime. */
+function builtSince(file: string, since: number): boolean {
+  try {
+    return Math.floor(statSync(file).mtimeMs / 1000) >= Math.floor(since / 1000)
+  } catch {
+    return false
+  }
+}
+
+/** The build of a verified screens pages step, named after the head it was built from; none when no such step verified or no build is there. */
+export function prototypeArtifact(plans: readonly PlanEvidence[], head: string, built: boolean): PrototypeArtifact | undefined {
+  const pages = `${SCREENS_TASK_ID}/pages`
+  const verified = plans.filter((plan) => plan.steps.some((step) => step.id === pages && step.outcome === 'verified')).map((plan) => plan.file)
+  if (verified.length === 0 || !built) return undefined
+  return { artifact: `guren-prototype-${head}`, dir: PROTOTYPE_BUILD_DIR, plans: verified }
 }
 
 /**
@@ -550,6 +581,7 @@ export async function collectChangeEvidence(options: ChangeEvidenceOptions): Pro
   const readings = lane ? atHead.flatMap((plan) => (plan.mergeApproval ? [plan.mergeApproval] : [])) : gateReadings
   const openPlans = atHead.filter((plan) => plan.standing !== 'closed')
   let planEvidence: PlanEvidence[] = []
+  const plansStartedAt = Date.now()
   let plansStatus: ChangeEvidence['plans']['status'] = openPlans.length > 0 || lane === undefined ? 'not-gathered' : 'gathered'
   if (lane === undefined) hold('plan-evidence-unavailable', 'the change could not be read, so the plans it is under could not be judged')
   else if (openPlans.length > 0 && !options.audit) {
@@ -566,6 +598,9 @@ export async function collectChangeEvidence(options: ChangeEvidenceOptions): Pro
     // plan:verify runs codegen and the app's scripts in the checkout again, after the gate's checks of it.
     if (planEvidence.some((evidence) => evidence.steps.length > 0)) await recheckCheckout('the plans\' steps', 'plan-rewrote-tree')
   }
+
+  // Read before the browser specs run, and only a build written since the steps began, so no older or later build is named.
+  const prototype = headSha === undefined ? undefined : prototypeArtifact(planEvidence, headSha, builtSince(join(cwd, PROTOTYPE_BUILD_DIR, 'index.html'), plansStartedAt))
 
   const browser: BrowserEvidence = {
     configured: BROWSER_CONFIGS.some((file) => existsSync(join(cwd, file))),
@@ -660,6 +695,7 @@ export async function collectChangeEvidence(options: ChangeEvidenceOptions): Pro
     eligible: lane !== undefined && lane.floor === 'low' && holds.length === 0 && gate.ok,
     securityRecords,
     ...(readingList ? { readingList } : {}),
+    ...(prototype ? { prototype } : {}),
   }
 }
 
@@ -772,6 +808,9 @@ export function renderEvidenceMarkdown(evidence: ChangeEvidence): string {
       for (const run of plan.redRuns) lines.push(`  - red run of \`${run.id}\`: ${run.state}${run.commit ? ` at ${run.commit.slice(0, 12)}` : ''}${run.reason ? `: ${escapeCell(run.reason)}` : ''}`)
       for (const element of plan.open) lines.push(`  - \`${element.id}\`: ${element.state}`)
     }
+  }
+  if (evidence.prototype) {
+    lines.push('', '### Prototype', '', `The screens pages step verified, and its build (\`${evidence.prototype.dir}/\`) is what the Change workflow uploads as the \`${evidence.prototype.artifact}\` artifact, kept 30 days. Download it and serve the directory statically to walk the screens.`)
   }
   // The person's judgement beside the floor is what the shadow comparison of RFC 0040 §8 reads.
   lines.push('', 'Reviewer: before merging, label the pull request `lane:low`, `lane:medium` or `lane:high` for the review it needed in your judgement, whatever the floor above says.')
