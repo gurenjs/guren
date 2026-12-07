@@ -246,6 +246,27 @@ export function describeStepWork(work: PlanStepWork): string {
   return `${files}, +${work.added} -${work.removed} since ${work.from.slice(0, 12)}`
 }
 
+type PlanOrderFailure = NonNullable<PlanStepRecord['acceptance'][number]['order']>
+
+/** The headline `assertOrdered()` prints, rebuilt from the record (RFC 0046 §4). */
+function describeOrderFailure(order: PlanOrderFailure): string {
+  if (order.outcome === 'violated') {
+    const at = order.at ?? 1
+    return `order violated: ${escapeControls(order.key ?? '')}${order.direction ? ` ${order.direction}` : ''}, at rows ${at} and ${at + 1}`
+  }
+  return `order ${order.outcome}: ${escapeControls(order.reason ?? order.key ?? '')}`
+}
+
+/** Rows and keys come from the application under test; a newline in one must not pass for a second line. */
+function escapeControls(text: string): string {
+  return text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, (char) => {
+    if (char === '\t') return '\\t'
+    if (char === '\n') return '\\n'
+    if (char === '\r') return '\\r'
+    return `\\u${(char.codePointAt(0) ?? 0).toString(16).padStart(4, '0')}`
+  })
+}
+
 /** One step's record as `plan:verify` prints it; the Stop hook prints the same lines. */
 export function formatPlanStepRecord(stepId: string, record: PlanStepRecord): string[] {
   const lines = [`${stepId}: ${record.outcome} (${record.durationMs} ms)`]
@@ -254,7 +275,12 @@ export function formatPlanStepRecord(stepId: string, record: PlanStepRecord): st
     if (command.reason) lines.push(`      ${command.reason}`)
     for (const finding of command.findings) lines.push(`      ${finding}`)
   }
-  for (const behaviour of record.acceptance) lines.push(`  ${behaviour.status.padEnd('pending'.length)}  [${behaviour.id}]`)
+  for (const behaviour of record.acceptance) {
+    const order = behaviour.order
+    lines.push(`  ${behaviour.status.padEnd('pending'.length)}  [${behaviour.id}]${order ? `  ${describeOrderFailure(order)}` : ''}`)
+    const first = order?.at ?? 1
+    for (const [offset, row] of (order?.rows ?? []).entries()) lines.push(`      ${first + offset}: ${escapeControls(row)}`)
+  }
   for (const element of record.incomplete) lines.push(`  not at its completion state: ${element}`)
   for (const element of record.waived) lines.push(`  waived, so not judged here: ${element}`)
   if (record.work) lines.push(`  work: ${describeStepWork(record.work)}`)
