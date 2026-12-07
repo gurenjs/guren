@@ -478,6 +478,7 @@ async function planScaffoldScreens(approved: { root: string; path: string; plan:
     if (fixtureContent !== undefined) {
       writing = PROTOTYPE_FIXTURE_FILE
       await writeFileAtomic(resolve(root, PROTOTYPE_FIXTURE_FILE), fixtureContent)
+      written.push(PROTOTYPE_FIXTURE_FILE)
     }
     if (entry !== null && entryContent !== undefined) {
       writing = entry
@@ -500,7 +501,8 @@ async function planScaffoldScreens(approved: { root: string; path: string; plan:
     plan: { file: basename(path), title: plan.title, hash },
     step: step.id,
     kind: 'screens',
-    created: written,
+    // The fixture is edited, not created; `fixture` names it.
+    created: written.filter((file) => file !== PROTOTYPE_FIXTURE_FILE),
     emitted: output.emitted,
     left: output.left,
     unwritten,

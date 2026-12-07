@@ -152,15 +152,17 @@ function pageEntry(view: PlanView, writer: EntryWriter, dataTypes: ReadonlyMap<s
     const key = quoteObjectKey(prop.name)
     const type = prop.resource ? dataTypes.get(prop.resource) : undefined
     if (!type) return `${key}: ${writer.stub(view.id, `prop ${prop.name}`, 'no page data type the screens task writes holds it')}`
-    writer.uses.add('state')
     const rows = `state.${stateKey(type)}`
-    if (prop.type.trim().endsWith('[]') || prop.type.trim().startsWith('Array<')) return `${key}: ${rows}`
-    const names = parameterNames(route.path)
-    const hasId = type.resource.fields.some((field) => field.name === 'id')
-    if (names.length !== 1 || !hasId || !isIdentifier(prop.name)) {
-      return `${key}: ${writer.stub(view.id, `prop ${prop.name}`, `one ${type.model.name} is found by its id from the route's one parameter, and ${route.path} ${names.length === 1 ? `reads no ${hasId ? 'identifier prop' : 'id field'}` : `has ${names.length} parameters`}`)}`
+    if (prop.type.trim().endsWith('[]') || prop.type.trim().startsWith('Array<')) {
+      writer.uses.add('state')
+      return `${key}: ${rows}`
     }
-    writer.uses.add('notFound')
+    const names = parameterNames(route.path)
+    const hasId = type.resource.fields.some((field) => field.name === 'id' && (unionMembers(field.type) ?? []).includes('number'))
+    if (names.length !== 1 || !hasId || !isIdentifier(prop.name)) {
+      return `${key}: ${writer.stub(view.id, `prop ${prop.name}`, `one ${type.model.name} is found by its id from the route's one parameter, and ${route.path} ${names.length === 1 ? `reads no ${hasId ? 'identifier prop' : 'numeric id field'}` : `has ${names.length} parameters`}`)}`
+    }
+    writer.uses.add('state').add('notFound')
     lookups.push(`      const ${prop.name} = ${rows}.find((item) => item.id === Number(${writer.param(names[0]!)}))`, `      if (!${prop.name}) return notFound()`)
     return prop.name
   })
@@ -232,8 +234,10 @@ export function composeScreensFixture(plan: PlanDraft, writes: PlanScreensWrites
   const routes = writes.files.flatMap((file) => file.routes)
   const actions = new Map(plan.controllers.flatMap((controller) => controller.actions.map((action) => [action.id, action] as const)))
   const dataTypes = new Map(writes.dataTypes.map((type) => [type.resource.id, type]))
+  // A redirect names a route the manifest will list: the application's, an existing one the plan keeps, or one this run registers.
   const targets: ManifestRoute[] = [
-    ...plan.routes.flatMap((route) => (route.name && route.change.kind !== 'drop' ? [{ name: route.name, method: route.method, path: route.path }] : [])),
+    ...[...routes, ...plan.routes.filter((route) => route.change.kind === 'existing' || route.change.kind === 'alter')]
+      .flatMap((route) => (route.name ? [{ name: route.name, method: route.method, path: route.path }] : [])),
     ...manifest,
   ]
 

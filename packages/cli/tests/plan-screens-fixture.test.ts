@@ -117,6 +117,15 @@ describe('composeScreensFixture', () => {
     expect(edit.content).toContain("    'comments.store': ({ location, params }) => location(`/posts/${params.postId}`),")
   })
 
+  test('should find no row by a string id, which Number(params.id) never equals', () => {
+    const stringIds = screensPlan((document) => {
+      document.resources[0].fields[0].type = 'string'
+    })
+    const edit = composeScreensFixture(stringIds, writesOf(stringIds), TEMPLATE, [])
+
+    expect(edit.content).toContain("    'comments.show': ({ page }) => page(pages.comments.Show, { comment: unwritten('comments.show prop comment'), title: unwritten('comments.show prop title') }),")
+  })
+
   test('should refuse a fixture without the anchors, and a route it answers already', () => {
     expect(composeScreensFixture(plan, writes, 'export default {}\n', []).refusals).toEqual(['The fixture has no `state: () => ({` ahead of `routes: {` to write the seed and entries at.'])
 
