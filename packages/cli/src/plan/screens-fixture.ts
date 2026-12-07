@@ -181,11 +181,13 @@ function pageEntry(view: PlanView, writer: EntryWriter, dataTypes: ReadonlyMap<s
     }
     const params = pathParams(route.path)
     const hasId = type.resource.fields.some((field) => field.name === 'id' && (unionMembers(field.type) ?? []).includes('number'))
-    const value = params.length === 1 ? writer.param(params[0]!.label) : undefined
-    if (!hasId || value === undefined) {
+    const one = params.length === 1 && !params[0]!.optional ? params[0]! : undefined
+    if (!hasId || !one) {
       const why = !hasId ? `${type.resource.name} has no numeric id field` : params.length === 1 ? `its parameter ${params[0]!.label} is optional` : `${route.path} has ${params.length} parameters`
       return `${key}: ${writer.stub(view.id, `prop ${prop.name}`, `one ${type.model.name} is found by its id from the route's one parameter, and ${why}`)}`
     }
+    // Asked only now: asking marks `params` as read, which a stub does not.
+    const value = writer.param(one.label)!
     writer.uses.add('state').add('notFound')
     // Numbered, so no prop name can shadow the context or be a reserved word.
     const row = `row${lookups.length / 2}`
