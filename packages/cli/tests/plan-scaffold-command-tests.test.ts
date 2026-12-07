@@ -4,6 +4,7 @@ import { join, resolve } from 'node:path'
 
 import { parsePlanDocument } from '../src/plan-render'
 import { readBehaviourRequests, type BehaviourRequestFindings } from '../src/plan/behaviour-requests'
+import { consoleKernelEntry } from '../src/plan-scaffold'
 import { emitPlanTests, planMayPassNow, type PlanTestsApp } from '../src/plan/scaffold-tests'
 import { derivePlanTasks } from '../src/plan/tasks'
 import { checkTypes, createTempRoot, templateCompilerOptions, TSC_TIMEOUT, writeWorkspaceFiles } from './helpers'
@@ -87,7 +88,7 @@ describe('plan:scaffold on a tests step whose behaviour runs a console command',
     expect(output.unwritten).toEqual([])
     expect(contents).toContain("import { TestApp, type TestConsoleKernel } from '@guren/testing'")
     expect(contents).toContain("  const { kernel } = await import('../../../src/console.js')")
-    expect(contents).toContain("    const result = await (await ready()).console(await consoleKernel(), 'posts:scheduled')")
+    expect(contents).toContain("    const kernel = await consoleKernel()\n    const result = await (await ready()).console(kernel, 'posts:scheduled')")
     expect(contents).toContain("    result.assertExitCode(0).assertOrdered({ rows: { lines: { separator: 'tab', fields: ['id', 'title', 'publishedAt'] } }, by: [{ key: 'publishedAt', direction: 'asc' }, { key: 'id', direction: 'asc', as: 'number' }] })")
     expect(contents).not.toContain('async function client(')
     expect(await readBack(plan, output, ['AC-scheduled-1'])).toEqual(NONE)
@@ -96,8 +97,20 @@ describe('plan:scaffold on a tests step whose behaviour runs a console command',
   test('should write only the call when the behaviour states no exit code and no order', () => {
     const { output } = emit(commandPlan((document) => { document.tasks.at(-1).acceptance[0].expect = {} }), 'AC-scheduled-1')
 
-    expect(output.file.contents).toContain("    await (await ready()).console(await consoleKernel(), 'posts:scheduled')\n  })")
+    expect(output.file.contents).toContain("    await (await ready()).console(kernel, 'posts:scheduled')\n  })")
     expect(output.file.contents).not.toContain('const result')
+  })
+
+  test('should load the kernel before binding the fakes, so importing it is not counted as the command', () => {
+    const { output } = emit(commandPlan((document) => {
+      document.sideEffects = [{ id: 'event.postsListed', change: { kind: 'add' }, kind: 'event', name: 'PostsListed', trigger: 'the command lists posts', description: 'Posts were listed.' }]
+      document.tasks.at(-1).acceptance[0].expect.sideEffects = [{ element: 'event.postsListed' }]
+    }), 'AC-scheduled-1', { ...APP, sideEffectFiles: { 'event:PostsListed': 'app/Events/PostsListed.ts' } })
+    const { contents } = output.file
+
+    expect(output.unwritten).toEqual([])
+    expect(contents).toContain("    const kernel = await consoleKernel()\n    using events = (await ready()).fakeEvents()\n    const result = await (await ready()).console(kernel, 'posts:scheduled')")
+    expect(contents).toContain('    events.assertDispatched(PostsListed)')
   })
 
   test('should leave the command unwritten where no kernel can be imported, or where another task generates it', async () => {
@@ -141,6 +154,22 @@ describe('plan:scaffold on a tests step whose behaviour runs a console command',
   }, TSC_TIMEOUT)
 })
 
+describe('the console kernel plan:scaffold imports', () => {
+  test('should take a value export named kernel, beside an export *, and no type-only export or unreadable file', async () => {
+    const entry = async (name: string, source: string | null): Promise<string | undefined> => {
+      const dir = join(ROOT, `kernel-${name}`)
+      await writeWorkspaceFiles(dir, source === null ? { 'src/console.ts/index.ts': '' } : { 'src/console.ts': source })
+      return consoleKernelEntry(dir)
+    }
+
+    expect(await entry('const', "export * from './other.js'\nexport const kernel = make()\n")).toBe('src/console.ts')
+    expect(await entry('specifier', 'const made = make()\nexport { made as kernel }\n')).toBe('src/console.ts')
+    expect(await entry('type', "import type { ConsoleKernel } from '@guren/core'\nexport type { ConsoleKernel as kernel }\n")).toBeUndefined()
+    expect(await entry('type-binding', "import type { ConsoleKernel } from '@guren/core'\nexport { ConsoleKernel as kernel }\n")).toBeUndefined()
+    expect(await entry('directory', null)).toBeUndefined()
+  })
+})
+
 describe('plan:scaffold on a tests step whose route behaviour expects an order', () => {
   test('should chain the assertion on the planned request, which plan:verify reads back', async () => {
     const { plan, output } = emit(commandPlan(), 'AC-comments-1')
@@ -149,6 +178,16 @@ describe('plan:scaffold on a tests step whose route behaviour expects an order',
     expect(output.file.contents).toContain(".assertOrdered({ rows: { json: 'data' }, by: [{ key: 'id', direction: 'asc' }] })")
     expect(output.unwritten.map((entry) => entry.detail)).not.toContain('order')
     expect(await readBack(plan, output, ids)).toEqual(NONE)
+  })
+
+  test('should declare each path parameter once when a fallback name is also a label of the route', () => {
+    const { output } = emit(commandPlan((document) => {
+      document.routes.find((route: Json) => route.id === 'route.comments.destroy').path = '/comments/:result/:param1'
+    }), 'AC-comments-1')
+    const destroy = output.file.contents.split('\n  test(').find((block) => block.includes('${param1}/${param2}'))!
+    const declared = [...destroy.matchAll(/const (\w+) = given/gu)].map((match) => match[1])
+
+    expect(declared).toEqual(['actor', 'param1', 'param2'])
   })
 
   test('should keep the assertion on the request when the response is read again for its errors', async () => {

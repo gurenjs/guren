@@ -601,7 +601,9 @@ call that throws until written.
 awaits the application's boot first, never by a static import:
 `src/console.ts` imports the application, so a static import would turn a
 failed boot into a file that does not load, with no case named, where the
-skeleton reports it on each case. The call is written only where the task
+skeleton reports it on each case. It is loaded before any fake is bound, so
+what importing `src/console.ts` sends is not counted as the command's. The
+call is written only where the task
 generates the command after its `tests` step, which §2 holds for an
 approved plan, so the case fails first because the kernel has no command of
 that name; anywhere else (a module's command, one another task generates,

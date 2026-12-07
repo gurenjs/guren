@@ -78,7 +78,7 @@ export const PLAN_TESTS_CSRF_ABSENT = 'withCsrf(): GET / did not set an XSRF-TOK
 /** Names the file declares itself, which a parameter or a model import must not take. */
 const FILE_NAMES: ReadonlySet<string> = new Set([
   'beforeAll', 'describe', 'expect', 'test', 'TestApp', 'TestConsoleKernel', 'booted', 'ready', 'client', 'consoleKernel', 'given', 'unwritten',
-  'actor', 'response', 'body', 'result', 'http', 'events', 'queue', 'notifications',
+  'actor', 'response', 'body', 'kernel', 'result', 'http', 'events', 'queue', 'notifications',
 ])
 
 /** The `TestApp` fake an expected side effect is asserted on (RFC 0044 §4), and its assertions by what the plan expects. */
@@ -167,7 +167,10 @@ class RequestPath {
   private variable(label: string): string {
     const known = this.params.find((param) => param.label === label)
     if (known) return known.variable
-    const variable = isBindingName(label) && !this.taken.has(label) ? label : `param${this.params.length + 1}`
+    // A fallback `paramN` and a later label of that name would otherwise both be declared.
+    const free = (name: string): boolean => !this.taken.has(name) && !this.params.some((param) => param.variable === name)
+    let variable = label
+    for (let n = this.params.length + 1; !(isBindingName(variable) && free(variable)); n += 1) variable = `param${n}`
     this.params.push({ label, variable })
     return variable
   }
@@ -384,9 +387,11 @@ class TestsEmitter {
     }
 
     this.usesKernel = true
+    // Loaded before the fakes, so what importing src/console.ts sends is not counted as the command's.
+    lines.push('    const kernel = await consoleKernel()')
     const { fakes, asserted } = this.expectedSideEffects(behaviour)
     for (const [binding, member] of fakes) lines.push(`    using ${binding} = (await ready()).${member}()`)
-    const call = `await (await ready()).console(await consoleKernel(), ${quoteString(read.name)})`
+    const call = `await (await ready()).console(kernel, ${quoteString(read.name)})`
     const { exitCode, order } = behaviour.expect
     const chain = [...(exitCode === undefined ? [] : [`.assertExitCode(${exitCode})`]), ...(order === undefined ? [] : [`.assertOrdered(${literal(order)})`])]
     if (chain.length === 0) lines.push(`    ${call}`)
