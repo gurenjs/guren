@@ -1,10 +1,11 @@
 /**
  * The test skeletons of a plan's `tests` step (RFC 0030 §5, Part 3 item 7a), pure like `scaffold.ts`:
  * one `TestApp` test per acceptance behaviour, titled `[<id>] <description>`, with the request its
- * route names and the `expect` the plan states. What the plan says only in prose (the `given` setup,
+ * route names or the `console()` call its command does, and the `expect` the plan states. What the plan says only in prose (the `given` setup,
  * a signed-in actor, a path parameter's value) is a `given()` call that throws, and an expectation the
  * skeleton cannot write is an `unwritten()` call that throws, so every case fails until it is written
- * and none is skipped. Requests are spelled so `test-requests.ts` reads each one back to its route.
+ * and none is skipped. Requests are spelled so `test-requests.ts` reads each one back to its route,
+ * and a `console()` call and an `assertOrdered()` literal so it reads them back to the behaviour (RFC 0046 §4).
  */
 
 import { MODELS_DIR, SIDE_EFFECT_DIRS } from '../discovery'
@@ -12,11 +13,12 @@ import { collectionSlug } from '../inflect'
 import { quoteString } from '../schema-columns'
 import { escapeTemplateLiteral, importSpecifier, isBindingName, PATH_PARAM_PATTERN, quoteObjectKey } from '../utils'
 import { alreadyHoldingIds, bracketedTokens, isAcceptanceId, SKELETON_BOOT_FAILED } from './acceptance-status'
+import { readPlanConsoleCommand } from './console-command'
 import { EXPECTABLE_SIDE_EFFECTS, fakedKinds, fakedUpstream } from './expected-side-effects'
 import type { PlanScaffoldFile } from './scaffold'
 import type { PlanScaffoldUnwritten } from './scaffold-http'
 import type { PlanAcceptance, PlanColumn, PlanDraft, PlanModel, PlanRoute, PlanSideEffect } from './schema'
-import type { PlanDerivedStep, PlanDerivedTask, PlanTaskDerivation } from './tasks'
+import { planCommandPlacements, type PlanDerivedStep, type PlanDerivedTask, type PlanTaskDerivation } from './tasks'
 
 export interface PlanTestsApp {
   /** The app-relative entry whose default export is the application: `src/app.ts` or `app.ts`. */
@@ -25,6 +27,8 @@ export interface PlanTestsApp {
   modelFiles: Readonly<Record<string, string>>
   /** The root's event, job and notification classes as `<kind>:<Class>`, with the app-relative file exporting each. */
   sideEffectFiles?: Readonly<Record<string, string>>
+  /** The app-relative file exporting the console kernel by the name `kernel` (`src/console.ts`), when there is one. */
+  consoleEntry?: string
 }
 
 export interface PlanTestsOutput {
@@ -72,7 +76,10 @@ export function routeAnswersBefore(plan: PlanDraft, derivation: PlanTaskDerivati
 export const PLAN_TESTS_CSRF_ABSENT = 'withCsrf(): GET / did not set an XSRF-TOKEN cookie.'
 
 /** Names the file declares itself, which a parameter or a model import must not take. */
-const FILE_NAMES: ReadonlySet<string> = new Set(['beforeAll', 'describe', 'expect', 'test', 'TestApp', 'booted', 'ready', 'client', 'given', 'unwritten', 'actor', 'response', 'body', 'http', 'events', 'queue', 'notifications'])
+const FILE_NAMES: ReadonlySet<string> = new Set([
+  'beforeAll', 'describe', 'expect', 'test', 'TestApp', 'TestConsoleKernel', 'booted', 'ready', 'client', 'consoleKernel', 'given', 'unwritten',
+  'actor', 'response', 'body', 'kernel', 'result', 'http', 'events', 'queue', 'notifications',
+])
 
 /** The `TestApp` fake an expected side effect is asserted on (RFC 0044 §4), and its assertions by what the plan expects. */
 const FAKES: Partial<Record<PlanSideEffect['kind'], { binding: string; member: string; happens: string; times: string; never: string }>> = {
@@ -160,7 +167,10 @@ class RequestPath {
   private variable(label: string): string {
     const known = this.params.find((param) => param.label === label)
     if (known) return known.variable
-    const variable = isBindingName(label) && !this.taken.has(label) ? label : `param${this.params.length + 1}`
+    // A fallback `paramN` and a later label of that name would otherwise both be declared.
+    const free = (name: string): boolean => !this.taken.has(name) && !this.params.some((param) => param.variable === name)
+    let variable = label
+    for (let n = this.params.length + 1; !(isBindingName(variable) && free(variable)); n += 1) variable = `param${n}`
     this.params.push({ label, variable })
     return variable
   }
@@ -218,6 +228,7 @@ class TestsEmitter {
   private usesGiven = false
   private usesUnwritten = false
   private usesClient = false
+  private usesKernel = false
   private usesExpect = false
   /** Whether the behaviour being written has a `given()` or `unwritten()` call, either of which fails its test. */
   private placeholder = false
@@ -228,6 +239,8 @@ class TestsEmitter {
     private readonly app: PlanTestsApp,
     /** `undefined` for every route of a step that runs no `tests:fail`, where passing at once is what is asked. */
     private readonly answersBefore: (route: PlanRoute) => PlanRouteAnswersBefore | undefined,
+    /** Whether the task writing these tests generates the command, after its `tests` step (RFC 0046 §3). */
+    private readonly generatesHere: (command: string) => boolean,
   ) {
     this.taken = new Set([...FILE_NAMES, ...plan.models.map((model) => model.name)])
     this.holding = alreadyHoldingIds(plan)
@@ -312,15 +325,90 @@ class TestsEmitter {
     return failsUnrouted
   }
 
+  /** Each expected side effect, asserted on a fake bound before the request or command, which `using` releases when the test ends. */
+  private expectedSideEffects(behaviour: PlanAcceptance): { fakes: Map<string, string>; asserted: string[]; failsUnrouted: boolean } {
+    const fakes = new Map<string, string>()
+    const asserted: string[] = []
+    let failsUnrouted = false
+    const faked = fakedKinds(this.plan, (behaviour.expect.sideEffects ?? []).map((entry) => entry.element))
+    for (const expected of behaviour.expect.sideEffects ?? []) {
+      const detail = `sideEffects ${expected.element}${expected.times === undefined ? '' : ` times ${expected.times}`}`
+      const planned = this.plan.sideEffects.find((candidate) => candidate.id === expected.element)
+      const upstream = planned && fakedUpstream(this.plan, planned, faked)
+      if (planned && upstream) {
+        // A faked event runs no listener and a faked job never runs, so this test cannot see what they would send.
+        const service = upstream.kind === 'event' ? 'events' : 'the queue'
+        this.leave(behaviour, detail, `${planned.name} is sent behind ${upstream.name}, and this test fakes ${service}: assert it in a second test carrying this id that does not`, asserted)
+        if (expected.times !== 0) failsUnrouted = true
+        continue
+      }
+      const found = this.sideEffectFor(expected.element)
+      const fake = found.effect && FAKES[found.effect.kind]
+      if (!found.effect || !fake) this.leave(behaviour, detail, found.reason ?? 'no fake records it', asserted)
+      else {
+        fakes.set(fake.binding, fake.member)
+        const name = found.effect.name
+        if (expected.times === undefined) asserted.push(`    ${fake.binding}.${fake.happens}(${name})`)
+        else if (expected.times === 0) asserted.push(`    ${fake.binding}.${fake.never}(${name})`)
+        else asserted.push(`    ${fake.binding}.${fake.times}(${name}, ${expected.times})`)
+      }
+      // One that must happen fails against a route that does not exist; one that must not happen passes there.
+      if (expected.times !== 0) failsUnrouted = true
+    }
+    return { fakes, asserted, failsUnrouted }
+  }
+
+  /**
+   * A behaviour that runs a console command (RFC 0046 §4): the `console()` call with the name the plan's
+   * `make:command` call gives, then its exit code and order on the result, then the rows and side effects.
+   * It fails first because the task generates the command after this test's step, so the kernel has no
+   * command of that name yet, and is never listed by {@link planMayPassNow}.
+   */
+  private commandTest(behaviour: PlanAcceptance & { command: string }, title: string): string {
+    const element = this.plan.commands.find((candidate) => candidate.id === behaviour.command)
+    const read = element && readPlanConsoleCommand(element.command)
+    if (!read || 'unread' in read) {
+      // §2 refuses such a behaviour before approval; this guards a plan no check has read.
+      this.refusals.push(`${behaviour.id} names the command ${behaviour.command}, which is no make:command call of the plan that names a console command.`)
+      return ''
+    }
+    const lines: string[] = []
+    for (const setup of behaviour.given) lines.push(this.given(setup))
+    const reason = read.module !== undefined
+      ? `it is written into the module ${read.module}, whose kernel a root test does not import`
+      : !this.generatesHere(behaviour.command)
+        ? `${behaviour.command} is generated by another task, so this test could pass before its implementation exists`
+        : this.app.consoleEntry === undefined
+          ? 'the application has no src/console.ts that parses and exports the console kernel as kernel'
+          : undefined
+    if (reason !== undefined) {
+      this.leave(behaviour, `command ${read.name}`, `${reason}: run it through TestApp.console() and assert what the behaviour expects`, lines)
+      return `  test(${title}, async () => {\n${lines.join('\n')}\n  })`
+    }
+
+    this.usesKernel = true
+    // Loaded before the fakes, so what importing src/console.ts sends is not counted as the command's.
+    lines.push('    const kernel = await consoleKernel()')
+    const { fakes, asserted } = this.expectedSideEffects(behaviour)
+    for (const [binding, member] of fakes) lines.push(`    using ${binding} = (await ready()).${member}()`)
+    const call = `await (await ready()).console(kernel, ${quoteString(read.name)})`
+    const { exitCode, order } = behaviour.expect
+    const chain = [...(exitCode === undefined ? [] : [`.assertExitCode(${exitCode})`]), ...(order === undefined ? [] : [`.assertOrdered(${literal(order)})`])]
+    if (chain.length === 0) lines.push(`    ${call}`)
+    else lines.push(`    const result = ${call}`, `    result${chain.join('')}`)
+    for (const row of behaviour.expect.database ?? []) this.databaseRow(behaviour, row, lines)
+    lines.push(...asserted)
+    return `  test(${title}, async () => {\n${lines.join('\n')}\n  })`
+  }
+
   test(behaviour: PlanAcceptance): string {
     const title = quoteString(`[${behaviour.id}] ${prose(behaviour.description)}`)
     const lines: string[] = []
     this.placeholder = false
     if (behaviour.route === undefined) {
-      // Nothing writes the `console()` call yet, so the case says what to write and fails (RFC 0046 §4).
-      for (const setup of behaviour.given) lines.push(this.given(setup))
-      this.leave(behaviour, `command ${behaviour.command}`, 'run it through TestApp.console() and assert what the behaviour expects', lines)
-      return `  test(${title}, async () => {\n${lines.join('\n')}\n  })`
+      if (behaviour.command !== undefined) return this.commandTest({ ...behaviour, command: behaviour.command }, title)
+      this.refusals.push(`${behaviour.id} names neither a route nor a command.`)
+      return ''
     }
     const route = this.plan.routes.find((candidate) => candidate.id === behaviour.route)
     if (!route) {
@@ -338,35 +426,7 @@ class TestsEmitter {
     const url = path.request(route.path, safe ? queryString(behaviour.input) : '')
     for (const param of path.params) lines.push(this.given(`the :${param.label} parameter`, { name: param.variable, type: 'number | string' }))
 
-    // Each expected side effect is asserted on a fake bound before the request, which `using` releases when the test ends.
-    const fakes = new Map<string, string>()
-    const asserted: string[] = []
-    let effectsFailUnrouted = false
-    const faked = fakedKinds(this.plan, (behaviour.expect.sideEffects ?? []).map((entry) => entry.element))
-    for (const expected of behaviour.expect.sideEffects ?? []) {
-      const detail = `sideEffects ${expected.element}${expected.times === undefined ? '' : ` times ${expected.times}`}`
-      const planned = this.plan.sideEffects.find((candidate) => candidate.id === expected.element)
-      const upstream = planned && fakedUpstream(this.plan, planned, faked)
-      if (planned && upstream) {
-        // A faked event runs no listener and a faked job never runs, so this test cannot see what they would send.
-        const service = upstream.kind === 'event' ? 'events' : 'the queue'
-        this.leave(behaviour, detail, `${planned.name} is sent behind ${upstream.name}, and this test fakes ${service}: assert it in a second test carrying this id that does not`, asserted)
-        if (expected.times !== 0) effectsFailUnrouted = true
-        continue
-      }
-      const found = this.sideEffectFor(expected.element)
-      const fake = found.effect && FAKES[found.effect.kind]
-      if (!found.effect || !fake) this.leave(behaviour, detail, found.reason ?? 'no fake records it', asserted)
-      else {
-        fakes.set(fake.binding, fake.member)
-        const name = found.effect.name
-        if (expected.times === undefined) asserted.push(`    ${fake.binding}.${fake.happens}(${name})`)
-        else if (expected.times === 0) asserted.push(`    ${fake.binding}.${fake.never}(${name})`)
-        else asserted.push(`    ${fake.binding}.${fake.times}(${name}, ${expected.times})`)
-      }
-      // One that must happen fails against a route that does not exist; one that must not happen passes there.
-      if (expected.times !== 0) effectsFailUnrouted = true
-    }
+    const { fakes, asserted, failsUnrouted: effectsFailUnrouted } = this.expectedSideEffects(behaviour)
     if (fakes.size > 0) {
       // Primed first, so withCsrf()'s GET / is not counted by the fakes the planned request is measured on.
       lines.push(`    const http = await client(${user ? 'actor' : ''})`)
@@ -399,6 +459,11 @@ class TestsEmitter {
         failsUnrouted = true
       } else this.leave(behaviour, `inertia ${behaviour.expect.inertia}`, 'the plan declares no such view', after)
     }
+    // On the request itself, so `plan:verify` ties it to the planned request (RFC 0046 §4); a missing route answers no rows.
+    if (behaviour.expect.order !== undefined) {
+      chain.push(`.assertOrdered(${literal(behaviour.expect.order)})`)
+      failsUnrouted = true
+    }
     const request = `${receiver}.${route.method.toLowerCase()}(${url}${body})${chain.join('')}`
     if (errors?.length) {
       this.usesExpect = true
@@ -414,8 +479,6 @@ class TestsEmitter {
       if (this.databaseRow(behaviour, row, lines)) failsUnrouted = true
     }
     lines.push(...asserted)
-    // Nothing writes the `assertOrdered()` call yet (RFC 0046 §4).
-    if (behaviour.expect.order !== undefined) this.leave(behaviour, 'order', 'assert it with assertOrdered() on the response', lines)
     if (effectsFailUnrouted) failsUnrouted = true
     if (status === 404) {
       this.leave(behaviour, 'status 404', 'a route that does not exist yet answers 404 as well, so assert what tells the two apart', lines)
@@ -432,13 +495,13 @@ class TestsEmitter {
     const testImports = ['beforeAll', 'describe', ...(this.usesExpect ? ['expect'] : []), 'test']
     const imports = [
       `import { ${testImports.join(', ')} } from 'bun:test'`,
-      "import { TestApp } from '@guren/testing'",
+      `import { TestApp${this.usesKernel ? ', type TestConsoleKernel' : ''} } from '@guren/testing'`,
       ...[...this.models, ...this.classes].sort(([left], [right]) => (left < right ? -1 : 1)).map(([name, file]) => `import { ${name} } from '${importSpecifier(this.path, file)}'`),
     ]
     const helpers = [
       [
-        `// Written by plan:scaffold from ${prose(planFile)} (${stepId}). Keep each title's id and the request`,
-        '// it makes: plan:verify finds a behaviour by its id, and each test fails until its implementation exists.',
+        `// Written by plan:scaffold from ${prose(planFile)} (${stepId}). Keep each title's id, and the request or`,
+        '// console() call it makes: plan:verify finds a behaviour by its id, and each test fails until its implementation exists.',
         '// Rows are yours to set up and clean up: a row another test left can pass or fail a database expectation.',
         '// The beforeAll below boots the application before any hook or setup of yours runs; open a hook of your',
         '// own with `await ready()`, so a boot that fails is what each test reports rather than a database error.',
@@ -471,6 +534,18 @@ class TestsEmitter {
             `    if (error instanceof Error && error.message.startsWith(${quoteString(PLAN_TESTS_CSRF_ABSENT)})) return http`,
             '    throw error',
             '  }',
+            '}',
+          ].join('\n'),
+          ]
+        : []),
+      ...(this.usesKernel && this.app.consoleEntry !== undefined
+        ? [
+          [
+            '/** The console kernel, imported once the application has booted, so a boot that fails is what each test reports. */',
+            'async function consoleKernel(): Promise<TestConsoleKernel> {',
+            '  await ready()',
+            `  const { kernel } = await import('${importSpecifier(this.path, this.app.consoleEntry)}')`,
+            '  return kernel',
             '}',
           ].join('\n'),
           ]
@@ -512,7 +587,14 @@ function describeTask(plan: PlanDraft, task: PlanDerivedTask): string {
 /** The step's tests, one per behaviour, through one emitter: what `emitPlanTests()` and `planMayPassNow()` share. */
 function writeTests(plan: PlanDraft, derivation: PlanTaskDerivation, task: PlanDerivedTask, step: PlanDerivedStep, path: string, app: PlanTestsApp) {
   const failsFirst = step.verify.includes('tests:fail')
-  const emitter = new TestsEmitter(plan, path, app, (route) => (failsFirst ? routeAnswersBefore(plan, derivation, task, route) : undefined))
+  const placements = planCommandPlacements(plan)
+  const emitter = new TestsEmitter(
+    plan,
+    path,
+    app,
+    (route) => (failsFirst ? routeAnswersBefore(plan, derivation, task, route) : undefined),
+    (command) => placements.get(command) === task.id,
+  )
   const wanted = new Set(step.acceptanceIds)
   const behaviours = plan.tasks.flatMap((intent) => intent.acceptance).filter((behaviour) => wanted.has(behaviour.id))
   return { emitter, wanted, behaviours, tests: behaviours.map((behaviour) => emitter.test(behaviour)) }
@@ -547,7 +629,7 @@ export function planMayPassNow(plan: PlanDraft, derivation: PlanTaskDerivation, 
         const [kind, name] = entry.split(':') as [PlanSideEffect['kind'], string]
         return [entry, `${SIDE_EFFECT_DIRS[kind]}/${name}.ts`]
       }))
-      const { emitter } = writeTests(plan, derivation, task, step, planTestsFilePath('plan', task), { entry: 'src/app.ts', modelFiles, sideEffectFiles })
+      const { emitter } = writeTests(plan, derivation, task, step, planTestsFilePath('plan', task), { entry: 'src/app.ts', modelFiles, sideEffectFiles, consoleEntry: 'src/console.ts' })
       found.push(...emitter.mayPassNow.map(({ id, because }) => ({ id, step: step.id, because })))
     }
     for (const model of models.filter((candidate) => owned(task, candidate.id))) {

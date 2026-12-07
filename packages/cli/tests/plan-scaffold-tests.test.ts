@@ -153,8 +153,8 @@ describe('plan:scaffold on a tests step', () => {
       import { TestApp } from '@guren/testing'
       import { Comment } from '../../../app/Models/Comment.js'
 
-      // Written by plan:scaffold from comments.plan.json (task/entity/model.comment/tests). Keep each title's id and the request
-      // it makes: plan:verify finds a behaviour by its id, and each test fails until its implementation exists.
+      // Written by plan:scaffold from comments.plan.json (task/entity/model.comment/tests). Keep each title's id, and the request or
+      // console() call it makes: plan:verify finds a behaviour by its id, and each test fails until its implementation exists.
       // Rows are yours to set up and clean up: a row another test left can pass or fail a database expectation.
       // The beforeAll below boots the application before any hook or setup of yours runs; open a hook of your
       // own with \`await ready()\`, so a boot that fails is what each test reports rather than a database error.
