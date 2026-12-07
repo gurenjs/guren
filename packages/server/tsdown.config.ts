@@ -47,6 +47,7 @@ export default defineConfig({
     'src/internal/redact-query-params.ts',
     'src/internal/request.ts',
     'src/internal/route-path.ts',
+    'src/internal/serverless.ts',
     'src/internal/testing.ts',
     'src/internal/zod-compat.ts',
     'src/internal/zod-json-schema.ts',

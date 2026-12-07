@@ -4,17 +4,17 @@
  * route for a transport to reach, an event a live prop listens for whose wire
  * name is its class name, and `live()` wrapped by `always()` or `defer()`.
  */
-import { readFile } from 'node:fs/promises'
 import type { CallExpression, Node } from '@babel/types'
 import { memberKeyName, objectLiteral, soleReturnedValue, unwrapTypeAssertion, walk, type BabelNode } from './ast-walk'
 import { BroadcastEventIndex, type BroadcastEventLookup } from './broadcast-event-classes'
 import { advisory, check, type CheckResult } from './check-result'
 import { classActionMembers } from './controller-methods'
 import { propHelperBindings } from './deferred-props-check'
-import { applicationSources, classNameFromPath, discoverAppSourceFiles, toPosixRelative } from './discovery'
+import { classNameFromPath, discoverAppSourceFiles, toPosixRelative } from './discovery'
 import { extractClassDeclaration } from './model-parser'
 import type { ParseCache } from './parse-cache'
 import { callsTarget } from './plugin-calls'
+import { findSocketRoute } from './socket-route'
 
 export interface LivePropsCheckOptions {
   cwd: string
@@ -22,8 +22,6 @@ export interface LivePropsCheckOptions {
   /** Controller files, absolute. */
   files: string[]
 }
-
-const SOCKET_ROUTE_MEMBER = 'webSocketMiddleware'
 
 type Bindings = { locals: Set<string>; namespaces: Set<string> }
 
@@ -66,27 +64,6 @@ async function resolveEventSource(source: Node, filePath: string, index: Broadca
     return { kind: 'unread', reason: 'an event that is not written as `new SomeEvent(…)`' }
   }
   return index.constructed(source.callee.name, filePath)
-}
-
-/** Whether any server source (tests left out) calls `webSocketMiddleware(…)`, as a member or bare. */
-async function mountsSocketRoute(cwd: string, cache: ParseCache): Promise<boolean> {
-  const files = await applicationSources(cwd)
-  const sources = await Promise.all(files.map((filePath) => readFile(filePath, 'utf8').catch(() => '')))
-  for (const [i, source] of sources.entries()) {
-    // Parsing only what can match: most server files never name it.
-    if (!source.includes(SOCKET_ROUTE_MEMBER)) continue
-    const parsed = await cache.get(files[i]!)
-    if (!parsed) continue
-    let found = false
-    walk(parsed.ast.program, (node: BabelNode) => {
-      if (found) return false
-      const callee = node.type === 'CallExpression' ? (node.callee as BabelNode) : undefined
-      const name = callee?.type === 'MemberExpression' ? (callee.property as BabelNode) : callee
-      if (name?.type === 'Identifier' && name.name === SOCKET_ROUTE_MEMBER) found = true
-    })
-    if (found) return true
-  }
-  return false
 }
 
 export async function checkLiveProps(options: LivePropsCheckOptions): Promise<CheckResult[]> {
@@ -177,7 +154,7 @@ export async function checkLiveProps(options: LivePropsCheckOptions): Promise<Ch
   }
 
   if (!activated) return results
-  if (await mountsSocketRoute(cwd, cache)) {
+  if ((await findSocketRoute(cwd, cache)).file !== undefined) {
     results.push(check('live-props:socket-route', 'live() socket route', 'pass', 'A call to webSocketMiddleware(), the route the live props transport connects to, was found.'))
   } else {
     results.push(advisory(
