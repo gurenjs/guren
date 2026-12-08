@@ -27,8 +27,14 @@ export const SKELETON_BOOT_FAILED = 'Application boot failed:'
 /** `ORDER_PAYLOAD_PREFIX` of `@guren/testing`'s `order.ts`, which the CLI cannot import; a test pins the two. */
 export const ORDER_PAYLOAD_PREFIX = 'guren:order '
 
-/** `ROW_DISPLAY_LIMIT` of `order.ts`, pinned by the same test: a longer row is no payload `assertOrdered()` wrote. */
+/** `ROW_DISPLAY_LIMIT` of `order.ts`, pinned by the same test: a longer row is no payload `assertOrdered()` or `assertRows()` wrote. */
 export const ORDER_ROW_MAX_CHARS = 512
+
+/** `ROWS_PAYLOAD_PREFIX` of `@guren/testing`'s `rows.ts`, pinned by a test as the order prefix is. */
+export const ROWS_PAYLOAD_PREFIX = 'guren:rows '
+
+/** `SHOWN_ROWS` of `rows.ts`: a violated `has` shows at most this many of the rows it read. */
+export const ROWS_SHOWN_MAX = 5
 
 /** An acceptance id by shape alone, the one grammar `plan:verify` and the docs checks read ids with. */
 export function isAcceptanceId(token: string): boolean {
@@ -61,6 +67,20 @@ export interface OrderReport {
   reason?: string
 }
 
+/** The `guren:rows` line of a failed `assertRows()` (RFC 0047 §3), as `@guren/testing`'s `RowsFailure`. */
+export interface RowsReport {
+  outcome: 'violated' | 'unexercised' | 'unreadable'
+  expected: 'has' | 'missing'
+  /** The row the assertion was given, as the test wrote it. */
+  pattern: Record<string, unknown>
+  /** 1-based number of the row the failure is at. */
+  at?: number
+  /** How many rows were read. */
+  count?: number
+  rows: string[]
+  reason?: string
+}
+
 export interface AcceptanceCase {
   /** `describe` names outermost first, then the test's own, joined by ` > `. */
   title: string
@@ -69,6 +89,7 @@ export interface AcceptanceCase {
   outcome: AcceptanceCaseOutcome
   /** Absent on Bun 1.3.x, whose report carries no failure message. */
   order?: OrderReport
+  rows?: RowsReport
 }
 
 export interface AcceptanceBehaviourStatus {
@@ -77,6 +98,8 @@ export interface AcceptanceBehaviourStatus {
   cases: AcceptanceCase[]
   /** The first of its failed cases' order failures. */
   order?: OrderReport
+  /** The first of its failed cases' rows failures. */
+  rows?: RowsReport
 }
 
 export type AcceptanceError =
@@ -137,6 +160,7 @@ export function acceptanceStatus(junit: string | undefined, declaredIds: readonl
         // A behaviour's own object, since `cases` reaches a caller and every field is writable.
         const entry: AcceptanceCase = { title, file: junitCase.file, outcome: junitCase.outcome }
         if (junitCase.order) entry.order = { ...junitCase.order, rows: [...junitCase.order.rows] }
+        if (junitCase.rows) entry.rows = copyRowsReport(junitCase.rows)
         const list = casesById.get(token)
         if (list) list.push(entry)
         else casesById.set(token, [entry])
@@ -156,7 +180,8 @@ export function acceptanceStatus(junit: string | undefined, declaredIds: readonl
     const files = [...new Set(own.map((entry) => entry.file))]
     if (files.length > 1) errors.push({ kind: 'id-in-several-files', id, files })
     const order = own.find((entry) => entry.order !== undefined)?.order
-    return { id, status: statusOf(own), cases: own, ...(order ? { order } : {}) }
+    const rows = own.find((entry) => entry.rows !== undefined)?.rows
+    return { id, status: statusOf(own), cases: own, ...(order ? { order } : {}), ...(rows ? { rows } : {}) }
   })
 
   return errors.length > 0 ? { state: 'invalid', errors, observed: behaviours } : { state: 'judged', behaviours }
@@ -199,6 +224,7 @@ interface JunitCase {
   file: string
   outcome: AcceptanceCaseOutcome
   order?: OrderReport
+  rows?: RowsReport
 }
 
 const REPORT_EXTRAS = ['properties', 'system-out', 'system-err']
@@ -259,11 +285,13 @@ function readJunitCases(text: string): JunitCase[] {
 function readCase(element: XmlElement, describes: readonly string[], inherited: ReadonlySet<string>): JunitCase {
   let outcome: AcceptanceCaseOutcome = 'passed'
   let order: OrderReport | undefined
+  let rows: RowsReport | undefined
   for (const child of allowedChildren(element)) {
     if (child.name === 'failure' || child.name === 'error') {
       outcome = 'failed'
       const message = child.attributes.get('message')
       order ??= message === undefined ? undefined : readOrderPayload(message)
+      rows ??= message === undefined ? undefined : readRowsPayload(message)
     } else if (child.name === 'skipped' && outcome === 'passed') outcome = 'skipped'
   }
   const name = requiredAttribute(element, 'name')
@@ -274,6 +302,7 @@ function readCase(element: XmlElement, describes: readonly string[], inherited: 
     file: requiredAttribute(element, 'file'),
     outcome,
     ...(order ? { order } : {}),
+    ...(rows ? { rows } : {}),
   }
 }
 
@@ -311,6 +340,60 @@ export function readOrderPayload(message: string): OrderReport | undefined {
     ...(key === undefined ? {} : { key }),
     ...(direction === undefined ? {} : { direction }),
     ...(at === undefined ? {} : { at }),
+    rows: rows as string[],
+    ...(reason === undefined ? {} : { reason }),
+  }
+}
+
+/** A behaviour's own copy, since a report reaches a caller and every field is writable. */
+export function copyRowsReport(report: RowsReport): RowsReport {
+  return { ...report, pattern: structuredClone(report.pattern), rows: [...report.rows] }
+}
+
+function isPositiveInteger(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 1
+}
+
+/**
+ * The message's last line, when it opens with the prefix and holds the shape `assertRows()` writes there.
+ * Anything else is no rows failure, never a blocked report: a test may throw any message.
+ */
+export function readRowsPayload(message: string): RowsReport | undefined {
+  const line = message.trimEnd().split('\n').pop() ?? ''
+  if (!line.startsWith(ROWS_PAYLOAD_PREFIX)) return undefined
+  let value: unknown
+  try {
+    value = JSON.parse(line.slice(ROWS_PAYLOAD_PREFIX.length))
+  } catch {
+    return undefined
+  }
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined
+  const { outcome, expected, pattern, at, count, rows, reason, ...rest } = value as Record<string, unknown>
+  if (Object.keys(rest).length > 0) return undefined
+  if (expected !== 'has' && expected !== 'missing') return undefined
+  if (typeof pattern !== 'object' || pattern === null || Array.isArray(pattern) || Object.keys(pattern).length === 0) return undefined
+  // `assertRows()` refuses a path with an empty segment before it writes a payload.
+  if (Object.keys(pattern).some((path) => path.split('.').includes(''))) return undefined
+  if (reason !== undefined && typeof reason !== 'string') return undefined
+  if (at !== undefined && !isPositiveInteger(at)) return undefined
+  if (count !== undefined && !(typeof count === 'number' && Number.isSafeInteger(count) && count >= 0)) return undefined
+  if (!Array.isArray(rows) || !rows.every((row) => isBoundedText(row, ORDER_ROW_MAX_CHARS))) return undefined
+  // Each outcome as `rows.ts` writes it: `judgeRows()` for the first two, a source or a row it cannot read for the last.
+  const within = at === undefined || (count !== undefined && at <= count)
+  const shaped =
+    outcome === 'violated'
+      ? reason === undefined && count !== undefined && within && (expected === 'has' ? at === undefined && rows.length === Math.min(count, ROWS_SHOWN_MAX) : at !== undefined && rows.length === 1)
+      : outcome === 'unexercised'
+        ? reason !== undefined && count !== undefined && at === undefined && rows.length === 0
+        : // A row it could not read is shown with its number; a source it could not read shows none.
+          outcome === 'unreadable' && reason !== undefined && within && (at === undefined) === (count === undefined) && rows.length === (at === undefined ? 0 : 1)
+  if (!shaped) return undefined
+  return {
+    outcome: outcome as RowsReport['outcome'],
+    expected,
+    pattern: pattern as Record<string, unknown>,
+    ...(at === undefined ? {} : { at }),
+    ...(count === undefined ? {} : { count }),
     rows: rows as string[],
     ...(reason === undefined ? {} : { reason }),
   }

@@ -257,6 +257,22 @@ function describeOrderFailure(order: PlanOrderFailure): string {
   return `order ${order.outcome}: ${escapeControls(order.reason ?? order.key ?? '')}`
 }
 
+type PlanRowsFailure = NonNullable<PlanStepRecord['acceptance'][number]['rows']>
+
+/** The headline `assertRows()` prints, rebuilt from the record without its source, which the payload does not carry (RFC 0047 §3). */
+function describeRowsFailure(rows: PlanRowsFailure): string {
+  if (rows.outcome !== 'violated') return `rows ${rows.outcome}: ${escapeControls(rows.reason ?? '')}`
+  if (rows.expected === 'missing') return `rows violated: holds a row expected missing, at row ${rows.at ?? 1}`
+  const count = rows.count ?? 0
+  return `rows violated: holds no row the test expects, among ${count} row${count === 1 ? '' : 's'}`
+}
+
+/** The lines under a behaviour for a rows failure: the pattern, then each row shown with its number. */
+function rowsFailureLines(rows: PlanRowsFailure): string[] {
+  const first = rows.at ?? 1
+  return [`      ${rows.expected}: ${escapeControls(JSON.stringify(rows.pattern))}`, ...rows.rows.map((row, offset) => `      ${first + offset}: ${escapeControls(row)}`)]
+}
+
 /** Rows and keys come from the application under test; a newline in one must not pass for a second line. */
 function escapeControls(text: string): string {
   return text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, (char) => {
@@ -276,8 +292,12 @@ export function formatPlanStepRecord(stepId: string, record: PlanStepRecord): st
     for (const finding of command.findings) lines.push(`      ${finding}`)
   }
   for (const behaviour of record.acceptance) {
-    const order = behaviour.order
-    lines.push(`  ${behaviour.status.padEnd('pending'.length)}  [${behaviour.id}]${order ? `  ${describeOrderFailure(order)}` : ''}`)
+    const { order, rows } = behaviour
+    // A failed case carries one message, so a behaviour shows its rows before its order when both failed in different cases.
+    const headline = rows ? describeRowsFailure(rows) : order ? describeOrderFailure(order) : undefined
+    lines.push(`  ${behaviour.status.padEnd('pending'.length)}  [${behaviour.id}]${headline ? `  ${headline}` : ''}`)
+    if (rows) lines.push(...rowsFailureLines(rows))
+    if (rows && order) lines.push(`      ${describeOrderFailure(order)}`)
     const first = order?.at ?? 1
     for (const [offset, row] of (order?.rows ?? []).entries()) lines.push(`      ${first + offset}: ${escapeControls(row)}`)
   }

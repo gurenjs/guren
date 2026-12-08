@@ -257,7 +257,7 @@ id では書けない条件があるので、`trigger` は引き続き必須で�
 
 行が除かれたことは、テストがその行を作ったときにしか確かめられません。そのため、`given` が空のまま `expect.rows` を書くと、チェックが警告を出します。`expect.redirect`、それ以外の 3xx のステータス、`expect.errors` と並べた行も、並び順と同じく警告になります。
 
-`expect.rows` を使う計画は `planVersion` を `6` にします。version 1 から 5 しか読めないリリースは、その計画を受け付けません。`plan:revise` で足すと、計画は `6` に上がります。`plan:verify` はまだ `assertRows()` の呼び出しを読めないので、行を期待する振る舞いのステップは、テストを 1 件も実行しないまま失敗します。このため `guren plan --print-prompt` は、`expect.rows` を書かないよう計画の作成者に伝えます。
+`expect.rows` を使う計画は `planVersion` を `6` にします。version 1 から 5 しか読めないリリースは、その計画を受け付けません。`plan:revise` で足すと、計画は `6` に上がります。`plan:scaffold` は、エントリーごとに `assertRows()` を 1 つ、計画のリクエストまたは `console()` の結果に対して書きます。位置は `assertInertia()` か `assertExitCode()` の後、`assertOrdered()` の前で、`has` と `missing` は名前と値のオブジェクトとして書きます。`plan:verify` は、テストを実行する前にその中身を読みます。各エントリーには、そのリクエストまたはコマンドの結果に対して、リテラルが一致する `assertRows()` が必要です。呼び出しにそのままつなげるか、結果を受けた `const` に対して呼んでください。欠けていると、テストを 1 件も実行しないままステップが失敗します。`assertRows()` が失敗すると、結果（`violated`、`unexercised`、`unreadable` のどれか）、渡された行、読んだ行が報告され、ステップの記録にも残ります。
 
 ## 質問
 

@@ -602,8 +602,12 @@ function indent(text: string, pad: string): string {
   return text.split('\n').join(`\n${pad}`)
 }
 
+function describeRowsSource(rows: PlanOrder['rows']): string {
+  return 'lines' in rows ? `the printed lines (${rows.lines.fields.join(', ')}, split on ${rows.lines.separator})` : 'prop' in rows ? `the prop ${rows.prop}` : rows.json === '' ? 'the JSON body' : `the JSON body at ${rows.json}`
+}
+
 function describeOrder(order: PlanOrder): string {
-  const rows = 'lines' in order.rows ? `the printed lines (${order.rows.lines.fields.join(', ')}, split on ${order.rows.lines.separator})` : 'prop' in order.rows ? `the prop ${order.rows.prop}` : order.rows.json === '' ? 'the JSON body' : `the JSON body at ${order.rows.json}`
+  const rows = describeRowsSource(order.rows)
   return `rows of ${rows} ordered by ${order.by.map((entry) => `${entry.key} ${entry.direction}${entry.as === undefined ? '' : ` as a ${entry.as}`}`).join(', then ')}`
 }
 
@@ -621,6 +625,11 @@ function describeExpectation(behaviour: PlanAcceptance): string {
     parts.push(effect.times === undefined ? `${effect.element} happens` : effect.times === 0 ? `${effect.element} does not happen` : `${effect.element} happens ${effect.times} time(s)`)
   }
   if (behaviour.expect.exitCode !== undefined) parts.push(`exit code ${behaviour.expect.exitCode}`)
+  for (const entry of behaviour.expect.rows ?? []) {
+    const row = (pairs: ReadonlyArray<{ name: string; json: string }>): string => pairs.map((pair) => `${pair.name} = ${pair.json}`).join(', ')
+    if (entry.has) parts.push(`${describeRowsSource(entry.rows)} holds a row with ${row(entry.has)}`)
+    if (entry.missing) parts.push(`${describeRowsSource(entry.rows)} leaves out the row with ${row(entry.missing)}`)
+  }
   if (behaviour.expect.order !== undefined) parts.push(describeOrder(behaviour.expect.order))
   return parts.join('; ')
 }
@@ -774,6 +783,9 @@ export function formatPlanNext(report: PlanNextReport, planArgument: string): st
         }
         if (step.acceptance.some((behaviour) => behaviour.expect.order !== undefined)) {
           lines.push('  An order is asserted with assertOrdered() on the result of that request or command, chained on the call or on a const bound to it, with expect.order written as a literal: plan:verify reads it too.')
+        }
+        if (step.acceptance.some((behaviour) => behaviour.expect.rows !== undefined)) {
+          lines.push('  Each expect.rows entry is asserted with its own assertRows() on the result of that request or command, before any assertOrdered(), its has and missing written as objects of the names and their values: plan:verify reads it too.')
         }
         if (step.verify.includes('tests:fail') && step.acceptance.some((behaviour) => behaviour.alreadyHolds)) {
           lines.push('  A behaviour that holds already guards what the application does today: tests:fail does not ask it to fail, and the step that runs the tests needs it to pass.')

@@ -374,6 +374,16 @@ AC-reports-4  failing  rows violated: comments holds a row expected missing, at 
     2: {"body":"Spam"}
 ```
 
+**Amended in implementation:** the text prints the headline without the
+source (`rows violated: holds a row expected missing, at row 2`), since the
+`guren:rows` payload carries no source to rebuild it from. The findings are
+`unlisted` (no matching call) and `unreadRows` (a call outside the grammar or
+on a result the reader cannot bind), beside `unordered` and `unreadOrders`.
+A plain `__proto__` key is outside the grammar, since it sets the
+prototype; a computed `['__proto__']`, which the scaffold writes for a nested
+value, is read as the own property it is. A numeric key reads as its
+string.
+
 On a Bun that writes no failure message the behaviour still fails by its id
 and the record holds no rows, as RFC 0046 §4 settles for an order.
 
