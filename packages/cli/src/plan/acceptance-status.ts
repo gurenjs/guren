@@ -372,17 +372,21 @@ export function readRowsPayload(message: string): RowsReport | undefined {
   if (Object.keys(rest).length > 0) return undefined
   if (expected !== 'has' && expected !== 'missing') return undefined
   if (typeof pattern !== 'object' || pattern === null || Array.isArray(pattern) || Object.keys(pattern).length === 0) return undefined
+  // `assertRows()` refuses a path with an empty segment before it writes a payload.
+  if (Object.keys(pattern).some((path) => path.split('.').includes(''))) return undefined
   if (reason !== undefined && typeof reason !== 'string') return undefined
   if (at !== undefined && !isPositiveInteger(at)) return undefined
   if (count !== undefined && !(typeof count === 'number' && Number.isSafeInteger(count) && count >= 0)) return undefined
   if (!Array.isArray(rows) || !rows.every((row) => isBoundedText(row, ORDER_ROW_MAX_CHARS))) return undefined
   // Each outcome as `rows.ts` writes it: `judgeRows()` for the first two, a source or a row it cannot read for the last.
+  const within = at === undefined || (count !== undefined && at <= count)
   const shaped =
     outcome === 'violated'
-      ? reason === undefined && count !== undefined && (expected === 'has' ? at === undefined && rows.length <= ROWS_SHOWN_MAX : at !== undefined && rows.length === 1)
+      ? reason === undefined && count !== undefined && within && (expected === 'has' ? at === undefined && rows.length === Math.min(count, ROWS_SHOWN_MAX) : at !== undefined && rows.length === 1)
       : outcome === 'unexercised'
         ? reason !== undefined && count !== undefined && at === undefined && rows.length === 0
-        : outcome === 'unreadable' && reason !== undefined && rows.length <= 1 && (at === undefined) === (count === undefined)
+        : // A row it could not read is shown with its number; a source it could not read shows none.
+          outcome === 'unreadable' && reason !== undefined && within && (at === undefined) === (count === undefined) && rows.length === (at === undefined ? 0 : 1)
   if (!shaped) return undefined
   return {
     outcome: outcome as RowsReport['outcome'],

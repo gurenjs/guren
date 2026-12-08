@@ -233,14 +233,14 @@ describe('plan:scaffold on a tests step whose behaviour expects rows (RFC 0047 Â
     expect(await readBack(plan, output, ['AC-scheduled-1'])).toEqual(NONE)
   })
 
-  test('should not count a missing row of the whole body as failing before the route exists, and count a has', () => {
+  test('should count every rows entry as failing before the route exists, whose 404 holds none of them', () => {
     const only = (rows: Json[]): string[] =>
       emit(commandPlan((document) => {
         document.planVersion = 6
         document.tasks[0].acceptance[0].expect = { rows }
       }), 'AC-comments-1').output.unwritten.filter((entry) => entry.element === 'AC-comments-1').map((entry) => entry.detail)
 
-    expect(only([{ rows: { json: '' }, missing: [value('body', '"Spam"')] }])).toEqual(['expect'])
+    expect(only([{ rows: { json: '' }, missing: [value('body', '"Spam"')] }])).toEqual([])
     expect(only([{ rows: { json: '' }, has: [value('body', '"hi"')] }])).toEqual([])
   })
 })

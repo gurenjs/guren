@@ -698,6 +698,10 @@ describe('rows failures in a failure message (RFC 0047 §3)', () => {
     ['a violated has past the rows it shows', `${ROWS_PAYLOAD_PREFIX}{"outcome":"violated","expected":"has","pattern":{"a":1},"count":9,"rows":["1","2","3","4","5","6"]}`],
     ['an unexercised failure without its reason', `${ROWS_PAYLOAD_PREFIX}{"outcome":"unexercised","expected":"missing","pattern":{"a":1},"count":0,"rows":[]}`],
     ['a field the assertion never writes', `${ROWS_PAYLOAD_PREFIX}{"outcome":"unreadable","expected":"has","pattern":{"a":1},"rows":[],"reason":"r","key":"id"}`],
+    ['a violated has showing fewer rows than it read', `${ROWS_PAYLOAD_PREFIX}{"outcome":"violated","expected":"has","pattern":{"a":1},"count":2,"rows":[]}`],
+    ['a row number past the rows read', `${ROWS_PAYLOAD_PREFIX}{"outcome":"violated","expected":"missing","pattern":{"a":1},"at":2,"count":1,"rows":["{}"]}`],
+    ['an unreadable row shown without its row', `${ROWS_PAYLOAD_PREFIX}{"outcome":"unreadable","expected":"has","pattern":{"a":1},"at":1,"count":1,"rows":[],"reason":"r"}`],
+    ['a pattern path with an empty segment', `${ROWS_PAYLOAD_PREFIX}{"outcome":"unreadable","expected":"has","pattern":{"a..b":1},"rows":[],"reason":"r"}`],
   ])('should read %s as no rows failure, leaving the case failing', (_label, message) => {
     expect(readRowsPayload(message)).toBeUndefined()
     const behaviour = behaviourOf(judged(failedWith(message), ['AC-a-1']), 'AC-a-1')

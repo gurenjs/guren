@@ -724,12 +724,13 @@ function rowsLiteral(value: unknown): RowsLiteral | undefined {
   if (node.type !== 'ObjectExpression') return undefined
   const fields: Array<[string, RowsLiteral]> = []
   for (const property of node.properties as BabelNode[]) {
-    if (property.type !== 'ObjectProperty' || property.computed) return undefined
+    if (property.type !== 'ObjectProperty') return undefined
     const key = property.key as BabelNode
-    const name = key.type === 'Identifier' ? (key.name as string) : literalString(key)
+    // A computed key is read only as a string literal, which is how plan:scaffold spells `['__proto__']`: an own property.
+    const name = property.computed ? literalString(key) : key.type === 'Identifier' ? (key.name as string) : key.type === 'NumericLiteral' ? String(key.value as number) : literalString(key)
     const field = rowsLiteral(property.value)
-    // `__proto__` as a literal key sets the prototype, so the call reads no such path; a key spelled twice is left to the runtime.
-    if (name === null || name === '__proto__' || field === undefined || fields.some(([seen]) => seen === name)) return undefined
+    // `__proto__` written plainly sets the prototype, so the call reads no such key; a key spelled twice is left to the runtime.
+    if (name === null || (name === '__proto__' && !property.computed) || field === undefined || fields.some(([seen]) => seen === name)) return undefined
     fields.push([name, field])
   }
   return Object.fromEntries(fields)

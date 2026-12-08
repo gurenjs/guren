@@ -468,8 +468,8 @@ class TestsEmitter {
     // Before the order, so a failed case reports which rows are there before their order (RFC 0047 §3).
     for (const entry of behaviour.expect.rows ?? []) {
       chain.push(`.assertRows(${literal(rowsArgument(entry))})`)
-      // A missing route's JSON error body is one row, which a `missing` alone on the body does not hold.
-      if (entry.has !== undefined || 'prop' in entry.rows) failsUnrouted = true
+      // A missing route's 404 holds none of the rows a plan names, so the call fails as unreadable there.
+      failsUnrouted = true
     }
     // On the request itself, so `plan:verify` ties it to the planned request (RFC 0046 §4); a missing route answers no rows.
     if (behaviour.expect.order !== undefined) {

@@ -97,7 +97,7 @@ A behaviour that names a `command` is read the same way, with the command in pla
 
 A behaviour that expects an order (`expect.order`) needs `assertOrdered()` on the result of that request or `console()` call: chained on the call, or called on a `const` the call was bound to. Its argument is the plan's `expect.order` written as a literal of strings, numbers, arrays and objects. Keys may come in any order, and the entries of `by` and `fields` must come in the plan's. An assertion on another response does not count, and an argument built from a variable or a spread is reported as unreadable. `tests:fail` checks the order too, since the assertion imports nothing the step has yet to write.
 
-Each entry of `expect.rows` needs its own `assertRows()` on the result of that request or `console()` call, bound the same way. Its argument is the entry with `has` and `missing` written as objects from each name to its value, such as `{ rows: { prop: 'comments' }, missing: { body: 'Spam' } }`. The literal may also hold booleans, `null` and negative numbers, and a `__proto__` key is unreadable. A missing call fails the step before any test runs, naming the literal it expects.
+Each entry of `expect.rows` needs an `assertRows()` whose literal equals it, on the result of that request or `console()` call, bound the same way. Its argument is the entry with `has` and `missing` written as objects from each name to its value, such as `{ rows: { prop: 'comments' }, missing: { body: 'Spam' } }`. The literal may also hold booleans, `null` and negative numbers. A plain `__proto__` key is unreadable, since it sets the prototype; write `['__proto__']` for that key. A missing call fails the step before any test runs, naming the literal it expects.
 
 ## Step outcomes in detail
 

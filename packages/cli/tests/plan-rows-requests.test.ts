@@ -27,7 +27,7 @@ const HIDDEN = "{ rows: { json: 'data' }, missing: { hidden: true, score: -1, no
 const LINES = "{ rows: { lines: { separator: 'tab', fields: ['id', 'title'] } }, missing: { title: 'Draft' } }"
 
 /** The comments fixture at version 6, `AC-comments-1` expecting two rows of its JSON body, and a command behaviour expecting a row of its lines left out. */
-function plan(): PlanDraft {
+function plan(edit: (document: Record<string, any>) => void = () => {}): PlanDraft {
   const document = { ...structuredClone(loadCommentsPlan()), planVersion: 6 } as Record<string, any>
   document.tasks[0].acceptance[0].expect.rows = [
     { rows: { json: 'data' }, has: [value('body', '"hi"'), value('author.name', '"Ada"')] },
@@ -51,16 +51,17 @@ function plan(): PlanDraft {
       },
     ],
   })
+  edit(document)
   return PlanDraftSchema.parse(document)
 }
 
-async function judge(source: string, ids: string[]): Promise<BehaviourRequestFindings> {
+async function judge(source: string, ids: string[], against: PlanDraft = plan()): Promise<BehaviourRequestFindings> {
   counter += 1
   const dir = join(ROOT, `app-${counter}`)
   await writeWorkspaceFiles(dir, { [FILE]: `${HEAD}${source}` })
   const wanted = new Set(ids)
   const carriers = await readBracketedTokenFiles(dir, [join(dir, FILE)], (token) => wanted.has(token))
-  return readBehaviourRequests(dir, plan(), ids, { files: [FILE], carriers })
+  return readBehaviourRequests(dir, against, ids, { files: [FILE], carriers })
 }
 
 const route = (body: string): Promise<BehaviourRequestFindings> => judge(`test('[AC-comments-1] comments', async () => {\n${body}\n})\n`, ['AC-comments-1'])
@@ -112,6 +113,14 @@ describe('a behaviour that expects rows (RFC 0047 §3)', () => {
     expect(proto.unreadRows).toEqual([`[AC-comments-1] cannot tell whether its test asserts expect.rows[1] on ${STORE}: ${FILE}:${FIRST + 1} assertRows(…) ${reason}`])
     expect(behaviourRequestFailure(named)?.reason).toBe('a behaviour\'s test asserts rows in a way this check cannot read: spell the assertRows() argument as a literal, on the awaited call or a const bound to it')
     expect(named.unlisted).toEqual([])
+  })
+
+  test('should read a numeric key as its string, and a computed string key as an own property', async () => {
+    const against = plan((document) => {
+      document.tasks[0].acceptance[0].expect.rows = [{ rows: { json: 'data' }, has: [value('1', '"Ada"'), value('meta', '{"__proto__":1}')] }]
+    })
+    const source = `test('[AC-comments-1] comments', async () => {\n  ${POST}.assertRows({ rows: { json: 'data' }, has: { 1: 'Ada', meta: { ['__proto__']: 1 } } })\n})\n`
+    expect(await judge(source, ['AC-comments-1'], against)).toEqual(NONE)
   })
 
   test('should hold a command behaviour to an assertRows() on its console() result', async () => {
