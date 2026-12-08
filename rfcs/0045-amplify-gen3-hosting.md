@@ -879,7 +879,7 @@ or MySQL first.
    `create --git . --git-branch main`, which now sets the production branch and
    deploy on push itself, with the GitHub App given only that repository, three
    pushes to `main` and one to another branch started no deployment in the 3
-   to 13 minutes each was watched, while a source upload of the same commit
+   to 13 minutes each was watched (a fourth push was not watched), while a source upload of the same commit
    deployed in about 30 s. Both runs were in ap-northeast-1; another region was not tried. The
    guide keeps describing the two CLI paths only.
 
@@ -983,7 +983,7 @@ The spike's build emitted two routes for `favicon.svg`, one as a document route
 the first matched, but PR 2's route builder emits each staged file once and
 has a test for it.
 
-## Appendix B: Release checks (after 0.1.0)
+## Appendix B: Release checks for Open Questions 5 and 9 (after 0.1.0)
 
 Run on 2026-12-08 against the published packages, ap-northeast-1, Basic plan,
 AWS CLI 2.43.3, `@aws-amplifygen3/adapter-nodejs` 1.0.0,
@@ -996,7 +996,8 @@ AWS CLI 2.43.3, `@aws-amplifygen3/adapter-nodejs` 1.0.0,
 `TRUST_PROXY_HOPS` through `aws amplifygen3 var set`. The database was a hosted
 PostgreSQL reached through its pooler. The shared-state settings of the guide
 (database sessions, a Redis rate-limit store) were left out, since neither
-question depends on them.
+question depends on them, and the other preview checks of section 7 (login,
+the throttle, SSE, S3, uploads) were not repeated.
 
 ### Push deploys (Open Question 9)
 
@@ -1005,7 +1006,7 @@ question depends on them.
 | Connecting GitHub | `create --git` refused until the AWS Amplify GitHub App was installed on the owner (a browser step), then created the app and both IAM roles |
 | Environment branches | set by `create --git . --git-branch main` this time: production tracks `main`, preview `*, !main`, deploy on push enabled on both (the spike needed `app edit`) |
 | GitHub App access | only the new repository, confirmed in the account's installation settings |
-| Pushes to `main` | three (an `amplify.jsonc` commit, an empty commit, a `README.md` change, the last after a successful deployment existed): no deployment in the 13, 3 and 4 minutes watched, no Amplify check run or commit status |
+| Pushes to `main` | three watched (an `amplify.jsonc` commit, an empty commit, a `README.md` change, the last after a successful deployment existed): no deployment in the 13, 3 and 4 minutes watched. A fourth push, of the probe route below, was not watched. On the first commit the only check run was the app's own GitHub Actions workflow; the other commits were not looked at |
 | Push to another branch | no preview deployment within 3 minutes |
 | Source upload (`aws amplifygen3 deploy -e production`) of the same commit | built and deployed in 25 to 33 s |
 
