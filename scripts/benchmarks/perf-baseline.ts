@@ -8,7 +8,7 @@
 import { createHash } from 'node:crypto'
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve, sep } from 'node:path'
+import { basename, dirname, join, resolve, sep } from 'node:path'
 import { brotliCompressSync, constants as zlibConstants, gzipSync } from 'node:zlib'
 
 const ROOT = resolve(import.meta.dir, '../..')
@@ -110,7 +110,9 @@ function measureBundle(fixture: string, entry: string): Record<string, Metric> {
   // several), so the fixture's random directory is replaced by one fixed name before anything is counted.
   let text = readFileSync(report.file, 'utf8')
   for (const directory of [realpathSync(fixture), fixture]) text = text.replaceAll(directory, '/app')
-  if (text.includes(ROOT) || text.includes(tmpdir())) throw new Error(`bundle of ${entry} embeds a build-machine path, so its size is not reproducible`)
+  if (text.includes(ROOT) || text.includes(basename(dirname(fixture)))) {
+    throw new Error(`bundle of ${entry} embeds a build-machine path, so its size is not reproducible`)
+  }
   const buffer = Buffer.from(text)
   return {
     raw: { value: buffer.length, unit: 'bytes', gate: true },

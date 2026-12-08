@@ -28,7 +28,7 @@ This document defines how to respond when the nightly canary workflow fails.
 
 The `perf-baseline` job runs `bun run perf:baseline measure` (`scripts/benchmarks/perf-baseline.ts`) and compares the result with the baseline the last accepted run on `main` uploaded. It records only numbers that do not depend on how fast the runner is:
 
-- the size and module count of a deploy-shaped server bundle (the `lambda:build` options and stubs) for a minimal app and for one that uses Redis, built against the packages' `dist` in a fixture outside the workspace
+- the size and module count of a deploy-shaped server bundle (the `lambda:build` options and stubs, for an app with no database client) for a minimal app and for one that uses Redis, built against the packages' `dist` in a fixture outside the workspace
 - the modules and bytes in the static import graph of the built `@guren/core` entry
 - the client JavaScript and CSS bytes (raw, gzip, brotli) and the SSR bytes of a production `vite build` of `examples/blog`
 - the ratio of a minimal Guren app's `app.fetch()` time to a bare Hono app's, measured in one process (reported, never gated)
