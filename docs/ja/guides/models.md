@@ -171,6 +171,26 @@ await Post.delete({ id: post.id })
 
 一括の `update()`・`forceUpdate()`・`delete()` では、`limit()`・`offset()`・`orderBy()` を指定できません。先に対象の ID を取得してから、`whereIn()` で更新・削除してください。`SoftDeletes` を使うモデルでは、ビルダーの `delete()` も論理削除になります。物理削除には `forceDelete()` を使います。
 
+### 行を返さずに件数だけ受け取る
+
+一括の `update()`・`forceUpdate()`・`delete()` は、書き込んだ行のうち 1 行を返します。その 1 行のために、データベースは影響したすべての行の全カラムを送り返し(PostgreSQL と SQLite では `RETURNING`)、クライアントはそれをすべてデコードします。数千行に及ぶ書き込みでは、この転送のほうが書き込みそのものより時間がかかります。
+
+返り値の行が要らないときは `{ returning: false }` を渡します。発行される文から `RETURNING` がなくなり、条件に一致した行数が返ります。
+
+```ts
+const pruned = await Session.where('expiresAt', '<=', new Date()).delete({ returning: false })
+
+const archived = await Post.where('status', 'draft')
+  .where('updatedAt', '<', cutoff)
+  .update({ status: 'archived' }, { returning: false })
+```
+
+- 件数はドライバが報告する値で、`WHERE` に一致した行の数です。すでに同じ値を持っていた行も数えます。mysql2 は `FOUND_ROWS` を付けて接続するので、MySQL でも同じ数え方になります。
+- `SoftDeletes` を使うモデルでは、`delete({ returning: false })` は論理削除した行数を返します。
+- `fillable`、`set`、[グローバルスコープ](#グローバルスコープ)は、オプションがない場合と同じように適用されます。ビルダーでの書き込みでは、どちらの場合もフックとオブザーバーは実行されません。
+- オプションを省略するか `{ returning: true }` を渡すと、これまでどおり行が返ります。
+- 独自のアダプターでこのオプションを使うには、`updateCountAdvanced` と `deleteCountAdvanced` の実装が必要です。実装がなければ、書き込む前にエラーになります。
+
 ### カラムの加算と減算
 
 `increment()` と `decrement()` は、数値のカラムへの加算をデータベースの中で行います。発行される `UPDATE` は 1 回です。

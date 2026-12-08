@@ -17,7 +17,7 @@ import {
   type StorageDriver,
   type StorageManager,
 } from '@guren/server'
-import { decodeJsonColumn, toDate } from '../store-utils.js'
+import { decodeJsonColumn, deleteDiscardingResult, toDate } from '../store-utils.js'
 import { resolveDefaultImageProcessor } from './bun-image-processor.js'
 import type { AttachmentCollectionSpec, AttachmentsDeclaration, HeicPolicy } from './declaration.js'
 import { sniffImage } from './image-sniff.js'
@@ -1179,7 +1179,7 @@ export class AttachmentEngine {
     // A sweep can hand this thousands of ids, and one unbounded IN would blow
     // dialect bind-parameter limits — after the objects above are already gone.
     for (let start = 0; start < ids.length; start += PRUNE_LOOKUP_CHUNK) {
-      await this.model.where({ id: ids.slice(start, start + PRUNE_LOOKUP_CHUNK) }).delete()
+      await deleteDiscardingResult(this.model, this.model.where({ id: ids.slice(start, start + PRUNE_LOOKUP_CHUNK) }))
     }
   }
 

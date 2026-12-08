@@ -1,6 +1,6 @@
 import { Model, type PlainObject } from '@guren/orm'
 import type { ApiToken, ApiTokenStore } from '@guren/server'
-import { decodeJsonColumn, toColumnValue, toDate, toOptionalExpiry } from './store-utils.js'
+import { decodeJsonColumn, deleteDiscardingResult, toColumnValue, toDate, toOptionalExpiry } from './store-utils.js'
 
 export interface DatabaseApiTokenStoreOptions {
   /**
@@ -55,11 +55,11 @@ export class DatabaseApiTokenStore implements ApiTokenStore {
   }
 
   async delete(id: string): Promise<void> {
-    await this.model.where({ id }).delete()
+    await deleteDiscardingResult(this.model, this.model.where({ id }))
   }
 
   async deleteForUser(userId: string | number): Promise<void> {
-    await this.model.where({ userId }).delete()
+    await deleteDiscardingResult(this.model, this.model.where({ userId }))
   }
 
   async updateLastUsed(id: string, timestamp: Date): Promise<void> {
@@ -71,7 +71,7 @@ export class DatabaseApiTokenStore implements ApiTokenStore {
    * them; this only keeps the table small.
    */
   async deleteExpired(now: Date = new Date()): Promise<void> {
-    await this.model.where('expiresAt', '<', this.timestamp('expiresAt', now)).delete()
+    await deleteDiscardingResult(this.model, this.model.where('expiresAt', '<', this.timestamp('expiresAt', now)))
   }
 
   private timestamp(field: 'lastUsedAt' | 'expiresAt' | 'createdAt', value: Date | null) {
