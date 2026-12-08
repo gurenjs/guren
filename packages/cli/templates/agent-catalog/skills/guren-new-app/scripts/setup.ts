@@ -5,7 +5,7 @@
  * It never runs create-guren-app itself; the agent does, from `command`.
  * Every word of `command` comes from an allowlist here, since it reaches a shell.
  * The catalog audit holds ../assets/setup-options.json and each quoted `--flag`
- * in this file to create-guren-app's own lists and `--help`.
+ * in this file to create-guren-app's own lists and declared flags.
  */
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'

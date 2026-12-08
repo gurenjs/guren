@@ -218,7 +218,7 @@ describe('audit: setup page options', () => {
       return JSON.stringify(options)
     })
 
-  it('passes on the real payload, against the real --help', async () => {
+  it('passes on the real payload, against the flags the scaffolder declares', async () => {
     expect(assertSetupOptions(await catalog())).toEqual([])
   })
   it('fails on a starter the scaffolder lacks and on one the page lacks', async () => {
@@ -258,16 +258,15 @@ describe('audit: setup page options', () => {
     })
     expect(assertSetupOptions(files)).toEqual([expect.stringContaining('database sqlite has container: true')])
   })
-  it('fails on a flag --help does not list', async () => {
+  it('fails on a flag the scaffolder does not declare', async () => {
     const files = await withEdit(SCRIPT, (content) => content.replace("'--blueprint'", "'--starter'"))
     expect(assertSetupOptions(files)).toEqual([expect.stringContaining('create-guren-app --starter')])
   })
-  it('does not read a flag out of an option description', async () => {
-    const help = '  --blueprint    Starter (see --starter)\n  --db  x\n  --mode  x\n  --auth  x\n  --agents  x\n  --git  x\n'
-    const files = await withEdit(SCRIPT, (content) => content.replace("'--blueprint'", "'--starter'"))
-    expect(assertSetupOptions(files, () => help)).toEqual([expect.stringContaining('create-guren-app --starter')])
+  it('judges each flag against the declared set it is given', async () => {
+    const declared = new Set(['blueprint', 'db', 'mode', 'auth', 'agents'])
+    expect(assertSetupOptions(await catalog(), () => declared)).toEqual([expect.stringContaining('create-guren-app --git')])
   })
-  it('fails when the help text could not be read, or the script names no flag', async () => {
+  it('fails when the declared flags could not be read, or the script names no flag', async () => {
     expect(assertSetupOptions(await catalog(), () => undefined)).toEqual([expect.stringContaining('could not read')])
     const noFlags = await withEdit(SCRIPT, () => 'export {}')
     expect(assertSetupOptions(noFlags)).toEqual([expect.stringContaining('no quoted --flag')])

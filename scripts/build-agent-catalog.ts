@@ -8,6 +8,7 @@
  * workspace version, and the root `plugin.json` fits the vendored (closed-root) Agent Plugins v1 schema.
  * `--check` also runs the changeset gate (`assertChangesetGate`); publish reruns every assertion on the tree it pushes.
  */
+import { readFileSync } from 'node:fs'
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative } from 'node:path'
@@ -258,14 +259,20 @@ export function assertTargets(files: readonly RenderedFile[]): string[] {
 const SETUP_OPTIONS = 'plugins/guren/skills/guren-new-app/assets/setup-options.json'
 const SETUP_SCRIPT = 'plugins/guren/skills/guren-new-app/scripts/setup.ts'
 const QUOTED_FLAG_RE = /'--([a-z][a-z-]*)'/gu
-const HELP_FLAG_RE = /^\s*(?:-[a-z],\s+)?--([a-z][a-z-]*)\s/gmu
+const CREATE_APP_CLI = 'packages/create-app/src/cli.ts'
 
-function createAppHelp(): string | undefined {
-  const run = Bun.spawnSync([process.execPath, 'packages/create-app/src/cli.ts', '--help'], {
-    cwd: repoRoot,
-    env: { ...process.env, NO_COLOR: '1' },
-  })
-  return run.success ? run.stdout.toString() : undefined
+/**
+ * The flags create-guren-app declares, from the `args` of its command in source.
+ * Its `--help` is not read: consola prints none of it under NODE_ENV=test and
+ * wraps each flag in backticks under CI, so the same check read three ways.
+ */
+function createAppFlags(): Set<string> | undefined {
+  const cli = readFileSync(join(repoRoot, CREATE_APP_CLI), 'utf8')
+  const start = cli.indexOf('\n  args: {')
+  const end = cli.indexOf('\n  async run(')
+  if (start === -1 || end <= start) return undefined
+  const flags = [...cli.slice(start, end).matchAll(/^ {4}([a-z]+): \{/gmu)].map((match) => match[1] ?? '')
+  return flags.length > 0 ? new Set(flags) : undefined
 }
 
 function setDifference(label: string, actual: readonly string[], expected: readonly string[]): string[] {
@@ -280,10 +287,10 @@ function setDifference(label: string, actual: readonly string[], expected: reado
 /**
  * The setup page restates create-guren-app's choices, since a plugin cannot import the
  * scaffolder: its option lists are held to the scaffolder's own, and every quoted `--flag`
- * of the script (the words of the command it prints) to `create-guren-app --help`.
- * `readHelp` is injectable for the tests; a help text that could not be read is a problem.
+ * of the script (the words of the command it prints) to the flags the scaffolder declares.
+ * `readFlags` is injectable for the tests; flags that could not be read are a problem.
  */
-export function assertSetupOptions(files: readonly RenderedFile[], readHelp: () => string | undefined = createAppHelp): string[] {
+export function assertSetupOptions(files: readonly RenderedFile[], readFlags: () => Set<string> | undefined = createAppFlags): string[] {
   const optionsFile = files.find((f) => f.path === SETUP_OPTIONS)
   const script = files.find((f) => f.path === SETUP_SCRIPT)
   if (!optionsFile || !script) return [`${optionsFile ? SETUP_SCRIPT : SETUP_OPTIONS} was not rendered`]
@@ -319,15 +326,14 @@ export function assertSetupOptions(files: readonly RenderedFile[], readHelp: () 
   }
 
   const flags = [...script.content.matchAll(QUOTED_FLAG_RE)].map((match) => match[1] ?? '')
-  const help = flags.length > 0 ? readHelp() : undefined
+  const declared = flags.length > 0 ? readFlags() : undefined
   if (flags.length === 0) {
     problems.push(`${SETUP_SCRIPT}: no quoted --flag found, so its command was not checked`)
-  } else if (help === undefined) {
-    problems.push('could not read `create-guren-app --help`, so the setup page\'s flags were not checked')
+  } else if (declared === undefined) {
+    problems.push(`could not read the flags ${CREATE_APP_CLI} declares, so the setup page's flags were not checked`)
   } else {
-    const declared = new Set([...help.matchAll(HELP_FLAG_RE)].map((match) => match[1] ?? ''))
     for (const flag of new Set(flags)) {
-      if (!declared.has(flag)) problems.push(`${SETUP_SCRIPT}: prints \`create-guren-app --${flag}\`, which its --help does not list`)
+      if (!declared.has(flag)) problems.push(`${SETUP_SCRIPT}: prints \`create-guren-app --${flag}\`, which the scaffolder does not declare`)
     }
   }
   return problems
