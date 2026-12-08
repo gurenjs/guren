@@ -6,7 +6,7 @@
 
 | フィールド | 中身 |
 |---|---|
-| `planVersion` | `5`。`screens` を持たない計画は `4` のまま、さらに振る舞いの `command`、`expect.exitCode`、`expect.order` のどれも持たない計画は `3` のまま、さらに `triggeredBy`、フローの `event` ノード、`expect.sideEffects` のどれも持たない計画は `2` のまま、さらに `providers`、`config`、`env`、`navigation` も持たない計画は `1` のままでかまいません |
+| `planVersion` | `6`。`expect.rows` を持たない計画は `5` のまま、さらに `screens` を持たない計画は `4` のまま、さらに振る舞いの `command`、`expect.exitCode`、`expect.order` のどれも持たない計画は `3` のまま、さらに `triggeredBy`、フローの `event` ノード、`expect.sideEffects` のどれも持たない計画は `2` のまま、さらに `providers`、`config`、`env`、`navigation` も持たない計画は `1` のままでかまいません |
 | `title`、`summary`、`locale` | 計画の題と要約、本文の言語 (`en`、`ja`。ビューのラベルは除く) |
 | `scope` | `goals` と `nonGoals` |
 | `assumptions`、`questions` | 指示なしに決めたことと、決めきれなかったこと |
@@ -103,7 +103,7 @@
 
 `kind` には `success`、`validation`、`unauthenticated`、`forbidden`、`not-found`、`state` のどれかを書きます。検査は、計画が追加または変更するルートについて、この種類ごとに振る舞いを数えます。validator があるのに `validation` の振る舞いがないルートや、認証が必要なのに `unauthenticated` の振る舞いがないルートを報告します。
 
-`expect` には `status`、`redirect`、`inertia`、`errors`、`database`、`sideEffects`（[副作用とそのきっかけ](#副作用とそのきっかけ)）、`exitCode`、`order`（[コンソールコマンドと並び順](#コンソールコマンドと並び順)）を書けます。リクエストの `input` とデータベースの値は、`{ "name": "body", "json": "\"Nice post\"" }` のように値を JSON テキストとして書きます。
+`expect` には `status`、`redirect`、`inertia`、`errors`、`database`、`sideEffects`（[副作用とそのきっかけ](#副作用とそのきっかけ)）、`exitCode`、`order`（[コンソールコマンドと並び順](#コンソールコマンドと並び順)）、`rows`（[一覧が持つ行](#一覧が持つ行)）を書けます。リクエストの `input` とデータベースの値は、`{ "name": "body", "json": "\"Nice post\"" }` のように値を JSON テキストとして書きます。
 
 振る舞いは 1 つずつテストになり、テスト名には角括弧で囲んだ id を入れます。受け入れ振る舞いの id は `AC-` で始めてください。計画にない `AC-` の id が角括弧で書かれていると `plan:verify` が報告するので、打ち間違いに気づけます。
 
@@ -200,7 +200,7 @@ id では書けない条件があるので、`trigger` は引き続き必須で�
 
 アプリケーションを読んで判定する検査も 2 つあります。1 つは、アプリケーションのコマンドクラスがすでに登録している名前です。プロジェクトルートと各モジュールの `app/Console/Commands` にあるクラスを、ソースの `static signature` から読み取るので、パッケージが登録するコマンドは対象になりません。もう 1 つは `src/console.ts` がないアプリケーションで、生成したコマンドを登録するファイルがないため失敗します。計画の `make:command` を実行したあとで計画を承認し直すと、その名前は計画が作ったものとして扱われます。ただし、その名前を宣言しているのが、この呼び出しで生成されるファイルだけの場合に限ります。
 
-コマンドの振る舞いの `kind` は `success` か `state` です。実行するコマンドは計画が生成するので、`alreadyHolds` は付けられません。`input` は書けず、`expect` には `exitCode`、`order`、`database`、`sideEffects` を書きます。`status`、`redirect`、`inertia`、`errors` はリクエストの振る舞いにだけ、`exitCode` はコマンドの振る舞いにだけ書けます。
+コマンドの振る舞いの `kind` は `success` か `state` です。実行するコマンドは計画が生成するので、`alreadyHolds` は付けられません。`input` は書けず、`expect` には `exitCode`、`order`、`rows`、`database`、`sideEffects` を書きます。`status`、`redirect`、`inertia`、`errors` はリクエストの振る舞いにだけ、`exitCode` はコマンドの振る舞いにだけ書けます。
 
 `expect.order` には一覧の並び順を書きます。コマンドの振る舞いにも、ルートの振る舞いにも書けます。内容は `assertOrdered()` に渡すオブジェクトと同じです（[並び順のアサーション](./testing.md#並び順のアサーション)）。
 
@@ -221,6 +221,42 @@ id では書けない条件があるので、`trigger` は引き続き必須で�
 振る舞いが実行するコマンドは、`plan:status` がコードと照らし合わせます。`app/Console/Commands/<Class>.ts` にクラスができるまでは `planned`（未着手）で、クラスの `static signature` が計画した名前を登録していれば `present`（存在する）になります。さらに `src/console.ts` がそのファイルからクラスを import して、`kernel.registerMany([PostsScheduledCommand])` のように使っていれば `wired`（配線済み）です。`static signature` が別の名前を登録していると `drifted`（計画と食い違う）、文字列リテラルでなければ `blocked`（読み取れない）になります。すでに生成したコマンドを実行する振る舞いを、あとから計画の改訂で足した場合は、失敗ではなく警告になります。計画を承認した時点ではその名前を記録していないためです。検証の記録は 2 つのファイルの内容に結び付くので、どちらかを編集すると、コマンドを検証済みにした記録は無効になります。どの振る舞いも実行しないコマンドは、実行されたかどうかを読み取る手段がないので、これまでどおり `unjudged`（判定しない）です。
 
 `command`、`expect.exitCode`、`expect.order` のどれかを使う計画は `planVersion` を `4` にします。version 1 から 3 しか読めないリリースは、その計画を受け付けません。`plan:revise` でどれかを足すと、計画は `4` に上がります。`plan:scaffold` は、コマンドの振る舞いのテストに、コマンド名を渡す `TestApp` の `console()` 呼び出しを書きます。カーネルは、アプリケーションの起動後に `src/console.ts` から読み込みます。`exitCode` と `order` は、その結果に対するアサーションとして書きます。ルートの並び順は、計画のリクエストにつなげて書きます。`plan:verify` は、テストを実行する前にその中身を読みます。コマンドを指す振る舞いでは、id を持つテストが `TestApp` の `console()` を呼び、コマンド名を文字列リテラルで渡している必要があります。並び順を期待する振る舞いでは、そのリクエストまたはコマンドの結果に対して `assertOrdered()` を呼び、計画と同じ並び順をリテラルで渡します。呼び出しにそのままつなげるか、結果を受けた `const` に対して呼んでください。どちらかが欠けていると、テストを 1 件も実行しないままステップが失敗します。
+
+## 一覧が持つ行
+
+`expect.rows` には、ページ、JSON のボディ、コマンドの出力が一覧に含める行と、除く行を書きます。各エントリーは `assertRows()` が受け取るオブジェクトと同じ形です（[行のアサーション](./testing.md#行のアサーション)）。上の表の `rows` で取り出し元を決め、一覧が含む行を `has` に、除く行を `missing` に書きます。両方を書いてもかまいません。
+
+```json
+{
+  "id": "AC-comments-12",
+  "description": "A hidden comment is left out of the post page.",
+  "kind": "success",
+  "actor": "visitor",
+  "route": "route.posts.show",
+  "given": ["a post with the comment \"Still here\" and the hidden comment \"Spam\""],
+  "expect": {
+    "status": 200,
+    "inertia": "view.posts.show",
+    "rows": [
+      { "rows": { "prop": "comments" }, "has": [{ "name": "body", "json": "\"Still here\"" }] },
+      { "rows": { "prop": "comments" }, "missing": [{ "name": "body", "json": "\"Spam\"" }] }
+    ]
+  }
+}
+```
+
+`expect.database` と同じく 1 つのエントリーには 1 行を書くので、2 行が一覧にあることを期待するならエントリーを 2 つ書きます。行は、各 `name` の値が `json` の値と JSON として等しいときに一致します。ドットを含む名前は行の中をたどり、出力の行のフィールドは文字列として読みます。次のものはチェックで拒否されます。
+
+- 振る舞いの対象が返さない取り出し元（判定は `expect.order` と同じ規則）と、`expect.redirect` と並べた行
+- `has` も `missing` もないエントリー、1 行の中で二度書いた名前、`__proto__` を含む名前
+- 出力の行で、`fields` にない名前と、文字列でない値
+- 同じ取り出し元の `has` と一致する `missing` の行（どのレスポンスも満たせません）
+- ビューがリソースで型付けした prop で、先頭の部分がそのリソースのフィールドにない名前
+- `has` を持つ `expect.database` がない `missing`（行がそもそも作られなくてもテストが通ってしまうため）
+
+行が除かれたことは、テストがその行を作ったときにしか確かめられません。そのため、`given` が空のまま `expect.rows` を書くと、チェックが警告を出します。
+
+`expect.rows` を使う計画は `planVersion` を `6` にします。version 1 から 5 しか読めないリリースは、その計画を受け付けません。`plan:revise` で足すと、計画は `6` に上がります。`plan:verify` はまだ `assertRows()` の呼び出しを読めないので、行を期待する振る舞いのステップは、テストを 1 件も実行しないまま失敗します。このため `guren plan --print-prompt` は、`expect.rows` を書かないよう計画の作成者に伝えます。
 
 ## 質問
 

@@ -170,7 +170,13 @@ export function judgeBehaviourRequests(
   for (const id of ids) {
     const files = carriers.get(id) ?? []
     const behaviour = behaviours.get(id)
-    if (!behaviour || files.length === 0) continue
+    if (!behaviour) continue
+    // Nothing reads an `assertRows()` call yet, and a test nothing reads must not verify its step (RFC 0047 §2).
+    if (behaviour.expect.rows !== undefined) {
+      findings.unreadable.push(`[${id}] expects rows, and this CLI does not read an assertRows() call yet`)
+      continue
+    }
+    if (files.length === 0) continue
     const cases = scan.cases.get(id) ?? []
     // Code the reader does not follow, which may request the route, run the command or assert what is expected.
     const opaque = new Set<string>()

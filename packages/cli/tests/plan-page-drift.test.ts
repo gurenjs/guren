@@ -102,7 +102,10 @@ function everyBranch(): Loose[] {
   plan.sideEffects[0].triggeredBy = ['action.comments.store']
   plan.tasks[0].acceptance[0].expect.exitCode = 0
   plan.tasks[0].acceptance[0].expect.order = { rows: { prop: 'comments' }, by: [{ key: 'id', direction: 'asc', as: 'number' }] }
-  plan.planVersion = 5
+  plan.tasks[0].acceptance[0].expect.rows = [
+    { rows: { prop: 'comments' }, has: [{ name: 'body', json: '"Still here"' }], missing: [{ name: 'body', json: '"Spam"' }] },
+  ]
+  plan.planVersion = 6
   plan.screens = 'first'
   plan.providers = [{ id: 'provider.jobs', change: { kind: 'add' }, className: 'JobsProvider', purpose: 'Registers the queue jobs.' }]
   plan.config = [{ id: 'config.queue', change: { kind: 'add' }, name: 'queue' }]

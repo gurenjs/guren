@@ -6,7 +6,7 @@ This page describes the plan file itself: its sections, element ids and changes,
 
 | Field | Holds |
 |---|---|
-| `planVersion` | `5`; a plan with no `screens` may keep `4`, one with no behaviour `command`, `expect.exitCode` or `expect.order` either may keep `3`, one with no `triggeredBy`, `event` flow node or `expect.sideEffects` either may keep `2`, and one with no `providers`, `config`, `env` or `navigation` either may keep `1` |
+| `planVersion` | `6`; a plan with no `expect.rows` may keep `5`, one with no `screens` either may keep `4`, one with no behaviour `command`, `expect.exitCode` or `expect.order` either may keep `3`, one with no `triggeredBy`, `event` flow node or `expect.sideEffects` either may keep `2`, and one with no `providers`, `config`, `env` or `navigation` either may keep `1` |
 | `title`, `summary`, `locale` | What the plan is about, and the language its prose is written in (`en`, `ja`), view labels excepted |
 | `scope` | `goals` and `nonGoals` |
 | `assumptions`, `questions` | What the plan decided without being told, and what it could not decide |
@@ -101,7 +101,7 @@ A task intent names an entity, the elements it covers, and the behaviours that p
 }
 ```
 
-`kind` is one of `success`, `validation`, `unauthenticated`, `forbidden`, `not-found` and `state`. The checks count them on the routes the plan adds or alters: a route with a validator and no `validation` behaviour, or with authentication and no `unauthenticated` one, is reported. `expect` takes `status`, `redirect`, `inertia`, `errors`, `database` and `sideEffects` (see [Side effects and their triggers](#side-effects-and-their-triggers)), and `exitCode` and `order` (see [Console commands and an order](#console-commands-and-an-order)); request `input` and database values are written as `{ "name": "body", "json": "\"Nice post\"" }`, the value as JSON text.
+`kind` is one of `success`, `validation`, `unauthenticated`, `forbidden`, `not-found` and `state`. The checks count them on the routes the plan adds or alters: a route with a validator and no `validation` behaviour, or with authentication and no `unauthenticated` one, is reported. `expect` takes `status`, `redirect`, `inertia`, `errors`, `database` and `sideEffects` (see [Side effects and their triggers](#side-effects-and-their-triggers)), `exitCode` and `order` (see [Console commands and an order](#console-commands-and-an-order)), and `rows` (see [Rows a list holds](#rows-a-list-holds)); request `input` and database values are written as `{ "name": "body", "json": "\"Nice post\"" }`, the value as JSON text.
 
 Each behaviour becomes a test whose title carries its id in brackets. Start acceptance ids with `AC-`: `plan:verify` reports a bracketed `AC-` token that the plan does not declare, which is how a mistyped id gets caught.
 
@@ -198,7 +198,7 @@ The console name comes from the call: the name in `--command`, else the class na
 
 Two more refusals read the application. One is a name a command class of the application already registers: the classes under `app/Console/Commands`, in the project root and in each module, are read from source by their `static signature`, so a command a package registers is not seen. The other is an application with no `src/console.ts`, the file a generated command is registered in. Once the plan's own `make:command` has run, approving the plan again reads the name as built by the plan, as long as the file that call writes is the only one declaring it.
 
-A command behaviour is `success` or `state`, and cannot be marked `alreadyHolds`, since the plan generates the command it runs. It takes no `input` and expects `exitCode`, `order`, `database` and `sideEffects`; `status`, `redirect`, `inertia` and `errors` belong to a request, and `exitCode` to a command.
+A command behaviour is `success` or `state`, and cannot be marked `alreadyHolds`, since the plan generates the command it runs. It takes no `input` and expects `exitCode`, `order`, `rows`, `database` and `sideEffects`; `status`, `redirect`, `inertia` and `errors` belong to a request, and `exitCode` to a command.
 
 `expect.order` states the order of a list, on a command or on a route. It is the object `assertOrdered()` takes ([Asserting an Order](./testing.md#asserting-an-order)).
 
@@ -219,6 +219,42 @@ A plan has no field for what a command reads. State the behaviours in a task who
 `plan:status` reads a command a behaviour runs. It is `planned` until `app/Console/Commands/<Class>.ts` declares the class, `present` once the class's `static signature` registers the planned name, and `wired` once `src/console.ts` imports the class from that file and uses it, as `kernel.registerMany([PostsScheduledCommand])` does. A signature that registers another name makes it `drifted`, and one that is no string literal makes it `blocked`. A plan revised to run a command it has already generated gets a warning in place of the refusal, since the approval that stamped the plan did not record the name. Both files are fingerprinted, so an edit to either expires the record that verified the command. A command no behaviour runs stays `unjudged`, since nothing reads whether a command has been run.
 
 These three (`command`, `expect.exitCode`, `expect.order`) need `planVersion` `4`, and a release that reads only versions 1 to 3 refuses them. `plan:revise` moves a plan to `4` when it adds one. `plan:scaffold` writes a command behaviour's test with the `console()` call on the `TestApp` and the command's name, the kernel `src/console.ts` exports imported once the application has booted, and `exitCode` and `order` asserted on the result. An order on a route is chained on the planned request. `plan:verify` reads a test before it runs it. A behaviour that names a command needs a test carrying its id that calls `console()` on the `TestApp` with the command's name as a string literal. A behaviour that expects an order needs `assertOrdered()` on the result of that request or command, with the same order written as a literal: chain it on the call, or call it on a `const` the call was bound to. A test missing either fails the step before any test runs.
+
+## Rows a list holds
+
+`expect.rows` states which rows a page, a JSON body or a command's output lists, and which it leaves out. Each entry is the object `assertRows()` takes ([Asserting Rows](./testing.md#asserting-rows)): a `rows` source from the table above, with `has`, the row the list holds, or `missing`, the row it leaves out, or both.
+
+```json
+{
+  "id": "AC-comments-12",
+  "description": "A hidden comment is left out of the post page.",
+  "kind": "success",
+  "actor": "visitor",
+  "route": "route.posts.show",
+  "given": ["a post with the comment \"Still here\" and the hidden comment \"Spam\""],
+  "expect": {
+    "status": 200,
+    "inertia": "view.posts.show",
+    "rows": [
+      { "rows": { "prop": "comments" }, "has": [{ "name": "body", "json": "\"Still here\"" }] },
+      { "rows": { "prop": "comments" }, "missing": [{ "name": "body", "json": "\"Spam\"" }] }
+    ]
+  }
+}
+```
+
+An entry holds one row, as an `expect.database` entry does, so a behaviour that expects two rows listed writes two entries. A row matches when each `name` reads its `json` value, compared as JSON; a dotted name reads into the row, and a field of a printed line is a string. The checks refuse:
+
+- a source the behaviour's target does not answer with, by the same rules as `expect.order`, and rows beside `expect.redirect`;
+- an entry with neither `has` nor `missing`, a name given twice in one row, and a name with a `__proto__` segment;
+- on printed lines, a name outside the `fields` and a value that is not a string;
+- a `missing` row that a `has` of the same source matches, which no response satisfies;
+- on a prop the view types with a resource, a name whose first segment is no field of that resource;
+- a `missing` with no `expect.database` row stated with `has`, since a test whose row was never created passes it too.
+
+A row is only left out when the test created it, so the checks warn about `expect.rows` with an empty `given`.
+
+`expect.rows` needs `planVersion` `6`, and a release that reads only versions 1 to 5 refuses it. `plan:revise` moves a plan to `6` when it adds one. `plan:verify` does not read an `assertRows()` call yet, so it fails the step of a behaviour that expects rows before any test runs, and `guren plan --print-prompt` tells the producer to leave `expect.rows` out.
 
 ## Questions
 

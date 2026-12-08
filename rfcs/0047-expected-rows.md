@@ -316,8 +316,10 @@ other spacing in its JSON text, is another shape and another hash, although
 §3 reads the two as equal.
 
 **The plan version.** `VERSIONED_CONTENT` gains an entry that holds for a
-behaviour with `expect.rows`, at version 5 (Open Question 1, decided). A CLI
-older than this refuses such a plan by its version.
+behaviour with `expect.rows`, at ~~version 5~~ version 6 (Open Question 1,
+decided). **Amended in implementation:** version 5 went to `screens`
+(RFC 0040 §5), which shipped before M2, so `expect.rows` takes the next
+number. A CLI older than this refuses such a plan by its version.
 
 ### 3. `plan:verify` requires and reports them
 
@@ -522,6 +524,10 @@ Nothing breaks for an application that changes nothing:
    **Decided (2026-12-07): version 5.** Version 4 is still unreleased, but
    M2 waits for M1, so nothing ensures it lands before the release that
    carries version 4. One more version number is the whole cost.
+
+   **Amended in implementation:** ~~version 5~~ version 6. `screens`
+   (RFC 0040 §5) took version 5 and shipped first; the reasoning above holds
+   for the next free number.
 2. **A row on a later page.** A prop that holds a paginated list carries the
    first page. A `has` then fails a correct implementation once the setup
    seeds more rows than a page, and a `missing` passes for a row that is on
