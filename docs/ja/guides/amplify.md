@@ -126,7 +126,7 @@ Amplify では `GUREN_ALLOW_UNVERIFIED_PEER` を設定しないでください�
 
 ## ホストと HTTPS
 
-`config/http.ts` の本番のホスト認可は `APP_URL` のホスト名だけを受け付け、それ以外の `Host` には 403 を返します（`/health` は対象外です）。環境には、追加したカスタムドメインでもアクセスできます。また、デプロイごとに専用の URL（`https://<deployment-id>--<app>.amplify.app`、`aws amplifygen3 deployment get` で確認できます）が作られます。CDN はクライアントが送った `X-Forwarded-Host` を実際に届いたホスト名に置き換えるので、これらのホスト名は一覧に加えるまで 403 になります。アプリで受け付けるホスト名はすべて明示してください。
+`config/http.ts` の本番のホスト認可は `APP_URL` のホスト名だけを受け付け、それ以外の `Host` には 403 を返します（`/health` は対象外です）。環境には、追加したカスタムドメインでもアクセスできます。また、デプロイごとに専用の URL（`https://<deployment-id>--<app>.amplify.app`、`aws amplifygen3 deployment get` で確認できます）が作られます。CDN はクライアントが送った `X-Forwarded-Host` を実際に届いたホスト名に置き換えるので、一覧にないホスト名には 403 が返ります。デプロイごとの URL はデプロイのたびに変わるので一覧には加えず、アプリで受け付けるカスタムドメインを明示してください。
 
 ```ts
 : { allowedHosts: [`${new URL(env.APP_URL).hostname}:*`, 'www.example.com:*'], exclude }

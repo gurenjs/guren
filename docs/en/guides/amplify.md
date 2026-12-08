@@ -126,7 +126,7 @@ Never set `GUREN_ALLOW_UNVERIFIED_PEER` on Amplify. With no peer address, the de
 
 ## Hosts and HTTPS
 
-Production host authorization in `config/http.ts` admits only `APP_URL`'s hostname and answers any other `Host` with 403 (`/health` is exempt). An environment also answers on any custom domain you add, and every deployment gets its own URL (`https://<deployment-id>--<app>.amplify.app`, shown by `aws amplifygen3 deployment get`). The CDN replaces a client's `X-Forwarded-Host` with the hostname it was reached on, so these answer 403 until you list them. List each hostname the app should serve explicitly:
+Production host authorization in `config/http.ts` admits only `APP_URL`'s hostname and answers any other `Host` with 403 (`/health` is exempt). An environment also answers on any custom domain you add, and every deployment gets its own URL (`https://<deployment-id>--<app>.amplify.app`, shown by `aws amplifygen3 deployment get`). The CDN replaces a client's `X-Forwarded-Host` with the hostname it was reached on, so a hostname you have not listed answers 403. A deployment URL changes with every deployment, so leave it unlisted, and list each custom domain the app should serve explicitly:
 
 ```ts
 : { allowedHosts: [`${new URL(env.APP_URL).hostname}:*`, 'www.example.com:*'], exclude }
