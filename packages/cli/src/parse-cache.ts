@@ -98,6 +98,8 @@ export function parseSourceFile(
  */
 export class ParseCache {
   private readonly cache = new Map<string, Promise<ParseOutcome>>()
+  // Apart from `cache` so `source()` never pays for a parse nobody asks for.
+  private readonly sources = new Map<string, Promise<string | null>>()
   private readonly skipped = new Map<string, 'unparsed' | 'unreadable'>()
 
   /**
@@ -127,12 +129,12 @@ export class ParseCache {
    * disable: `unparsed` satisfies this caller, so only unreadable is a skip.
    */
   async source(filePath: string): Promise<string | null> {
-    const outcome = await this.read(filePath)
-    if (outcome.status === 'unreadable') {
+    const source = await this.readSource(filePath)
+    if (source === null) {
       this.skipped.set(filePath, 'unreadable')
       return null
     }
-    return outcome.source
+    return source
   }
 
   /**
@@ -143,13 +145,18 @@ export class ParseCache {
     return [...this.skipped].map(([filePath, reason]) => ({ filePath, reason }))
   }
 
-  private async readAndParse(filePath: string): Promise<ParseOutcome> {
-    let source: string
-    try {
-      source = await readFile(filePath, 'utf-8')
-    } catch {
-      return { status: 'unreadable' }
+  private readSource(filePath: string): Promise<string | null> {
+    let pending = this.sources.get(filePath)
+    if (!pending) {
+      pending = readFile(filePath, 'utf-8').catch(() => null)
+      this.sources.set(filePath, pending)
     }
+    return pending
+  }
+
+  private async readAndParse(filePath: string): Promise<ParseOutcome> {
+    const source = await this.readSource(filePath)
+    if (source === null) return { status: 'unreadable' }
 
     const ast = parseSourceFile(source, filePath)
     return ast ? { status: 'parsed', ast, source } : { status: 'unparsed', source }
