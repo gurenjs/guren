@@ -99,27 +99,29 @@ export function configureInertiaAssets(app: Application, options: InertiaAssetsO
   const rewriteRequestPath = createStaticRewrite(publicRoute)
   const hashedAssetsPrefix = `${publicRouteBase(publicRoute)}/assets/`
 
-  const staticOptions = {
-    root: publicDir,
-    rewriteRequestPath,
-    // Vite content-hashes filenames under `assets/`, so those can be cached
-    // forever; names elsewhere in public/ are stable and must revalidate.
-    onFound: (path: string, ctx: Context) => {
-      if (!options.inlineDocuments) {
-        guardStaticDocument(path, ctx)
-      }
+  const serve = (precompressed: boolean) =>
+    serveStatic({
+      root: publicDir,
+      rewriteRequestPath,
+      precompressed,
+      // Vite content-hashes filenames under `assets/`, so those can be cached
+      // forever; names elsewhere in public/ are stable and must revalidate.
+      onFound: (path: string, ctx: Context) => {
+        if (!options.inlineDocuments) {
+          guardStaticDocument(path, ctx)
+        }
 
-      if (ctx.req.path.startsWith(hashedAssetsPrefix)) {
-        ctx.header('Cache-Control', 'public, max-age=31536000, immutable')
-      }
-    },
-  }
-  const serveFile = serveStatic(staticOptions)
+        if (ctx.req.path.startsWith(hashedAssetsPrefix)) {
+          ctx.header('Cache-Control', 'public, max-age=31536000, immutable')
+        }
+      },
+    })
+  const serveFile = serve(false)
   // Only the build output gets the `.br`/`.gz` lookup: the Vite plugin writes those
   // siblings from the same bytes, while a sibling elsewhere in public/ is the
   // author's file. A range request stays on the plain file: with no validator,
   // ranges of two encodings could be spliced into one body.
-  const serveBuiltFile = serveStatic({ ...staticOptions, precompressed: true })
+  const serveBuiltFile = serve(true)
 
   app.use(publicRoute, (ctx, next) =>
     ctx.req.path.startsWith(hashedAssetsPrefix) && !ctx.req.header('Range')
