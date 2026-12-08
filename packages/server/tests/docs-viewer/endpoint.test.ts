@@ -94,6 +94,16 @@ describe('createDocsViewerAccessGuard', () => {
     expect((await remote.json()).message).toContain('the docs viewer')
   })
 
+  test('rejects a loopback peer reached under a non-loopback host name', async () => {
+    // A rebound page's same-origin GET: loopback peer, no Origin, its own name as Host.
+    const rebound = await guardedApp().request('http://rebind.evil.example/', {}, bunEnv('127.0.0.1'))
+    expect(rebound.status).toBe(403)
+    expect((await rebound.json()).message).toContain('the docs viewer answers a loopback host name only')
+
+    const local = await guardedApp().request('http://[::1]:3333/', {}, bunEnv('127.0.0.1'))
+    expect(local.status).toBe(200)
+  })
+
   test('rejects a request whose peer the runtime cannot report', async () => {
     delete process.env.GUREN_ALLOW_UNVERIFIED_PEER
 

@@ -18,11 +18,18 @@ test('Dev Center uses the MCP opt-in and guards its shell, graph and plan routes
     const page = await app.fetch(new Request('http://localhost/_guren'), local)
     expect(page.status).toBe(200)
     expect(await page.text()).toContain('Dev Center')
+    for (const origin of ['http://127.0.0.1:3333', 'http://[::1]:3333', 'http://localhost:3333']) {
+      expect((await app.fetch(new Request(`${origin}/_guren`), local)).status).toBe(200)
+    }
     for (const path of DEV_CENTER_PATHS) {
       const req = () => new Request(`http://localhost${path}`)
       expect((await app.fetch(req())).status).toBe(403)
       expect((await app.fetch(req(), { server: { requestIP: () => ({ address: '203.0.113.1' }) } })).status).toBe(403)
       expect((await app.fetch(new Request(req(), { headers: { origin: 'https://hostile.example' } }), local)).status).toBe(403)
+      // A DNS-rebound page: a loopback peer, no Origin on a same-origin GET, and its own name as Host.
+      const rebound = await app.fetch(new Request(`http://rebind.attacker.example:3333${path}`), local)
+      expect(rebound.status).toBe(403)
+      expect((await rebound.json()).message).toContain('loopback host name only')
     }
     process.env.NODE_ENV = 'production'
     expect((await app.fetch(new Request('http://localhost/_guren'), local)).status).toBe(404)
