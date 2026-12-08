@@ -85,7 +85,10 @@ export interface DrizzleSelectQuery<TRow> extends PromiseLike<TRow[]> {
 
 export type WhereOperator = '=' | '!=' | '>' | '<' | '>=' | '<=' | 'like' | 'in' | 'not in' | 'is null' | 'is not null'
 
-const VALUELESS_OPERATOR_HELPERS: Readonly<Record<string, 'whereNull' | 'whereNotNull'>> = {
+// The database scans every row an offset skips, so a deeper page waits for the COUNT and reads the clamped page.
+const MAX_SPECULATIVE_OFFSET = 10_000
+
+const VALUELESS_OPERATOR_HELPERS:Readonly<Record<string, 'whereNull' | 'whereNotNull'>> = {
   'is null': 'whereNull',
   'is not null': 'whereNotNull',
 }
@@ -358,18 +361,19 @@ export class QueryBuilder<
 
   /**
    * The COUNT, and the rows of whichever page it settles on. Where the adapter
-   * allows, the requested page's rows are read beside the COUNT; they stand only
-   * when that page is in range, else the clamped page is read after the COUNT, as
-   * it always is without overlap. Eager loads run on the rows that stand only.
+   * allows and the offset is shallow, the requested page's rows are read beside the
+   * COUNT; they stand only when that page is in range, else the clamped page is read
+   * after the COUNT, as it always is otherwise. Eager loads run on the rows that stand only.
    */
   private readPage(requested: number, perPage: number): { total: Promise<number>; rows(page: number): Promise<TResult[]> } {
     const total = this.count()
     const pageRows = (page: number) => this.fetch({ limit: perPage, offset: (page - 1) * perPage })
-    if (!readsMayOverlap(this.adapter, { trx: this.options.trx })) {
+    const offset = (requested - 1) * perPage
+    if (!Number.isSafeInteger(offset) || offset > MAX_SPECULATIVE_OFFSET || !readsMayOverlap(this.adapter, { trx: this.options.trx })) {
       return { total, rows: pageRows }
     }
 
-    const early = this.executeQuery({ limit: perPage, offset: (requested - 1) * perPage })
+    const early = this.executeQuery({ limit: perPage, offset })
     // Discarded unread when the COUNT fails or the page is out of range.
     early.catch(() => undefined)
     return { total, rows: (page) => page === requested ? this.finishRows(early) : pageRows(page) }

@@ -1700,8 +1700,8 @@ function resolveHandler(
       // Router-level bindings travel as positional arguments after the context,
       // in path-parameter order; model ones also reach `this.model(Model)`.
       const routerLookups = modelBindings.size > 0 ? routerBindingLookups(c, modelBindings, path) : []
-      // Started together, but each group is read where the loop awaited it, so a
-      // missing action is still reported ahead of a router-level 404.
+      // Started together, but read in order: the route-level group, then the action
+      // check, then the router-level group, so a missing action is reported ahead of a router-level 404.
       const together = lookupsMayOverlap([...routeLookups, ...routerLookups])
       const routeSettled = together ? Promise.allSettled(routeLookups.map((lookup) => lookup.resolve())) : undefined
       const routerSettled = together ? Promise.allSettled(routerLookups.map((lookup) => lookup.resolve())) : undefined
@@ -1786,7 +1786,7 @@ function lookupsMayOverlap(lookups: ReadonlyArray<BindingLookupTask<BindableMode
 
 /**
  * The lookups' values in order: from `settled` when they were started together,
- * throwing the failure a loop would have stopped at first, else one at a time.
+ * throwing the first failure in order, else resolved one at a time.
  */
 async function resolveLookups<TModel extends BindableModel | undefined>(
   lookups: ReadonlyArray<BindingLookupTask<TModel>>,
