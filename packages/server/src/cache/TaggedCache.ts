@@ -1,5 +1,11 @@
 import type { CacheStore, TaggedCacheStore } from './types'
 import { pendingComputationsFor, type PendingComputations } from './pending-computations'
+import { queueListWrite } from './tag-key-lists'
+
+// Every built-in store keeps a falsy TTL forever, and MemoryStore and FileStore keep Infinity forever too.
+function expiresNever(ttl: number | undefined): boolean {
+  return !ttl || ttl === Number.POSITIVE_INFINITY
+}
 
 /** Groups cache items by tags for bulk invalidation. */
 export class TaggedCache implements TaggedCacheStore {
@@ -47,15 +53,20 @@ export class TaggedCache implements TaggedCacheStore {
     return `tagged:${namespace}:${key}`
   }
 
-  private async trackKey(taggedKey: string): Promise<void> {
+  // Only entries that never expire are listed: after a flush an expiring entry is unreachable
+  // through the new namespace and its store drops it once its TTL runs out.
+  private async trackKey(taggedKey: string, ttl: number | undefined): Promise<void> {
+    if (!expiresNever(ttl)) return
+
     for (const tag of this.tags) {
       const setKey = `${this.tagSetPrefix}${tag}:keys`
-      const keys = (await this.store.get<string[]>(setKey)) ?? []
-
-      if (!keys.includes(taggedKey)) {
-        keys.push(taggedKey)
-        await this.store.set(setKey, keys)
-      }
+      await queueListWrite(this.store, setKey, async () => {
+        const keys = (await this.store.get<string[]>(setKey)) ?? []
+        if (!keys.includes(taggedKey)) {
+          keys.push(taggedKey)
+          await this.store.set(setKey, keys)
+        }
+      })
     }
   }
 
@@ -68,7 +79,7 @@ export class TaggedCache implements TaggedCacheStore {
     const taggedKey = await this.taggedKey(key)
     this.pending.forget(taggedKey)
     await this.store.set(taggedKey, value, ttl)
-    await this.trackKey(taggedKey)
+    await this.trackKey(taggedKey, ttl)
   }
 
   async has(key: string): Promise<boolean> {
@@ -89,13 +100,13 @@ export class TaggedCache implements TaggedCacheStore {
 
   async increment(key: string, value = 1): Promise<number> {
     const taggedKey = await this.taggedKey(key)
-    await this.trackKey(taggedKey)
+    await this.trackKey(taggedKey, undefined)
     return this.store.increment(taggedKey, value)
   }
 
   async decrement(key: string, value = 1): Promise<number> {
     const taggedKey = await this.taggedKey(key)
-    await this.trackKey(taggedKey)
+    await this.trackKey(taggedKey, undefined)
     return this.store.decrement(taggedKey, value)
   }
 
@@ -120,7 +131,7 @@ export class TaggedCache implements TaggedCacheStore {
 
       const value = await callback()
       await this.store.set(taggedKey, value, ttl)
-      await this.trackKey(taggedKey)
+      await this.trackKey(taggedKey, ttl)
       return value
     })
   }
@@ -158,7 +169,10 @@ export class TaggedCache implements TaggedCacheStore {
     return this.store.ttl(taggedKey)
   }
 
-  /** Flush every item carrying the current tags, and the tag namespaces themselves. */
+  /**
+   * Deletes each tag's namespace, so every item carrying the tags becomes unreachable, and the
+   * listed items with it; an item stored with a TTL is not listed and expires in its store.
+   */
   async flush(): Promise<void> {
     for (const tag of this.tags) {
       const tagKey = `${this.tagSetPrefix}${tag}`

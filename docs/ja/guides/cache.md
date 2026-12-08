@@ -176,7 +176,7 @@ const settings = await cache.store().rememberForever('app:settings', async () =>
 
 ## タグ付きキャッシュ
 
-タグを付けておくと、関係するキーをまとめて削除できます。
+タグを付けておくと、関係するキーをまとめて無効化できます。
 
 ```ts
 // タグ付きで保存
@@ -193,6 +193,8 @@ await cache.store().tags(['user:1']).flush()  // user:1:posts と user:1:comment
 // 投稿をすべて削除
 await cache.store().tags(['posts']).flush()   // 投稿のキャッシュがすべて消える
 ```
+
+`flush()` を呼ぶと、そのタグを持つエントリーはすぐに読めなくなります。TTL なしで保存したエントリーはその場で削除されますが、TTL 付きで保存したエントリーは TTL が切れるまでストアに残り、それまではメモリストアの `maxSize` にも数えられます。
 
 ### よく使うタグの付け方
 
