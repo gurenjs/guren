@@ -11,10 +11,10 @@ const value = (name: string, json: string): { name: string; json: string } => ({
 const LISTED = { rows: { prop: 'comments' }, has: [value('body', '"Still here"')] }
 const HIDDEN = { rows: { prop: 'comments' }, missing: [value('body', '"Spam"')] }
 
-/** The comments fixture at `version`, its first behaviour expecting the post page with `rows`, and whatever `edit` changes. */
+/** The comments fixture at `version`, its first behaviour expecting the post page (200) with `rows`, and whatever `edit` changes. */
 function document(version: number, rows: unknown[] = [LISTED, HIDDEN], edit: (plan: Record<string, any>) => void = () => {}): Record<string, any> {
   const plan = { ...structuredClone(loadCommentsPlan()), planVersion: version } as Record<string, any>
-  Object.assign(plan.tasks[0].acceptance[0].expect, { inertia: 'view.posts.show', rows })
+  Object.assign(plan.tasks[0].acceptance[0].expect, { status: 200, inertia: 'view.posts.show', rows })
   edit(plan)
   return plan
 }
@@ -106,6 +106,24 @@ describe('plan:rows-source', () => {
     expect(messages(plan)).toEqual(['Behaviour "AC-comments-3" expects rows and a redirect, and a redirect carries no rows.'])
   })
 
+  test('should fail rows beside a status whose response carries none', () => {
+    for (const status of [204, 302]) {
+      const plan = document(6, [LISTED], (draft) => {
+        draft.tasks[0].acceptance[0].expect.status = status
+      })
+      expect(messages(plan)).toEqual([`Behaviour "AC-comments-1" expects rows and the status ${status}, and a response with that status carries no rows.`])
+    }
+  })
+
+  test('should fail a name with an empty segment and a number too large to read, which assertRows() refuses', () => {
+    expect(messages(document(6, [{ rows: { prop: 'comments.data' }, has: [value('author.', '"Ada"')] }]))).toEqual([
+      'Behaviour "AC-comments-1" names "author." in expect.rows[0], a name with an empty segment, which assertRows() refuses.',
+    ])
+    expect(messages(document(6, [{ rows: { prop: 'comments.data' }, has: [value('score', '{"value":1e309}')] }]))).toEqual([
+      'Behaviour "AC-comments-1" gives "score" in expect.rows[0] a number too large to read as one, which assertRows() refuses.',
+    ])
+  })
+
   test('should fail an entry with neither has nor missing, a name twice, and a __proto__ segment', () => {
     expect(messages(document(6, [{ rows: { prop: 'comments' } }]))).toEqual([
       'Behaviour "AC-comments-1" states neither has nor missing in expect.rows[0].',
@@ -126,6 +144,14 @@ describe('plan:rows-source', () => {
     expect(messages(commandDocument([{ rows: lines, has: [value('id', '12')] }]))).toEqual([
       'Behaviour "AC-scheduled-1" gives "id" in expect.rows[0] a value that is not a string, and a field of a printed line is one.',
     ])
+  })
+
+  test('should fail a printed value holding the separator its line is split on', () => {
+    const lines = { lines: { separator: 'comma', fields: ['id', 'title'] } }
+    expect(messages(commandDocument([{ rows: lines, has: [value('title', '"Hello, world"')] }]))).toEqual([
+      'Behaviour "AC-scheduled-1" gives "title" in expect.rows[0] a value holding the separator of its lines, which a field split from a line never holds.',
+    ])
+    expect(messages(commandDocument([{ rows: { lines: { separator: 'tab', fields: ['id', 'title'] } }, has: [value('title', '"Hello, world"')] }]))).toEqual([])
   })
 
   test('should fail a missing that a has of the same source requires, comparing values as JSON', () => {
@@ -149,6 +175,13 @@ describe('plan:rows-fields', () => {
         'Behaviour "AC-comments-1" names "hidden" in expect.rows[0], and the resource "CommentResource" of the prop "comments" has no field "hidden" (id, body, createdAt).',
       ],
     ])
+  })
+
+  test('should read a resource with no fields as declaring none', () => {
+    const plan = document(6, [LISTED], (draft) => {
+      draft.resources.find((resource: { id: string }) => resource.id === 'resource.comment').fields = []
+    })
+    expect(findings(plan).map((entry) => entry[0])).toEqual(['plan:rows-fields'])
   })
 
   test('should not judge a path below the prop', () => {
@@ -185,7 +218,7 @@ describe('plan:rows-missing and plan:rows-given', () => {
 describe('plan:verify before it reads assertRows()', () => {
   test('should fail a behaviour that expects rows without a run', () => {
     const scan = { cases: new Map(), opaqueTitles: [], bodiless: new Map(), unparsed: [] }
-    expect(judgeBehaviourRequests(parse(document(6)), ['AC-comments-1'], scan, new Map()).unreadable).toEqual([
+    expect(judgeBehaviourRequests(parse(document(6)), ['AC-comments-1'], scan, new Map()).unreadRows).toEqual([
       '[AC-comments-1] expects rows, and this CLI does not read an assertRows() call yet',
     ])
   })

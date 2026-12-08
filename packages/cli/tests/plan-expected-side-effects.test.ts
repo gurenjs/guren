@@ -61,7 +61,7 @@ function testFile(before: string, after: string, head = HEAD): Record<string, st
 
 describe('the fake assertion check of plan:verify', () => {
   const once = planExpecting([{ element: 'event.CommentPosted' }])
-  const clean = { misses: [], unreadable: [], unasserted: [], unreadAssertions: [], unrun: [], unreadRuns: [], unordered: [], unreadOrders: [] }
+  const clean = { misses: [], unreadable: [], unasserted: [], unreadAssertions: [], unrun: [], unreadRuns: [], unordered: [], unreadOrders: [], unreadRows: [] }
 
   test('should pass a case asserting the expected event on the fake it bound before the request, or on the broadcast fake', async () => {
     expect(await judge(once, testFile('  using events = app.fakeEvents()', '  events.assertDispatched(CommentPosted)'))).toEqual(clean)

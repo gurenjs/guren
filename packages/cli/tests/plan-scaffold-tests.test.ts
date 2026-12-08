@@ -290,7 +290,7 @@ describe('plan:scaffold on a tests step', () => {
       await writeWorkspaceFiles(dir, { [TEST_FILE]: emitted(approved).file.contents })
       const carriers = new Map(IDS.map((id) => [id, [TEST_FILE]]))
 
-      expect(await readBehaviourRequests(dir, plan, IDS, { files: [TEST_FILE], carriers })).toEqual({ misses: [], unreadable: [], unasserted: [], unreadAssertions: [], unrun: [], unreadRuns: [], unordered: [], unreadOrders: [] })
+      expect(await readBehaviourRequests(dir, plan, IDS, { files: [TEST_FILE], carriers })).toEqual({ misses: [], unreadable: [], unasserted: [], unreadAssertions: [], unrun: [], unreadRuns: [], unordered: [], unreadOrders: [], unreadRows: [] })
     }
   })
 

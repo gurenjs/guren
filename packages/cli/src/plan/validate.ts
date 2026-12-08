@@ -880,6 +880,17 @@ function sameRowsSource(a: PlanRowsSource, b: PlanRowsSource): boolean {
   return canonical(a) === canonical(b)
 }
 
+/** The character `splitLine()` in `@guren/testing` splits a printed line on, for each separator. */
+const LINE_SEPARATORS = { tab: '\t', comma: ',', space: ' ' } as const
+
+/** Whether every number in a parsed JSON value is finite: `1e309` parses as `Infinity`, which `assertRows()` refuses. */
+function finiteJson(value: unknown): boolean {
+  if (typeof value === 'number') return Number.isFinite(value)
+  if (Array.isArray(value)) return value.every(finiteJson)
+  if (value !== null && typeof value === 'object') return Object.values(value).every(finiteJson)
+  return true
+}
+
 function parsedJson(text: string): unknown {
   try {
     return JSON.parse(text)
@@ -909,6 +920,10 @@ function checkRows(plan: PlanDraft, results: PlanCheckResult[]): void {
     if (behaviour.expect.redirect !== undefined) {
       fail('plan:rows-source', 'expects rows and a redirect, and a redirect carries no rows.', 'は行と転送 (redirect) の両方を期待していますが、転送のレスポンスは行を持ちません。')
     }
+    const status = behaviour.expect.status
+    if (status !== undefined && (status === 204 || status === 205 || (status >= 300 && status < 400))) {
+      fail('plan:rows-source', `expects rows and the status ${status}, and a response with that status carries no rows.`, `は行とステータス ${status} の両方を期待していますが、このステータスのレスポンスは行を持ちません。`)
+    }
 
     const seen = new Set<string>()
     for (const [position, entry] of entries.entries()) {
@@ -926,6 +941,12 @@ function checkRows(plan: PlanDraft, results: PlanCheckResult[]): void {
         const twice = row.find((pair, index) => row.findIndex((other) => other.name === pair.name) !== index)
         if (twice) fail('plan:rows-source', `names "${twice.name}" twice in the ${side} of ${label}.`, `の ${label} の ${side} に「${twice.name}」が二度あります。`)
         for (const pair of row) {
+          if (pair.name.split('.').includes('')) {
+            fail('plan:rows-source', `names "${pair.name}" in ${label}, a name with an empty segment, which assertRows() refuses.`, `の ${label} の「${pair.name}」は空の部分を含む名前で、assertRows() が受け付けません。`)
+          }
+          if (!finiteJson(parsedJson(pair.json))) {
+            fail('plan:rows-source', `gives "${pair.name}" in ${label} a number too large to read as one, which assertRows() refuses.`, `の ${label} の「${pair.name}」の値に、数として読めないほど大きい数があり、assertRows() が受け付けません。`)
+          }
           if (pair.name.split('.').includes('__proto__')) {
             fail('plan:rows-source', `names "${pair.name}" in ${label}, and a test cannot spell a __proto__ segment as a literal key.`, `の ${label} に「${pair.name}」がありますが、__proto__ を含む名前はテストのリテラルで書けません。`)
           }
@@ -935,6 +956,8 @@ function checkRows(plan: PlanDraft, results: PlanCheckResult[]): void {
               fail('plan:rows-source', `names "${pair.name}" in ${label}, which is not one of the fields of its lines (${fields.join(', ')}).`, `の ${label} の「${pair.name}」は、行のフィールド (${fields.join('、')}) にありません。`)
             } else if (typeof parsedJson(pair.json) !== 'string') {
               fail('plan:rows-source', `gives "${pair.name}" in ${label} a value that is not a string, and a field of a printed line is one.`, `の ${label} の「${pair.name}」の値が文字列ではありません。出力の行のフィールドは文字列です。`)
+            } else if ((parsedJson(pair.json) as string).includes(LINE_SEPARATORS[entry.rows.lines.separator])) {
+              fail('plan:rows-source', `gives "${pair.name}" in ${label} a value holding the separator of its lines, which a field split from a line never holds.`, `の ${label} の「${pair.name}」の値に行の区切り文字が含まれていますが、行を区切って得たフィールドに区切り文字は残りません。`)
             }
           }
         }
@@ -954,7 +977,7 @@ function checkRows(plan: PlanDraft, results: PlanCheckResult[]): void {
       if ('prop' in entry.rows && !entry.rows.prop.includes('.') && behaviour.expect.inertia !== undefined) {
         const prop = views.get(behaviour.expect.inertia)?.props.find((candidate) => candidate.name === (entry.rows as { prop: string }).prop)
         const resource = prop?.resource === undefined ? undefined : resources.get(prop.resource)
-        if (resource && resource.fields.length > 0) {
+        if (resource) {
           const declared = resource.fields.map((field) => field.name)
           for (const pair of [...(entry.has ?? []), ...(entry.missing ?? [])]) {
             const [first] = pair.name.split('.')

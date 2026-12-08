@@ -222,7 +222,7 @@ These three (`command`, `expect.exitCode`, `expect.order`) need `planVersion` `4
 
 ## Rows a list holds
 
-`expect.rows` states which rows a page, a JSON body or a command's output lists, and which it leaves out. Each entry is the object `assertRows()` takes ([Asserting Rows](./testing.md#asserting-rows)): a `rows` source from the table above, with `has`, the row the list holds, or `missing`, the row it leaves out, or both.
+`expect.rows` states which rows a page, a JSON body or a command's output lists, and which it leaves out, as the test asserts them with `assertRows()` ([Asserting Rows](./testing.md#asserting-rows)). Each entry names a `rows` source from the table above, with `has`, the row the list holds, or `missing`, the row it leaves out, or both. A row is written as named JSON values, as `expect.database` writes one, where the test passes `assertRows()` an object of the same names and values.
 
 ```json
 {
@@ -238,18 +238,19 @@ These three (`command`, `expect.exitCode`, `expect.order`) need `planVersion` `4
     "rows": [
       { "rows": { "prop": "comments" }, "has": [{ "name": "body", "json": "\"Still here\"" }] },
       { "rows": { "prop": "comments" }, "missing": [{ "name": "body", "json": "\"Spam\"" }] }
-    ]
+    ],
+    "database": [{ "table": "comments", "has": [{ "name": "body", "json": "\"Spam\"" }] }]
   }
 }
 ```
 
-An entry holds one row, as an `expect.database` entry does, so a behaviour that expects two rows listed writes two entries. A row matches when each `name` reads its `json` value, compared as JSON; a dotted name reads into the row, and a field of a printed line is a string. The checks refuse:
+An entry holds one row, as an `expect.database` entry does, so a behaviour that expects two rows listed writes two entries. A row matches when each `name` reads its `json` value, compared as JSON. On a prop or a JSON body a dotted name reads into the row; on printed lines a name is one of the `fields`, read whole, and its value is a string. The checks refuse:
 
-- a source the behaviour's target does not answer with, by the same rules as `expect.order`, and rows beside `expect.redirect`;
-- an entry with neither `has` nor `missing`, a name given twice in one row, and a name with a `__proto__` segment;
-- on printed lines, a name outside the `fields` and a value that is not a string;
+- a source the behaviour's target does not answer with, by the same rules as `expect.order`, and rows beside `expect.redirect` or a status whose response has no rows (204, 205, 3xx);
+- an entry with neither `has` nor `missing`, a name given twice in one row, a name with an empty or `__proto__` segment, and a number too large to read;
+- on printed lines, a name outside the `fields`, a value that is not a string, and a value holding the separator the line is split on;
 - a `missing` row that a `has` of the same source matches, which no response satisfies;
-- on a prop the view types with a resource, a name whose first segment is no field of that resource;
+- on a source that names a prop the view types with a resource (`"comments"`, not `"comments.data"`), a name whose first segment is no field of that resource;
 - a `missing` with no `expect.database` row stated with `has`, since a test whose row was never created passes it too.
 
 A row is only left out when the test created it, so the checks warn about `expect.rows` with an empty `given`.

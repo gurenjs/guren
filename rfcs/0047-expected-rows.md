@@ -249,6 +249,15 @@ as it does today.
 | `plan:rows-missing` | a behaviour with a `missing` and no `expect.database` entry with a non-empty `has` |
 | `plan:rows-given` (advisory) | an `expect.rows` with an empty `given` |
 
+**Amended in implementation:** `plan:rows-source` also refuses what
+`assertRows()` itself throws on or can never read: a name with an empty
+segment, a value holding a number JSON parses as `Infinity`, a printed value
+holding the separator its line is split on, and rows beside a status whose
+response carries none (204, 205, 3xx). `plan:rows-fields` reads a resource
+with no `fields` as declaring none. `plan:verify`'s interim failure has its
+own finding kind (`unreadRows`), so its reason names the missing reader
+rather than an unreadable request.
+
 `plan:rows-fields` is the one check a general condition could not have. The
 view says which resource a prop carries (`views[].props[].resource`) and the
 resource says its fields, so a pattern on `comments` that names `hidden`,
