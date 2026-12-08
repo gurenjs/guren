@@ -42,6 +42,8 @@ const REFERENCE_CARRIES_BEHAVIOUR: Record<PlanReferenceField, boolean | 'named'>
   'acceptance.sideEffects': 'named',
   // Were `commands` a section behaviours reach in general, every command of every approved plan would stop lifting to `accepted` (RFC 0046 §3).
   'acceptance.command': 'named',
+  // Inserting a row through a model checks nothing about the model (RFC 0048 §4).
+  'acceptance.seed': false,
 }
 
 /**

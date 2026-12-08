@@ -56,7 +56,10 @@ import {
   type PlanModel,
   type PlanFlowNode,
   type PlanRoute,
+  type PlanJsonValue,
+  type PlanOrder,
   type PlanRowsSource,
+  type PlanSeedRow,
   type PlanSideEffect,
 } from './schema'
 
@@ -212,6 +215,7 @@ export function validatePlan(plan: PlanDraft, app: PlanAppState): PlanCheckResul
   checkCommandBehaviours(plan, app, results)
   checkOrders(plan, results)
   checkRows(plan, results)
+  checkSeeds(plan, app, results)
   checkChangeConsistency(plan, results)
   checkEntryNames(plan, results)
   checkEnvDeclarations(plan, results)
@@ -300,6 +304,11 @@ const TITLES: Record<string, string> = {
   'plan:rows-fields': 'Plan row expectations',
   'plan:rows-missing': 'Plan row expectations',
   'plan:rows-given': 'Plan row expectations',
+  'plan:order-storage': 'Plan order expectations',
+  'plan:seed-model': 'Plan seeded rows',
+  'plan:seed-row': 'Plan seeded rows',
+  'plan:seed-values': 'Plan seeded rows',
+  'plan:seed-required': 'Plan seeded rows',
 }
 
 /** {@link TITLES} in Japanese, plus the keys that have no English title and print as the key itself. */
@@ -341,6 +350,11 @@ const TITLES_JA: Record<string, string> = {
   'plan:rows-fields': '行の期待',
   'plan:rows-missing': '行の期待',
   'plan:rows-given': '行の期待',
+  'plan:order-storage': '並び順の期待',
+  'plan:seed-model': '準備する行',
+  'plan:seed-row': '準備する行',
+  'plan:seed-values': '準備する行',
+  'plan:seed-required': '準備する行',
 }
 
 /** `result` with its Japanese replaced; `undefined` drops it, so the page falls back to the English. */
@@ -900,7 +914,32 @@ function checkOrders(plan: PlanDraft, results: PlanCheckResult[]): void {
     const twice = order.by.find((entry, index) => order.by.findIndex((other) => other.key === entry.key) !== index)
     if (twice) fail(`orders by "${twice.key}" twice.`, `は「${twice.key}」での並びを二度書いています。`)
 
-    if (behaviour.given.length === 0) {
+    // A primary key is unique, so an order whose first key is it ascending is decided by it alone.
+    if (order.by[0].key === 'id' && order.by[0].direction === 'asc') {
+      results.push(finding('plan:order-storage', 'warn', `Behaviour "${behaviour.id}" orders by id ascending, the order SQLite stores such a table in, so its test passes with the sort removed whatever order its rows are inserted in.`, {
+        elementId: behaviour.id,
+        section: 'acceptance',
+        suggestion: 'Order by a column the plan states, such as createdAt, with id after it to break ties.',
+        ja: {
+          message: `振る舞い「${behaviour.id}」は id の昇順で並べます。SQLite はこの順で表を保存するので、行をどの順で入れても、並べ替えを消したままテストが通ります。`,
+          suggestion: 'createdAt のように計画が書く列で並べ、同じ値の行は id で並べてください。',
+        },
+      }))
+    }
+
+    if (behaviour.seed !== undefined) {
+      for (const [message, ja] of seededOrderProblems(behaviour, order)) {
+        results.push(finding('plan:order-given', 'warn', `Behaviour "${behaviour.id}" ${message}`, {
+          elementId: behaviour.id,
+          section: 'acceptance',
+          suggestion: 'Seed the rows in another order than the expected one, with a tie on every key before the last.',
+          ja: {
+            message: `振る舞い「${behaviour.id}」${ja}`,
+            suggestion: '期待する順とは別の順で行を準備し、最後のキーより前の各キーが同じ値になる組を含めてください。',
+          },
+        }))
+      }
+    } else if (behaviour.given.length === 0) {
       results.push(finding('plan:order-given', 'warn', `Behaviour "${behaviour.id}" expects an order and gives no rows; a test passes an order only on rows that could have broken it.`, {
         elementId: behaviour.id,
         section: 'acceptance',
@@ -1029,11 +1068,12 @@ function checkRows(plan: PlanDraft, results: PlanCheckResult[]): void {
       }
     }
 
-    if (entries.some((entry) => entry.missing !== undefined) && !(behaviour.expect.database ?? []).some((entry) => (entry.has ?? []).length > 0)) {
-      fail('plan:rows-missing', 'expects rows to be left out and states no database row with has, so its test passes whether or not that row was ever created.', 'は行が除かれることを期待していますが、has を持つ expect.database がないため、その行がそもそも作られなくてもテストが通ります。')
+    const unseeded = entries.flatMap((entry) => entry.missing ?? []).length > 0 && entries.some((entry) => entry.missing !== undefined && !seedsRow(behaviour, entry.missing))
+    if (unseeded && !(behaviour.expect.database ?? []).some((entry) => (entry.has ?? []).length > 0)) {
+      fail('plan:rows-missing', 'expects rows to be left out and neither seeds them nor states a database row with has, so its test passes whether or not that row was ever created.', 'は行が除かれることを期待していますが、その行を準備 (seed) しておらず、has を持つ expect.database もないため、その行がそもそも作られなくてもテストが通ります。')
     }
 
-    if (behaviour.given.length === 0) {
+    if (behaviour.given.length === 0 && behaviour.seed === undefined) {
       results.push(finding('plan:rows-given', 'warn', `Behaviour "${behaviour.id}" expects rows and gives no setup; a test can only show which rows are listed on rows it created.`, {
         elementId: behaviour.id,
         section: 'acceptance',
@@ -1044,6 +1084,153 @@ function checkRows(plan: PlanDraft, results: PlanCheckResult[]): void {
         },
       }))
     }
+  }
+}
+
+/** Whether a seeded row carries every name and value of `row`, as a `missing` row of `expect.rows` names them. */
+function seedsRow(behaviour: PlanAcceptance, row: ReadonlyArray<PlanJsonValue>): boolean {
+  return (behaviour.seed ?? []).some((seeded) =>
+    row.every((pair) => (seeded.values ?? []).some((value) => value.name === pair.name && sameJsonValue(parsedJson(value.json), parsedJson(pair.json)))),
+  )
+}
+
+/**
+ * What the seed of an ordered behaviour leaves untested (RFC 0048 §2): the rows of the model whose
+ * rows carry the first key, as listed, already in the expected order, or with no tie on a key before
+ * the last. An `id` no row states is its insertion order. Keys the rows do not all carry are not judged.
+ */
+function seededOrderProblems(behaviour: PlanAcceptance, order: PlanOrder): Array<[string, string]> {
+  const rows = behaviour.seed ?? []
+  const first = order.by[0].key
+  const carries = (row: PlanSeedRow, key: string): boolean => key === 'id' || (row.values ?? []).some((value) => value.name === key)
+  const model = rows.find((row) => carries(row, first) && (first !== 'id' || rows.some((other) => other !== row && other.model === row.model)))?.model
+  if (model === undefined) return []
+  const ordered = rows.filter((row) => row.model === model)
+  if (ordered.length < 2) return [['seeds one row of the ordered model, and an order shows only between two.', 'が準備する並べる対象の行は 1 行だけで、並び順は 2 行以上で初めて確かめられます。']]
+  if (!order.by.every((entry) => ordered.every((row) => carries(row, entry.key)))) return []
+
+  const keyOf = (row: PlanSeedRow, index: number, entry: PlanOrder['by'][number]): unknown => {
+    const stated = (row.values ?? []).find((value) => value.name === entry.key)
+    const value = stated === undefined ? index + 1 : parsedJson(stated.json)
+    return entry.as === 'number' && typeof value === 'string' && value.trim() !== '' ? Number(value) : value
+  }
+  const tuples = ordered.map((row, index) => order.by.map((entry) => keyOf(row, index, entry)))
+  const comparable = order.by.every((_, position) => {
+    const kinds = new Set(tuples.map((tuple) => typeof tuple[position]))
+    return kinds.size === 1 && (kinds.has('number') || kinds.has('string')) && tuples.every((tuple) => !(typeof tuple[position] === 'number' && Number.isNaN(tuple[position])))
+  })
+  if (!comparable) return []
+
+  const problems: Array<[string, string]> = []
+  const compare = (a: unknown[], b: unknown[]): number => {
+    for (const [position, entry] of order.by.entries()) {
+      const left = a[position] as number | string
+      const right = b[position] as number | string
+      if (left === right) continue
+      return (left < right ? -1 : 1) * (entry.direction === 'asc' ? 1 : -1)
+    }
+    return 0
+  }
+  if (tuples.every((tuple, index) => index === 0 || compare(tuples[index - 1], tuple) <= 0)) {
+    problems.push(['seeds the rows of the ordered model already in the expected order, so its test passes with the sort removed.', 'は並べる対象の行を、期待する順のまま準備しています。並べ替えを消してもテストが通ります。'])
+  }
+  for (let depth = 1; depth < order.by.length; depth += 1) {
+    const tied = tuples.some((tuple, index) => tuples.some((other, at) => at > index && tuple.slice(0, depth).every((value, position) => value === other[position])))
+    if (!tied) {
+      const keys = order.by.slice(0, depth).map((entry) => entry.key).join(', ')
+      problems.push([`seeds no two rows equal on ${keys}, so the key "${order.by[depth].key}" decides nothing in its test.`, `は ${keys} が同じ値になる 2 行を準備していないので、テストでキー「${order.by[depth].key}」が並びを決める場面がありません。`])
+    }
+  }
+  return problems
+}
+
+/** `published_at` read as `publishedAt`: the attribute a seed names when it copies an SQL name. */
+function camelCase(name: string): string {
+  return name.replace(/_([a-z0-9])/g, (_match, letter: string) => letter.toUpperCase())
+}
+
+/**
+ * A behaviour's `seed` (RFC 0048 §2): rows of a root model of the plan, each name once, references to
+ * earlier rows only, attributes the model plans or the application's schema declares, and the columns
+ * a row cannot be inserted without. The model reference itself is `plan:reference`'s.
+ */
+function checkSeeds(plan: PlanDraft, app: PlanAppState, results: PlanCheckResult[]): void {
+  const models = new Map(plan.models.map((model) => [model.id, model]))
+  for (const behaviour of plan.tasks.flatMap((task) => task.acceptance)) {
+    if (behaviour.seed === undefined) continue
+    const report = (code: 'plan:seed-model' | 'plan:seed-row' | 'plan:seed-values' | 'plan:seed-required', status: 'fail' | 'warn', message: string, ja: string, suggestion?: [string, string]): void => {
+      results.push(finding(code, status, `Behaviour "${behaviour.id}" ${message}`, {
+        elementId: behaviour.id,
+        section: 'acceptance',
+        ...(suggestion ? { suggestion: suggestion[0] } : {}),
+        ja: { message: `振る舞い「${behaviour.id}」${ja}`, ...(suggestion ? { suggestion: suggestion[1] } : {}) },
+      }))
+    }
+    const named = new Set<string>()
+    for (const row of behaviour.seed) {
+      if (named.has(row.as)) report('plan:seed-row', 'fail', `seeds two rows named "${row.as}".`, `は「${row.as}」という名前の行を 2 つ準備しています。`)
+      for (const ref of row.refs ?? []) {
+        if (!named.has(ref.row)) {
+          report('plan:seed-row', 'fail', `sets "${ref.name}" of the row "${row.as}" from the row "${ref.row}", which is not seeded before it.`, `の行「${row.as}」は「${ref.name}」を行「${ref.row}」から取りますが、その行はこれより前に準備されていません。`)
+        }
+      }
+      const attributes = [...(row.values ?? []).map((value) => value.name), ...(row.refs ?? []).map((ref) => ref.name)]
+      const twice = attributes.find((name, index) => attributes.indexOf(name) !== index)
+      if (twice) report('plan:seed-row', 'fail', `sets "${twice}" of the row "${row.as}" twice.`, `の行「${row.as}」は「${twice}」を二度設定しています。`)
+      named.add(row.as)
+
+      const model = models.get(row.model)
+      if (model === undefined) continue
+      if (model.module !== undefined) {
+        report('plan:seed-model', 'fail', `seeds the row "${row.as}" of ${model.name}, a model of the module ${model.module}, and a seed names root models only.`, `の行「${row.as}」はモジュール ${model.module} のモデル ${model.name} の行です。準備できるのはルートのモデルだけです。`)
+        continue
+      }
+      checkSeedAttributes(row, model, attributes, app, report)
+    }
+  }
+}
+
+function checkSeedAttributes(
+  row: PlanSeedRow,
+  model: PlanModel,
+  attributes: string[],
+  app: PlanAppState,
+  report: (code: 'plan:seed-values' | 'plan:seed-required', status: 'fail' | 'warn', message: string, ja: string, suggestion?: [string, string]) => void,
+): void {
+  const planned = model.columns.filter((column) => column.change.kind !== 'drop')
+  const added = model.change.kind === 'add'
+  const lookup = columnTargets(model)[0]?.table?.lookup ?? model.table
+  const table = added || isUnreadable(app.tables) ? undefined : findTable(app.tables, lookup, null)
+  if (!added && isUnreadable(app.tables)) {
+    report('plan:seed-values', 'warn', `seeds the row "${row.as}" of ${model.name}, and the application's tables could not be read to check its attributes: ${app.tables.unreadable}`, `の行「${row.as}」は ${model.name} の行ですが、アプリの表を読めず、属性を確かめられませんでした: ${app.tables.unreadable}`)
+    return
+  }
+  if (!added && table === undefined) {
+    report('plan:seed-values', 'warn', `seeds the row "${row.as}" of ${model.name}, and the table "${lookup}" was not found in the application to check its attributes.`, `の行「${row.as}」は ${model.name} の行ですが、表「${lookup}」がアプリに見つからず、属性を確かめられませんでした。`)
+    return
+  }
+  const dropped = new Set(model.columns.filter((column) => column.change.kind === 'drop').map((column) => column.name))
+  const known = new Set([...planned.map((column) => column.name), ...(table?.columns ?? []).filter((name) => !dropped.has(name))])
+  for (const name of attributes) {
+    if (known.has(name)) continue
+    const sqlName = planned.find((column) => column.columnName === name)?.name ?? (known.has(camelCase(name)) ? camelCase(name) : undefined)
+    const status = table?.opaqueColumns ? 'warn' : 'fail'
+    report(
+      'plan:seed-values',
+      status,
+      `sets "${name}" on the row "${row.as}", and ${model.name} has no such attribute${table?.opaqueColumns ? ' the schema reader could see' : ''}.`,
+      `の行「${row.as}」は「${name}」を設定しますが、${model.name} にその属性${table?.opaqueColumns ? 'はスキーマの読み取りで見つかり' : 'があり'}ません。`,
+      sqlName === undefined ? undefined : [`A seed names attributes, not SQL columns: write "${sqlName}".`, `seed は SQL の列名ではなく属性名で書きます。「${sqlName}」と書いてください。`],
+    )
+  }
+
+  const set = new Set(attributes)
+  const required = added
+    ? planned.filter((column) => !column.nullable && column.default === undefined && !(column.primaryKey && column.type === 'integer')).map((column) => column.name)
+    : (table?.required ?? []).filter((name) => !dropped.has(name) && !planned.some((column) => column.name === name && (column.nullable || column.default !== undefined)))
+  for (const name of required) {
+    if (set.has(name)) continue
+    report('plan:seed-required', 'warn', `seeds the row "${row.as}" without "${name}", which ${model.name} cannot be inserted without; its scaffolded test leaves the value to be written.`, `の行「${row.as}」は「${name}」を設定していませんが、${model.name} はこの値なしでは挿入できません。雛形のテストでは、この値は手で書く箇所として残ります。`)
   }
 }
 

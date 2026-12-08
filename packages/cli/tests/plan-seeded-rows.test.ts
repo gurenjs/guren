@@ -1,0 +1,214 @@
+import { describe, expect, test } from 'bun:test'
+
+import { listPlanReferences } from '../src/plan/references'
+import { emitPlanTests } from '../src/plan/scaffold-tests'
+import { PlanDraftSchema, type PlanDraft } from '../src/plan/schema'
+import { derivePlanTasks, listPlanSteps } from '../src/plan/tasks'
+import { validatePlan } from '../src/plan/validate'
+import { versionFor } from '../src/plan/version'
+import { loadCommentsPlan, planAppState, type PlanAppStateInput } from './plan-fixture'
+
+/** The rows a behaviour seeds (RFC 0048 §1): plan version 7. */
+const value = (name: string, json: string): { name: string; json: string } => ({ name, json })
+const POST = { as: 'post', model: 'model.post', values: [value('title', '"First"')] }
+const COMMENT = { as: 'note', model: 'model.comment', values: [value('body', '"Hello"')], refs: [{ name: 'postId', row: 'post' }] }
+
+/** The comments fixture at `version`, its first behaviour seeding `seed`, and whatever `edit` changes. */
+function document(version: number, seed: unknown[] | undefined = [POST, COMMENT], edit: (plan: Record<string, any>) => void = () => {}): Record<string, any> {
+  const plan = { ...structuredClone(loadCommentsPlan()), planVersion: version } as Record<string, any>
+  if (seed !== undefined) plan.tasks[0].acceptance[0].seed = seed
+  edit(plan)
+  return plan
+}
+
+/** The first behaviour expecting the comments of the post page in `by` order, with `seed`. */
+function ordered(seed: unknown[] | undefined, by: unknown[], given: string[] = []): Record<string, any> {
+  return document(7, seed, (plan) => {
+    const behaviour = plan.tasks[0].acceptance[0]
+    behaviour.given = given
+    behaviour.route = 'route.posts.show'
+    behaviour.input = undefined
+    behaviour.expect = { status: 200, inertia: 'view.posts.show', order: { rows: { prop: 'comments' }, by } }
+  })
+}
+
+const parse = (input: Record<string, unknown>): PlanDraft => PlanDraftSchema.parse(input)
+const issues = (input: Record<string, unknown>): string[] => {
+  const parsed = PlanDraftSchema.safeParse(input)
+  return parsed.success ? [] : parsed.error.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`)
+}
+const findings = (input: Record<string, unknown>, keys: string[], app: PlanAppStateInput = {}): Array<[string, string, string]> =>
+  validatePlan(parse(input), planAppState(app))
+    .filter((result) => keys.includes(result.key))
+    .map((result) => [result.key, result.status, result.message])
+const SEED_KEYS = ['plan:seed-model', 'plan:seed-row', 'plan:seed-values', 'plan:seed-required']
+
+describe('the plan schema at version 7', () => {
+  test('should refuse seed below version 7, naming what needs it', () => {
+    expect(issues(document(6))).toEqual(['tasks.acceptance.seed: needs planVersion 7'])
+  })
+
+  test('should read a version 7 plan, and leave a behaviour that seeds nothing without the member', () => {
+    expect(parse(document(7)).tasks[0]?.acceptance[0]?.seed).toEqual([POST, COMMENT])
+    expect('seed' in (parse(document(7, undefined)).tasks[0]?.acceptance[0] ?? {})).toBe(false)
+  })
+
+  test('should refuse an empty seed, a row name that is no identifier, and empty values', () => {
+    expect(issues(document(7, [])).length).toBeGreaterThan(0)
+    expect(issues(document(7, [{ ...POST, as: 'the post' }])).length).toBeGreaterThan(0)
+    expect(issues(document(7, [{ ...POST, values: [] }])).length).toBeGreaterThan(0)
+    expect(issues(document(7, [{ ...POST, values: [value('title', 'not json')] }])).length).toBeGreaterThan(0)
+  })
+
+  test('should move a plan up to version 7 for seed, never down', () => {
+    expect(versionFor({ tasks: [{ acceptance: [{ seed: [POST], expect: {} }] }] }, 1)).toBe(7)
+    expect(versionFor({ tasks: [{ acceptance: [{ expect: { rows: [] } }] }] }, 1)).toBe(6)
+  })
+})
+
+describe('the seed reference', () => {
+  test('should name each seeded row\'s model, and report one the plan does not declare', () => {
+    const references = listPlanReferences(parse(document(7)))
+      .filter((reference) => reference.field === 'acceptance.seed')
+      .map((reference) => [reference.from.id, reference.to, reference.label])
+    expect(references).toEqual([
+      ['AC-comments-1', 'model.post', 'The model of seeded row "post"'],
+      ['AC-comments-1', 'model.comment', 'The model of seeded row "note"'],
+    ])
+    const dangling = validatePlan(parse(document(7, [{ ...POST, model: 'model.ghost' }])), planAppState()).filter((result) => result.key === 'plan:reference')
+    expect(dangling.map((result) => result.status)).toEqual(['fail'])
+  })
+
+  test('should leave the derived steps as they were without a seed', () => {
+    const steps = (input: Record<string, unknown>): string[] => listPlanSteps(derivePlanTasks(parse(input))).map(({ step }) => step.id)
+    expect(steps(document(7))).toEqual(steps(document(6, undefined)))
+  })
+})
+
+describe('plan:seed-row', () => {
+  test('should refuse a name seeded twice, a reference to a row seeded later, and an attribute set twice', () => {
+    expect(findings(document(7, [POST, { ...POST, values: [value('title', '"Again"')] }]), SEED_KEYS)).toEqual([
+      ['plan:seed-row', 'fail', 'Behaviour "AC-comments-1" seeds two rows named "post".'],
+    ])
+    expect(findings(document(7, [COMMENT, POST]), SEED_KEYS)).toEqual([
+      ['plan:seed-row', 'fail', 'Behaviour "AC-comments-1" sets "postId" of the row "note" from the row "post", which is not seeded before it.'],
+    ])
+    expect(findings(document(7, [POST, { ...COMMENT, values: [value('body', '"Hi"'), value('postId', '1')] }]), SEED_KEYS)).toEqual([
+      ['plan:seed-row', 'fail', 'Behaviour "AC-comments-1" sets "postId" of the row "note" twice.'],
+    ])
+  })
+})
+
+describe('plan:seed-model', () => {
+  test('should refuse a row of a module\'s model', () => {
+    const input = document(7, [POST], (plan) => { plan.models[0].module = 'billing' })
+    expect(findings(input, ['plan:seed-model'])).toEqual([
+      ['plan:seed-model', 'fail', 'Behaviour "AC-comments-1" seeds the row "post" of Post, a model of the module billing, and a seed names root models only.'],
+    ])
+  })
+})
+
+describe('plan:seed-values', () => {
+  test('should pass attributes the plan declares or the application\'s table has', () => {
+    expect(findings(document(7), ['plan:seed-values'])).toEqual([])
+  })
+
+  test('should refuse an attribute an added model does not plan, and suggest the attribute for an SQL name', () => {
+    const result = validatePlan(parse(document(7, [POST, { ...COMMENT, values: [value('body', '"Hi"'), value('created_at', '"2099-01-01T00:00:00.000Z"')] }])), planAppState()).filter((entry) => entry.key === 'plan:seed-values')
+    expect(result.map((entry) => [entry.status, entry.message, entry.suggestion])).toEqual([
+      ['fail', 'Behaviour "AC-comments-1" sets "created_at" on the row "note", and Comment has no such attribute.', 'A seed names attributes, not SQL columns: write "createdAt".'],
+    ])
+  })
+
+  test('should refuse an attribute an existing table lacks, and only warn when the reader could not see every column', () => {
+    const extra = [{ ...POST, values: [value('subtitle', '"x"')] }]
+    expect(findings(document(7, extra), ['plan:seed-values']).map(([, status]) => status)).toEqual(['fail'])
+    const opaque = [{ identifier: 'posts', tableName: 'posts', columns: ['id', 'title'], opaqueColumns: true as const }]
+    expect(findings(document(7, extra), ['plan:seed-values'], { tables: opaque }).map(([, status]) => status)).toEqual(['warn'])
+  })
+
+  test('should warn when the application\'s tables cannot be read or the table is not found', () => {
+    expect(findings(document(7, [POST]), ['plan:seed-values'], { tables: { unreadable: 'no schema' } })).toEqual([
+      ['plan:seed-values', 'warn', 'Behaviour "AC-comments-1" seeds the row "post" of Post, and the application\'s tables could not be read to check its attributes: no schema'],
+    ])
+    expect(findings(document(7, [POST]), ['plan:seed-values'], { tables: [] }).map(([, status]) => status)).toEqual(['warn'])
+  })
+})
+
+describe('plan:seed-required', () => {
+  test('should name an added model\'s column with no null and no default the row leaves out, but not a generated key', () => {
+    expect(findings(document(7, [POST, { as: 'note', model: 'model.comment', refs: [{ name: 'postId', row: 'post' }] }]), ['plan:seed-required'])).toEqual([
+      ['plan:seed-required', 'warn', 'Behaviour "AC-comments-1" seeds the row "note" without "body", which Comment cannot be inserted without; its scaffolded test leaves the value to be written.'],
+    ])
+  })
+
+  test('should name a column the application\'s table requires', () => {
+    const tables = [{ identifier: 'posts', tableName: 'posts', columns: ['id', 'title', 'slug'], required: ['title', 'slug'] }]
+    expect(findings(document(7, [POST]), ['plan:seed-required'], { tables }).map(([, , message]) => message)).toEqual([
+      'Behaviour "AC-comments-1" seeds the row "post" without "slug", which Post cannot be inserted without; its scaffolded test leaves the value to be written.',
+    ])
+  })
+})
+
+describe('the order checks with a seed', () => {
+  const comment = (as: string, at: string): Record<string, unknown> => ({ as, model: 'model.comment', values: [value('body', `"${as}"`), value('createdAt', `"${at}"`)], refs: [{ name: 'postId', row: 'post' }] })
+  const BY = [{ key: 'createdAt', direction: 'asc' }, { key: 'id', direction: 'asc', as: 'number' }]
+  const KEYS = ['plan:order-given', 'plan:order-storage']
+
+  test('should pass rows seeded out of the expected order with a tie on the first key', () => {
+    const seed = [POST, comment('late', '2099-03-02T00:00:00.000Z'), comment('earlyA', '2099-03-01T00:00:00.000Z'), comment('earlyB', '2099-03-01T00:00:00.000Z')]
+    expect(findings(ordered(seed, BY), KEYS)).toEqual([])
+  })
+
+  test('should warn about rows seeded in the expected order, and about a key no tie exercises', () => {
+    const seed = [POST, comment('first', '2099-03-01T00:00:00.000Z'), comment('second', '2099-03-02T00:00:00.000Z')]
+    expect(findings(ordered(seed, BY), KEYS).map(([key, , message]) => [key, message])).toEqual([
+      ['plan:order-given', 'Behaviour "AC-comments-1" seeds the rows of the ordered model already in the expected order, so its test passes with the sort removed.'],
+      ['plan:order-given', 'Behaviour "AC-comments-1" seeds no two rows equal on createdAt, so the key "id" decides nothing in its test.'],
+    ])
+  })
+
+  test('should warn about a single row of the ordered model', () => {
+    expect(findings(ordered([POST, comment('only', '2099-03-01T00:00:00.000Z')], BY), KEYS).map(([, , message]) => message)).toEqual([
+      'Behaviour "AC-comments-1" seeds one row of the ordered model, and an order shows only between two.',
+    ])
+  })
+
+  test('should warn about an order by id ascending, which SQLite returns with no sort, and read unstated ids as the insertion order', () => {
+    const seed = [POST, comment('a', '2099-03-01T00:00:00.000Z'), comment('b', '2099-03-02T00:00:00.000Z')]
+    expect(findings(ordered(seed, [{ key: 'id', direction: 'asc', as: 'number' }]), KEYS).map(([key]) => key)).toEqual(['plan:order-storage', 'plan:order-given'])
+    expect(findings(ordered(seed, [{ key: 'id', direction: 'desc', as: 'number' }]), KEYS)).toEqual([])
+  })
+
+  test('should keep the prose rule for a behaviour with no seed', () => {
+    expect(findings(ordered(undefined, BY), KEYS).map(([key]) => key)).toEqual(['plan:order-given'])
+    expect(findings(ordered(undefined, BY, ['comments out of order']), KEYS)).toEqual([])
+  })
+})
+
+describe('plan:rows-missing with a seed', () => {
+  test('should accept a left-out row the behaviour seeds, without a database row', () => {
+    const input = document(7, [POST, { ...COMMENT, values: [value('body', '"Spam"')] }], (plan) => {
+      const behaviour = plan.tasks[0].acceptance[0]
+      behaviour.route = 'route.posts.show'
+      behaviour.input = undefined
+      behaviour.expect = { status: 200, inertia: 'view.posts.show', rows: [{ rows: { prop: 'comments' }, missing: [value('body', '"Spam"')] }] }
+    })
+    expect(findings(input, ['plan:rows-missing', 'plan:rows-given'])).toEqual([])
+    const unseeded = structuredClone(input)
+    unseeded.tasks[0].acceptance[0].seed = [POST]
+    expect(findings(unseeded, ['plan:rows-missing']).map(([, status]) => status)).toEqual(['fail'])
+  })
+})
+
+describe('the tests skeleton of a seeded behaviour', () => {
+  test('should leave each seeded row to a given() call until the scaffold writes it', () => {
+    const plan = parse(document(7))
+    const derivation = derivePlanTasks(plan)
+    const found = listPlanSteps(derivation).find(({ step }) => step.kind === 'tests' && step.acceptanceIds.includes('AC-comments-1'))!
+    const output = emitPlanTests(plan, derivation, found.task, found.step, { slug: 'comments', planFile: 'comments.plan.json' }, { entry: 'src/app.ts', modelFiles: { Comment: 'app/Models/Comment.ts', Post: 'app/Models/Post.ts' } })
+    const contents = output.file.contents
+    expect(contents).toContain('given(\'the model.post row "post" with title = "First"\')')
+    expect(contents).toContain('given(\'the model.comment row "note" with body = "Hello", postId = post.id\')')
+  })
+})

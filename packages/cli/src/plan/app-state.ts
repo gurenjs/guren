@@ -84,6 +84,10 @@ export interface PlanAppTable {
   tableName?: string
   /** Model property names, a lower bound for {@link COLUMNS_ARE_A_LOWER_BOUND}. */
   columns: string[]
+  /** Columns a row cannot be inserted without: `NOT NULL`, no default the schema states, not a generated integer key. */
+  required?: string[]
+  /** Set when a column went unreported or its options were not read, so an absent name is unconfirmed. */
+  opaqueColumns?: true
 }
 
 /** The table `name` means in one app root: a plan names a table by identifier or SQL name alike. */
@@ -400,10 +404,21 @@ async function tableSection(cwd: string, roots: ReadonlyArray<AppRoot>): Promise
     return { unreadable: `${schemaPathFor(root.module)} declared no table this parser could read` }
   }
 
-  return parsed.map((table) => ({
-    identifier: table.identifier,
-    tableName: table.tableName,
-    module: table.module,
-    columns: table.columns.map((column) => column.name),
-  }))
+  return parsed.map((table) => {
+    const opaque = table.opaqueColumns === true || table.columns.some((column) => column.opaqueBuilder || column.opaqueOptions)
+    const required = table.columns
+      .filter((column) => column.notNull && column.default === undefined && column.runtimeDefault === undefined)
+      .filter((column) => !column.opaqueBuilder && !column.opaqueOptions)
+      // An integer primary key is generated on insert: SQLite's rowid, a serial or an identity column.
+      .filter((column) => !(column.primaryKey && /int|serial/i.test(column.type ?? '')))
+      .map((column) => column.name)
+    return {
+      identifier: table.identifier,
+      tableName: table.tableName,
+      module: table.module,
+      columns: table.columns.map((column) => column.name),
+      ...(required.length > 0 ? { required } : {}),
+      ...(opaque ? { opaqueColumns: true as const } : {}),
+    }
+  })
 }

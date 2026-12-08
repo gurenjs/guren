@@ -165,13 +165,13 @@ approval, as the other §2 checks do.
 
 | Key | Status | When |
 | --- | --- | --- |
-| `plan:seed-model` | fail | `model` names no element of `models` |
+| `plan:seed-model` | fail | ~~`model` names no element of `models`~~ **Amended in implementation:** the row is of a module's model; a `model` naming no element of `models` is the `plan:reference` failure every reference gets |
 | `plan:seed-row` | fail | an `as` repeats in one behaviour, or a ref names no earlier row |
 | `plan:seed-values` | fail | a value or ref names an attribute the model neither plans nor has in the app's schema, with the attribute's name suggested when the text is its SQL column name; warn when the schema cannot be read |
 | `plan:seed-required` | warn | a column the app's schema declares `NOT NULL` with no default is set by no value and no ref; the scaffold leaves it to an `unwritten()` call |
 | `plan:seed-actor` | warn | the actor names a row whose model is not the model of the application's auth provider, read from the introspected manifest; nothing when that provider is `custom` or the application is not read |
 | `plan:order-given` | warn | (changed) with a seed, the rows of the ordered model are already in the expected order as listed, or no pair ties on a key before the last |
-| `plan:order-storage` | warn | the last deciding key of an order is the primary key ascending: a missing sort returns that order on SQLite (Problem) |
+| `plan:order-storage` | warn | ~~the last deciding key of an order is the primary key ascending~~ **Amended in implementation:** the first key of an order is `id` ascending, which then decides the order alone: a missing sort returns that order on SQLite (Problem). A tie-break on `id` after another key is left alone, since the order it completes is still observable |
 | `plan:rows-missing` | fail | (changed) a `missing` row matches no seeded row, and no `expect.database` row of the behaviour has it after the request |
 | `plan:seed-model-unwaited` | warn | a route behaviour's task comes before a task that adds or alters a model the behaviour seeds (§4) |
 
@@ -248,8 +248,9 @@ test (Non-goals).
 ### Phasing
 
 - **M1:** the schema, version 7, the reference, and the checks of §2.
+  **Amended in implementation:** `plan:seed-actor` and `plan:seed-model-unwaited` move to M3. The plan's checks do not introspect the application, so the actor check would never fire in M1, and the placement warning belongs with the placement rule. Until M2, the tests skeleton writes each seeded row as a `given()` call that throws.
 - **M2:** the scaffold of §3.
-- **M3:** task placement and the narrowed `command-reads-unstated` note of §4.
+- **M3:** task placement and the narrowed `command-reads-unstated` note of §4, with `plan:seed-model-unwaited`, and `plan:seed-actor` with the introspection it reads.
 - **M4:** the measurement below.
 
 ### How this is measured

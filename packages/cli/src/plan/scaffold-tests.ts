@@ -373,7 +373,7 @@ class TestsEmitter {
       return ''
     }
     const lines: string[] = []
-    for (const setup of behaviour.given) lines.push(this.given(setup))
+    for (const setup of setupPrompts(behaviour)) lines.push(this.given(setup))
     const reason = read.module !== undefined
       ? `it is written into the module ${read.module}, whose kernel a root test does not import`
       : !this.generatesHere(behaviour.command)
@@ -418,7 +418,7 @@ class TestsEmitter {
     }
 
     this.usesClient = true
-    for (const setup of behaviour.given) lines.push(this.given(setup))
+    for (const setup of setupPrompts(behaviour)) lines.push(this.given(setup))
     const user = this.needsUser(behaviour, route)
     if (user) lines.push(this.given(`the actor: ${behaviour.actor}`, { name: 'actor', type: 'object' }))
     const path = new RequestPath(this.taken)
@@ -598,6 +598,15 @@ function writeTests(plan: PlanDraft, derivation: PlanTaskDerivation, task: PlanD
   const wanted = new Set(step.acceptanceIds)
   const behaviours = plan.tasks.flatMap((intent) => intent.acceptance).filter((behaviour) => wanted.has(behaviour.id))
   return { emitter, wanted, behaviours, tests: behaviours.map((behaviour) => emitter.test(behaviour)) }
+}
+
+/** The prose setup, then each seeded row as a sentence: the scaffold writes no insert until RFC 0048 M2, so a row is a `given()` too. */
+function setupPrompts(behaviour: PlanAcceptance): string[] {
+  const rows = (behaviour.seed ?? []).map((row) => {
+    const values = [...(row.values ?? []).map((value) => `${value.name} = ${value.json}`), ...(row.refs ?? []).map((ref) => `${ref.name} = ${ref.row}.${ref.column ?? 'id'}`)]
+    return `the ${row.model} row "${row.as}"${values.length > 0 ? ` with ${values.join(', ')}` : ''}`
+  })
+  return [...behaviour.given, ...rows]
 }
 
 /**
