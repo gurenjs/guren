@@ -293,12 +293,17 @@ function option(args: string[], name: string): string | undefined {
 
 const [command, ...args] = process.argv.slice(2)
 if (command === 'measure') {
-  measure(resolve(option(args, '--out') ?? join(tmpdir(), 'guren-perf-baseline.json')))
+  const out = option(args, '--out')
+  if (!out) {
+    console.error('usage: perf-baseline.ts measure --out <file>')
+    process.exit(2)
+  }
+  measure(resolve(out))
 } else if (command === 'compare') {
   const current = option(args, '--current')
   if (!current) throw new Error('compare needs --current <file>')
   process.exitCode = compare(option(args, '--previous'), current, option(args, '--summary'), args.includes('--allow-increase'))
 } else {
-  console.error('usage: perf-baseline.ts measure [--out <file>] | compare --previous <file> --current <file> [--summary <file>] [--allow-increase]')
+  console.error('usage: perf-baseline.ts measure --out <file> | compare --previous <file> --current <file> [--summary <file>] [--allow-increase]')
   process.exitCode = 2
 }
