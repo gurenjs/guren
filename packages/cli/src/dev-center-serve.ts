@@ -14,7 +14,7 @@ import { cliEntry, ownCliVersion } from './cli-entry'
 import { createDevCenterHandler } from './dev-center'
 import { decisionsOff, startDecisionsListener, type DecisionsListener } from './dev-center-decisions'
 import { appendDecision, DECISIONS_LOG_FILE, DEV_CENTER_DIR, stateDir } from './dev-center-dir'
-import { boardRoute, DECISIONS_JSON_PATH, reviewRoute } from './dev-center-links'
+import { boardRoute, DECISIONS_JSON_PATH, reviewRoute, walkRoute } from './dev-center-links'
 import { withFileLock } from './file-lock'
 import { isLoopbackAddress, isLoopbackHostname } from './loopback-address'
 
@@ -100,11 +100,11 @@ export function guardDevCenterRequest(request: Request, server: PeerServer, iden
   }
   if (!url.pathname.startsWith('/_guren')) return refuse(404, 'not-found', 'The Dev Center serves /_guren only.')
   if (request.method === 'POST') {
-    const write = reviewRoute(url.pathname)?.resource === 'feedback' || boardRoute(url.pathname)?.resource === 'ops'
-    if (!write) return refuse(405, 'method', 'Only the review feedback and board edits are written here.')
+    const write = reviewRoute(url.pathname)?.resource === 'feedback' || boardRoute(url.pathname)?.resource === 'ops' || walkRoute(url.pathname)?.resource === 'build'
+    if (!write) return refuse(405, 'method', 'Only the review feedback, board edits and walk builds are written here.')
     if (origin !== url.origin) return refuse(403, 'cross-origin', 'Writes are accepted from the Dev Center page only.')
   } else if (request.method !== 'GET') {
-    return refuse(405, 'method', 'The Dev Center answers GET, and POST for its two writes.')
+    return refuse(405, 'method', 'The Dev Center answers GET, and POST for its writes.')
   }
   return handler.fetch(request)
 }

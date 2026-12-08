@@ -209,6 +209,23 @@ describe('DrizzleAdapter', () => {
       expect(result).toBeNull()
     })
 
+    it('limits the select to one row', async () => {
+      const limits: number[] = []
+      const chain = {
+        where: () => chain,
+        limit: (value: number) => {
+          limits.push(value)
+          return chain
+        },
+        all: async () => [{ id: 1, name: 'Alice', email: null }],
+      }
+      DrizzleAdapter.configure({ select: () => ({ from: () => chain }) } as never)
+
+      await DrizzleAdapter.findUnique(createMockTable(), { name: 'Alice' })
+
+      expect(limits).toEqual([1])
+    })
+
     it('works with get() method', async () => {
       const records = [{ id: 1, name: 'Alice', email: 'alice@example.com' }]
       const { db } = createMockDatabase({ records, useGetMethod: true })

@@ -50,6 +50,61 @@ const csrf = await app.withCsrf()
 
 **Included in `create-app`-scaffolded apps' `devDependencies`** by default (`default`/`api` blueprints) — if it's missing (e.g. an older scaffold, or a project set up by hand), run `bun add -d @guren/testing`. The main entry does not require vitest; `useDatabaseTransactions()`/`useTruncateTables()` pick up bun:test's injected globals automatically — under vitest, `import '@guren/testing/vitest'` once in your setup file to register its hooks.
 
+## Console commands
+
+```typescript
+import { kernel } from '../src/console'
+
+const result = await http.console(kernel, 'posts:scheduled', '--days=7')
+result.assertExitCode(0)
+expect(result.stdout).toContain('2 posts scheduled')
+```
+
+Arguments follow the name as you would type them. `stdout` holds what the
+command wrote through its output (`this.line()`, `this.info()`, `this.table()`),
+one entry per line without colours; `stderr` holds `this.error()` and the
+message of an error the command threw. A failed `assertExitCode()` prints the
+last lines of `stderr`.
+
+- Pass the kernel built over the app under test, or the command resolves its
+  services from a container your fakes are not bound on.
+- An unregistered name throws, and so do `help`, `--help`, `-h` and `list`,
+  which the kernel answers itself.
+- `console.log` is not captured, and a command that prompts (`ask()`,
+  `confirm()`, `choice()`, `secret()`) waits on a terminal the test lacks.
+- Calls on one kernel run one after another.
+
+## Asserting an order
+
+`assertOrdered({ rows, by })` is on a console result and on a response.
+
+| `rows` | Reads | A row is |
+|--------|-------|----------|
+| `{ lines: { separator, fields } }` | `stdout`, blank lines dropped, split on `'tab'`, `'comma'` or `'space'` runs | the named fields |
+| `{ prop: 'comments' }` | a dot path into the Inertia page's props (send `http.json()`) | an object |
+| `{ json: 'data' }` | a dot path into the JSON body, `''` for the body itself | an object |
+
+`by` lists keys in sort order, each `{ key, direction: 'asc' | 'desc' }`.
+Numbers compare as numbers and strings character by character, so
+`toISOString()` timestamps sort in time order. A printed field is a string,
+where `10` sorts before `9`: add `as: 'number'` (it also parses a string in a
+response row, such as a decimal column serialized as `"9.50"`).
+
+A failure names the key and the two rows, and its last line is
+`guren:order {...}` with an `outcome` of:
+
+- `violated`: two neighbouring rows are out of order.
+- `unexercised`: a `by` key decides no neighbouring pair (rows equal on every
+  earlier key and different on this one), so code ignoring it would pass.
+  Seed rows that tie on the earlier keys.
+- `unreadable`: a missing key, a `null`, a number on one row and a string on
+  another, a line with the wrong field count, or a number that cannot be held
+  exactly.
+
+Rows inserted in the expected order pass against a query that does not sort,
+so insert them in another order. The assertion says nothing about which rows
+are present.
+
 ## Test database isolation (SQLite)
 
 `bun test` sets `NODE_ENV=test` automatically. A current scaffold's `config/database.ts` branches on it so tests never touch the dev DB:

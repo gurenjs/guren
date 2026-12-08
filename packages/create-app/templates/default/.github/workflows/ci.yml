@@ -6,6 +6,12 @@ on:
       - main
   pull_request:
 
+# A new push to a pull request cancels its previous run; each push to main
+# gets its own group and always runs to completion.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'push' && github.sha || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   checks:
     runs-on: ubuntu-latest

@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises'
-import type { Statement, Expression, ClassDeclaration, ClassBody, ClassProperty, CallExpression, Node, ObjectProperty, TSPropertySignature } from '@babel/types'
+import type { File, Statement, Expression, ClassDeclaration, ClassBody, ClassProperty, CallExpression, Node, ObjectProperty, TSPropertySignature } from '@babel/types'
 import { literalString, memberKeyName, objectLiteral, unwrapTypeAssertion } from './ast-walk'
 import { extractDocsTags } from './docs-index'
 import { classNameFromPath, discoverModelFiles, toPosixRelative, moduleNameFromRelPath } from './discovery'
@@ -58,7 +58,11 @@ export interface ModelInfo {
   docsTags: string[]
 }
 
-export async function parseModelFile(filePath: string): Promise<ModelInfo | null> {
+/** With a run's cache, the file is read and parsed through it; an unreadable one still throws as `readFile` does. */
+export async function parseModelFile(filePath: string, cache?: ParseCache): Promise<ModelInfo | null> {
+  const outcome = await cache?.read(filePath)
+  if (outcome?.status === 'parsed') return modelInfoFromAst(outcome.ast, outcome.source, filePath)
+  if (outcome?.status === 'unparsed') return null
   const source = await readFile(filePath, 'utf-8')
   return parseModelSource(source, filePath)
 }
@@ -75,9 +79,9 @@ export interface DiscoveredModel {
  * The discovery+parse projection shared by the entity context, the domain spec
  * view and `make:adr --entity`. Unparsable files are dropped.
  */
-export async function discoverParsedModels(cwd: string): Promise<DiscoveredModel[]> {
+export async function discoverParsedModels(cwd: string, cache?: ParseCache): Promise<DiscoveredModel[]> {
   const files = await discoverModelFiles(cwd)
-  const parsed = await Promise.all(files.map((file) => parseModelFile(file)))
+  const parsed = await Promise.all(files.map((file) => parseModelFile(file, cache)))
   return parsed.flatMap((info, index) => {
     if (!info) return []
     const relPath = toPosixRelative(cwd, files[index])
@@ -119,8 +123,10 @@ export async function discoverModelClasses(cwd: string, cache: ParseCache): Prom
 
 export function parseModelSource(source: string, filePath: string): ModelInfo | null {
   const ast = parseSourceFile(source, filePath)
-  if (!ast) return null
+  return ast ? modelInfoFromAst(ast, source, filePath) : null
+}
 
+function modelInfoFromAst(ast: File, source: string, filePath: string): ModelInfo | null {
   const classDecl = firstClassDeclaration(ast.program.body)
   if (!classDecl?.id) return null
 

@@ -1,10 +1,11 @@
 import { consola } from 'consola'
-import { runCommand, showUsage } from 'citty'
+import { runCommand } from 'citty'
 import type { CommandDef } from 'citty'
 import { redactQueryParams } from '@guren/server/internal/redact-query-params'
 import { CliError } from './cli-error'
 import { runWithCommandStatus } from './command-status'
 import { unknownCommandHint } from './unknown-command'
+import { showUsage } from './usage'
 
 type AnyCommandDef = CommandDef<any>
 

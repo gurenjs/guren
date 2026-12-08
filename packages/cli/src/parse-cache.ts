@@ -97,8 +97,22 @@ export function parseSourceFile(
  * scoped to one instance — hoisting a cache across calls would mix them.
  */
 export class ParseCache {
-  private readonly cache = new Map<string, Promise<ParseOutcome>>()
+  private cache = new Map<string, Promise<ParseOutcome>>()
+  // Apart from `cache` so `source()` never pays for a parse nobody asks for.
+  private sources = new Map<string, Promise<string | null>>()
   private readonly skipped = new Map<string, 'unparsed' | 'unreadable'>()
+
+  /**
+   * A cache over the same reads and parses with a skip ledger of its own, for a
+   * reader whose skips its caller does not report. Its consumers share ASTs with
+   * every other reader of this cache, so none of them may mutate one.
+   */
+  sharing(): ParseCache {
+    const view = new ParseCache()
+    view.cache = this.cache
+    view.sources = this.sources
+    return view
+  }
 
   /**
    * The full outcome, for callers whose AST is *optional*. Records no skip:
@@ -127,12 +141,12 @@ export class ParseCache {
    * disable: `unparsed` satisfies this caller, so only unreadable is a skip.
    */
   async source(filePath: string): Promise<string | null> {
-    const outcome = await this.read(filePath)
-    if (outcome.status === 'unreadable') {
+    const source = await this.readSource(filePath)
+    if (source === null) {
       this.skipped.set(filePath, 'unreadable')
       return null
     }
-    return outcome.source
+    return source
   }
 
   /**
@@ -143,13 +157,18 @@ export class ParseCache {
     return [...this.skipped].map(([filePath, reason]) => ({ filePath, reason }))
   }
 
-  private async readAndParse(filePath: string): Promise<ParseOutcome> {
-    let source: string
-    try {
-      source = await readFile(filePath, 'utf-8')
-    } catch {
-      return { status: 'unreadable' }
+  private readSource(filePath: string): Promise<string | null> {
+    let pending = this.sources.get(filePath)
+    if (!pending) {
+      pending = readFile(filePath, 'utf-8').catch(() => null)
+      this.sources.set(filePath, pending)
     }
+    return pending
+  }
+
+  private async readAndParse(filePath: string): Promise<ParseOutcome> {
+    const source = await this.readSource(filePath)
+    if (source === null) return { status: 'unreadable' }
 
     const ast = parseSourceFile(source, filePath)
     return ast ? { status: 'parsed', ast, source } : { status: 'unparsed', source }

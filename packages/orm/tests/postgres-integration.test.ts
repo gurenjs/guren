@@ -616,3 +616,62 @@ describePostgres('QueryBuilder aggregates and toDrizzle (requires POSTGRES_URL)'
     expect(await TenantEntry.where('amount', 7).exists()).toBe(false)
   })
 })
+
+const BULK_COUNT_DATABASE = 'guren_orm_bulk_count_test'
+
+function createTasksMigrationsFolder(): string {
+  const migrationsFolder = mkdtempSync(join(tmpdir(), 'guren-orm-postgres-bulk-count-'))
+  const migrationDir = join(migrationsFolder, '20240101000000_init')
+  mkdirSync(migrationDir, { recursive: true })
+  writeFileSync(
+    join(migrationDir, 'migration.sql'),
+    'CREATE TABLE "tasks" ("id" serial PRIMARY KEY NOT NULL, "status" varchar(32) NOT NULL);',
+  )
+  return migrationsFolder
+}
+
+const tasksTable = pgTable('tasks', {
+  id: serial('id').primaryKey(),
+  status: varchar('status', { length: 32 }).notNull(),
+})
+
+// postgres-js reports the count on the result array itself, so no RETURNING is sent.
+describePostgres('bulk writes with { returning: false } (requires POSTGRES_URL)', () => {
+  let database: PostgresDatabase
+  const statements: string[] = []
+
+  class Task extends defineModel(tasksTable) {
+    static override fillable = ['status']
+  }
+
+  beforeAll(async () => {
+    const url = POSTGRES_URL as string
+    await ensureTestDatabase(url, BULK_COUNT_DATABASE)
+    database = createPostgresDatabase({
+      migrationsFolder: createTasksMigrationsFolder(),
+      connectionString: () => databaseUrl(url, BULK_COUNT_DATABASE),
+      clientOptions: { debug: (_connection, query) => void statements.push(query) },
+    })
+    await database.resetDatabase()
+    const db = await database.getDatabase()
+    DrizzleAdapter.configure(db as never)
+    await db.insert(tasksTable).values([{ status: 'open' }, { status: 'open' }, { status: 'open' }, { status: 'done' }])
+  })
+
+  afterAll(async () => {
+    await database?.closeDatabase()
+  })
+
+  it('updates and deletes without RETURNING and resolves to the rows matched', async () => {
+    statements.length = 0
+
+    expect(await Task.where({ status: 'open' }).update({ status: 'closed' }, { returning: false })).toBe(3)
+    expect(await Task.where({ status: 'missing' }).update({ status: 'closed' }, { returning: false })).toBe(0)
+    expect(await Task.where({ status: 'closed' }).delete({ returning: false })).toBe(3)
+
+    const writes = statements.filter((query) => /^\s*(update|delete)/i.test(query))
+    expect(writes).toHaveLength(3)
+    expect(writes.some((query) => /returning/i.test(query))).toBe(false)
+    expect(await Task.where({ status: 'done' }).count()).toBe(1)
+  })
+})
