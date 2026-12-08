@@ -396,7 +396,7 @@ function jsonValues(values: ReadonlyArray<{ name: string; json: string }>): stri
   return values.map((value) => value.name + ' = ' + value.json).join(', ')
 }
 
-/** Where an order's rows are read from, as the sentence names it. */
+/** Where the rows of an order or a row expectation are read from, as the sentence names it. */
 function orderRows(rows: PlanOrder['rows']): string {
   if ('lines' in rows) return t('acceptance.orderLines', { fields: rows.lines.fields.join(', '), separator: rows.lines.separator })
   if ('prop' in rows) return t('acceptance.orderProp', { name: rows.prop })
@@ -456,6 +456,10 @@ function renderAcceptance(acceptance: PlanAcceptance): HTMLDivElement {
   if (acceptance.expect.exitCode !== undefined) expecting('acceptance.exitCode', { code: acceptance.expect.exitCode })
   const { order } = acceptance.expect
   if (order) expectations.push(tel('span', null, 'acceptance.order', () => ({ rows: orderRows(order.rows), keys: order.by.map(orderKey).join(t('acceptance.orderThen')) })))
+  for (const entry of acceptance.expect.rows ?? []) {
+    if (entry.has) expectations.push(tel('span', null, 'acceptance.rowsHas', () => ({ rows: orderRows(entry.rows), values: jsonValues(entry.has ?? []) })))
+    if (entry.missing) expectations.push(tel('span', null, 'acceptance.rowsMissing', () => ({ rows: orderRows(entry.rows), values: jsonValues(entry.missing ?? []) })))
+  }
   if (expectations.length) then.appendChild(list(expectations))
   if (acceptance.expect.inertia) {
     then.appendChild(tel('span', 'note', 'acceptance.renders', { page: link(acceptance.expect.inertia) }))

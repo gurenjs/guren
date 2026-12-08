@@ -208,6 +208,8 @@
   "acceptance.orderAscNumber": "{key} as a number, ascending",
   "acceptance.orderDescNumber": "{key} as a number, descending",
   "acceptance.orderThen": ", then ",
+  "acceptance.rowsHas": "{rows} holds a row with {values}",
+  "acceptance.rowsMissing": "{rows} leaves out the row with {values}",
   "acceptance.alreadyHolds": "holds already",
   "acceptance.alreadyHoldsNote": "It guards what the application does before this plan: its test is not asked to fail first, and must pass once the work is done.",
 

@@ -31,6 +31,7 @@ export interface BehaviourRequestFindings {
   unordered: string[]
   /** Behaviours whose tests may assert it in a way this reader cannot resolve. */
   unreadOrders: string[]
+  unreadRows: string[]
 }
 
 /** The test files `plan:verify` selected: app-relative, and each id's carriers among them. */
@@ -165,12 +166,18 @@ export function judgeBehaviourRequests(
   // A `tests:fail` run is not held to them: a class the step cannot import yet leaves its assertion to write.
   options: { sideEffects?: boolean } = {},
 ): BehaviourRequestFindings {
-  const findings: BehaviourRequestFindings = { misses: [], unreadable: [], unasserted: [], unreadAssertions: [], unrun: [], unreadRuns: [], unordered: [], unreadOrders: [] }
+  const findings: BehaviourRequestFindings = { misses: [], unreadable: [], unasserted: [], unreadAssertions: [], unrun: [], unreadRuns: [], unordered: [], unreadOrders: [], unreadRows: [] }
   const behaviours = new Map(plan.tasks.flatMap((task) => task.acceptance.map((behaviour) => [behaviour.id, behaviour] as const)))
   for (const id of ids) {
     const files = carriers.get(id) ?? []
     const behaviour = behaviours.get(id)
-    if (!behaviour || files.length === 0) continue
+    if (!behaviour) continue
+    // Nothing reads an `assertRows()` call yet, and a test nothing reads must not verify its step (RFC 0047 §2).
+    if (behaviour.expect.rows !== undefined) {
+      findings.unreadRows.push(`[${id}] expects rows, and this CLI does not read an assertRows() call yet`)
+      continue
+    }
+    if (files.length === 0) continue
     const cases = scan.cases.get(id) ?? []
     // Code the reader does not follow, which may request the route, run the command or assert what is expected.
     const opaque = new Set<string>()
@@ -294,6 +301,7 @@ const REASONS: ReadonlyArray<[keyof BehaviourRequestFindings, string]> = [
   ['unordered', 'a behaviour\'s test does not assert the order the behaviour expects on the result of its request or command'],
   ['unreadAssertions', 'a behaviour\'s test asserts a side effect in a way this check cannot read: spell the assertion and its class in the test'],
   ['unreadOrders', 'a behaviour\'s test asserts an order in a way this check cannot read: spell the assertOrdered() argument as a literal, on the awaited call or a const bound to it'],
+  ['unreadRows', 'a behaviour expects rows, and this CLI does not read an assertRows() call yet: leave expect.rows out of the plan until it does'],
 ]
 
 /** Whether the findings leave every behaviour's test requesting its route or running its command, and asserting what it expects. */
@@ -305,6 +313,6 @@ export function behaviourRequestsHold(findings: BehaviourRequestFindings): boole
 export function behaviourRequestFailure(findings: BehaviourRequestFindings): { reason: string; findings: string[] } | undefined {
   const reason = REASONS.find(([list]) => findings[list].length > 0)?.[1]
   if (reason === undefined) return undefined
-  const all = [...findings.misses, ...findings.unrun, ...findings.unreadable, ...findings.unreadRuns, ...findings.unasserted, ...findings.unordered, ...findings.unreadAssertions, ...findings.unreadOrders]
+  const all = [...findings.misses, ...findings.unrun, ...findings.unreadable, ...findings.unreadRuns, ...findings.unasserted, ...findings.unordered, ...findings.unreadAssertions, ...findings.unreadOrders, ...findings.unreadRows]
   return { reason, findings: all }
 }
