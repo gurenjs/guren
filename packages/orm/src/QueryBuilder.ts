@@ -88,7 +88,7 @@ export type WhereOperator = '=' | '!=' | '>' | '<' | '>=' | '<=' | 'like' | 'in'
 // The database scans every row an offset skips, so a deeper page waits for the COUNT and reads the clamped page.
 const MAX_SPECULATIVE_OFFSET = 10_000
 
-const VALUELESS_OPERATOR_HELPERS:Readonly<Record<string, 'whereNull' | 'whereNotNull'>> = {
+const VALUELESS_OPERATOR_HELPERS: Readonly<Record<string, 'whereNull' | 'whereNotNull'>> = {
   'is null': 'whereNull',
   'is not null': 'whereNotNull',
 }
