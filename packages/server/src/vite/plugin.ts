@@ -17,6 +17,7 @@ import {
   type GurenMcpAppOptions,
   type McpAppBuildContext,
 } from './mcp-app'
+import { writePrecompressedSiblings, type PrecompressItem } from './precompress'
 
 export interface GurenVitePluginOptions {
   /** Alias prefix for application imports such as `@/.guren/routes.gen` (defaults to `@`). */
@@ -55,6 +56,13 @@ export interface GurenVitePluginOptions {
   prototype?: GurenPrototypeOptions
   /** MCP App mode (`vite build --mode mcp-app`, RFC 0038): one inlined document per `.agent({ ui })` page. */
   mcpApp?: GurenMcpAppOptions
+  /**
+   * Write a brotli (`.br`) and a gzip (`.gz`) copy beside each compressible file of
+   * the client production build, which the production asset route serves to a
+   * browser that accepts the encoding (defaults to `true`). Never in dev, SSR,
+   * prototype or MCP App builds.
+   */
+  precompress?: boolean
 }
 
 /**
@@ -98,6 +106,7 @@ const defaultOptions: ResolvedOptions = {
   ssrOutDir: '.guren/ssr',
   devPort: 5173,
   previewPort: 4173,
+  precompress: true,
   entryFileNames: '[name]-[hash].js',
   chunkFileNames: '[name]-[hash].js',
   assetFileNames: '[name]-[hash][extname]',
@@ -107,6 +116,7 @@ export function gurenVitePlugin(options: GurenVitePluginOptions = {}) {
   const resolved = { ...defaultOptions, ...options }
   let prototype: ResolvedPrototype | undefined
   let mcpApp: ResolvedMcpApp | undefined
+  let precompressDir: string | undefined
 
   return {
     name: 'guren:vite-config',
@@ -126,6 +136,11 @@ export function gurenVitePlugin(options: GurenVitePluginOptions = {}) {
       ensureDefaults(config, resolved, env, bundler)
     },
     configResolved(config: Record<string, any>) {
+      const clientBuild = config.command === 'build' && !config.build?.ssr && !prototype && !mcpApp
+      precompressDir =
+        clientBuild && resolved.precompress
+          ? path.resolve(config.root ?? process.cwd(), config.build?.outDir ?? resolved.outDir)
+          : undefined
       if (prototype) {
         prototype.outDir = path.resolve(config.root ?? prototype.root, config.build?.outDir ?? prototype.outDir)
       }
@@ -190,8 +205,13 @@ export function gurenVitePlugin(options: GurenVitePluginOptions = {}) {
         })
       }
     },
-    writeBundle() {
+    async writeBundle(outputOptions?: { dir?: string }, bundle?: Record<string, PrecompressItem>) {
       if (prototype) finishPrototypeBuild(prototype)
+      // A builder run can hand this one instance the SSR environment's output too.
+      const dir = outputOptions?.dir === undefined ? precompressDir : path.resolve(outputOptions.dir)
+      if (precompressDir && bundle && dir === precompressDir) {
+        await writePrecompressedSiblings(precompressDir, Object.values(bundle))
+      }
     },
   }
 }

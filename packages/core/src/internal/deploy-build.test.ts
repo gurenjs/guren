@@ -27,6 +27,7 @@ import {
   resolveClientAssetEnv,
   resolvePathLike,
   ssrRuntimePaths,
+  isPrecompressedSibling,
   stageStaticAssets,
   stubbedSqlClientHints,
   translationCatalogJson,
@@ -224,6 +225,48 @@ describe('stageStaticAssets', () => {
     expect(existsSync(join(out, 'assets'))).toBe(false)
     expect(existsSync(join(out, 'assets-map.json'))).toBe(true)
     expect(existsSync(join(out, 'vendor/assets/logo.png'))).toBe(true)
+  })
+
+  test('should leave out the .br and .gz copies the Vite plugin writes beside built files', () => {
+    const publicDir = join(dir, 'public')
+    const out = join(dir, 'out')
+    mkdirSync(join(publicDir, 'assets'), { recursive: true })
+    writeFileSync(join(publicDir, 'assets/vendor-Abc123.js'), 'x')
+    writeFileSync(join(publicDir, 'assets/vendor-Abc123.js.br'), 'x')
+    writeFileSync(join(publicDir, 'assets/vendor-Abc123.js.gz'), 'x')
+    writeFileSync(join(publicDir, 'assets/archive-Def456.gz'), 'x')
+    writeFileSync(join(publicDir, 'robots.txt'), 'x')
+    writeFileSync(join(publicDir, 'robots.txt.gz'), 'x')
+
+    stageStaticAssets(publicDir, out)
+
+    expect(existsSync(join(out, CLIENT_ASSETS_URL_PREFIX, 'vendor-Abc123.js'))).toBe(true)
+    expect(existsSync(join(out, CLIENT_ASSETS_URL_PREFIX, 'vendor-Abc123.js.br'))).toBe(false)
+    expect(existsSync(join(out, CLIENT_ASSETS_URL_PREFIX, 'vendor-Abc123.js.gz'))).toBe(false)
+    // No neighbour of that name: a file of its own, not an encoding.
+    expect(existsSync(join(out, CLIENT_ASSETS_URL_PREFIX, 'archive-Def456.gz'))).toBe(true)
+    // Outside the build output the author's files are copied as they are.
+    expect(existsSync(join(out, 'robots.txt.gz'))).toBe(true)
+  })
+})
+
+describe('isPrecompressedSibling', () => {
+  test('should match an encoded copy only under the client assets directory and beside its source', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'guren-precompressed-sibling-'))
+    try {
+      const assets = join(dir, 'assets')
+      mkdirSync(assets, { recursive: true })
+      writeFileSync(join(assets, 'app.js'), 'x')
+      writeFileSync(join(dir, 'other.js'), 'x')
+
+      expect(isPrecompressedSibling(assets, join(assets, 'app.js.br'))).toBe(true)
+      expect(isPrecompressedSibling(assets, join(assets, 'app.js.gz'))).toBe(true)
+      expect(isPrecompressedSibling(assets, join(assets, 'app.js'))).toBe(false)
+      expect(isPrecompressedSibling(assets, join(assets, 'missing.js.br'))).toBe(false)
+      expect(isPrecompressedSibling(assets, join(dir, 'other.js.br'))).toBe(false)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })
 

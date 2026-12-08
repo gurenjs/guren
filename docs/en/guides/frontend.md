@@ -234,6 +234,20 @@ The function receives each module's path with forward slashes and returns one of
 
 The option does not apply to the SSR build. It is also unused when you set `build.rollupOptions.output.manualChunks` or `codeSplitting` yourself, since your setting then decides every chunk.
 
+### Compressed assets
+`vite build` writes a brotli (`.br`) and a gzip (`.gz`) copy beside each compressible file of 1 KB or more in `public/assets/` (JavaScript, CSS, SVG, JSON, source maps, WebAssembly), keeping a copy only when it comes out smaller. When the app serves those files itself (`bun bin/serve.ts`, the Docker image), a browser that sends `Accept-Encoding: br` gets the `.br` file with `Content-Encoding: br` and `Vary: Accept-Encoding`, so the React vendor chunk travels at about a fifth of its size. A request without `Accept-Encoding`, or with a `Range` header, gets the plain file as before. Only files under `public/assets/` are looked up this way: a `.gz` you put elsewhere in `public/` is served as the file it is.
+
+The copies cost build time (about half a second for a small app) and disk space. Turn them off in `vite.config.ts`:
+
+```ts
+// vite.config.ts
+guren({
+  precompress: false,
+})
+```
+
+The deploy plugins for Cloudflare, Vercel, Lambda and Amplify leave the copies out of what they upload, because those CDNs compress responses themselves.
+
 ## Favicon and Document Head
 The production document is built by the server, not from `public/index.html`, so a `<link>` added to that file never reaches a browser. Register site-wide head markup with the `inertia` option instead. The scaffold already links the placeholder `public/favicon.svg` from `src/app.ts`:
 

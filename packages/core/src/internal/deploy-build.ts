@@ -392,9 +392,30 @@ export function stageStaticAssets(publicDir: string, assetsOut: string): void {
   removeShadowingIndex(assetsOut)
 
   if (existsSync(clientAssetsDir)) {
-    cpSync(clientAssetsDir, resolve(assetsOut, 'public/assets'), { recursive: true })
+    cpSync(clientAssetsDir, resolve(assetsOut, 'public/assets'), {
+      recursive: true,
+      filter: (source) => !isPrecompressedSibling(clientAssetsDir, source),
+    })
   }
 }
+
+/**
+ * Whether `source` is a `.br`/`.gz` copy the Guren Vite plugin wrote beside a
+ * built file in `clientAssetsDir` (the encoded name minus its suffix exists).
+ * Every deploy target's CDN negotiates encodings itself and none serves these
+ * by `Accept-Encoding`, so staging leaves them out; only `bun bin/serve.ts` reads them.
+ */
+export function isPrecompressedSibling(clientAssetsDir: string, source: string): boolean {
+  const path = resolve(source)
+  if (!path.startsWith(`${resolve(clientAssetsDir)}${sep}`)) {
+    return false
+  }
+  const suffix = PRECOMPRESSED_SUFFIXES.find((candidate) => path.endsWith(candidate))
+  return suffix !== undefined && existsSync(path.slice(0, -suffix.length))
+}
+
+/** Must equal `PRECOMPRESSED_SUFFIXES` in @guren/server's vite/precompress.ts. */
+const PRECOMPRESSED_SUFFIXES = ['.br', '.gz'] as const
 
 /**
  * Extensions a browser renders as a document, for platforms serving `public/`

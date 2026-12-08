@@ -1,4 +1,5 @@
 import { serveStatic } from 'hono/bun'
+import type { Context } from 'hono'
 import { dirname, resolve, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Application } from './Application'
@@ -98,23 +99,32 @@ export function configureInertiaAssets(app: Application, options: InertiaAssetsO
   const rewriteRequestPath = createStaticRewrite(publicRoute)
   const hashedAssetsPrefix = `${publicRouteBase(publicRoute)}/assets/`
 
-  app.use(
-    publicRoute,
-    serveStatic({
-      root: publicDir,
-      rewriteRequestPath,
-      // Vite content-hashes filenames under `assets/`, so those can be cached
-      // forever; names elsewhere in public/ are stable and must revalidate.
-      onFound: (path, ctx) => {
-        if (!options.inlineDocuments) {
-          guardStaticDocument(path, ctx)
-        }
+  const staticOptions = {
+    root: publicDir,
+    rewriteRequestPath,
+    // Vite content-hashes filenames under `assets/`, so those can be cached
+    // forever; names elsewhere in public/ are stable and must revalidate.
+    onFound: (path: string, ctx: Context) => {
+      if (!options.inlineDocuments) {
+        guardStaticDocument(path, ctx)
+      }
 
-        if (ctx.req.path.startsWith(hashedAssetsPrefix)) {
-          ctx.header('Cache-Control', 'public, max-age=31536000, immutable')
-        }
-      },
-    }),
+      if (ctx.req.path.startsWith(hashedAssetsPrefix)) {
+        ctx.header('Cache-Control', 'public, max-age=31536000, immutable')
+      }
+    },
+  }
+  const serveFile = serveStatic(staticOptions)
+  // Only the build output gets the `.br`/`.gz` lookup: the Vite plugin writes those
+  // siblings from the same bytes, while a sibling elsewhere in public/ is the
+  // author's file. A range request stays on the plain file: with no validator,
+  // ranges of two encodings could be spliced into one body.
+  const serveBuiltFile = serveStatic({ ...staticOptions, precompressed: true })
+
+  app.use(publicRoute, (ctx, next) =>
+    ctx.req.path.startsWith(hashedAssetsPrefix) && !ctx.req.header('Range')
+      ? serveBuiltFile(ctx, next)
+      : serveFile(ctx, next),
   )
 
   if (options.favicon !== false) {
