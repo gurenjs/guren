@@ -194,6 +194,12 @@ export interface DeployRuntimeOptions {
   introspect?: (() => Promise<Introspection>) | false
 }
 
+/** Kept off {@link DeployRuntimeOptions}, which the package publishes: a run's cache is the CLI's own. */
+interface DeployRuntimeReadOptions extends DeployRuntimeOptions {
+  /** The caller's run cache, read with `read()` so the scan records no skip in it. */
+  cache?: ParseCache
+}
+
 export { DEPLOY_SCAN_DIRS }
 
 /** Test files are excluded from the scan — see readAppSources. */
@@ -461,7 +467,7 @@ interface ScannedFile {
  * constructing a backed store would otherwise satisfy the remediation check on
  * behalf of an app that never wires one up.
  */
-async function readAppSources(cwd: string): Promise<{ files: ScannedFile[]; unparsed: string[] }> {
+async function readAppSources(cwd: string, cache: ParseCache | undefined): Promise<{ files: ScannedFile[]; unparsed: string[] }> {
   const [directoryFiles, rootFiles] = await Promise.all([
     Promise.all(
       DEPLOY_SCAN_DIRS.map((dir) =>
@@ -473,15 +479,18 @@ async function readAppSources(cwd: string): Promise<{ files: ScannedFile[]; unpa
 
   const paths = [...rootFiles, ...directoryFiles.flat()].filter((path) => !TEST_FILE_PATTERN.test(path))
 
-  // Signals are extracted inside the map so each AST is released as soon as its
-  // file is reduced to signals. Not a ParseCache: no path in this list repeats,
-  // so it would score zero hits while holding every AST alive to the end.
+  // No path in this list repeats, so a cache of its own would only hold every AST alive;
+  // without the caller's run cache, each AST is released once reduced to signals.
   const scanned = await Promise.all(
     paths.map(async (path) => {
       const filePath = toPosixRelative(cwd, path)
-      const source = await readFile(path, 'utf8').catch(() => null)
       // An unreadable file is reported alongside an unparseable one: both
       // contribute no signals.
+      if (cache) {
+        const outcome = await cache.read(path)
+        return { filePath, signals: outcome.status === 'parsed' ? extractSignals(outcome.ast) : null }
+      }
+      const source = await readFile(path, 'utf8').catch(() => null)
       if (source === null) return { filePath, signals: null }
       const ast = parseSourceFile(source, path)
       return { filePath, signals: ast ? extractSignals(ast) : null }
@@ -538,11 +547,11 @@ function detectDeployTargets(declared: string[], files: ScannedFile[]): DeployTa
  * What the deploy verdicts read: the targets and the facts only the source holds, then the
  * introspected app once a target is found. `guren doctor` and {@link checkDeployRuntime} call it.
  */
-export async function readDeployRuntime(cwd: string, options: DeployRuntimeOptions = {}): Promise<DeployRuntimeFacts> {
+export async function readDeployRuntime(cwd: string, options: DeployRuntimeReadOptions = {}): Promise<DeployRuntimeFacts> {
   const declared = await readDeclaredDependencyNames(cwd)
   // A declared plugin is a target before any file is parsed, so the child overlaps the scan.
   const early = options.introspect && declaresDeployPlugin(declared) ? options.introspect() : undefined
-  const { files, unparsed } = await readAppSources(cwd)
+  const { files, unparsed } = await readAppSources(cwd, options.cache)
   const targets = detectDeployTargets(declared, files)
   const introspection = options.introspect && targets.length > 0 ? await (early ?? options.introspect()) : undefined
 
@@ -1116,6 +1125,14 @@ export async function checkDeployRuntime(
     throw new Error('checkDeployRuntime(): `target` sets how the app is introspected, so it cannot be combined with a caller\'s own `introspect`.')
   }
   return target ? (await inspectDeployTarget(cwd, { target })).verdicts : judgeIfTargeted(await readDeployRuntime(cwd, { introspect: options.introspect ?? checkIntrospection(cwd, { fresh: true }) }))
+}
+
+/** {@link checkDeployRuntime} with no target, reading the source through the caller's run cache. */
+export async function checkDeployRuntimeInRun(
+  cwd: string,
+  options: { introspect: (() => Promise<Introspection>) | false; cache: ParseCache },
+): Promise<DeployRuntimeVerdict[]> {
+  return judgeIfTargeted(await readDeployRuntime(cwd, options))
 }
 
 export interface DeployTargetInspection {

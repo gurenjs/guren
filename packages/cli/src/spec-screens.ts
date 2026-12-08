@@ -1,6 +1,6 @@
 import { resolve } from 'node:path'
 import { readFile } from 'node:fs/promises'
-import type { ClassDeclaration } from '@babel/types'
+import type { ClassDeclaration, File } from '@babel/types'
 import { discoverControllerFiles, classNameFromPath, toPosixRelative } from './discovery'
 import {
   routeDefinitionToContextRoute,
@@ -10,7 +10,7 @@ import {
 import { loadRouteDefinitions, resolveRoutesFile, type RoutesFileTarget } from './load-routes'
 import { classActionMembers } from './controller-methods'
 import { extractClassDeclaration } from './model-parser'
-import { parseSourceFile } from './parse-cache'
+import { parseSourceFile, type ParseCache } from './parse-cache'
 import {
   extractInertiaPageRefs,
   describeInertiaPage,
@@ -41,8 +41,7 @@ interface ControllerPageRefs {
  * The controller class in a source file. An exported class wins over an unexported helper
  * declared alongside it.
  */
-function findControllerClass(source: string, filePath: string): ClassDeclaration | null {
-  const ast = parseSourceFile(source, filePath)
+function findControllerClass(ast: File | null): ClassDeclaration | null {
   if (!ast) return null
 
   let unexported: ClassDeclaration | null = null
@@ -60,11 +59,11 @@ function findControllerClass(source: string, filePath: string): ClassDeclaration
  * attribution is what joins a page to the routes of the one action that renders it,
  * rather than to every route on the controller.
  */
-function collectControllerPageRefs(source: string, filePath: string): ControllerPageRefs {
+function collectControllerPageRefs(source: string, ast: File | null): ControllerPageRefs {
   const byAction = new Map<string, Set<string>>()
   const attributed = new Set<string>()
 
-  const classDecl = findControllerClass(source, filePath)
+  const classDecl = findControllerClass(ast)
   // Field actions (`show = () => this.inertia(...)`) are attributed like methods —
   // `Router` dispatches to both.
   for (const { member, name } of classDecl ? classActionMembers(classDecl) : []) {
@@ -93,12 +92,17 @@ function collectControllerPageRefs(source: string, filePath: string): Controller
 }
 
 /** Page references keyed by controller class name — what a route's `controller.name` carries. */
-async function collectPagesByController(cwd: string): Promise<Map<string, ControllerPageRefs>> {
+async function collectPagesByController(cwd: string, cache: ParseCache | undefined): Promise<Map<string, ControllerPageRefs>> {
   const files = await discoverControllerFiles(cwd)
   const entries = await Promise.all(
     files.map(async (file) => {
+      const outcome = await cache?.read(file)
+      if (outcome && outcome.status !== 'unreadable') {
+        return [classNameFromPath(file), collectControllerPageRefs(outcome.source, outcome.status === 'parsed' ? outcome.ast : null)] as const
+      }
+      // An unreadable controller must still reject the view, so it goes through `readFile`.
       const source = await readFile(file, 'utf-8')
-      return [classNameFromPath(file), collectControllerPageRefs(source, file)] as const
+      return [classNameFromPath(file), collectControllerPageRefs(source, parseSourceFile(source, file))] as const
     }),
   )
 
@@ -157,7 +161,7 @@ function renderRoute(route: ContextRoute): string {
  * page-side ("does any controller reference it") rather than route-side, so an absent
  * routes file leaves a routed page with an empty Routes cell instead of misfiling it.
  */
-export async function generateScreensSpec(cwd: string, routesFile?: string): Promise<SpecArtifact> {
+export async function generateScreensSpec(cwd: string, routesFile?: string, cache?: ParseCache): Promise<SpecArtifact> {
   const target = await resolveRoutesFile(cwd, routesFile)
   // Rendered into the document, so app-root-relative and POSIX: an absolute path would
   // differ per machine and break the drift gate.
@@ -165,7 +169,7 @@ export async function generateScreensSpec(cwd: string, routesFile?: string): Pro
 
   const [graph, pagesByController, pageIdsOnDisk] = await Promise.all([
     loadRouteGraph(cwd, target),
-    collectPagesByController(cwd),
+    collectPagesByController(cwd, cache),
     listInertiaPageIds(cwd),
   ])
 
@@ -198,7 +202,7 @@ export async function generateScreensSpec(cwd: string, routesFile?: string): Pro
     [...routesByPage]
       .sort(([a], [b]) => compareStrings(a, b))
       .map(async ([id, routes]) => ({
-        ...(await describeInertiaPage(cwd, id)),
+        ...(await describeInertiaPage(cwd, id, cache)),
         routes: [...routes].sort(compareStrings),
       })),
   )

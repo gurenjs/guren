@@ -304,14 +304,14 @@ async function collectAuditReport(options: RunAuditOptions): Promise<AuditReport
   // The source scans read neither the routes nor the controllers, so they run while the
   // introspection child does; their findings are appended after the route-level ones.
   const sourceFindings: AuditFinding[] = []
+  const cache = new ParseCache()
   const sourceScans = (async () => {
     await auditSourceFiles(cwd, sourceFindings)
-    await auditModels(cwd, sourceFindings)
+    await auditModels(cwd, sourceFindings, cache)
     return auditCsrfExemptions(cwd, sourceFindings)
   })()
   sourceScans.catch(() => {})
 
-  const cache = new ParseCache()
   const [scan, routes] = await Promise.all([parseControllerMethods(cwd, cache), loadAuditRoutes(cwd, options)])
   const manifest = routes.manifest
 
@@ -1328,15 +1328,17 @@ function parseModelSerializationInfo(source: string, filePath: string): ModelSer
   return info
 }
 
-async function auditModels(cwd: string, findings: AuditFinding[]): Promise<void> {
+async function auditModels(cwd: string, findings: AuditFinding[], cache: ParseCache): Promise<void> {
   const modelFiles = await discoverModelFiles(cwd)
   const [tables, models] = await Promise.all([
     modelFiles.length > 0 ? parseSchemaTables(cwd) : [],
     Promise.all(modelFiles.map(async (filePath) => {
-      const source = await readFile(filePath, 'utf-8')
+      const outcome = await cache.read(filePath)
+      // An unreadable model must still reject the audit, so it goes through `readFile`.
+      const source = outcome.status === 'unreadable' ? await readFile(filePath, 'utf-8') : outcome.source
       // AST classification, not source text: a comment mentioning
       // AuthenticatableModel must not flip this model to structurally protected.
-      const ast = parseSourceFile(source, filePath)
+      const ast = outcome.status === 'parsed' ? outcome.ast : null
       const classDecl = ast ? firstClassDeclaration(ast.program.body) : null
       return {
         filePath,

@@ -14,7 +14,7 @@ import type {
   TSTypeReference,
 } from '@babel/types'
 import { memberKeyName, nodeText } from './ast-walk'
-import { parseSourceFile } from './parse-cache'
+import { parseSourceFile, type ParseCache } from './parse-cache'
 
 export interface ExtractedPageProps {
   pageId: string
@@ -23,10 +23,16 @@ export interface ExtractedPageProps {
   localTypes: string[]
 }
 
+/** With a run's cache, the page is read and parsed through it; an unreadable one still throws as `readFile` does. */
 export async function extractPageProps(
   filePath: string,
   pageId: string,
+  cache?: ParseCache,
 ): Promise<ExtractedPageProps> {
+  const outcome = await cache?.read(filePath)
+  if (outcome && outcome.status !== 'unreadable') {
+    return pagePropsFromAst(outcome.status === 'parsed' ? outcome.ast : null, outcome.source, pageId)
+  }
   const source = await readFile(filePath, 'utf-8')
   return extractPagePropsFromSource(source, pageId, filePath)
 }
@@ -38,9 +44,11 @@ export function extractPagePropsFromSource(
   // since extractPageProps passes the real path.
   filePath = 'page.tsx',
 ): ExtractedPageProps {
-  const result: ExtractedPageProps = { pageId, rawType: null, imports: [], localTypes: [] }
+  return pagePropsFromAst(parseSourceFile(source, filePath), source, pageId)
+}
 
-  const ast = parseSourceFile(source, filePath)
+function pagePropsFromAst(ast: File | null, source: string, pageId: string): ExtractedPageProps {
+  const result: ExtractedPageProps = { pageId, rawType: null, imports: [], localTypes: [] }
   if (!ast) return result
 
   // Tracked so `collectReferencedLocalTypes` can exclude them.

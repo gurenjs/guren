@@ -258,6 +258,13 @@ with no `fields` as declaring none. `plan:verify`'s interim failure has its
 own finding kind (`unreadRows`), so its reason names the missing reader
 rather than an unreadable request.
 
+**Amended again in implementation:** only a status that forbids a body
+(204, 205, 304) fails. `expect.redirect`, another 3xx status and
+`expect.errors` beside `expect.rows` give a warning in `plan:rows-source`,
+and the same rule judges `expect.order` in `plan:order-rows`. A JSON 302 and
+a custom validation renderer can carry rows, and `TestApp` reads them, so a
+failure would refuse a plan whose test can pass.
+
 `plan:rows-fields` is the one check a general condition could not have. The
 view says which resource a prop carries (`views[].props[].resource`) and the
 resource says its fields, so a pattern on `comments` that names `hidden`,

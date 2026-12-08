@@ -4,12 +4,15 @@ import { generateSpecArtifacts, SPEC_VIEWS, type SpecViewDescriptor } from './sp
 import { SPEC_DIR } from './spec-artifact'
 import { advisory, check, formatFixCommand, routesCommandFix, type CheckResult } from './check-result'
 import { escapeRegExp } from './utils'
+import type { ParseCache } from './parse-cache'
 
 export interface SpecCheckOptions {
   cwd: string
   routesFile?: string
   /** Regenerate only the views whose sources changed. */
   changedFiles?: Set<string> | null
+  /** The run's parse cache; the views only read through it, never record a skip in it. */
+  cache?: ParseCache
 }
 
 /**
@@ -41,7 +44,7 @@ function selectViews(
  * exists, so apps that never ran `spec:generate` see zero results.
  */
 export async function runSpecCheck(options: SpecCheckOptions): Promise<CheckResult[]> {
-  const { cwd, routesFile, changedFiles } = options
+  const { cwd, routesFile, changedFiles, cache } = options
 
   if (!(await directoryExists(resolve(cwd, SPEC_DIR)))) {
     return []
@@ -50,7 +53,7 @@ export async function runSpecCheck(options: SpecCheckOptions): Promise<CheckResu
   const views = selectViews(changedFiles, routesFile)
   if (views.length === 0) return []
 
-  const artifacts = await generateSpecArtifacts({ cwd, routesFile }, views)
+  const artifacts = await generateSpecArtifacts({ cwd, routesFile, cache }, views)
   // The views were derived from `routesFile`, so the regeneration has to read the same one.
   const fix = routesCommandFix('spec:generate', routesFile)
   const results: CheckResult[] = []

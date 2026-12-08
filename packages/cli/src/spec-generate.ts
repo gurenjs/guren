@@ -7,12 +7,15 @@ import { generateScreensSpec } from './spec-screens'
 import { generateModulesSpec } from './spec-modules'
 import { generateEventsSpec } from './spec-events'
 import { SPEC_DIR, type SpecArtifact } from './spec-artifact'
+import { ParseCache } from './parse-cache'
 
 export { SPEC_DIR, SPEC_BANNER, compareStrings, type SpecArtifact } from './spec-artifact'
 
 export interface SpecGenerateOptions {
   cwd?: string
   routesFile?: string
+  /** The caller's run cache, so the views reuse the parses its other readers made. */
+  cache?: ParseCache
 }
 
 /**
@@ -28,7 +31,7 @@ export interface SpecViewSource {
 export interface SpecViewDescriptor {
   fileName: string
   sources: SpecViewSource[]
-  generate: (cwd: string, routesFile?: string) => Promise<SpecArtifact>
+  generate: (cwd: string, routesFile?: string, cache?: ParseCache) => Promise<SpecArtifact>
   /**
    * `false` for a view added within a major: its absence from a committed `docs/spec/` is an
    * advisory warning, since the gate does not regenerate views and every app that commits
@@ -49,12 +52,12 @@ export const SPEC_VIEWS: SpecViewDescriptor[] = [
   {
     fileName: 'er.md',
     sources: [...SCHEMA_SOURCES, ...MODEL_SOURCES],
-    generate: (cwd) => generateErSpec(cwd),
+    generate: (cwd, _routesFile, cache) => generateErSpec(cwd, cache),
   },
   {
     fileName: 'domain.md',
     sources: MODEL_SOURCES,
-    generate: (cwd) => generateDomainSpec(cwd),
+    generate: (cwd, _routesFile, cache) => generateDomainSpec(cwd, cache),
   },
   {
     fileName: 'screens.md',
@@ -67,7 +70,7 @@ export const SPEC_VIEWS: SpecViewDescriptor[] = [
       { pattern: /(^|\/)app\/Http\/Controllers\//, label: 'app/Http/Controllers/' },
       { pattern: /^resources\/js\/pages\//, label: 'resources/js/pages/' },
     ],
-    generate: (cwd, routesFile) => generateScreensSpec(cwd, routesFile),
+    generate: (cwd, routesFile, cache) => generateScreensSpec(cwd, routesFile, cache),
   },
   {
     // The module map scans static imports project-wide, so any source file is an input.
@@ -86,7 +89,7 @@ export const SPEC_VIEWS: SpecViewDescriptor[] = [
       { pattern: /^[^/]+\.(ts|tsx|mts|js|jsx|mjs)$/, label: '(top-level source files)' },
       { pattern: /^modules\/[^/]+\//, label: 'modules/' },
     ],
-    generate: (cwd) => generateEventsSpec(cwd),
+    generate: (cwd, _routesFile, cache) => generateEventsSpec(cwd, cache),
     required: false,
   },
 ]
@@ -100,7 +103,9 @@ export async function generateSpecArtifacts(
   views: SpecViewDescriptor[] = SPEC_VIEWS,
 ): Promise<SpecArtifact[]> {
   const cwd = resolve(options.cwd ?? process.cwd())
-  return Promise.all(views.map((view) => view.generate(cwd, options.routesFile)))
+  // One cache per call at least, so the views that read the same models parse them once.
+  const cache = options.cache ?? new ParseCache()
+  return Promise.all(views.map((view) => view.generate(cwd, options.routesFile, cache)))
 }
 
 export async function writeSpecArtifacts(options: SpecGenerateOptions = {}): Promise<string[]> {
