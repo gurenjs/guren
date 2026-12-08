@@ -212,6 +212,18 @@ describe('createMcpAccessGuard', () => {
     expect((await res.json()).message).toContain('the MCP endpoint answers a loopback host name only')
   })
 
+  test('reads the Host header ahead of the request URL', async () => {
+    // Under Bun.serve the URL is built from Host; here the two disagree, and the header must win.
+    const res = await createGuardedApp().request(
+      `http://localhost:3333${MCP_ENDPOINT_PATH}`,
+      { method: 'GET', headers: { Host: 'rebind.evil.example.com:3333' } },
+      bunEnv('127.0.0.1'),
+    )
+
+    expect(res.status).toBe(403)
+    expect((await res.json()).message).toContain('loopback host name only')
+  })
+
   test('lets every loopback host name through, on any port', async () => {
     for (const origin of ['http://localhost:3333', 'http://127.0.0.1:3333', 'http://[::1]:3333']) {
       const res = await createGuardedApp().request(`${origin}${MCP_ENDPOINT_PATH}`, { method: 'POST' }, bunEnv('127.0.0.1'))
