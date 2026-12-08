@@ -297,6 +297,7 @@ interface DatabaseConnection {
 
 - Guren はこの接続を用意しません。`config/database.ts` の `getDatabase()` が返すのは内部の Drizzle インスタンスなので、小さなアダプターを書いて、テストを実行する前に `setTestDatabase()` に渡します。
 - `useDatabaseTransactions()` には、**モデルが書き込むのと同じ接続**を渡す必要があります。同じファイルに別に開いた 2 本目の接続からは、1 本目の書き込みが見えず、ロールバックもされません。
+- PostgreSQL の `getDatabase()` は最大 10 本の接続を持つプールです。そこから `BEGIN` を送ると、その接続は確保されたままになり、次のクエリは別の接続で実行されることがあります。`BEGIN` や `ROLLBACK` を自分で送るアダプターを書くなら、`NODE_ENV` が `test` のときは `clientOptions: { max: 1 }` を指定してください。
 - `useTruncateTables()` が発行する `DELETE FROM` はその場でコミットされるので、同じデータベースへの接続ならどれを通しても動きます。
 - テーブルは渡した順に空にします。外部キーを検査する接続（Postgres と MySQL のすべての接続と、`getDatabase()` が返す SQLite の接続）では、外部キーが cascade でない限り、子テーブルを親より先に並べてください。
 

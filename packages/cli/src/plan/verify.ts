@@ -23,6 +23,7 @@ import { bunExecutable, type CapturedExec, type CapturedRun } from '../subproces
 import {
   acceptanceStatus,
   alreadyHoldingIds,
+  copyRowsReport,
   planAcceptanceIds,
   SKELETON_BOOT_FAILED,
   type AcceptanceBehaviourStatus,
@@ -458,14 +459,16 @@ export class PlanVerifier {
     const carried = this.carried(step)
     const seenRed = outcome === 'verified' && step.verify.includes('tests:fail')
     const acceptance = step.acceptanceIds.map((id): PlanStepRecord['acceptance'][number] => {
-      const red = carried.get(id)
-      if (red) return { id, status: 'failing', red }
       const behaviour = behaviours.find((candidate) => candidate.id === id)
+      // A carried red run keeps this run's failure details beside it, so a fresh failure is still shown.
+      const order = behaviour?.order && { ...behaviour.order, rows: [...behaviour.order.rows] }
+      const rows = behaviour?.rows && copyRowsReport(behaviour.rows)
+      const red = carried.get(id)
+      if (red) return { id, status: 'failing', red, ...(order ? { order } : {}), ...(rows ? { rows } : {}) }
       // A marked behaviour was not asked to fail, so a verified run saw its red run only if it saw it fail.
       const observed = seenRed && (!this.holding.has(id) || seenFailing(behaviour))
       const shape = observed ? behaviourShape(this.plan, id) : undefined
-      const order = behaviour?.order && { ...behaviour.order, rows: [...behaviour.order.rows] }
-      return { id, status: behaviour?.status ?? 'pending', ...(shape === undefined ? {} : { red: { shape, ranAt } }), ...(order ? { order } : {}) }
+      return { id, status: behaviour?.status ?? 'pending', ...(shape === undefined ? {} : { red: { shape, ranAt } }), ...(order ? { order } : {}), ...(rows ? { rows } : {}) }
     })
     // Only a run whose tests command read the assertions may lift what its behaviours expect (RFC 0044 §4).
     const asserted = outcome === 'verified' && step.verify.includes('tests') ? assertedSideEffectIds(this.plan, step.acceptanceIds) : []

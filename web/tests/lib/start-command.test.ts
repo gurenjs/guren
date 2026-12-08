@@ -44,7 +44,7 @@ describe('create-guren-app mirror', () => {
   it('offers exactly the blueprints, modes, databases and agents the scaffolder accepts', () => {
     expect([...BLUEPRINTS].sort()).toEqual(literalList(blueprints, 'APP_BLUEPRINTS').sort())
     expect([...DATABASES].sort()).toEqual(literalList(blueprints, 'DATABASE_DRIVERS').sort())
-    expect([...RENDERING_MODES].sort()).toEqual(literalList(cli, 'RENDERING_MODES').sort())
+    expect([...RENDERING_MODES].sort()).toEqual(literalList(blueprints, 'RENDERING_MODES').sort())
     expect([...AGENTS]).toEqual(literalList(cli, 'AGENT_CHOICES'))
   })
 

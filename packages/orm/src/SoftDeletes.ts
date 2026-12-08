@@ -77,8 +77,8 @@ export function SoftDeletes<TBase extends typeof Model>(Base: TBase): TBase & So
   } as typeof Model.delete
 
   Object.defineProperty(SoftDeleteModel, BULK_DELETE, {
-    value: function (this: typeof Model & SoftDeletesStatic, query: QueryBuilder<PlainObject>) {
-      return query[PREPARED_UPDATE]({ [this.deletedAtColumn]: new Date() })
+    value: function (this: typeof Model & SoftDeletesStatic, query: QueryBuilder<PlainObject>, options?: { returning?: boolean }) {
+      return query[PREPARED_UPDATE]({ [this.deletedAtColumn]: new Date() }, options)
     },
   })
 

@@ -208,7 +208,7 @@ A command behaviour is `success` or `state`, and cannot be marked `alreadyHolds`
 | `{ "prop": "comments" }` | A dot path into the props of the page in `expect.inertia`, whose first segment the view declares | A route that renders a page |
 | `{ "json": "data" }` | A dot path into the JSON body, `""` for the body itself | A route that renders none |
 
-`by` lists the keys in order, each with a `direction` of `asc` or `desc`; a later key breaks the ties of the ones before it. `"as": "number"` compares a printed number as a number. A key of `by` has to be one of the `fields`, and no key or field is named twice.
+`by` lists the keys in order, each with a `direction` of `asc` or `desc`; a later key breaks the ties of the ones before it. `"as": "number"` compares a printed number as a number. A key of `by` has to be one of the `fields`, and no key or field is named twice. On a route, the checks refuse an order beside a status whose response has no body (204, 205, 304). They warn about one beside `expect.redirect`, another 3xx status or `expect.errors`: such a response seldom carries rows, though a JSON redirect or a custom validation renderer can return some.
 
 The assertion fails on rows that could not have shown a wrong order, so the `given` decides whether the test can pass: insert the rows in another order than the expected one and, for every key after the first, include two rows equal on the keys before it. The checks warn about an order with an empty `given`.
 
@@ -246,16 +246,16 @@ These three (`command`, `expect.exitCode`, `expect.order`) need `planVersion` `4
 
 An entry holds one row, as an `expect.database` entry does, so a behaviour that expects two rows listed writes two entries. A row matches when each `name` reads its `json` value, compared as JSON. On a prop or a JSON body a dotted name reads into the row; on printed lines a name is one of the `fields`, read whole, and its value is a string. The checks refuse:
 
-- a source the behaviour's target does not answer with, by the same rules as `expect.order`, and rows beside `expect.redirect` or a status whose response has no rows (204, 205, 3xx);
+- a source the behaviour's target does not answer with, by the same rules as `expect.order`, and rows beside a status whose response has no body (204, 205, 304);
 - an entry with neither `has` nor `missing`, a name given twice in one row, a name with an empty or `__proto__` segment, and a number too large to read;
 - on printed lines, a name outside the `fields`, a value that is not a string, and a value holding the separator the line is split on;
 - a `missing` row that a `has` of the same source matches, which no response satisfies;
 - on a source that names a prop the view types with a resource (`"comments"`, not `"comments.data"`), a name whose first segment is no field of that resource;
 - a `missing` with no `expect.database` row stated with `has`, since a test whose row was never created passes it too.
 
-A row is only left out when the test created it, so the checks warn about `expect.rows` with an empty `given`.
+A row is only left out when the test created it, so the checks warn about `expect.rows` with an empty `given`. They also warn about rows beside `expect.redirect`, another 3xx status or `expect.errors`, as they do for an order.
 
-`expect.rows` needs `planVersion` `6`, and a release that reads only versions 1 to 5 refuses it. `plan:revise` moves a plan to `6` when it adds one. `plan:verify` does not read an `assertRows()` call yet, so it fails the step of a behaviour that expects rows before any test runs, and `guren plan --print-prompt` tells the producer to leave `expect.rows` out.
+`expect.rows` needs `planVersion` `6`, and a release that reads only versions 1 to 5 refuses it. `plan:revise` moves a plan to `6` when it adds one. `plan:scaffold` writes one `assertRows()` per entry on the planned request or the `console()` result, after `assertInertia()` or `assertExitCode()` and before `assertOrdered()`, with `has` and `missing` written as objects of the names and their values. `plan:verify` reads a test before it runs it: each entry needs an `assertRows()` whose literal equals it on the result of that request or command, chained on the call or on a `const` the call was bound to, and a test missing one fails the step before any test runs. A failed `assertRows()` reports its outcome (`violated`, `unexercised` or `unreadable`), the row it was given and the rows it read, and the step record keeps them.
 
 ## Questions
 

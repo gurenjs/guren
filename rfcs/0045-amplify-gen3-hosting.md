@@ -4,7 +4,9 @@
 **Date:** 2026-12-02
 **Status:** Accepted (2026-12-05; the deciding maintainer explicitly approved the
 proposal after the spike of PR 1 and shortened the standard discussion period
-before implementation. Open Questions 7 and 9 stay open for the release checks.)
+before implementation. Open Questions 7 and 9 stay open for the release checks.
+**Amended 2026-12-08:** the checks after the 0.1.0 release answered the rest
+of Open Question 5; 7 and 9 stay open, Appendix B.)
 
 > AWS relaunched Amplify on 2026-11-30. Its hosting runs one Node.js 24 HTTP
 > server per deployment behind a CDN, and AWS ships a generic adapter that
@@ -609,7 +611,9 @@ statement; the spike confirms it and that a client-sent `X-Forwarded-For` entry
 cannot move the key (Open Question 5). **Confirmed on the default domain:**
 four entries every time, a client-sent value prepended, and the scaffold's
 throttle with `hops: 4` limiting one client without limiting another
-(Appendix A).
+(Appendix A). **Confirmed at the release checks on a custom domain and a
+deployment URL too:** the same four entries, the client fourth from the end
+over IPv4 and IPv6, a client-sent value prepended (Appendix B).
 
 **Host, scheme and `APP_URL`.** The launcher already rewrites `Host` from the
 first `X-Forwarded-Host` value. If the CDN overwrites that header, the server
@@ -617,8 +621,12 @@ sees the public host. If it appends, the client chooses the `Host` Guren sees.
 Guren cannot tell the two apart, so exact production host authorization stays
 on, and the spike sends a forged `X-Forwarded-Host` to every hostname an
 environment answers on (Open Question 5). **On the default domain the CDN
-overwrites it** (Appendix A); custom domains and deployment-specific URLs were
-not tested and stay in the release checks, so host authorization stays on.
+overwrites it** (Appendix A); ~~custom domains and deployment-specific URLs were
+not tested and stay in the release checks, so host authorization stays on.~~
+**Amended after the release checks:** a custom domain and a deployment URL
+overwrite it as well (Appendix B). Host authorization stays on all the same:
+it is what keeps a deployment URL, which Amplify publishes for every
+deployment, from serving the app under a host `APP_URL` does not name.
 Three parts of Guren key on the host:
 
 - the templates' `config/http.ts` admits only `APP_URL`'s hostname, with any
@@ -837,8 +845,13 @@ or MySQL first.
    client-sent `X-Forwarded-Host` and `X-Forwarded-For`, and whether the client
    is fourth from the end of `X-Forwarded-For` in every case. **Answered for
    the default domain:** overwrites `X-Forwarded-Host`, prepends to
-   `X-Forwarded-For`, client fourth from the end. Custom domains and
-   deployment-specific URLs stay open for the release checks.
+   `X-Forwarded-For`, client fourth from the end. ~~Custom domains and
+   deployment-specific URLs stay open for the release checks.~~ **Answered at
+   the release checks (Appendix B):** a custom domain (`--dns-type manual`) and
+   a deployment URL (`https://<deployment-id>--<app>.amplify.app`) behave as the
+   default domain does, over IPv4 and IPv6. Production host authorization
+   answers 403 on both until the hostname is listed in `allowedHosts`, and a
+   forged `X-Forwarded-Host` naming a listed host does not move that answer.
 6. **The scheme.** Does any plain-HTTP request reach compute, or does the CDN
    redirect it first? `serveAmplify()` assumes the latter. **Answered:** the
    CDN redirects with 301.
@@ -861,7 +874,14 @@ or MySQL first.
    24 hours started no build and left no check run (Appendix A). Whether a
    console step is missing, the preview has a defect, or something else is
    wrong is not known. PR 4 retries it on a fresh app before the release, and
-   the guide names push deploys only if one is observed.
+   the guide names push deploys only if one is observed. **Still open after
+   the release checks (Appendix B):** on a fresh app created with
+   `create --git . --git-branch main`, which now sets the production branch and
+   deploy on push itself, with the GitHub App given only that repository, three
+   pushes to `main` and one to another branch started no deployment in the 3
+   to 13 minutes each was watched (a fourth push was not watched), while a source upload of the same commit
+   deployed in about 30 s. Both runs were in ap-northeast-1; another region was not tried. The
+   guide keeps describing the two CLI paths only.
 
 ## Appendix A: Spike results (PR 1)
 
@@ -962,3 +982,59 @@ The spike's build emitted two routes for `favicon.svg`, one as a document route
 (with the document headers) and one as a top-level file. Nothing broke, since
 the first matched, but PR 2's route builder emits each staged file once and
 has a test for it.
+
+## Appendix B: Release checks for Open Questions 5 and 9 (after 0.1.0)
+
+Run on 2026-12-08 against the published packages, ap-northeast-1, Basic plan,
+AWS CLI 2.43.3, `@aws-amplifygen3/adapter-nodejs` 1.0.0,
+`@aws-amplifygen3/deployment-manifest` 1.0.0. The app was generated with
+`create-guren-app@1.22.6 --db postgres --mode ssr --auth` (`@guren/core`
+1.30.0, `@guren/cli` 2.43.0), then set up by following
+`docs/en/guides/amplify.md` as written: `bunx guren plugin
+@guren/plugin-amplify` (0.1.0), `bun add @guren/plugin-amplify`, the two
+`amplify.jsonc` values, and `APP_KEY`, `DATABASE_URL`, `APP_URL` and
+`TRUST_PROXY_HOPS` through `aws amplifygen3 var set`. The database was a hosted
+PostgreSQL reached through its pooler. The shared-state settings of the guide
+(database sessions, a Redis rate-limit store) were left out, since neither
+question depends on them, and the other preview checks of section 7 (login,
+the throttle, SSE, S3, uploads) were not repeated.
+
+### Push deploys (Open Question 9)
+
+| Check | Result |
+|---|---|
+| Connecting GitHub | `create --git` refused until the AWS Amplify GitHub App was installed on the owner (a browser step), then created the app and both IAM roles |
+| Environment branches | set by `create --git . --git-branch main` this time: production tracks `main`, preview `*, !main`, deploy on push enabled on both (the spike needed `app edit`) |
+| GitHub App access | only the new repository, confirmed in the account's installation settings |
+| Pushes to `main` | three watched (an `amplify.jsonc` commit, an empty commit, a `README.md` change, the last after a successful deployment existed): no deployment in the 13, 3 and 4 minutes watched. A fourth push, of the probe route below, was not watched. On the first commit the only check run was the app's own GitHub Actions workflow; the other commits were not looked at |
+| Push to another branch | no preview deployment within 3 minutes |
+| Source upload (`aws amplifygen3 deploy -e production`) of the same commit | built and deployed in 25 to 33 s |
+
+### Request identity and hosts (Open Question 5)
+
+A route excluded from host authorization echoed `Host`, `X-Forwarded-Host`,
+`X-Forwarded-For`, `X-Forwarded-Proto` and `resolveClientIp(ctx, { hops: 4 })`.
+Each hostname was requested over IPv4 and IPv6, plain and with
+`X-Forwarded-Host: evil.example` and `X-Forwarded-For: 203.0.113.9`.
+
+| Check | Default domain | Deployment URL | Custom domain |
+|---|---|---|---|
+| Hostname | `<app>.amplify.app` | `<deployment-id>--<app>.amplify.app`, one per deployment, shown by `deployment get` and `deployment list` | `amplify-check.<zone>` added with `domain add --dns-type manual` (an ACM validation CNAME, a TXT challenge and a CNAME to the default domain, DNS only), active within the 15 minutes `domain verify --watch` waited |
+| `X-Forwarded-Host` | the request's own host; a forged value replaced | same | same |
+| `X-Forwarded-For` | four entries, client fourth from the end; a forged value prepended | same | same |
+| `X-Forwarded-Proto` | `https` | `https` | `https` |
+| `resolveClientIp(ctx, { hops: 4 })` | the client, IPv4 and IPv6, forged or not | same | same |
+| Plain HTTP | 301 to HTTPS (Appendix A) | 301 to HTTPS | 301 to HTTPS |
+| `GET /` with the stock `config/http.ts` | 200 | 403 | 403 |
+| `GET /` with the hostname added to `allowedHosts` as the guide shows | 200 | 403 (not added) | 200, and 200 with a forged `X-Forwarded-Host` |
+| A forged `X-Forwarded-Host` naming the allowed host | n/a | 403 | n/a |
+| `/health` | 200 | 200 | 200 |
+
+### Defect found
+
+The guide's `bunx guren key:generate | aws amplifygen3 var set APP_KEY --secret`
+stored `[log] base64:…` when `CI` was set, because `key:generate` printed
+through consola's basic reporter. The deploy reported success and every request
+answered 502 (`APP_KEY must be a base64-encoded 32-byte key`). Fixed in
+`@guren/cli` by printing the key with `console.log`; with `CI` unset the
+command was correct already.

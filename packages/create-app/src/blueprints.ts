@@ -7,7 +7,8 @@ import { directoryExists, fileExists, toPackageName, toTitleCase } from './utils
 
 export const APP_BLUEPRINTS = ['default', 'api', 'blog', 'worker'] as const
 export type AppBlueprintName = (typeof APP_BLUEPRINTS)[number]
-export type RenderingMode = 'spa' | 'ssr'
+export const RENDERING_MODES = ['spa', 'ssr'] as const
+export type RenderingMode = (typeof RENDERING_MODES)[number]
 
 export const DATABASE_DRIVERS = ['sqlite', 'postgres', 'mysql'] as const
 export type DatabaseDriver = (typeof DATABASE_DRIVERS)[number]

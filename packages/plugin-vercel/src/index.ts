@@ -8,6 +8,7 @@ import {
   DEV_ONLY_MODULES,
   DOCUMENT_ASSET_EXTENSIONS,
   DOCUMENT_ASSET_HEADERS,
+  isPrecompressedSibling,
   removeShadowingIndex,
   renderDevOnlyStub,
   reportRenamedNameKeyedClasses,
@@ -192,7 +193,11 @@ export async function buildVercelOutput(options: BuildVercelOutputOptions = {}):
     // generated `config.json` rewrites `/public/(.*)` onto the output root
     // instead. The dev shell still has to go — the CDN answers for `static/`
     // ahead of the function, so `index.html` would shadow the app's root route.
-    cpSync(publicDir, resolve(out, 'static'), { recursive: true })
+    const clientAssetsDir = resolve(publicDir, 'assets')
+    cpSync(publicDir, resolve(out, 'static'), {
+      recursive: true,
+      filter: (source) => !isPrecompressedSibling(clientAssetsDir, source),
+    })
     removeShadowingIndex(resolve(out, 'static'))
   }
 }

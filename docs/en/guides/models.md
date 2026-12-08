@@ -168,6 +168,26 @@ await Post.delete({ id: post.id })
 
 Bulk `update()`, `forceUpdate()`, and `delete()` reject `limit()`, `offset()`, and `orderBy()`. Select the intended IDs first, then write with `whereIn()`. On a `SoftDeletes` model, builder `delete()` also marks rows deleted; use `forceDelete()` for permanent removal.
 
+### Counting rows instead of returning them
+
+A bulk `update()`, `forceUpdate()`, or `delete()` resolves to one of the rows it wrote. To get that row, the database sends back every column of every affected row (`RETURNING` on PostgreSQL and SQLite), and the client decodes them all. When the write touches thousands of rows, that transfer costs more than the write itself.
+
+Pass `{ returning: false }` when you do not need the row. The statement then has no `RETURNING`, and the call resolves to the number of rows it matched:
+
+```ts
+const pruned = await Session.where('expiresAt', '<=', new Date()).delete({ returning: false })
+
+const archived = await Post.where('status', 'draft')
+  .where('updatedAt', '<', cutoff)
+  .update({ status: 'archived' }, { returning: false })
+```
+
+- The count is the driver's own: the rows the `WHERE` matched, including a row that already held the new value. MySQL reports it the same way, since mysql2 connects with `FOUND_ROWS`.
+- On a `SoftDeletes` model, `delete({ returning: false })` counts the rows it marked deleted.
+- `fillable`, `set`, and [global scopes](#global-scopes) apply as they do without the option. Hooks and observers do not run on builder writes either way.
+- Without the option, or with `{ returning: true }`, the result is the row, as before.
+- A custom adapter needs `updateCountAdvanced` and `deleteCountAdvanced` for the option. Without them, the call throws before it writes anything.
+
 ### Incrementing a column
 
 `increment()` and `decrement()` add to a numeric column inside the database, in a single `UPDATE`:
@@ -229,7 +249,8 @@ await Post.transaction(async (_trx, txPost) => {
 
 Things to know:
 
-- **A call without `{ trx }` still joins the transaction.** Inside the callback, a model call that leaves the handle off runs on the open transaction instead of going to the pool, where a single-connection pool would make it wait on the transaction that owns the connection.
+- **A call without `{ trx }` still joins the transaction.** Inside the callback, a model call that leaves the handle off runs on the open transaction instead of going to the pool.
+- **On PostgreSQL and MySQL, a Drizzle query built on `getDatabase()` does not join it.** That handle is a pool, so such a query runs on another connection: it does not see the transaction's uncommitted writes, and its own writes stay when the transaction rolls back. Build the query from `trx` instead.
 - **A nested `Model.transaction()` is a savepoint.** Its writes commit or roll back with the outer transaction, and an inner error the outer callback catches discards only the inner writes. Await each nested transaction before starting the next: savepoints on one connection are released in the order they were taken, so two running at once discard each other's frames.
 - **On SQLite, transactions run one at a time.** SQLite holds a single connection, so concurrent transactions are queued, each committing or rolling back on its own. Model reads and writes made outside a transaction wait until it settles, and so does awaiting `toDrizzle()` without an argument. Its synchronous `.all()`, `.get()`, `.run()` and `.values()` cannot wait, so they throw while another request holds a transaction open. A Drizzle query you build on `db` yourself does not wait and would run inside that transaction; await the transaction first.
 

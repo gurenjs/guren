@@ -80,6 +80,10 @@ the configured default. An explicit `trx` still takes precedence when resolving
 the query executor. Code opening nested transactions must await them in order,
 as savepoints share a connection.
 
+The PostgreSQL and MySQL clients are pools, so nothing here may rely on two
+statements outside a transaction sharing a connection. A call inside a
+transaction runs on its handle, which holds one connection until it settles.
+
 ## Regression coverage
 
 Run `bun run test:bun orm` from the repository root. Its isolated test contexts

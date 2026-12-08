@@ -297,6 +297,7 @@ Before you write that connection:
 
 - Guren does not hand you one. `getDatabase()` from `config/database.ts` returns the underlying Drizzle instance, so you write a small adapter and pass it to `setTestDatabase()` before the tests run.
 - `useDatabaseTransactions()` **must wrap the connection your models write through**. A second connection to the same file neither sees nor rolls back the first one's writes.
+- On PostgreSQL, `getDatabase()` is a pool of up to 10 connections, so a `BEGIN` sent through it holds one connection while the next query may take another. For an adapter that sends `BEGIN` and `ROLLBACK` itself, set `clientOptions: { max: 1 }` when `NODE_ENV` is `test`.
 - `useTruncateTables()` works through any connection to the same database, because each `DELETE FROM` commits immediately.
 - Tables are cleared in list order. On a connection that enforces foreign keys (every Postgres and MySQL connection, and the SQLite one `getDatabase()` returns), list each child table before its parent unless the foreign key cascades.
 

@@ -258,6 +258,13 @@ with no `fields` as declaring none. `plan:verify`'s interim failure has its
 own finding kind (`unreadRows`), so its reason names the missing reader
 rather than an unreadable request.
 
+**Amended again in implementation:** only a status that forbids a body
+(204, 205, 304) fails. `expect.redirect`, another 3xx status and
+`expect.errors` beside `expect.rows` give a warning in `plan:rows-source`,
+and the same rule judges `expect.order` in `plan:order-rows`. A JSON 302 and
+a custom validation renderer can carry rows, and `TestApp` reads them, so a
+failure would refuse a plan whose test can pass.
+
 `plan:rows-fields` is the one check a general condition could not have. The
 view says which resource a prop carries (`views[].props[].resource`) and the
 resource says its fields, so a pattern on `comments` that names `hidden`,
@@ -366,6 +373,16 @@ AC-reports-4  failing  rows violated: comments holds a row expected missing, at 
     missing: {"body":"Spam"}
     2: {"body":"Spam"}
 ```
+
+**Amended in implementation:** the text prints the headline without the
+source (`rows violated: holds a row expected missing, at row 2`), since the
+`guren:rows` payload carries no source to rebuild it from. The findings are
+`unlisted` (no matching call) and `unreadRows` (a call outside the grammar or
+on a result the reader cannot bind), beside `unordered` and `unreadOrders`.
+A plain `__proto__` key is outside the grammar, since it sets the
+prototype; a computed `['__proto__']`, which the scaffold writes for a nested
+value, is read as the own property it is. A numeric key reads as its
+string.
 
 On a Bun that writes no failure message the behaviour still fails by its id
 and the record holds no rows, as RFC 0046 §4 settles for an order.

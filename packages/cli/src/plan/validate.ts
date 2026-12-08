@@ -831,19 +831,64 @@ function rowsSourceProblems(
   return problems
 }
 
-/** An `expect.order` (RFC 0046 §3): its source, and keys its lines hold, each once. */
+/** HTTP forbids a body on these statuses, so no assertion on rows can pass. */
+const BODYLESS_STATUSES: ReadonlySet<number> = new Set([204, 205, 304])
+
+/**
+ * What `expect.order` and `expect.rows` judge of a route's response alike. A status that forbids a
+ * body fails. A redirect, another 3xx and validation errors only warn: a response may still carry
+ * rows beside them (a JSON 302, a custom validation renderer), which `TestApp` reads. A command's
+ * are `plan:command-expect`'s. `subject` is what is expected, in English and Japanese.
+ */
+function rowlessResponseProblems(behaviour: PlanAcceptance, [subject, ja]: readonly [string, string]): Array<{ status: 'fail' | 'warn'; message: string; ja: string }> {
+  if (behaviour.command !== undefined) return []
+  const problems: Array<{ status: 'fail' | 'warn'; message: string; ja: string }> = []
+  const { redirect, status, errors } = behaviour.expect
+  if (status !== undefined && BODYLESS_STATUSES.has(status)) {
+    problems.push({
+      status: 'fail',
+      message: `expects ${subject} and the status ${status}, whose response has no body.`,
+      ja: `は${ja}とステータス ${status} の両方を期待していますが、このステータスのレスポンスはボディを持ちません。`,
+    })
+  } else if (status !== undefined && status >= 300 && status < 400) {
+    problems.push({
+      status: 'warn',
+      message: `expects ${subject} and the status ${status}, whose response seldom carries rows; its test passes only if that body holds them.`,
+      ja: `は${ja}とステータス ${status} の両方を期待しています。このステータスのレスポンスが行を持つことはまれで、テストはそのボディに行があるときだけ通ります。`,
+    })
+  }
+  if (redirect !== undefined) {
+    problems.push({
+      status: 'warn',
+      message: `expects ${subject} and a redirect, whose response seldom carries rows; its test passes only if the redirect's body holds them.`,
+      ja: `は${ja}と転送 (redirect) の両方を期待しています。転送のレスポンスが行を持つことはまれで、テストはそのボディに行があるときだけ通ります。`,
+    })
+  }
+  if (errors !== undefined && errors.length > 0) {
+    problems.push({
+      status: 'warn',
+      message: `expects ${subject} and validation errors (expect.errors); a validation failure answers { message, errors }, so its test passes only if the application renders rows beside them.`,
+      ja: `は${ja}と検証エラー (expect.errors) の両方を期待しています。検証に失敗したときのレスポンスは { message, errors } なので、テストはアプリケーションが行も一緒に返すときだけ通ります。`,
+    })
+  }
+  return problems
+}
+
+/** An `expect.order` (RFC 0046 §3): a response that has rows, its source, and keys its lines hold, each once. */
 function checkOrders(plan: PlanDraft, results: PlanCheckResult[]): void {
   const views = new Map(plan.views.map((view) => [view.id, view]))
   for (const behaviour of plan.tasks.flatMap((task) => task.acceptance)) {
     const order = behaviour.expect.order
     if (order === undefined) continue
-    const fail = (message: string, ja: string): void => {
-      results.push(finding('plan:order-rows', 'fail', `Behaviour "${behaviour.id}" ${message}`, {
+    const report = (status: 'fail' | 'warn', message: string, ja: string): void => {
+      results.push(finding('plan:order-rows', status, `Behaviour "${behaviour.id}" ${message}`, {
         elementId: behaviour.id,
         section: 'acceptance',
         ja: { message: `振る舞い「${behaviour.id}」${ja}` },
       }))
     }
+    const fail = (message: string, ja: string): void => report('fail', message, ja)
+    for (const problem of rowlessResponseProblems(behaviour, ['an order', '並び順'])) report(problem.status, problem.message, problem.ja)
     for (const [message, ja] of rowsSourceProblems(order.rows, behaviour, views, '並び')) fail(message, ja)
     if ('lines' in order.rows) {
       const { fields } = order.rows.lines
@@ -910,20 +955,15 @@ function checkRows(plan: PlanDraft, results: PlanCheckResult[]): void {
   for (const behaviour of plan.tasks.flatMap((task) => task.acceptance)) {
     const entries = behaviour.expect.rows
     if (entries === undefined) continue
-    const fail = (code: 'plan:rows-source' | 'plan:rows-fields' | 'plan:rows-missing', message: string, ja: string): void => {
-      results.push(finding(code, 'fail', `Behaviour "${behaviour.id}" ${message}`, {
+    const report = (code: 'plan:rows-source' | 'plan:rows-fields' | 'plan:rows-missing', status: 'fail' | 'warn', message: string, ja: string): void => {
+      results.push(finding(code, status, `Behaviour "${behaviour.id}" ${message}`, {
         elementId: behaviour.id,
         section: 'acceptance',
         ja: { message: `振る舞い「${behaviour.id}」${ja}` },
       }))
     }
-    if (behaviour.expect.redirect !== undefined) {
-      fail('plan:rows-source', 'expects rows and a redirect, and a redirect carries no rows.', 'は行と転送 (redirect) の両方を期待していますが、転送のレスポンスは行を持ちません。')
-    }
-    const status = behaviour.expect.status
-    if (status !== undefined && (status === 204 || status === 205 || (status >= 300 && status < 400))) {
-      fail('plan:rows-source', `expects rows and the status ${status}, and a response with that status carries no rows.`, `は行とステータス ${status} の両方を期待していますが、このステータスのレスポンスは行を持ちません。`)
-    }
+    const fail = (code: 'plan:rows-source' | 'plan:rows-fields' | 'plan:rows-missing', message: string, ja: string): void => report(code, 'fail', message, ja)
+    for (const problem of rowlessResponseProblems(behaviour, ['rows', '行'])) report('plan:rows-source', problem.status, problem.message, problem.ja)
 
     const seen = new Set<string>()
     for (const [position, entry] of entries.entries()) {

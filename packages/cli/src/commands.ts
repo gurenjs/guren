@@ -739,7 +739,7 @@ const langListCommand = defineCommand({
     })
 
     if (args.json) {
-      consola.log(JSON.stringify(locales, null, 2))
+      console.log(JSON.stringify(locales, null, 2))
       return
     }
 
@@ -854,7 +854,8 @@ const keyGenerateCommand = defineCommand({
       return
     }
 
-    consola.log(key)
+    // Not consola.log: under CI its basic reporter prefixes `[log] `, which a piped key keeps.
+    console.log(key)
   },
 })
 

@@ -24,6 +24,9 @@ export { AGENTS_CONFIG_FILE } from '@guren/server/internal/app-conventions'
 export type ManifestEntry = {
   file?: string
   css?: string[]
+  imports?: string[]
+  dynamicImports?: string[]
+  isEntry?: boolean
 }
 
 export type Manifest = Record<string, ManifestEntry>
@@ -195,9 +198,8 @@ export function resolveClientAssetEnv(
 /**
  * The client manifest as JSON for runtime injection (`GUREN_VITE_MANIFEST`): a
  * bundled function has no `public/assets/manifest.json`. Separate from
- * `resolveClientAssetEnv`, which answers only for the client entry. Trimmed to
- * `file`/`css` per entry (all the runtime reads; chunk graph metadata dominates
- * size and Workers caps bundles); a parseable non-manifest is rejected here.
+ * `resolveClientAssetEnv`. Trimmed to what the runtime reads (`file`, `css`, and the
+ * `imports`/entry `dynamicImports` modulepreload follows); a non-manifest is rejected.
  */
 export function clientManifestJson(publicDir: string): string | undefined {
   const manifest: unknown = readClientManifest(publicDir)
@@ -218,12 +220,18 @@ export function clientManifestJson(publicDir: string): string | undefined {
       continue
     }
 
-    const kept: { file?: string; css?: string[] } = {}
+    const kept: { file?: string; css?: string[]; imports?: string[]; dynamicImports?: string[] } = {}
     if (typeof entry.file === 'string') {
       kept.file = entry.file
     }
     if (Array.isArray(entry.css) && entry.css.length > 0) {
       kept.css = entry.css
+    }
+    if (Array.isArray(entry.imports) && entry.imports.length > 0) {
+      kept.imports = entry.imports
+    }
+    if (entry.isEntry === true && Array.isArray(entry.dynamicImports) && entry.dynamicImports.length > 0) {
+      kept.dynamicImports = entry.dynamicImports
     }
     if (kept.file !== undefined || kept.css !== undefined) {
       trimmed[key] = kept
@@ -392,9 +400,30 @@ export function stageStaticAssets(publicDir: string, assetsOut: string): void {
   removeShadowingIndex(assetsOut)
 
   if (existsSync(clientAssetsDir)) {
-    cpSync(clientAssetsDir, resolve(assetsOut, 'public/assets'), { recursive: true })
+    cpSync(clientAssetsDir, resolve(assetsOut, 'public/assets'), {
+      recursive: true,
+      filter: (source) => !isPrecompressedSibling(clientAssetsDir, source),
+    })
   }
 }
+
+/**
+ * Whether `source` is a `.br`/`.gz` copy the Guren Vite plugin wrote beside a
+ * built file in `clientAssetsDir` (the encoded name minus its suffix exists).
+ * Every deploy target's CDN negotiates encodings itself and none serves these
+ * by `Accept-Encoding`, so staging leaves them out; only `bun bin/serve.ts` reads them.
+ */
+export function isPrecompressedSibling(clientAssetsDir: string, source: string): boolean {
+  const path = resolve(source)
+  if (!path.startsWith(`${resolve(clientAssetsDir)}${sep}`)) {
+    return false
+  }
+  const suffix = PRECOMPRESSED_SUFFIXES.find((candidate) => path.endsWith(candidate))
+  return suffix !== undefined && existsSync(path.slice(0, -suffix.length))
+}
+
+/** Must equal `PRECOMPRESSED_SUFFIXES` in @guren/server's vite/precompress.ts. */
+const PRECOMPRESSED_SUFFIXES = ['.br', '.gz'] as const
 
 /**
  * Extensions a browser renders as a document, for platforms serving `public/`

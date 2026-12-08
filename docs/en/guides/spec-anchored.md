@@ -201,13 +201,17 @@ from a loopback address, and a request it cannot place is refused with
 normal workflow needs nothing extra. If you serve the app another way and
 the runtime cannot report the peer, the refusal names
 `GUREN_ALLOW_UNVERIFIED_PEER=1`. Set it only on a host that is not
-reachable from your network. The MCP endpoint at `/_guren/mcp` is guarded
-the same way.
+reachable from your network. The request must also name a loopback host
+(`localhost`, `127.0.0.1` or `[::1]`, on any port) in `Host`, so a page on
+a DNS name that resolves to your machine cannot read the viewer. The MCP
+endpoint at `/_guren/mcp` is guarded the same way.
 
 What the guard checks is the connection, not the caller: anything that
 terminates the connection locally and forwards to the dev server (a
 reverse proxy, a container port publish, a tunnel like ngrok) presents a
-loopback peer, so the traffic behind it is accepted. Do not put a tunnel
+loopback peer, so the traffic behind it is accepted whenever the forwarder
+also passes a loopback `Host` through, as a port publish does and a tunnel
+rewriting `Host` does. Do not put a tunnel
 in front of a dev server running with `GUREN_MCP=1`; the MCP endpoint can
 write files into your project.
 

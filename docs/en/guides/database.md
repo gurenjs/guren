@@ -80,6 +80,8 @@ export default defineDatabaseConfig(database, {
 })
 ```
 
+The client is a pool of up to 10 connections per process. It opens a connection only when every open one is busy, and keeps it open once it has. Set `clientOptions: { max: <n> }` to size it for your database's `max_connections` and the number of processes you run; `max: 1` gives every query one shared connection, so an open transaction makes every other request wait. The short-lived client that applies migrations opens one connection unless `clientOptions` sets `max`.
+
 Tables are declared with `pgTable`:
 
 ```ts

@@ -13,7 +13,7 @@ import { approvedAgainst, loadCommentsPlan } from './plan-fixture'
 const WORKSPACE_ZOD = resolve(import.meta.dir, '../node_modules/zod')
 const WORKSPACE_DRIZZLE = resolve(import.meta.dir, '../../orm/node_modules/drizzle-orm')
 const TESTING_TYPES = resolve(import.meta.dir, '../../testing/dist/index.d.ts')
-const NONE: BehaviourRequestFindings = { misses: [], unreadable: [], unasserted: [], unreadAssertions: [], unrun: [], unreadRuns: [], unordered: [], unreadOrders: [], unreadRows: [] }
+const NONE: BehaviourRequestFindings = { misses: [], unreadable: [], unasserted: [], unreadAssertions: [], unrun: [], unreadRuns: [], unordered: [], unreadOrders: [], unlisted: [], unreadRows: [] }
 const LINES = { rows: { lines: { separator: 'tab', fields: ['id', 'title', 'publishedAt'] } }, by: [{ key: 'publishedAt', direction: 'asc' }, { key: 'id', direction: 'asc', as: 'number' }] }
 const JSON_ROWS = { rows: { json: 'data' }, by: [{ key: 'id', direction: 'asc' }] }
 const APP: PlanTestsApp = { entry: 'src/app.ts', modelFiles: { Comment: 'app/Models/Comment.ts', Post: 'app/Models/Post.ts' }, consoleEntry: 'src/console.ts' }
@@ -200,5 +200,47 @@ describe('plan:scaffold on a tests step whose route behaviour expects an order',
 
     expect(output.file.contents).toMatch(/const response = await .*\.assertOrdered\(\{ rows: \{ json: 'data' \}/u)
     expect(await readBack(plan, output, ids)).toEqual(NONE)
+  })
+})
+
+describe('plan:scaffold on a tests step whose behaviour expects rows (RFC 0047 §3)', () => {
+  const value = (name: string, json: string): Json => ({ name, json })
+  const LISTED = { rows: { json: 'data' }, has: [value('body', '"hi"'), value('author.name', '"Ada"')] }
+  const HIDDEN = { rows: { json: 'data' }, missing: [value('hidden', 'true'), value('score', '-1'), value('note', 'null')] }
+
+  test('should chain one assertRows() per entry on the planned request, before the order, which plan:verify reads back', async () => {
+    const { plan, output } = emit(commandPlan((document) => {
+      document.planVersion = 6
+      document.tasks[0].acceptance[0].expect.rows = [LISTED, HIDDEN]
+    }), 'AC-comments-1')
+    const ids = plan.tasks[0]!.acceptance.map((behaviour) => behaviour.id)
+
+    expect(output.file.contents).toContain(
+      ".assertRows({ rows: { json: 'data' }, has: { body: 'hi', 'author.name': 'Ada' } }).assertRows({ rows: { json: 'data' }, missing: { hidden: true, score: -1, note: null } }).assertOrdered(",
+    )
+    expect(await readBack(plan, output, ids)).toEqual(NONE)
+  })
+
+  test('should assert the rows of a console command after its exit code and before its order', async () => {
+    const { plan, output } = emit(commandPlan((document) => {
+      document.planVersion = 6
+      document.tasks.at(-1).acceptance[0].expect.rows = [{ rows: LINES.rows, missing: [value('title', '"Draft"')] }]
+    }), 'AC-scheduled-1')
+
+    expect(output.file.contents).toContain(
+      "    result.assertExitCode(0).assertRows({ rows: { lines: { separator: 'tab', fields: ['id', 'title', 'publishedAt'] } }, missing: { title: 'Draft' } }).assertOrdered(",
+    )
+    expect(await readBack(plan, output, ['AC-scheduled-1'])).toEqual(NONE)
+  })
+
+  test('should count every rows entry as failing before the route exists, whose 404 holds none of them', () => {
+    const only = (rows: Json[]): string[] =>
+      emit(commandPlan((document) => {
+        document.planVersion = 6
+        document.tasks[0].acceptance[0].expect = { rows }
+      }), 'AC-comments-1').output.unwritten.filter((entry) => entry.element === 'AC-comments-1').map((entry) => entry.detail)
+
+    expect(only([{ rows: { json: '' }, missing: [value('body', '"Spam"')] }])).toEqual([])
+    expect(only([{ rows: { json: '' }, has: [value('body', '"hi"')] }])).toEqual([])
   })
 })

@@ -5,8 +5,9 @@ import type {
   HasManyThroughRelationDefinition, MorphManyRelationDefinition, MorphToRelationDefinition,
 } from './relation-definitions'
 import * as relationLoading from './relation-loading'
-import { countByChunks, countOwnersPresent, distinctKeys, maxInListSize, relationCountPlan, resolveModelReference } from './relation-records'
-import { groupRelationPaths, loadRelationChildren } from './relation-tree'
+import { countByChunks, countOwnersPresent, distinctKeys, knownModelReference, maxInListSize, relationCountPlan, resolveModelReference } from './relation-records'
+import { groupRelationPaths, loadRelationChildren, loadSiblings, parentKeysRead } from './relation-tree'
+import { readsMayOverlap } from './concurrent-reads'
 import { DrizzleAdapter } from './adapters/drizzle-adapter'
 import { applyAccessors, applyMutators } from './attributes'
 import type { AccessorDefinitions, MutatorDefinitions } from './attributes'
@@ -18,7 +19,7 @@ import { modelLifecycle } from './model-lifecycle'
 import type { ModelObserver, ModelObserverConstructor } from './ModelObserver'
 import { ModelNotFoundException } from './ModelNotFoundException'
 import { everyFilterDropped } from './where-conditions'
-import { LIFECYCLE_DELETE, PREPARED_UPDATE, RAW_RESULTS, READ_TRANSFORMS, RELATION_DEFINITIONS, SEAL_SCOPES } from './internal-keys'
+import { CONCURRENT_LOOKUPS, LIFECYCLE_DELETE, PREPARED_UPDATE, RAW_RESULTS, READ_TRANSFORMS, RELATION_DEFINITIONS, SEAL_SCOPES } from './internal-keys'
 import { QueryBuilder } from './QueryBuilder'
 import type {
   EagerLoadConstraint,
@@ -620,6 +621,14 @@ export abstract class Model<TRecord extends PlainObject = PlainObject> {
     const where = { [key]: id } as WhereClauseFor<T>
     const record = await this.getAdapter().findUnique(table, where, queryOptions) as TRecordFor<T> | null
     return record && this.applyReadTransforms(record)
+  }
+
+  /**
+   * @internal Whether a `findOrFail()` here may be in flight beside another
+   * lookup: the ORM's own `find`/`findOrFail`, on an adapter that allows it now.
+   */
+  static [CONCURRENT_LOOKUPS](): boolean {
+    return this.find === Model.find && this.findOrFail === Model.findOrFail && readsMayOverlap(this.getAdapter())
   }
 
   /** @throws ModelNotFoundException (404) when no record matches. */
@@ -1422,9 +1431,10 @@ export abstract class Model<TRecord extends PlainObject = PlainObject> {
     }
 
     const relationList = normalizeRelations(relations)
-    for (const relationName of relationList) {
-      await this.loadRelationCountInto(records as Array<PlainObject>, relationName, queryOptions)
-    }
+    const together = this.loadRelationCountInto === Model.loadRelationCountInto
+      && this.siblingsMayOverlap(relationList.map((name) => [name, []] as const), (name) => `${name}Count`, queryOptions)
+    await loadSiblings(records as Array<PlainObject>, relationList, together, (rows, relationName) =>
+      this.loadRelationCountInto(rows, relationName, queryOptions))
 
     return this[READ_TRANSFORMS](records) as Array<TRecordFor<T> & RelationCountPick<Names>>
   }
@@ -1485,9 +1495,69 @@ export abstract class Model<TRecord extends PlainObject = PlainObject> {
   ): Promise<void> {
     if (relationNames.length === 0) return
 
-    for (const [head, tails] of groupRelationPaths(relationNames)) {
-      await this.loadRelationLevel(records, head, tails, queryOptions, constraints, pathPrefix)
-    }
+    const groups = [...groupRelationPaths(relationNames)]
+    const together = this.usesOwnRelationLoaders()
+      && this.siblingsMayOverlap(groups, (head) => head, queryOptions)
+    await loadSiblings(records, groups, together, (rows, [head, tails]) =>
+      this.loadRelationLevel(rows, head, tails, queryOptions, constraints, pathPrefix))
+  }
+
+  /** An override may read what an earlier sibling attached, so only the ORM's own loaders overlap. */
+  private static usesOwnRelationLoaders(): boolean {
+    return this.loadRelationsInto === Model.loadRelationsInto
+      && this.loadRelationLevel === Model.loadRelationLevel
+      && this.loadHasMany === Model.loadHasMany
+      && this.loadHasOne === Model.loadHasOne
+      && this.loadBelongsTo === Model.loadBelongsTo
+      && this.loadBelongsToMany === Model.loadBelongsToMany
+      && this.loadHasManyThrough === Model.loadHasManyThrough
+      && this.loadMorphMany === Model.loadMorphMany
+      && this.loadMorphTo === Model.loadMorphTo
+  }
+
+  /**
+   * Siblings that each write `writes(name)` on the parent rows may load together
+   * when every adapter their loads query allows it and no sibling reads a key
+   * another one writes: a loop would hand the later sibling the earlier one's value there.
+   */
+  private static siblingsMayOverlap(
+    siblings: ReadonlyArray<readonly [string, readonly string[]]>,
+    writes: (name: string) => string,
+    queryOptions?: ModelQueryOptions,
+  ): boolean {
+    if (siblings.length < 2) return false
+    const adapters = new Set<ORMAdapter>()
+    if (!siblings.every(([head, tails]) => this.collectRelationAdapters(head, tails, adapters))) return false
+    if (![...adapters].every((adapter) => readsMayOverlap(adapter, queryOptions))) return false
+
+    const names = siblings.map(([head]) => head)
+    const written = names.map(writes)
+    return names.every((name, index) => {
+      const definition = this.getRelationDefinition(name)
+      if (!definition) return true
+      return parentKeysRead(definition).every((key) => written.every((other, at) => at === index || other !== key))
+    })
+  }
+
+  /**
+   * Adds to `into` the adapter of every model loading `head` and its nested `tails`
+   * from this model queries. False where one cannot be named now (a reference that
+   * resolves asynchronously, a nested model with its own loaders), so the level stays serial.
+   */
+  private static collectRelationAdapters(head: string, tails: readonly string[], into: Set<ORMAdapter>): boolean {
+    // A belongsToMany reads its pivot through the owner's adapter.
+    into.add(this.getAdapter())
+    const definition = this.getRelationDefinition(head)
+    if (!definition) return true
+
+    const models = relationModels(definition)
+    if (!models) return false
+    for (const model of models) into.add(model.getAdapter())
+    if (tails.length === 0 || definition.type === 'morphTo') return true
+
+    const related = models[0]
+    if (!related.usesOwnRelationLoaders()) return false
+    return [...groupRelationPaths(tails)].every(([next, rest]) => related.collectRelationAdapters(next, rest, into))
   }
 
   /**
@@ -1908,6 +1978,22 @@ function normalizeRelations(relations: RelationNames): string[] {
   }
 
   return []
+}
+
+/** The models a relation's loader queries, or `undefined` where a reference has not resolved synchronously. */
+function relationModels(definition: RelationDefinition): Array<typeof Model> | undefined {
+  // morphTo reads each row's type through the morph map; every target is a candidate.
+  if (definition.type === 'morphTo') return Object.values(Model.morphMap ?? {})
+  try {
+    const related = knownModelReference(definition.related)
+    if (!related) return undefined
+    if (definition.type !== 'hasManyThrough') return [related]
+    const through = knownModelReference(definition.through)
+    return through ? [related, through] : undefined
+  } catch {
+    // The loader throws it again, at the point the serial order reaches it.
+    return undefined
+  }
 }
 
 function hasDatabaseAccessor(adapter: ORMAdapter): adapter is ORMAdapter & { getDatabase: () => { select: (...args: any[]) => any } } { // eslint-disable-line @typescript-eslint/no-explicit-any

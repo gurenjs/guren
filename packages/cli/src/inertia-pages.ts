@@ -3,6 +3,7 @@ import type { Node } from '@babel/types'
 import { literalString, unwrapTypeAssertion } from './ast-walk'
 import { fileExists, collectFiles } from './discovery'
 import { extractPagePropKeys, extractPageProps, type PagePropKeys } from './page-props-extractor'
+import type { ParseCache } from './parse-cache'
 
 export interface InertiaPageRef {
   /** Page ID relative to the pages directory, e.g. `posts/Index`. */
@@ -108,13 +109,13 @@ export interface InertiaPageDescription {
  * The projection shared by the entity context's Pages section and the screens
  * spec view: a page ID resolved to its component file and one-line Props type.
  */
-export async function describeInertiaPage(cwd: string, id: string): Promise<InertiaPageDescription> {
+export async function describeInertiaPage(cwd: string, id: string, cache?: ParseCache): Promise<InertiaPageDescription> {
   const filePath = await resolveInertiaPageFile(cwd, id)
   if (!filePath) return { id }
 
   let props: string | undefined
   try {
-    const extracted = await extractPageProps(resolve(cwd, filePath), id)
+    const extracted = await extractPageProps(resolve(cwd, filePath), id, cache)
     props = extracted.rawType?.replace(/\s+/g, ' ').trim()
   } catch {
     // Unparsable page — still list it, just without props.

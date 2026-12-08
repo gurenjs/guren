@@ -123,7 +123,7 @@ bunx guren runtime:errors --json --url http://127.0.0.1:3333 --limit 100
 Replace the port with the bound port. The client accepts an explicit HTTP
 loopback origin, rejects credentials and redirects, and times out after five
 seconds. The endpoint keeps the MCP endpoint's loopback check on the caller's
-address and `Origin` header, including the explicit
+address, the `Host` name and the `Origin` header, including the explicit
 `GUREN_ALLOW_UNVERIFIED_PEER` override for runtimes that report no peer address.
 
 To page through the feed, pass `nextCursor.sessionId` as `--session` and
@@ -194,7 +194,12 @@ healthy.
 
 **Docs & plans** opens the docs viewer at `/_guren/docs`, including its
 plan views. That viewer requires `GUREN_DOCS=1`. The Dev Center itself requires
-`GUREN_MCP=1` and the same loopback check as the MCP endpoint; it is disabled in
+`GUREN_MCP=1` and the same loopback check as the MCP endpoint: a loopback peer,
+a loopback `Host` (`localhost`, `127.0.0.1` or `[::1]`, on any port) and, when a
+page sends one, a loopback `Origin`. The `Host` check keeps a page served under a
+DNS name that resolves to your machine from reading the Dev Center, whether or
+not the app's host authorization is on, so open it at `localhost` or
+`127.0.0.1` rather than at a name a local proxy forwards. It is disabled in
 production. Older CLI versions without the page factory keep their MCP tools but
 do not mount the Dev Center. Upgrade Guren if `/_guren` returns 404.
 

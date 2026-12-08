@@ -51,9 +51,11 @@ export function recordSignature(record: PlanStepRecord): string {
       outcome: record.outcome,
       commands: record.commands.map(({ command, status, reason, findings }) => ({ command, status, reason, findings })),
       // Rows, and a reason quoting one, are application data a test may reseed each run (a `createdAt`): hashing them would hide a stall.
-      acceptance: record.acceptance.map(({ order, ...behaviour }) =>
-        order ? { ...behaviour, order: { outcome: order.outcome, key: order.key, direction: order.direction, at: order.at } } : behaviour,
-      ),
+      acceptance: record.acceptance.map(({ order, rows, ...behaviour }) => ({
+        ...behaviour,
+        ...(order ? { order: { outcome: order.outcome, key: order.key, direction: order.direction, at: order.at } } : {}),
+        ...(rows ? { rows: { outcome: rows.outcome, expected: rows.expected, at: rows.at } } : {}),
+      })),
       incomplete: record.incomplete,
       beyondScreens: record.beyondScreens,
       files: record.fingerprint.files,
