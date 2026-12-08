@@ -7,6 +7,7 @@ import { createDevCenterHandler } from '../src/dev-center'
 import { inboxFromPlans } from '../src/dev-center-inbox'
 import { walkBuildPath, walkJsonPath, walkPagePath, walkRoute, walkSitePath } from '../src/dev-center-links'
 import type { DevCenterPlan } from '../src/dev-center-page/plans'
+import { framePath } from '../src/dev-center-page/walk'
 import { componentOfHistoryState, viewsForComponent, withWalkComment } from '../src/dev-center-page/walk-model'
 import { walkBuildDir, type WalkReport } from '../src/dev-center-walk'
 import type { PlanOverview } from '../src/docs-viewer-plans'
@@ -214,6 +215,15 @@ describe('the walk panel', () => {
     })
     expect(withWalkComment(null, 'h2', 'view.posts.index', 'Paginate.')).toEqual({ planHash: 'h2', answers: [], elements: [{ elementId: 'view.posts.index', verdict: null, comment: 'Paginate.' }] })
     expect(withWalkComment(null, null, 'view.posts.index', 'Paginate.')).toEqual({ answers: [], elements: [{ elementId: 'view.posts.index', verdict: null, comment: 'Paginate.' }] })
+  })
+
+  test('should keep a typed path below the build, every segment and query value encoded again', () => {
+    expect(framePath('/posts')).toBe('posts')
+    expect(framePath('posts/1/edit?page=2&q=a b')).toBe('posts/1/edit?page=2&q=a%20b')
+    expect(framePath('/../../_guren/inbox')).toBe('_guren/inbox')
+    expect(framePath('/posts/%2E%2E/x')).toBe('x')
+    expect(framePath('//evil.example/x')).toBe('evil.example/x')
+    expect(framePath('javascript:alert(1)')).toBe('javascript%3Aalert(1)')
   })
 
   test('should read the component of the page a history entry holds, and nothing from an encrypted one', () => {

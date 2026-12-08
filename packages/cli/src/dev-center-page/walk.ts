@@ -44,6 +44,28 @@ function buildLine(build: WalkBuild): HTMLElement {
   return box
 }
 
+/**
+ * A path typed into the address field, rebuilt below the build's base from its segments and query, each encoded
+ * again: `..` cannot climb out of the base, and nothing typed reaches the frame's `src` as markup or a scheme.
+ */
+export function framePath(typed: string): string {
+  const [pathPart = '', query = ''] = typed.split('?', 2)
+  const segments: string[] = []
+  for (const raw of pathPart.split('/')) {
+    let segment: string
+    try { segment = decodeURIComponent(raw) } catch { segment = raw }
+    if (segment === '' || segment === '.') continue
+    if (segment === '..') { segments.pop(); continue }
+    segments.push(encodeURIComponent(segment))
+  }
+  const pairs = query.split('&').filter((pair) => pair !== '').map((pair) => {
+    const [name = '', value] = pair.split('=', 2)
+    const decode = (part: string): string => { try { return decodeURIComponent(part.replace(/\+/gu, ' ')) } catch { return part } }
+    return value === undefined ? encodeURIComponent(decode(name)) : `${encodeURIComponent(decode(name))}=${encodeURIComponent(decode(value))}`
+  })
+  return `${segments.join('/')}${pairs.length > 0 ? `?${pairs.join('&')}` : ''}`
+}
+
 /** The page open in the frame, read from its document's own history: the frame is this origin's, so the page can. */
 function followFrame(frame: HTMLIFrameElement, onComponent: (component: string | undefined) => void): () => void {
   let last: string | undefined
@@ -204,12 +226,7 @@ export async function loadWalk(slug: string, parts: WalkParts, stopFollowing: { 
     const frame = el('iframe', 'walk-frame')
     frame.title = `Prototype of ${report.title}`
     // Only a page of the build: a typed value never names another origin, path or scheme for the frame.
-    const open = (path: string): void => {
-      const site = new URL(report.site, location.origin)
-      const url = new URL(path.replace(/^\/+/u, ''), site)
-      if (url.origin !== location.origin || !url.pathname.startsWith(site.pathname)) return
-      frame.src = `${site.pathname}${url.pathname.slice(site.pathname.length)}${url.search}`
-    }
+    const open = (path: string): void => { frame.src = `${report.site}${framePath(path)}` }
     const address = el('form', 'toolbar walk-address')
     const pathInput = el('input', 'g-input mono')
     pathInput.value = report.starts[0] ?? '/'
