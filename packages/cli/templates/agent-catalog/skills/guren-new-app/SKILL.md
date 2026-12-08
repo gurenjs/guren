@@ -56,7 +56,8 @@ IDE's built-in browser) and `bun` is on PATH. Otherwise ask in text.
    Add `--name <name>` when the person has already named the app.
 2. Read its first stdout line, `GUREN_SETUP_URL http://127.0.0.1:<port>/`, open
    that URL in the preview pane, and say in one line that the choices are on
-   the page.
+   the page. If the page does not open, stop the process and go on in text:
+   nothing else ends it before its timeout.
 3. Wait for the process to exit. Do not ask the same questions in chat
    meanwhile. Its last stdout line is one of:
    - `GUREN_SETUP_RESULT {"selection":{…},"command":[…]}`: run `command` exactly
@@ -93,7 +94,9 @@ So after it returns, verify inside the new directory:
 
 1. `node_modules/@guren/cli` exists. If not, run `bun install`.
 2. An entry document exists — `CLAUDE.md` or `AGENTS.md`. If not, run
-   `bunx guren agent:init --target <agents>` (see `guren-harness`).
+   `bunx guren agent:init --target <agents>` (see `guren-harness`). Skip this
+   check when the person chose no agents (`--agents none`, an empty
+   `selection.agents` from the setup page): no harness is what they asked for.
 
 Only then is `bunx guren …` safe to run.
 

@@ -112,6 +112,18 @@ async function skillFiles(dir: string, prefix = ''): Promise<string[]> {
   return found
 }
 
+/**
+ * Files under `dir` that git does not track, ignored ones included. The render reads
+ * the disk and a maintainer publishes from a working tree, so each would ship unreviewed.
+ */
+export function untrackedFiles(dir: string): string[] {
+  const listed = Bun.spawnSync(['git', 'ls-files', '--others', '-z', '--', '.'], { cwd: dir })
+  if (listed.exitCode !== 0) {
+    throw new Error(`git ls-files failed in ${dir}: ${listed.stderr.toString().trim()}`)
+  }
+  return listed.stdout.toString().split('\0').filter(Boolean)
+}
+
 /** Every file of the payload, fully rendered. */
 export async function renderCatalog(): Promise<RenderedFile[]> {
   const ctx = await readContext()
@@ -136,6 +148,10 @@ export async function renderCatalog(): Promise<RenderedFile[]> {
   add(`${pluginRoot}/.claude-plugin/plugin.json`, substitute(pluginTpl, ctx))
 
   const skillsDir = join(repoRoot, TEMPLATE_DIR, 'skills')
+  const stray = untrackedFiles(skillsDir).filter((path) => !path.split('/').some((part) => part.startsWith('.')))
+  if (stray.length > 0) {
+    throw new Error(`Not tracked by git under ${TEMPLATE_DIR}/skills, so a publish would ship them unreviewed: ${stray.join(', ')}. Add or remove them.`)
+  }
   for (const entry of await readdir(skillsDir, { withFileTypes: true })) {
     if (!entry.isDirectory()) continue
     const names = await skillFiles(join(skillsDir, entry.name))
@@ -144,6 +160,9 @@ export async function renderCatalog(): Promise<RenderedFile[]> {
     }
     for (const name of names) {
       const source = await readFile(join(skillsDir, entry.name, name), 'utf8')
+      if (source.includes('\0')) {
+        throw new Error(`${TEMPLATE_DIR}/skills/${entry.name}/${name} is not text; the catalog is written as UTF-8`)
+      }
       // A skill's scripts and assets ship as written; only SKILL.md takes substitutions.
       add(`${pluginRoot}/skills/${entry.name}/${name}`, name === 'SKILL.md' ? substitute(source, ctx) : source)
     }
@@ -258,11 +277,13 @@ export function assertTargets(files: readonly RenderedFile[]): string[] {
 
 const SETUP_OPTIONS = 'plugins/guren/skills/guren-new-app/assets/setup-options.json'
 const SETUP_SCRIPT = 'plugins/guren/skills/guren-new-app/scripts/setup.ts'
-const QUOTED_FLAG_RE = /'--([a-z][a-z-]*)'/gu
+const SETUP_PAGE = 'plugins/guren/skills/guren-new-app/assets/setup.html'
+const QUOTED_FLAG_RE = /['"]--([a-z][a-z-]*)['"]/gu
 const CREATE_APP_CLI = 'packages/create-app/src/cli.ts'
 
 /**
- * The flags create-guren-app declares, from the `args` of its command in source.
+ * The flags create-guren-app takes, from the `args` of its command in source: each
+ * argument but the positional one, and `no-<name>` for a boolean, which citty reads as false.
  * Its `--help` is not read: consola prints none of it under NODE_ENV=test and
  * wraps each flag in backticks under CI, so the same check read three ways.
  */
@@ -271,14 +292,21 @@ function createAppFlags(): Set<string> | undefined {
   const start = cli.indexOf('\n  args: {')
   const end = cli.indexOf('\n  async run(')
   if (start === -1 || end <= start) return undefined
-  const flags = [...cli.slice(start, end).matchAll(/^ {4}([a-z]+): \{/gmu)].map((match) => match[1] ?? '')
-  return flags.length > 0 ? new Set(flags) : undefined
+  const flags = new Set<string>()
+  for (const [, name = '', type] of cli.slice(start, end).matchAll(/^ {4}([a-z]+): \{\r?\n {6}type: '([a-z]+)'/gmu)) {
+    if (type === 'positional') continue
+    flags.add(name)
+    if (type === 'boolean') flags.add(`no-${name}`)
+  }
+  return flags.size > 0 ? flags : undefined
 }
 
 function setDifference(label: string, actual: readonly string[], expected: readonly string[]): string[] {
   const missing = expected.filter((value) => !actual.includes(value))
   const extra = actual.filter((value) => !expected.includes(value))
+  const repeated = [...new Set(actual.filter((value, index) => actual.indexOf(value) !== index))]
   return [
+    ...(repeated.length > 0 ? [`${SETUP_OPTIONS}: ${label} lists ${repeated.join(', ')} more than once`] : []),
     ...(missing.length > 0 ? [`${SETUP_OPTIONS}: ${label} lacks ${missing.join(', ')}, which create-guren-app offers`] : []),
     ...(extra.length > 0 ? [`${SETUP_OPTIONS}: ${label} offers ${extra.join(', ')}, which create-guren-app does not`] : []),
   ]
@@ -291,9 +319,12 @@ function setDifference(label: string, actual: readonly string[], expected: reado
  * `readFlags` is injectable for the tests; flags that could not be read are a problem.
  */
 export function assertSetupOptions(files: readonly RenderedFile[], readFlags: () => Set<string> | undefined = createAppFlags): string[] {
-  const optionsFile = files.find((f) => f.path === SETUP_OPTIONS)
-  const script = files.find((f) => f.path === SETUP_SCRIPT)
-  if (!optionsFile || !script) return [`${optionsFile ? SETUP_SCRIPT : SETUP_OPTIONS} was not rendered`]
+  const rendered = (path: string): RenderedFile | undefined => files.find((f) => f.path === path)
+  const optionsFile = rendered(SETUP_OPTIONS)
+  const script = rendered(SETUP_SCRIPT)
+  if (!optionsFile || !script || !rendered(SETUP_PAGE)) {
+    return [SETUP_OPTIONS, SETUP_SCRIPT, SETUP_PAGE].filter((path) => !rendered(path)).map((path) => `${path} was not rendered`)
+  }
 
   type Entry = { value: string; pages?: boolean; auth?: string; container?: boolean }
   let options: Record<'blueprints' | 'databases' | 'modes' | 'agents', Entry[]>

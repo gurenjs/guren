@@ -17,6 +17,7 @@ import {
   claudePluginValidate,
   renderCatalog,
   schemaIdentityProblems,
+  untrackedFiles,
   validateAgainstSchema,
   writeCatalog,
 } from './build-agent-catalog.ts'
@@ -90,6 +91,45 @@ describe('renderCatalog', () => {
     // the only allowed mention before the postcondition is the explicit "do not run" warning
     const invocations = [...before.matchAll(/bunx guren [a-z]/gu)].map((m) => m[0])
     expect(invocations).toEqual([])
+  })
+})
+
+describe('untrackedFiles', () => {
+  let repo: string
+  beforeAll(async () => {
+    repo = await mkdtemp(join(tmpdir(), 'guren-catalog-untracked-'))
+    const git = (...args: string[]) => {
+      const proc = Bun.spawnSync(['git', '-c', 'core.hooksPath=', ...args], { cwd: repo })
+      if (!proc.success) throw new Error(`git ${args.join(' ')} failed: ${proc.stderr.toString().trim()}`)
+    }
+    git('init', '--quiet')
+    await mkdir(join(repo, 'skills', 'one', 'assets'), { recursive: true })
+    await writeFile(join(repo, 'skills', 'one', 'SKILL.md'), '')
+    await writeFile(join(repo, 'skills', 'one', 'assets', 'staged.json'), '{}')
+    git('add', 'skills')
+    await writeFile(join(repo, 'skills', 'one', 'notes.txt'), '')
+    await writeFile(join(repo, 'skills', 'one', 'assets', 'ignored.log'), '')
+    await writeFile(join(repo, '.git', 'info', 'exclude'), '*.log\n')
+    await writeFile(join(repo, 'outside.txt'), '')
+  })
+  afterAll(async () => {
+    await rm(repo, { recursive: true, force: true })
+  })
+
+  it('lists what git does not track under the directory, ignored files included, and nothing outside it', () => {
+    expect(untrackedFiles(join(repo, 'skills')).sort()).toEqual(['one/assets/ignored.log', 'one/notes.txt'])
+  })
+  it('throws where git cannot answer', async () => {
+    const plain = await mkdtemp(join(tmpdir(), 'guren-catalog-untracked-'))
+    try {
+      expect(() => untrackedFiles(plain)).toThrow('git ls-files failed')
+    } finally {
+      await rm(plain, { recursive: true, force: true })
+    }
+  })
+  it('finds none in this checkout, or the render above would have refused', () => {
+    const stray = untrackedFiles(join(repoRoot, 'packages/cli/templates/agent-catalog/skills'))
+    expect(stray.filter((path) => !path.split('/').some((part) => part.startsWith('.')))).toEqual([])
   })
 })
 
@@ -206,6 +246,7 @@ describe('audit: targets', () => {
 describe('audit: setup page options', () => {
   const OPTIONS = 'plugins/guren/skills/guren-new-app/assets/setup-options.json'
   const SCRIPT = 'plugins/guren/skills/guren-new-app/scripts/setup.ts'
+  const PAGE = 'plugins/guren/skills/guren-new-app/assets/setup.html'
 
   /** The real payload with one of the two setup files rewritten. */
   async function withEdit(path: string, edit: (content: string) => string) {
@@ -262,18 +303,28 @@ describe('audit: setup page options', () => {
     const files = await withEdit(SCRIPT, (content) => content.replace("'--blueprint'", "'--starter'"))
     expect(assertSetupOptions(files)).toEqual([expect.stringContaining('create-guren-app --starter')])
   })
+  it('fails on such a flag in double quotes too', async () => {
+    const files = await withEdit(SCRIPT, (content) => content.replace("'--blueprint'", '"--starter"'))
+    expect(assertSetupOptions(files)).toEqual([expect.stringContaining('create-guren-app --starter')])
+  })
   it('judges each flag against the declared set it is given', async () => {
-    const declared = new Set(['blueprint', 'db', 'mode', 'auth', 'agents'])
-    expect(assertSetupOptions(await catalog(), () => declared)).toEqual([expect.stringContaining('create-guren-app --git')])
+    const declared = new Set(['blueprint', 'db', 'mode', 'auth', 'agents', 'git'])
+    expect(assertSetupOptions(await catalog(), () => declared)).toEqual([expect.stringContaining('create-guren-app --no-git')])
+  })
+  it('fails on a value listed twice', async () => {
+    const files = await editOptions((options) => {
+      options.agents!.push({ ...options.agents![0]! })
+    })
+    expect(assertSetupOptions(files)).toEqual([expect.stringContaining('agents lists claude more than once')])
   })
   it('fails when the declared flags could not be read, or the script names no flag', async () => {
     expect(assertSetupOptions(await catalog(), () => undefined)).toEqual([expect.stringContaining('could not read')])
     const noFlags = await withEdit(SCRIPT, () => 'export {}')
     expect(assertSetupOptions(noFlags)).toEqual([expect.stringContaining('no quoted --flag')])
   })
-  it('fails when either setup file is missing from the payload', async () => {
-    const files = (await catalog()).filter((f) => f.path !== OPTIONS)
-    expect(assertSetupOptions(files)).toEqual([`${OPTIONS} was not rendered`])
+  it.each([OPTIONS, SCRIPT, PAGE])('fails when %s is missing from the payload', async (path) => {
+    const files = (await catalog()).filter((f) => f.path !== path)
+    expect(assertSetupOptions(files)).toEqual([`${path} was not rendered`])
   })
 })
 

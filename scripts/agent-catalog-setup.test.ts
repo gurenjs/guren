@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, it } from 'bun:test'
 
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -39,7 +39,7 @@ describe('judgeSelection', () => {
 
   it('leaves --mode and --auth out for a starter with no pages', async () => {
     const judged = judgeSelection({ ...base, blueprint: 'api', mode: 'spa', auth: true }, options, await emptyDir())
-    expect(judged.ok && judged.command).toEqual(['bunx', 'create-guren-app', 'shop', '--blueprint', 'api', '--db', 'sqlite', '--agents', 'claude'])
+    expect(judged.ok && judged.command).toEqual(['bunx', 'create-guren-app', 'shop', '--blueprint', 'api', '--db', 'sqlite', '--agents', 'claude', '--no-git'])
   })
 
   it('leaves --auth out for a starter that ships authentication', async () => {
@@ -49,7 +49,14 @@ describe('judgeSelection', () => {
 
   it('passes `none` when no agent is picked', async () => {
     const judged = judgeSelection({ ...base, agents: [] }, options, await emptyDir())
-    expect(judged.ok && judged.command.slice(-2)).toEqual(['--agents', 'none'])
+    expect(judged.ok && judged.command.slice(-3, -1)).toEqual(['--agents', 'none'])
+  })
+
+  it('says --no-git rather than leaving the flag out, which a terminal run would ask about', async () => {
+    const off = judgeSelection({ ...base, git: false }, options, await emptyDir())
+    const on = judgeSelection({ ...base, git: true }, options, await emptyDir())
+    expect(off.ok && off.command.at(-1)).toBe('--no-git')
+    expect(on.ok && on.command.at(-1)).toBe('--git')
   })
 
   it.each([
@@ -94,7 +101,22 @@ describe('judgeSelection', () => {
     await mkdir(join(cwd, 'shop'))
     expect(judgeSelection(base, options, cwd).ok).toBe(true)
     await writeFile(join(cwd, 'shop', 'README.md'), '')
-    expect(judgeSelection(base, options, cwd)).toEqual({ ok: false, error: 'shop/ already exists here and is not empty.' })
+    expect(judgeSelection(base, options, cwd)).toEqual({ ok: false, error: 'shop already exists here and is not an empty directory.' })
+  })
+
+  it('refuses a name that is a file here, without throwing', async () => {
+    const cwd = await emptyDir()
+    await writeFile(join(cwd, 'package.json'), '{}')
+    expect(judgeSelection({ ...base, name: 'package.json' }, options, cwd)).toEqual({
+      ok: false,
+      error: 'package.json already exists here and is not an empty directory.',
+    })
+  })
+
+  it('refuses a name that is a link, even to an empty directory', async () => {
+    const cwd = await emptyDir()
+    await symlink(await emptyDir(), join(cwd, 'shop'))
+    expect(judgeSelection(base, options, cwd).ok).toBe(false)
   })
 
   it('refuses a request that holds no object', async () => {

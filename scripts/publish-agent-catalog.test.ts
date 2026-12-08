@@ -17,7 +17,7 @@ import { repoRoot } from './workspace-packages.ts'
 
 const script = join(repoRoot, 'scripts', 'publish-agent-catalog.ts')
 
-/** What a publish must leave tracked: the paths of this checkout's render, sorted as `ls-files` is below. */
+/** Sorted as `git ls-files` lists the paths it is compared with. */
 const renderedPaths = async () => (await renderCatalog()).map((f) => f.path).sort()
 
 /**

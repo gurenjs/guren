@@ -116,6 +116,7 @@
 
   .done { text-align: center; padding: 18vh 0 0; }
   .done .badge { width: 54px; height: 54px; border-radius: 50%; margin: 0 auto 18px; display: grid; place-items: center; font-size: 26px; background: var(--accent-wash); color: var(--accent); border: 1px solid var(--accent); }
+  .done h1:focus { outline: none; }
   .done p { color: var(--muted); max-width: 420px; margin: 8px auto 0; }
   [hidden] { display: none !important; }
 </style>
@@ -184,7 +185,7 @@
 
 <div class="done" id="done" hidden>
   <div class="badge" id="done-badge" aria-hidden="true">✓</div>
-  <h1 id="done-title"></h1>
+  <h1 id="done-title" tabindex="-1"></h1>
   <p id="done-body"></p>
 </div>
 
@@ -256,6 +257,7 @@
     where.replaceChildren('Creates ', el('b', '', `${state.name || '…'}/`), ` in ${options.cwd}`)
 
     const mine = ++ticket
+    $('create').disabled = true
     const response = await fetch('/preview', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(state) })
     const result = await response.json()
     if (mine !== ticket) return
@@ -272,16 +274,19 @@
     $('done-body').textContent = body
     $('done-badge').textContent = badge
     $('done').hidden = false
+    $('done-title').focus()
   }
 
   $('create').addEventListener('click', async () => {
     $('create').disabled = true
+    const name = state.name
     const response = await fetch('/submit', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(state) })
     if (!response.ok) return render()
-    finish('Sent to your agent', `It is creating ${state.name} now. Follow along in the chat; you can close this panel.`, '✓')
+    finish('Sent to your agent', `It is creating ${name} now. Follow along in the chat; you can close this panel.`, '✓')
   })
   $('cancel').addEventListener('click', async () => {
-    await fetch('/cancel', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })
+    const response = await fetch('/cancel', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })
+    if (!response.ok) return render()
     finish('Cancelled', 'Nothing was created. Ask your agent when you want to start again.', '×')
   })
 
