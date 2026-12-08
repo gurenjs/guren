@@ -58,4 +58,11 @@ export default defineConfig({
   // Both undeclared: @guren/cli is reached by dynamic import and would
   // otherwise be bundled through the root tsconfig paths; zod is the app's.
   deps: { neverBundle: ['@guren/cli', 'zod'] },
+  // ioredis is a CJS external, so an app bundler keeps it whenever the chunk
+  // importing it is reached. Its one value importer gets a chunk of its own, or
+  // the root entry reaches it through RedisSessionStore and every deploy bundle
+  // carries ioredis (tests/redis/redis-client-chunk-dist.test.ts).
+  outputOptions: {
+    codeSplitting: { groups: [{ name: 'redis-client', test: /[\\/]src[\\/]redis[\\/]client\.ts$/ }] },
+  },
 })

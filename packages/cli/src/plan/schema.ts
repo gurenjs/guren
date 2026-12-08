@@ -357,17 +357,26 @@ export const PlanCommandSchema = z.strictObject({
   reason: NonEmptySchema,
 })
 
+/** Where the rows of `expect.order` and `expect.rows` are read: a command's lines, a page's prop, or a JSON body (RFC 0046 §3). */
+export const PlanRowsSourceSchema = z.union([
+  z.strictObject({ prop: NonEmptySchema }),
+  z.strictObject({ json: z.string() }),
+  z.strictObject({
+    lines: z.strictObject({ separator: z.enum(['tab', 'comma', 'space']), fields: z.array(NonEmptySchema).min(1) }),
+  }),
+])
+
 export const PlanOrderSchema = z.strictObject({
-  rows: z.union([
-    z.strictObject({ prop: NonEmptySchema }),
-    z.strictObject({ json: z.string() }),
-    z.strictObject({
-      lines: z.strictObject({ separator: z.enum(['tab', 'comma', 'space']), fields: z.array(NonEmptySchema).min(1) }),
-    }),
-  ]),
+  rows: PlanRowsSourceSchema,
   by: z
     .array(z.strictObject({ key: NonEmptySchema, direction: z.enum(['asc', 'desc']), as: z.literal('number').optional() }))
     .min(1),
+})
+
+export const PlanExpectedRowsSchema = z.strictObject({
+  rows: PlanRowsSourceSchema,
+  has: z.array(PlanJsonValueSchema).min(1).optional(),
+  missing: z.array(PlanJsonValueSchema).min(1).optional(),
 })
 
 export const ACCEPTANCE_KINDS = [
@@ -420,6 +429,11 @@ export const AcceptanceSchema = z.strictObject({
     exitCode: z.number().int().min(0).max(255).optional(),
     /** The order of the rows a response or a command's output holds, as `assertOrdered()` of `@guren/testing` takes it (RFC 0046 §2). */
     order: PlanOrderSchema.optional(),
+    /**
+     * Rows a response or a command's output includes or leaves out, as `assertRows()` of
+     * `@guren/testing` takes them (RFC 0047 §2): one row each, by names and JSON values.
+     */
+    rows: z.array(PlanExpectedRowsSchema).min(1).optional(),
   }),
 })
 
@@ -533,6 +547,8 @@ export type PlanCommand = z.infer<typeof PlanCommandSchema>
 export type PlanTaskIntent = z.infer<typeof PlanTaskIntentSchema>
 export type PlanAcceptance = z.infer<typeof AcceptanceSchema>
 export type PlanOrder = z.infer<typeof PlanOrderSchema>
+export type PlanRowsSource = z.infer<typeof PlanRowsSourceSchema>
+export type PlanExpectedRows = z.infer<typeof PlanExpectedRowsSchema>
 export type PlanQuestion = z.infer<typeof PlanQuestionSchema>
 export type PlanJsonValue = z.infer<typeof PlanJsonValueSchema>
 

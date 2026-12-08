@@ -41,6 +41,18 @@ export const TEST_FILE_PATTERN = /\.test\.(ts|tsx|mts|js|jsx|mjs)$/
 // discoverers below, which never descend into these anyway).
 export const NON_SOURCE_DIR_NAMES = new Set(['node_modules', 'dist', 'build', 'coverage'])
 
+/**
+ * The Guren Vite plugin's default client `outDir`, relative to the project root: minified
+ * bundles inlining the packages the sources import. Only this path is skipped; an `outDir`
+ * set in the app's Vite config is not read, and `public/` itself holds hand-written files.
+ */
+export const BUILD_OUTPUT_DIR = 'public/assets'
+
+/** Whether `relPath` (POSIX, relative to the project root) lies in {@link BUILD_OUTPUT_DIR}. */
+export function isBuildOutputPath(relPath: string): boolean {
+  return relPath === BUILD_OUTPUT_DIR || relPath.startsWith(`${BUILD_OUTPUT_DIR}/`)
+}
+
 // Extensions worth parsing for import specifiers when scanning the whole
 // project (arch boundary checks) rather than one known component directory.
 export const IMPORTABLE_EXTENSIONS = new Set(['.ts', '.tsx', '.mts', '.js', '.jsx', '.mjs'])
@@ -55,7 +67,7 @@ export async function collectFiles(
   extensions: ReadonlySet<string> = SOURCE_EXTENSIONS,
   excludeDirNames: Set<string> = new Set(),
 ): Promise<string[]> {
-  return walkFiles(directory, extensions, excludeDirNames, () => false)
+  return walkFiles(directory, extensions, excludeDirNames, () => false, () => false)
 }
 
 /** Where deploy code lives: the app's source trees plus the deploy plugins' `functions/` and `api/`. */
@@ -65,18 +77,24 @@ export const DEPLOY_SCAN_DIRS = ['src', 'app', 'config', 'db', 'routes', 'module
 const PROJECT_SOURCE_DIRS: ReadonlySet<string> = new Set([...DEPLOY_SCAN_DIRS, 'tests', 'resources'])
 
 /**
- * {@link collectFiles} over the whole project, minus {@link NON_SOURCE_DIR_NAMES}. A
- * directory that will not open is skipped when it lies outside the source roots
- * (`docker/pgdata`): a database bind mount or a cache owned by another user holds
- * no source, and no setting could exclude it. Under a source root it still throws.
+ * {@link collectFiles} over the whole project, minus {@link NON_SOURCE_DIR_NAMES} and the
+ * root's {@link BUILD_OUTPUT_DIR}. A directory that will not open is skipped when it lies
+ * outside the source roots (`docker/pgdata`): a database bind mount or a cache owned by
+ * another user holds no source, and no setting could exclude it. Under a source root it still throws.
  */
 export async function collectProjectFiles(
   cwd: string,
   extensions: ReadonlySet<string> = SOURCE_EXTENSIONS,
 ): Promise<string[]> {
   const root = resolve(cwd)
-  return walkFiles(root, extensions, NON_SOURCE_DIR_NAMES, (directory) =>
-    !PROJECT_SOURCE_DIRS.has(relative(root, directory).split(sep)[0] ?? ''))
+  const buildOutput = join(root, ...BUILD_OUTPUT_DIR.split('/'))
+  return walkFiles(
+    root,
+    extensions,
+    NON_SOURCE_DIR_NAMES,
+    (directory) => !PROJECT_SOURCE_DIRS.has(relative(root, directory).split(sep)[0] ?? ''),
+    (directory) => directory === buildOutput,
+  )
 }
 
 async function walkFiles(
@@ -84,6 +102,7 @@ async function walkFiles(
   extensions: ReadonlySet<string>,
   excludeDirNames: ReadonlySet<string>,
   skipUnreadable: (directory: string) => boolean,
+  skipDirectory: (directory: string) => boolean,
 ): Promise<string[]> {
   const results: string[] = []
 
@@ -95,9 +114,9 @@ async function walkFiles(
     const fullPath = join(directory, entry.name)
 
     if (entry.isDirectory()) {
-      if (excludeDirNames.has(entry.name)) continue
+      if (excludeDirNames.has(entry.name) || skipDirectory(fullPath)) continue
       try {
-        results.push(...(await walkFiles(fullPath, extensions, excludeDirNames, skipUnreadable)))
+        results.push(...(await walkFiles(fullPath, extensions, excludeDirNames, skipUnreadable, skipDirectory)))
       } catch (error) {
         if (!(error instanceof FileDiscoveryError && error.directory === fullPath && skipUnreadable(fullPath))) throw error
       }

@@ -1,13 +1,12 @@
 import { describe, test, expect } from 'bun:test'
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { readFileSync, readdirSync } from 'node:fs'
+import { join, relative } from 'node:path'
 
 /**
- * Pins `"sideEffects"` in packages/orm/package.json to the files carrying the
- * effect: `src/instance-guard.ts` (second-copy-of-@guren/orm detection) is
- * imported for that alone, so a side-effect-free package drops it. Entries must
- * name what the build emits — tsdown bundles the guard into the barrel, so
- * `./dist/instance-guard.js` matches nothing. A wrong path fails open until bundled.
+ * Pins `"sideEffects"`: `src/instance-guard.ts` (duplicate-copy detection) is bare-imported, so declared.
+ * tsdown inlines the guard into `dist/index.js` beside every export: a bundle using any export keeps
+ * the call, one using none drops the file and has no copy to count. Declaring `dist/index.js` kept
+ * the whole ORM in bundles that use none of it. A guard in a chunk of its own must be declared.
  */
 
 const ORM_ROOT = join(import.meta.dir, '..')
@@ -21,6 +20,14 @@ function readIfPresent(path: string): string | null {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
     throw error
   }
+}
+
+function distFiles(dir: string): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const path = join(dir, entry.name)
+    if (entry.isDirectory()) return distFiles(path)
+    return entry.name.endsWith('.js') ? [path] : []
+  })
 }
 
 const manifest = JSON.parse(readFileSync(join(ORM_ROOT, 'package.json'), 'utf8'))
@@ -57,8 +64,6 @@ describe('@guren/orm sideEffects declaration', () => {
       expect(entry).not.toContain('*')
 
       const isDist = entry.startsWith('./dist/')
-      // A fresh checkout has no dist/ until `bun run build`; that is the only reason
-      // to skip. Once dist exists, a declared file that does not is the bug under test.
       if (isDist && !distBuilt) continue
 
       const contents = readIfPresent(join(ORM_ROOT, entry))
@@ -69,15 +74,26 @@ describe('@guren/orm sideEffects declaration', () => {
       if (!contents.includes(GUARD_MARKER)) wrong.push(`${entry}: built, but does not carry the guard`)
     }
 
-    expect(
-      wrong,
-      wrong.length === 0
-        ? ''
-        : `packages/orm/package.json "sideEffects" names entries that do not carry ` +
-            `instance-guard:\n  ${wrong.join('\n  ')}\n` +
-            `An entry matching nothing silently stops protecting the duplicate-copy warning in ` +
-            `bundled apps. tsdown bundles the guard into dist/index.js, so that — not ` +
-            `dist/instance-guard.js — is the dist entry.`,
-    ).toEqual([])
+    expect(wrong, `packages/orm/package.json "sideEffects" names entries that do not carry instance-guard:\n  ${wrong.join('\n  ')}`).toEqual([])
+  })
+
+  test('the built guard shares a file with the exports, so it needs no declaration', () => {
+    const distDir = join(ORM_ROOT, 'dist')
+    const barrel = readIfPresent(join(distDir, 'index.js'))
+    // A fresh checkout has no dist/ until `bun run build`.
+    if (barrel === null) return
+
+    const carriers = distFiles(distDir)
+      .filter((file) => readFileSync(file, 'utf8').includes(GUARD_MARKER))
+      .map((file) => `./${relative(ORM_ROOT, file)}`)
+    const declared = new Set(manifest.sideEffects as string[])
+
+    for (const carrier of carriers) {
+      if (carrier === './dist/index.js') continue
+      expect(declared.has(carrier), `${carrier} carries the guard in a chunk of its own; declare it in "sideEffects"`).toBe(true)
+    }
+    expect(barrel).toContain(GUARD_MARKER)
+    expect(barrel).toMatch(/^export \{[^}]*\bModel\b/m)
+    expect(declared.has('./dist/index.js'), 'declaring dist/index.js keeps the whole ORM in bundles that use none of it').toBe(false)
   })
 })

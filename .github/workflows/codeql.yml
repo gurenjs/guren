@@ -7,6 +7,15 @@ on:
   pull_request:
     branches:
       - main
+    # Files the javascript-typescript extractor never reads: docs/ holds only
+    # Markdown and PNG. JSON, YAML, HTML and SVG stay in; the extractor may read them.
+    # Pushes to main and the weekly scan still analyse everything.
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
+      - '**/*.png'
+      - '**/*.jpg'
+      - '**/*.webp'
   schedule:
     # Weekly full scan: query packs update independently of our commits,
     # so a quiet week can still surface new findings.
