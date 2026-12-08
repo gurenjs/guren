@@ -1,6 +1,13 @@
 import { Model, type ORMAdapterAdvanced, type PlainObject } from '@guren/orm'
-import type { SessionData, SessionStore } from '@guren/server'
-import { decodeJsonColumn, deleteDiscardingResult, forceUpdateDiscardingResult, isExpired, toColumnValue } from './store-utils.js'
+import type { SessionData, StoredSession, SessionStore } from '@guren/server'
+import {
+  decodeJsonColumn,
+  deleteDiscardingResult,
+  forceUpdateDiscardingResult,
+  isExpired,
+  toColumnValue,
+  toDate,
+} from './store-utils.js'
 
 /** The slice of a drizzle database `upsert()` builds on; MySQL's insert has no `onConflictDoUpdate`. */
 interface UpsertDatabase {
@@ -43,19 +50,25 @@ export class DatabaseSessionStore implements SessionStore {
   }
 
   async read(id: string): Promise<SessionData | undefined> {
+    return (await this.readEntry(id))?.data
+  }
+
+  /** The session and its row's expiry from one SELECT, which lets the middleware skip `touch` early in the lifetime. */
+  async readEntry(id: string): Promise<StoredSession | undefined> {
     const record = await this.model.where({ id }).first()
     if (!record) {
       return undefined
     }
 
-    if (isExpired(record.expiresAt)) {
+    const expiresAt = toDate(record.expiresAt)
+    if (expiresAt === null || isExpired(expiresAt)) {
       // Only the observed row version, so a concurrent request that just
       // refreshed this id does not lose its fresh session.
       await deleteDiscardingResult(this.model, this.model.where({ id, expiresAt: record.expiresAt }))
       return undefined
     }
 
-    return this.deserialize(record)
+    return { data: this.deserialize(record), expiresAt }
   }
 
   async write(id: string, data: SessionData, ttlSeconds: number): Promise<void> {

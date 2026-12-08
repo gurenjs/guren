@@ -109,6 +109,8 @@ Set `ttlSeconds` deliberately: nothing server-side can expire the cookie early, 
 
 The `database` driver needs a `sessions` table in `db/schema.ts` and a migration. It has three columns: `id` (text primary key), `data`, and `expiresAt`. The dialect-specific shape is in the [Cloudflare guide](./cloudflare.md#sessions-and-oauth-state-must-be-database-backed). Sweep expired rows on a schedule with `manager.pruneExpired()`; `read()` already treats them as missing.
 
+A request that leaves the session unchanged moves the row's expiry only once at most half of `ttlSeconds` remains; until then it reads the row and writes nothing. An idle session therefore expires between `ttlSeconds / 2` and `ttlSeconds` after the last request, and the cookie's `Max-Age` (unless you set `cookieMaxAgeSeconds`) ends with the row. A request that changes the session data always sets a full `ttlSeconds`. The `redis`, `memory` and `cookie` stores still refresh the expiry on every request.
+
 Cookie and TTL settings on the manager are the base, and `auth.sessionOptions` overrides them field by field. These mistakes fail the boot, so a typo in `SESSION_DRIVER` stops the app before the first login:
 
 - setting `auth.sessionOptions.store` *and* binding a manager (nothing picks one silently)
