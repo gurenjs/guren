@@ -296,6 +296,21 @@ bunx guren queue:work --sleep=500 --timeout=120000 --max-jobs=100
 | `--sleep` | `1000` | Sleep time (ms) when no jobs available |
 | `--timeout` | `60000` | Job timeout in milliseconds |
 | `--max-jobs` | `0` | Max jobs before stopping (0 = unlimited) |
+| `--concurrency` | `1` | Jobs to run at once in this worker (a positive integer) |
+
+### Running jobs concurrently
+
+By default a worker runs one job at a time: it takes the next job off the queue only after the current one settles. A job that spends most of its time waiting on I/O (sending mail, calling a webhook or an API) leaves that worker idle for the whole wait. Pass `--concurrency` to keep several such jobs in flight in one process:
+
+```bash
+bunx guren queue:work --concurrency=10
+```
+
+The worker still takes jobs off the queue one at a time and starts each as soon as a slot is free, so the driver never sees concurrent reads. Each job keeps its own timeout, retries, backoff, `failed()` hook and worker events, and a job that throws does not affect the others.
+
+Above 1, jobs no longer finish in queue order: a later job can complete, retry or fail before an earlier one. Keep the default for jobs that must run in sequence.
+
+Concurrency does not help CPU-bound jobs (image resizing, report generation, heavy parsing). All jobs in a worker share one JavaScript thread, so they take turns on it. Run more worker processes for that kind of work.
 
 ### Cancellation and delivery guarantees
 
@@ -312,7 +327,7 @@ A handler that ignores cancellation can therefore exceed the timeout; if it then
 completes, the job is acknowledged rather than retried. JavaScript
 cannot forcibly stop arbitrary in-process code; use a process supervisor to terminate
 a stuck worker. `stop()` requests shutdown and waits up to the worker timeout;
-`start()` settles only after the active handler has finished.
+`start()` settles only after every active handler has finished.
 
 Redis reservations are renewed while the handler runs, including during cancellation.
 A renewal that fails with a driver error is retried at the next heartbeat. A reservation
@@ -359,6 +374,7 @@ const worker = new Worker(driver, {
   timeout: 60000,
   maxJobs: 0,        // 0 = unlimited
   stopWhenEmpty: false,
+  concurrency: 1,    // jobs in flight at once; order is not guaranteed above 1
   container: app.container,
 }, {
   // Optional event handlers
@@ -373,7 +389,7 @@ const worker = new Worker(driver, {
 // Start processing
 await worker.start()
 
-// Graceful shutdown (waits for current job)
+// Graceful shutdown (stops taking jobs, waits for the ones in flight)
 await worker.stop()
 ```
 

@@ -688,6 +688,9 @@ bunx guren queue:work --max-jobs 100
 
 # Stop when queue is empty
 bunx guren queue:work --stop-when-empty
+
+# Run up to 10 jobs at once (order is not guaranteed above 1)
+bunx guren queue:work --concurrency 10
 ```
 
 ## Shared Options

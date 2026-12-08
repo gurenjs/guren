@@ -28,9 +28,16 @@ export interface QueueWorkOptions {
 
   /** Job timeout in seconds. @default 60 */
   timeout?: number
+
+  /** Jobs run at once in this worker; a positive integer. @default 1 */
+  concurrency?: number
 }
 
 export async function runQueueWorker(options: QueueWorkOptions = {}): Promise<void> {
+  const concurrency = options.concurrency ?? 1
+  if (!Number.isInteger(concurrency) || concurrency < 1) {
+    throw new CliError(`--concurrency must be a positive integer, got ${String(options.concurrency)}`)
+  }
   const { driver, container } = await getConfiguredQueue()
 
   const queues = (options.queue ?? 'default').split(',').map((q) => q.trim())
@@ -62,7 +69,7 @@ export async function runQueueWorker(options: QueueWorkOptions = {}): Promise<vo
     },
   }
 
-  const worker = new Worker(driver, { queues, sleep, maxJobs, timeout, stopWhenEmpty, container }, events)
+  const worker = new Worker(driver, { queues, sleep, maxJobs, timeout, stopWhenEmpty, concurrency, container }, events)
 
   const shutdown = async () => {
     consola.info('Shutting down worker...')
