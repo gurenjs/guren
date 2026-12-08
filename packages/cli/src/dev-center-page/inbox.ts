@@ -1,9 +1,10 @@
 import type { InboxItem, InboxLineReport, InboxReport } from '../dev-center-inbox'
-import { INBOX_JSON_PATH, INBOX_LINE_PATH, INBOX_REMOTE_PATH } from '../dev-center-links'
+import { INBOX_JSON_PATH, INBOX_LINE_PATH, INBOX_REMOTE_PATH, walkRoute } from '../dev-center-links'
 import type { InboxRemoteReading, InboxRemoteReport } from '../dev-center-remote'
 import type { DecisionsAvailability } from '../dev-center-links'
 import { commandRow, el } from '../docs-viewer-page/dom'
 import { issueTriageLink, readDecisions } from './decisions'
+import { showOnceWalkServed } from './walk'
 
 const KIND_LABEL: Record<InboxItem['kind'], string> = {
   'plan-review': 'Plan to review',
@@ -49,6 +50,13 @@ function itemCard(item: InboxItem, decide: DecisionsAvailability): HTMLElement {
   box.append(el('span', 'kind', KIND_LABEL[item.kind]), title, el('div', 'meta', item.detail))
   if (item.file) box.append(el('div', 'meta mono', item.file))
   if (item.external?.startsWith('https://')) box.append(link(item.external, 'Open on GitHub', 'meta'))
+  // The walk is the Dev Center's own path, never a link read from elsewhere.
+  const walked = item.walk === undefined ? undefined : walkRoute(item.walk)
+  if (item.walk !== undefined && walked?.resource === 'page') {
+    const walk = link(item.walk, 'Walk the screens', 'meta')
+    showOnceWalkServed(walked.slug, [walk])
+    box.append(walk)
+  }
   if (item.command) box.append(commandRow(item.command))
   if (item.issue !== undefined) box.append(...issueTriageLink(decide, item.issue))
   return box

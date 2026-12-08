@@ -357,6 +357,11 @@ export const DrizzleAdapter: ORMAdapterAdvanced & {
         }
       }
 
+      // `find(value, key)` reaches here with non-unique keys, so bound the read.
+      if (typeof query.limit === 'function') {
+        query = query.limit(1) as DrizzleLikeSelect
+      }
+
       const row = await resolveSingle(query)
       if (row == null) {
         return null

@@ -1,6 +1,15 @@
-import { Model, type PlainObject } from '@guren/orm'
+import { Model, type ORMAdapterAdvanced, type PlainObject } from '@guren/orm'
 import type { SessionData, SessionStore } from '@guren/server'
 import { decodeJsonColumn, deleteDiscardingResult, forceUpdateDiscardingResult, isExpired, toColumnValue } from './store-utils.js'
+
+/** The slice of a drizzle database `upsert()` builds on; MySQL's insert has no `onConflictDoUpdate`. */
+interface UpsertDatabase {
+  insert(table: unknown): {
+    values(row: PlainObject): {
+      onConflictDoUpdate?(config: { target: unknown; set: PlainObject }): PromiseLike<unknown>
+    }
+  }
+}
 
 export interface DatabaseSessionStoreOptions {
   /**
@@ -55,6 +64,10 @@ export class DatabaseSessionStore implements SessionStore {
       expiresAt: this.expiryDate(ttlSeconds),
     }
 
+    if (await this.upsert(id, payload)) {
+      return
+    }
+
     const existing = await this.model.where({ id }).first()
     if (existing) {
       await this.model.forceUpdate({ id }, payload)
@@ -96,6 +109,27 @@ export class DatabaseSessionStore implements SessionStore {
    */
   async deleteExpired(now: Date = new Date()): Promise<void> {
     await deleteDiscardingResult(this.model, this.model.where('expiresAt', '<=', this.expiresAt(now)))
+  }
+
+  /**
+   * One `INSERT … ON CONFLICT (id) DO UPDATE`, on Postgres and SQLite/D1 when
+   * `id` is the column's own primary key; false sends `write()` to its read-then-write
+   * path. MySQL stays there: `ON DUPLICATE KEY UPDATE` also fires on any other
+   * unique key the app's table has, and would overwrite that row instead of failing.
+   */
+  private async upsert(id: string, payload: PlainObject): Promise<boolean> {
+    const idColumn = (this.table as Record<string, { primary?: unknown } | undefined>).id
+    if (idColumn?.primary !== true) return false
+
+    const adapter = this.model.getAdapter() as ORMAdapterAdvanced
+    const db = adapter.executor?.() as UpsertDatabase | undefined
+    if (typeof db?.insert !== 'function' || typeof adapter.queueExecution !== 'function') return false
+
+    const insert = db.insert(this.table).values({ id, ...payload })
+    if (typeof insert.onConflictDoUpdate !== 'function') return false
+
+    await adapter.queueExecution(insert.onConflictDoUpdate({ target: idColumn, set: payload }))
+    return true
   }
 
   private deserialize(record: PlainObject): SessionData {

@@ -5,7 +5,7 @@
  * since `factory:status` introspects the app and the remote read goes through `gh`.
  */
 import type { ChangeRead } from './dev-center-change'
-import { changePagePath, INBOX_LINE_PATH, planPagePath } from './dev-center-links'
+import { changePagePath, INBOX_LINE_PATH, isWalkSlug, planPagePath, walkPagePath } from './dev-center-links'
 import { planAttention, type PlanAttention } from './dev-center-page/plans'
 import { scanDocs, type DocRef } from './docs-index'
 import { readPlanOverview, type PlanOverview } from './docs-viewer-plans'
@@ -32,6 +32,8 @@ export interface InboxItem {
   file?: string
   /** An open issue's number, which the page offers a triage confirmation for when the decisions listener is open. */
   issue?: number
+  /** The walk of a screens-first plan to review (RFC 0040 §5), opened before the decision. */
+  walk?: string
 }
 
 export interface InboxReport {
@@ -81,7 +83,13 @@ export function inboxFromPlans(overview: PlanOverview, appRoot: string): Pick<In
     const kind = PLAN_KIND[attention.reason]
     // A proposed plan is approved by reviewing and merging its pull request, never by a command run beside it.
     const decision = plan.standing === 'proposed' ? undefined : PLAN_DECISION[kind]
-    items.push({ kind, ...item, ...(kind === 'plan-close' ? { detail: `${attention.detail}${CLOSE_CAVEAT}` } : {}), ...(decision ? { command: planCommand(decision, plan.file, appRoot) } : {}) })
+    items.push({
+      kind,
+      ...item,
+      ...(kind === 'plan-close' ? { detail: `${attention.detail}${CLOSE_CAVEAT}` } : {}),
+      ...(decision ? { command: planCommand(decision, plan.file, appRoot) } : {}),
+      ...(kind === 'plan-review' && plan.screens && isWalkSlug(plan.slug) ? { walk: walkPagePath(plan.slug) } : {}),
+    })
   }
   const unread = overview.unreadable.map((dir) => `${dir.dir} would not list, so its plans are missing: ${dir.reason}`)
   return { items, withAgent, unread }

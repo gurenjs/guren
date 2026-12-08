@@ -210,3 +210,55 @@ export function planSlugFromPath(pathname: string): string | undefined {
 export function devCenterPlanLine(path: string): string {
   return `Dev Center: ${path} on the running dev server shows the person every step of this plan.`
 }
+
+const WALK_PATH = /^\/_guren\/walk\/([^/]+)(?:\/(walk\.json|build|site(?:\/.*)?))?$/
+/** The slugs a walk's directory and Vite `base` are built from: one path segment with nothing to encode or escape. */
+const WALK_SLUG = /^[A-Za-z0-9][A-Za-z0-9_-]*$/u
+
+export function isWalkSlug(slug: string): boolean {
+  return WALK_SLUG.test(slug)
+}
+
+/** The page that walks a screens-first plan's prototype (RFC 0040 §5). */
+export function walkPagePath(slug: string): string {
+  return `/_guren/walk/${encodeURIComponent(slug)}`
+}
+
+export function walkJsonPath(slug: string): string {
+  return `${walkPagePath(slug)}/walk.json`
+}
+
+export function walkBuildPath(slug: string): string {
+  return `${walkPagePath(slug)}/build`
+}
+
+/** The build's Vite `base`, which its prototype client strips before matching a route. */
+export function walkSitePath(slug: string): string {
+  return `${walkPagePath(slug)}/site/`
+}
+
+export interface WalkRoute {
+  slug: string
+  resource: 'page' | 'json' | 'build' | 'site'
+  /** Under `site`, the path below the build's base, still percent-encoded. */
+  file?: string
+}
+
+/** A walk path, or `undefined` for any other path or a slug no walk is built for. */
+export function walkRoute(pathname: string): WalkRoute | undefined {
+  const match = WALK_PATH.exec(pathname)
+  if (!match) return undefined
+  let slug: string
+  try { slug = decodeURIComponent(match[1]!) } catch { return undefined }
+  if (!isWalkSlug(slug)) return undefined
+  const rest = match[2]
+  if (rest === undefined) return { slug, resource: 'page' }
+  if (rest === 'walk.json') return { slug, resource: 'json' }
+  if (rest === 'build') return { slug, resource: 'build' }
+  return { slug, resource: 'site', file: rest.slice('site'.length).replace(/^\//u, '') }
+}
+
+/** The saved review a plan page and the walk both write, the whole document each time (RFC 0030 §8). */
+export function planFeedbackPath(slug: string): string {
+  return `${planPagePath(slug)}/feedback`
+}
