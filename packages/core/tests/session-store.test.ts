@@ -370,3 +370,89 @@ describe('DatabaseSessionStore write statements', () => {
     expect(await store.read('k')).toEqual({ a: 2 })
   })
 })
+
+describe('DatabaseSessionStore readEntry', () => {
+  const entryMs = sqliteTable('entry_sessions_ms', {
+    id: text('id').primaryKey(),
+    expiresAt: integer('expires_at', { mode: 'timestamp_ms' }).notNull(),
+    data: text('data', { mode: 'json' }).$type<Record<string, unknown>>().notNull(),
+  })
+  const entryIso = sqliteTable('entry_sessions_iso', {
+    id: text('id').primaryKey(),
+    expiresAt: text('expires_at').notNull(),
+    data: text('data', { mode: 'json' }).$type<Record<string, unknown>>().notNull(),
+  })
+  const entryDigits = sqliteTable('entry_sessions_digits', {
+    id: text('id').primaryKey(),
+    expiresAt: text('expires_at').notNull(),
+    data: text('data').notNull(),
+  })
+
+  let sqlite: Database
+  let statements: string[]
+
+  beforeEach(() => {
+    sqlite = new Database(':memory:')
+    sqlite.exec(`
+      CREATE TABLE entry_sessions_ms (id text primary key, data text not null, expires_at integer not null);
+      CREATE TABLE entry_sessions_iso (id text primary key, data text not null, expires_at text not null);
+      CREATE TABLE entry_sessions_digits (id text primary key, data text not null, expires_at text not null);
+    `)
+    statements = []
+    DrizzleAdapter.configure(drizzle({ client: sqlite, logger: { logQuery: (query) => statements.push(query) } }) as never)
+  })
+
+  afterEach(() => {
+    sqlite.close()
+  })
+
+  test('should return the data and the row expiry from one statement', async () => {
+    const store = new DatabaseSessionStore(entryMs)
+    const expiresAt = Date.now() + 60_000
+    sqlite.exec(`INSERT INTO entry_sessions_ms (id, data, expires_at) VALUES ('m', '{"userId":7}', ${expiresAt})`)
+    statements.length = 0
+
+    const entry = await store.readEntry('m')
+
+    expect(statements).toHaveLength(1)
+    expect(entry).toEqual({ data: { userId: 7 }, expiresAt: new Date(expiresAt) })
+  })
+
+  test('should read an ISO text expiry as a Date', async () => {
+    const store = new DatabaseSessionStore(entryIso)
+    const expiresAt = new Date(Date.now() + 60_000)
+    sqlite.exec(`INSERT INTO entry_sessions_iso (id, data, expires_at) VALUES ('i', '{}', '${expiresAt.toISOString()}')`)
+
+    expect((await store.readEntry('i'))?.expiresAt).toEqual(expiresAt)
+  })
+
+  test('should read a digit-string expiry as epoch milliseconds', async () => {
+    const store = new DatabaseSessionStore(entryDigits, { dataMode: 'text' })
+    const expiresAt = Date.now() + 60_000
+    sqlite.exec(`INSERT INTO entry_sessions_digits (id, data, expires_at) VALUES ('d', '{"a":1}', '${expiresAt}')`)
+
+    expect(await store.readEntry('d')).toEqual({ data: { a: 1 }, expiresAt: new Date(expiresAt) })
+  })
+
+  test('should treat an expired row as missing and delete it', async () => {
+    const store = new DatabaseSessionStore(entryMs)
+    sqlite.exec(`INSERT INTO entry_sessions_ms (id, data, expires_at) VALUES ('old', '{}', ${Date.now() - 1000})`)
+
+    expect(await store.readEntry('old')).toBeUndefined()
+    const rows = sqlite.query('SELECT COUNT(*) as count FROM entry_sessions_ms').get() as { count: number }
+    expect(rows.count).toBe(0)
+  })
+
+  test('should set a full TTL on write whatever the previous expiry', async () => {
+    const store = new DatabaseSessionStore(entryMs)
+    await store.write('w', { n: 1 }, 7200)
+    const before = Date.now()
+
+    await store.write('w', { n: 2 }, 3600)
+
+    const entry = await store.readEntry('w')
+    expect(entry?.data).toEqual({ n: 2 })
+    expect(entry!.expiresAt.getTime()).toBeGreaterThanOrEqual(before + 3_600_000)
+    expect(entry!.expiresAt.getTime()).toBeLessThan(before + 3_700_000)
+  })
+})

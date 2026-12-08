@@ -464,6 +464,7 @@ export type {
   SessionDriverFactory,
   SessionCookieOptions,
   SessionInlineCodec,
+  StoredSession,
   CookieSessionStoreOptions,
   CookieSessionDriverOptions,
   MemorySessionDriverOptions,

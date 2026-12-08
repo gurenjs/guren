@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, spyOn, type Mock } from 'bun:test'
+import { afterEach, describe, expect, it, setSystemTime, spyOn, type Mock } from 'bun:test'
 import { Hono } from 'hono'
 import { withEnv } from '../../support/env'
 import {
@@ -6,6 +6,7 @@ import {
   getSessionFromContext,
   MemorySessionStore,
   type Session,
+  type SessionData,
   type SessionStore,
 } from '../../../src/http/middleware/session'
 
@@ -551,6 +552,167 @@ describe('session write volume', () => {
 
     expect(writes).toHaveBeenCalledTimes(1)
     expect(destroys).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('touch skipped while more than half the TTL remains (readEntry)', () => {
+  const TTL = 3600
+  // Seeded ahead of real time, so a timer the runtime set from the real clock cannot fire against it.
+  const START = Date.UTC(2099, 0, 1)
+
+  afterEach(() => {
+    setSystemTime()
+  })
+
+  // A store that reports its expiry, as DatabaseSessionStore does.
+  function createExpiryStore() {
+    const rows = new Map<string, { data: SessionData; expiresAt: number }>()
+    const store: SessionStore = {
+      async read(id) {
+        return (await store.readEntry?.(id))?.data
+      },
+      async readEntry(id) {
+        const row = rows.get(id)
+        if (!row || row.expiresAt <= Date.now()) return undefined
+        return { data: { ...row.data }, expiresAt: new Date(row.expiresAt) }
+      },
+      async write(id, data, ttlSeconds) {
+        rows.set(id, { data: { ...data }, expiresAt: Date.now() + ttlSeconds * 1000 })
+      },
+      async destroy(id) {
+        rows.delete(id)
+      },
+      async touch(id, ttlSeconds) {
+        const row = rows.get(id)
+        if (row && row.expiresAt > Date.now()) row.expiresAt = Date.now() + ttlSeconds * 1000
+      },
+    }
+    return { store, rows, touches: spyOn(store, 'touch'), writes: spyOn(store, 'write') }
+  }
+
+  function expiryApp(store: SessionStore, options: Parameters<typeof createSessionMiddleware>[0] = {}): Hono {
+    const app = new Hono()
+    app.use('*', createSessionMiddleware({ store, ttlSeconds: TTL, ...options }))
+    app.get('/login', (c) => {
+      getSessionFromContext(c)?.set('userId', 7)
+      return c.text('ok')
+    })
+    app.get('/page', (c) => c.text('ok'))
+    app.get('/update', (c) => {
+      getSessionFromContext(c)?.set('theme', 'dark')
+      return c.text('ok')
+    })
+    return app
+  }
+
+  async function login(app: Hono): Promise<string> {
+    setSystemTime(new Date(START))
+    const res = await app.request('/login')
+    const cookie = res.headers.get('set-cookie')?.split(';')[0]
+    if (!cookie) throw new Error('expected session cookie')
+    return cookie
+  }
+
+  function maxAgeOf(res: Response): number | undefined {
+    const match = /Max-Age=(\d+)/.exec(res.headers.get('set-cookie') ?? '')
+    return match ? Number(match[1]) : undefined
+  }
+
+  it('skips touch with one second more than half left, and ends the cookie with the row', async () => {
+    const { store, rows, touches } = createExpiryStore()
+    const app = expiryApp(store)
+    const cookie = await login(app)
+
+    setSystemTime(new Date(START + (TTL / 2 - 1) * 1000))
+    const res = await app.request('/page', { headers: { Cookie: cookie } })
+
+    expect(touches).toHaveBeenCalledTimes(0)
+    expect(maxAgeOf(res)).toBe(TTL / 2 + 1)
+    expect(rows.get([...rows.keys()][0]!)?.expiresAt).toBe(START + TTL * 1000)
+  })
+
+  it('slides the expiry to a full TTL once exactly half remains', async () => {
+    const { store, rows, touches } = createExpiryStore()
+    const app = expiryApp(store)
+    const cookie = await login(app)
+
+    const now = START + (TTL / 2) * 1000
+    setSystemTime(new Date(now))
+    const res = await app.request('/page', { headers: { Cookie: cookie } })
+
+    expect(touches).toHaveBeenCalledTimes(1)
+    expect(maxAgeOf(res)).toBe(TTL)
+    expect(rows.get([...rows.keys()][0]!)?.expiresAt).toBe(now + TTL * 1000)
+  })
+
+  it('slides the expiry once less than half remains', async () => {
+    const { store, touches } = createExpiryStore()
+    const app = expiryApp(store)
+    const cookie = await login(app)
+
+    setSystemTime(new Date(START + (TTL - 60) * 1000))
+    const res = await app.request('/page', { headers: { Cookie: cookie } })
+
+    expect(touches).toHaveBeenCalledTimes(1)
+    expect(maxAgeOf(res)).toBe(TTL)
+  })
+
+  it('writes a full TTL when the data changes, even early in the lifetime', async () => {
+    const { store, rows, touches, writes } = createExpiryStore()
+    const app = expiryApp(store)
+    const cookie = await login(app)
+    writes.mockClear()
+
+    const now = START + 60_000
+    setSystemTime(new Date(now))
+    const res = await app.request('/update', { headers: { Cookie: cookie } })
+
+    expect(writes).toHaveBeenCalledTimes(1)
+    expect(touches).toHaveBeenCalledTimes(0)
+    expect(maxAgeOf(res)).toBe(TTL)
+    expect(rows.get([...rows.keys()][0]!)?.expiresAt).toBe(now + TTL * 1000)
+  })
+
+  it('slides a row written under a longer TTL than the current one', async () => {
+    const { store, touches } = createExpiryStore()
+    const cookie = await login(expiryApp(store, { ttlSeconds: TTL * 2 }))
+
+    setSystemTime(new Date(START + 60_000))
+    const res = await expiryApp(store).request('/page', { headers: { Cookie: cookie } })
+
+    expect(touches).toHaveBeenCalledTimes(1)
+    expect(maxAgeOf(res)).toBe(TTL)
+  })
+
+  it('keeps an explicit cookieMaxAgeSeconds when touch is skipped', async () => {
+    const { store, touches } = createExpiryStore()
+    const app = expiryApp(store, { cookieMaxAgeSeconds: 900 })
+    const cookie = await login(app)
+
+    setSystemTime(new Date(START + 60_000))
+    const res = await app.request('/page', { headers: { Cookie: cookie } })
+
+    expect(touches).toHaveBeenCalledTimes(0)
+    expect(maxAgeOf(res)).toBe(900)
+  })
+
+  it('touches a store without readEntry on every request', async () => {
+    const inner = new MemorySessionStore()
+    const store: SessionStore = {
+      read: (id) => inner.read(id),
+      write: (id, data, ttlSeconds) => inner.write(id, data, ttlSeconds),
+      destroy: (id) => inner.destroy(id),
+      touch: (id, ttlSeconds) => inner.touch(id, ttlSeconds),
+    }
+    const touches = spyOn(store, 'touch')
+    const app = expiryApp(store)
+    const cookie = await login(app)
+
+    setSystemTime(new Date(START + 60_000))
+    await app.request('/page', { headers: { Cookie: cookie } })
+    await app.request('/page', { headers: { Cookie: cookie } })
+
+    expect(touches).toHaveBeenCalledTimes(2)
   })
 })
 
