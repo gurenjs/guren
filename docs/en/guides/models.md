@@ -249,7 +249,8 @@ await Post.transaction(async (_trx, txPost) => {
 
 Things to know:
 
-- **A call without `{ trx }` still joins the transaction.** Inside the callback, a model call that leaves the handle off runs on the open transaction instead of going to the pool, where a single-connection pool would make it wait on the transaction that owns the connection.
+- **A call without `{ trx }` still joins the transaction.** Inside the callback, a model call that leaves the handle off runs on the open transaction instead of going to the pool.
+- **On PostgreSQL and MySQL, a Drizzle query built on `getDatabase()` does not join it.** That handle is a pool, so such a query runs on another connection: it does not see the transaction's uncommitted writes, and its own writes stay when the transaction rolls back. Build the query from `trx` instead.
 - **A nested `Model.transaction()` is a savepoint.** Its writes commit or roll back with the outer transaction, and an inner error the outer callback catches discards only the inner writes. Await each nested transaction before starting the next: savepoints on one connection are released in the order they were taken, so two running at once discard each other's frames.
 - **On SQLite, transactions run one at a time.** SQLite holds a single connection, so concurrent transactions are queued, each committing or rolling back on its own. Model reads and writes made outside a transaction wait until it settles, and so does awaiting `toDrizzle()` without an argument. Its synchronous `.all()`, `.get()`, `.run()` and `.values()` cannot wait, so they throw while another request holds a transaction open. A Drizzle query you build on `db` yourself does not wait and would run inside that transaction; await the transaction first.
 

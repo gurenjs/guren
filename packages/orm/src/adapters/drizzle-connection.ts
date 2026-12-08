@@ -122,8 +122,9 @@ function createConnectionRuntime(db: DrizzleDatabase): ConnectionRuntime {
 
   /**
    * An explicit `trx` wins; without one, a call made inside a `transaction()`
-   * callback runs on that transaction. Off the pool, on a driver whose pool is
-   * `max: 1`, it would wait on the connection the open transaction holds.
+   * callback runs on that transaction. Sent to the pool instead, it would wait on
+   * the transaction's connection under `max: 1`, and with more connections run
+   * outside the transaction.
    */
   function resolveExecutor(options?: AdapterQueryOptions): DrizzleDatabase {
     if (options?.trx && typeof options.trx === 'object') {

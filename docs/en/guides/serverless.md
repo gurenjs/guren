@@ -168,7 +168,7 @@ See the [Database Guide](./database.md) for the full factory reference.
 
 ### Classic RDS with RDS Proxy
 
-`createPostgresDatabase` works against RDS when the function runs inside the VPC. Route connections through RDS Proxy and disable prepared statements, which pin proxy sessions:
+`createPostgresDatabase` works against RDS when the function runs inside the VPC. Route connections through RDS Proxy and give each instance one connection:
 
 ```typescript
 // config/database.ts
@@ -181,6 +181,9 @@ const database = createPostgresDatabase({
   clientOptions: { prepare: false, max: 1 },
 })
 ```
+
+- `max: 1` replaces the default pool of 10. A Lambda instance handles one request at a time, so further connections would sit idle while counting against the proxy's and the database's connection limits, once for every instance that scales out.
+- `prepare: false` covers queries you send through the postgres client directly. Model and query-builder queries already go out as unnamed statements, so the option does not change them.
 
 The resolver reads the validated environment when the app boots, and parses the schema itself when `guren db:migrate` calls it outside one ([The database connection](./configuration.md#the-database-connection)).
 
