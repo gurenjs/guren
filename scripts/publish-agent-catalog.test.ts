@@ -3,7 +3,7 @@ import { chmod, mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { diffPublished } from './build-agent-catalog.ts'
+import { diffPublished, renderCatalog } from './build-agent-catalog.ts'
 import { isPublishRepo } from './publish-agent-catalog.ts'
 import { repoRoot } from './workspace-packages.ts'
 
@@ -16,6 +16,9 @@ import { repoRoot } from './workspace-packages.ts'
  */
 
 const script = join(repoRoot, 'scripts', 'publish-agent-catalog.ts')
+
+/** What a publish must leave tracked: the paths of this checkout's render, sorted as `ls-files` is below. */
+const renderedPaths = async () => (await renderCatalog()).map((f) => f.path).sort()
 
 /**
  * A CI runner has no `user.email` and a hostname of `(none)`, so git can
@@ -201,7 +204,7 @@ describe('publish-agent-catalog', () => {
     const manifest = JSON.parse(await Bun.file(join(check, 'plugins/guren/plugin.json')).text())
     expect(manifest.version).toBe('99.0.0')
     // exactly the rendered set, nothing extra
-    expect(files.length).toBe(10)
+    expect(files).toEqual(await renderedPaths())
     expect(git(check, 'rev-list', '--count', 'main')).toBe('3')
 
     // and publish the real version back on top so later tests see it
@@ -287,7 +290,7 @@ describe('publish-agent-catalog', () => {
     const files = git(check, 'ls-files').split('\n').sort()
     expect(files).toContain('plugins/guren/skills/guren-new-app/SKILL.md')
     expect(files).toContain('README.md')
-    expect(files.length).toBe(10)
+    expect(files).toEqual(await renderedPaths())
   })
 
   it('refuses to publish a tree a clean filter rewrote on its way into the index', async () => {
