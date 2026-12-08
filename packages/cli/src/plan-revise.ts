@@ -31,7 +31,7 @@ export const PLAN_REVISE_REPORT_VERSION = 1
 export interface PlanReviseReport {
   reportVersion: typeof PLAN_REVISE_REPORT_VERSION
   /** `hash` is the result's; for a draft it is `planDigest()`, which names the draft's records and no approval. */
-  plan: { file: string; title: string; hash: string; draft: boolean }
+  plan: { file: string; title: string; hash: string; draft: boolean; screensFirst?: true }
   parent: string
   /** The revision record, relative to the application root, POSIX separators. */
   revisionFile: string
@@ -279,7 +279,13 @@ export async function planReviseFile(planPath: string, options: PlanReviseFileOp
   const waiversLeft = (decisions.decisions?.waivers ?? []).filter((waiver) => waiver.planHash === revision.parent).map((waiver) => waiver.elementId)
   return {
     reportVersion: PLAN_REVISE_REPORT_VERSION,
-    plan: { file: basename(path), title: created.plan.title, hash: revision.result, draft: !hasBaseline(created.plan) },
+    plan: {
+      file: basename(path),
+      title: created.plan.title,
+      hash: revision.result,
+      draft: !hasBaseline(created.plan),
+      ...(created.plan.screens === 'first' ? { screensFirst: true as const } : {}),
+    },
     parent: revision.parent,
     revisionFile: toPosixRelative(root, recordPath),
     ops: revision.ops.length,
@@ -314,7 +320,7 @@ export function formatPlanRevise(report: PlanReviseReport, planArgument: string)
   lines.push(
     '',
     report.approvalNeeded
-      ? `Next: guren plan:approve ${planArgument}. No approval names the new hash yet, so ${PLAN_APPROVAL_GATED_COMMANDS.join(', ')} refuse the plan until then.`
+      ? `Next: guren plan:approve ${planArgument}. No approval names the new hash yet, so ${PLAN_APPROVAL_GATED_COMMANDS.join(', ')} refuse the plan until then.${report.plan.screensFirst ? ` Its screens are built first: guren plan:approve ${planArgument} --propose proposes it instead, and its screens task is worked from the proposal.` : ''}`
       : `Next: guren plan:render ${planArgument} to review the revised draft, then guren plan:approve ${planArgument}.`,
   )
   return lines.join('\n')

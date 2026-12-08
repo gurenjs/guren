@@ -16,14 +16,14 @@ import { refuseSharedPlanSlug } from './plan-check'
 import { readPlanFile } from './plan-render'
 import { formatPlanStatus, type PlanStatusReport, PLAN_STATUS_REPORT_VERSION } from './plan-status'
 import type { PlanAppState } from './plan/app-state'
-import { approvedReadings, requirePlanWork, requireScreensTaskWhileProposed } from './plan/approvals'
+import { approvedReadings, requirePlanWork, requireScreensTaskWhileProposed, workedWhileProposed } from './plan/approvals'
 import { judgeFreshness, type PlanFreshness } from './plan/freshness'
 import { hasBaseline } from './plan/render'
 import { describeDependency, HELD_STEP_REMEDY, judgeStepContext, stepInProgress, type PlanStepContext } from './plan/step-context'
 import type { Plan, PlanDraft } from './plan/schema'
 import { planDigest, planSlug, readPlanState, writePlanStepRecord, type PlanStepRecord, type PlanStepWork } from './plan/state'
 import { judgePlan, type PlanStatus } from './plan/status'
-import { derivePlanTasks, findPlanStep, planStepIds, SCREENS_TASK_ID } from './plan/tasks'
+import { derivePlanTasks, findPlanStep, planStepIds } from './plan/tasks'
 import { behaviourShape, hashFiles, overlayVerification, readPlanWaivers, recordDrift, recordStillHolds, type PlanVerificationSummary } from './plan/verification'
 import { PlanVerifier, type PlanStepVerification } from './plan/verify'
 import { measureStepWork, stepWork } from './plan/work'
@@ -125,7 +125,10 @@ export async function planVerifyFile(planPath: string, options: PlanVerifyFileOp
   const records = before.state?.steps ?? {}
   const hashes = await hashFiles(root, Object.values(records).flatMap((record) => Object.keys(record.fingerprint.files)))
   const drifted = (id: string): boolean => records[id] !== undefined && recordDrift(records[id], digest, hashes, log.waived).length > 0
-  const worked = (id: string): boolean => !proposed || findPlanStep(derivation, id)?.task.id === SCREENS_TASK_ID
+  const worked = (id: string): boolean => {
+    const task = findPlanStep(derivation, id)?.task
+    return task !== undefined && workedWhileProposed(standing, task)
+  }
   if (fresh) {
     const ids = planStepIds(derivation)
     const unknown = fresh.steps.find((id) => !ids.includes(id))

@@ -7,7 +7,7 @@ import { formatPlanNext, planNextFile } from '../src/plan-next'
 import { parsePlanDocument } from '../src/plan-render'
 import { planScaffoldFile } from '../src/plan-scaffold'
 import { planStopHookFindings } from '../src/plan-stop-hook'
-import { PLAN_STATUS_REPORT_VERSION } from '../src/plan-status'
+import { formatPlanStatus, planStatusFile, PLAN_STATUS_REPORT_VERSION } from '../src/plan-status'
 import { planVerifyFile, type PlanVerifyReport } from '../src/plan-verify'
 import { PROTOTYPE_FIXTURE_FILE } from '../src/prototype-check'
 import { planHash } from '../src/plan/identity'
@@ -79,6 +79,15 @@ describe('a proposed screens-first plan (RFC 0040 §5)', () => {
     expect(STEPS.indexOf(SCREENS_STEPS.at(-1)!)).toBeLessThan(STEPS.indexOf(OTHER_STEPS[0]!))
   })
 
+  test('should say plan:status that its screens task is worked under the proposal', async () => {
+    const { app, plan } = await createApp('status')
+
+    const report = await planStatusFile(plan, { appRoot: app, app: planAppState() })
+
+    expect(report.plan.screensFirst).toBe(true)
+    expect(formatPlanStatus(report)).toContain('plan:next, plan:scaffold and plan:verify work its screens task alone, and plan:waive and plan:close refuse the plan')
+  })
+
   test('should hand out the screens task and say every other step waits for the approval', async () => {
     const { app, plan } = await createApp('next')
 
@@ -120,6 +129,10 @@ describe('a proposed screens-first plan (RFC 0040 §5)', () => {
     expect(report.waiting).toEqual(SCREENS_STEPS.map((id) => ({ id, on: foundation })))
     expect(report.awaitingApproval).toEqual(steps.filter((id) => !inScreens(id)))
     expect(text).toContain(`its screens task waits for ${foundation.join(', ')}: the foundation's work runs in production, so it waits for the approval`)
+    // plan:verify takes no mark, so it holds the screens behind Foundation on its own.
+    const waits = 'its screens task waits for task/foundation, whose work runs in production'
+    await expect(planVerifyFile(plan, { appRoot: app, app: planAppState(), step: SCREENS_STEPS[0] })).rejects.toThrow(waits)
+    await expect(planScaffoldFile(plan, { appRoot: app, step: SCREENS_STEPS[0]! })).rejects.toThrow(waits)
   })
 
   test('should refuse a screens-first draft until it is proposed, in every command that works a step', async () => {

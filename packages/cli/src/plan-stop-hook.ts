@@ -16,10 +16,10 @@ import { readPlanFile } from './plan-render'
 import { formatPlanStepRecord, planVerifyFile, type PlanVerifyReport } from './plan-verify'
 import { loadPlanAppState } from './plan/app-state'
 import { alreadyHoldingIds } from './plan/acceptance-status'
-import { describeUnapproved, readPlanApprovalStanding } from './plan/approvals'
+import { describeUnapproved, readPlanApprovalStanding, workedWhileProposed } from './plan/approvals'
 import { describeDependency, type PlanStepContextElement } from './plan/step-context'
 import { listPlanStates, planDigest, planSlug, writePlanActiveStep, type PlanActiveStep, type PlanStepRecord } from './plan/state'
-import { derivePlanTasks, findPlanStep, SCREENS_TASK_ID, type PlanTaskDerivation } from './plan/tasks'
+import { derivePlanTasks, findPlanStep, type PlanTaskDerivation } from './plan/tasks'
 import { changedFiles, hashFiles, readPlanWaivers, recordedRedRuns, recordStillHolds, sha256 } from './plan/verification'
 import { acceptanceKey } from './plan/verify'
 
@@ -168,7 +168,8 @@ async function verifyActiveStep(appRoot: string, slug: string, records: Readonly
   // Under a screens-first plan's proposal its screens task is worked, so a step of it is verified as usual (RFC 0040 §5).
   const approval = await readPlanApprovalStanding(planPath, plan)
   const derivation = derivePlanTasks(plan, { apiOnly: await isConfirmedApiOnlyApp(appRoot).catch(() => false) })
-  const screensWork = approval?.state === 'proposed' && plan.screens === 'first' && findPlanStep(derivation, active.step)?.task.id === SCREENS_TASK_ID
+  const markedTask = findPlanStep(derivation, active.step)?.task
+  const screensWork = approval?.state === 'proposed' && plan.screens === 'first' && markedTask !== undefined && workedWhileProposed(approval, markedTask)
   if (approval && approval.state !== 'approved' && !screensWork) {
     const reason = describeUnapproved(active.plan, approval, 'the step is not verified against it')
     const at = (deps.now ?? (() => new Date()))().toISOString()

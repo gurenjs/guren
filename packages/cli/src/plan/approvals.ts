@@ -316,16 +316,30 @@ export async function requirePlanWork(planPath: string, plan: PlanDraft | Plan, 
   throw new CliError(describeUnapproved(planPath, standing, consequence))
 }
 
-/** Under a proposal only the screens task is worked; every other task waits for the approval (RFC 0040 §5). */
+/**
+ * Under a proposal only the screens task is worked, and every other task waits for the approval (RFC 0040 §5). The screens
+ * task waits on Foundation alone, which waits for the approval too, so with Foundation live no step is worked at all.
+ */
 export function requireScreensTaskWhileProposed(
   planPath: string,
   standing: PlanApprovedStanding | PlanProposedStanding | undefined,
-  task: { id: string },
+  task: { id: string; dependsOn: readonly string[] },
   stepId: string,
   consequence: string,
 ): void {
-  if (standing?.state !== 'proposed' || task.id === SCREENS_TASK_ID) return
-  throw new CliError(
-    `${planPath} is proposed and not approved yet, so ${consequence}: until it is approved only its screens task (${SCREENS_TASK_ID}) is worked, and ${stepId} belongs to ${task.id}. Merging its pull request with an approving review approves it; then run guren plan:approve ${planPath} --from-merge.`,
-  )
+  if (standing?.state !== 'proposed') return
+  const approve = `Merging its pull request with an approving review approves it; then run guren plan:approve ${planPath} --from-merge.`
+  if (task.id !== SCREENS_TASK_ID) {
+    throw new CliError(`${planPath} is proposed and not approved yet, so ${consequence}: until it is approved only its screens task (${SCREENS_TASK_ID}) is worked, and ${stepId} belongs to ${task.id}. ${approve}`)
+  }
+  if (task.dependsOn.length > 0) {
+    throw new CliError(
+      `${planPath} is proposed and not approved yet, so ${consequence}: its screens task waits for ${task.dependsOn.join(', ')}, whose work runs in production and so waits for the approval, and the screens with it. ${approve}`,
+    )
+  }
+}
+
+/** Whether a step of `task` is worked under `standing`: everything once approved, the screens task alone under a proposal while it waits on nothing. */
+export function workedWhileProposed(standing: PlanApprovedStanding | PlanProposedStanding | undefined, task: { id: string; dependsOn: readonly string[] }): boolean {
+  return standing?.state !== 'proposed' || (task.id === SCREENS_TASK_ID && task.dependsOn.length === 0)
 }

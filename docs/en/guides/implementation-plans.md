@@ -165,7 +165,7 @@ Where a second person reviews every change, the plan can be approved by merging 
 bunx guren plan:approve docs/plans/comments/plan.json --propose
 ```
 
-`--propose` runs every check and refusal `plan:approve` runs and stamps the baseline the same way, then writes `proposal.json` beside the plan in place of `approvals.json`: the hash, the readings of each `alter` and the elements accepted without a behaviour, which approval would have recorded. Commit the plan and the proposal and open the pull request. Until it merges, the plan is `proposed`, and the gated commands refuse it with a message naming the next command.
+`--propose` runs every check and refusal `plan:approve` runs and stamps the baseline the same way, then writes `proposal.json` beside the plan in place of `approvals.json`: the hash, the readings of each `alter` and the elements accepted without a behaviour, which approval would have recorded. Commit the plan and the proposal and open the pull request. Until it merges, the plan is `proposed`, and the gated commands refuse it with a message naming the next command. A plan with `"screens": "first"` is the exception: its screens task is worked from the proposal, so the reviewer can walk the screens before approving ([Screens first](./implementation-plan-format.md#screens-first)).
 
 After the merge, run this in an up-to-date checkout:
 

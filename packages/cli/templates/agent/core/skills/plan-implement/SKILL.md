@@ -36,7 +36,11 @@ closing: report the refusal and wait. Do not run `plan:approve` yourself, and do
 not edit the plan to get past it. A plan that is `proposed` waits on the merge
 of its pull request: once it is merged, run `plan:approve <plan> --from-merge`,
 which approves only when GitHub shows an approving review by someone other than
-the pull request's author. In a session nobody approves from (a
+the pull request's author. A plan with `"screens": "first"` is worked from its
+proposal: `plan:next` hands out its screens task and nothing else, so the person
+can walk the screens in the Dev Center before approving. Build those steps as
+usual; when `plan:next` says the rest waits for the approval, report that and
+stop. In a session nobody approves from (a
 non-interactive run) the same holds: report the unapproved plan and stop, and
 do not build what it describes by hand.
 
