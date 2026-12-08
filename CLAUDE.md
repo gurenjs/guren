@@ -609,7 +609,7 @@ export const handler = createLambdaHandler(app)
 | `packages/cli/src/make-feature.ts` | AI agent: CRUD feature scaffolding |
 | `packages/cli/src/scaffold-templates.ts` | Loader for static scaffold templates shipped as real sources under `packages/cli/templates/scaffold/` (typechecked by `typecheck:templates`); flag-dependent output stays in `build*Template()` functions, and `tests/scaffold-output.test.ts` parse-gates both |
 | `packages/cli/src/make-module.ts` | AI agent: application module scaffolding (`make:module`, see RFC 0002) |
-| `packages/cli/src/discovery.ts` | AI agent: shared file discovery utilities (module-aware — scans `modules/*/` too) |
+| `packages/cli/src/discovery.ts` | AI agent: shared file discovery utilities (module-aware — scans `modules/*/` too). `collectProjectFiles()`, the whole-project walk (`check --arch`, the spec module view, plugin calls, `discoverTestFiles()`, `deps:exposure`), skips `NON_SOURCE_DIR_NAMES` and the root's `public/assets` (`BUILD_OUTPUT_DIR`, the Vite plugin's default client `outDir`; a custom `outDir` is not read), whose minified bundles would otherwise be parsed as source; `isBuildOutputPath()` is the same rule for a relative path, which `change/red-runs.ts` mirrors `discoverTestFiles()` by |
 | `packages/server/src/container/defineModule.ts` | `defineModule()` + `GurenModule` type, auto-exported via `@guren/core` |
 | `packages/cli/src/agent-harness.ts` | AI agent: harness installer (`agent:init` / `agent:sync`) |
 | `packages/cli/templates/agent/` | AI agent: harness template (CLAUDE.md, .claude/ rules, skills, hooks) |

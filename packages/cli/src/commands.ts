@@ -8,7 +8,6 @@
  * way: a top-level `await` or `process.*` read would run for every importer.
  */
 import { consola } from 'consola'
-import { showUsage } from 'citty'
 import {
   makeCommands,
   makeAdrCommand,
@@ -39,6 +38,7 @@ import { graphCommand } from './commands/graph'
 import { depsExposureCommand, depsWhyCommand } from './commands/deps'
 import { changeEvidenceCommand, changeLaneCommand, changePolicyCommand, changeRecordsCommand, changeStatsCommand } from './commands/change'
 import { devCenterCommand, inboxCommand } from './commands/dev-center'
+import { showUsage } from './usage'
 import { factoryStatusCommand, releaseCheckCommand, releaseRecordCommand, sweepCommand } from './commands/factory'
 import { browserDoctorCommand, browserMapCommand, browserRecordCommand, browserServeCommand } from './commands/browser'
 import { runtimeErrorsCommand } from './commands/runtime-errors'
