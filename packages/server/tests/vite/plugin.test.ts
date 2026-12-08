@@ -67,6 +67,123 @@ describe('gurenVitePlugin', () => {
   })
 })
 
+describe('process.env.NODE_ENV in the SSR build', () => {
+  function withNodeEnv(value: string | undefined, run: () => void) {
+    const previous = process.env.NODE_ENV
+    if (value === undefined) delete process.env.NODE_ENV
+    else process.env.NODE_ENV = value
+    try {
+      run()
+    } finally {
+      if (previous === undefined) delete process.env.NODE_ENV
+      else process.env.NODE_ENV = previous
+    }
+  }
+
+  it('defines it from NODE_ENV for the SSR build', () => {
+    withNodeEnv('production', () => {
+      const config: Record<string, any> = {}
+      gurenVitePlugin().config?.(config, { command: 'build', mode: 'development', isSsrBuild: true })
+
+      expect(config.define['process.env.NODE_ENV']).toBe('"production"')
+    })
+  })
+
+  it('falls back to the mode when NODE_ENV is unset', () => {
+    withNodeEnv(undefined, () => {
+      const config: Record<string, any> = {}
+      gurenVitePlugin().config?.(config, { command: 'build', mode: 'staging', isSsrBuild: true })
+
+      expect(config.define['process.env.NODE_ENV']).toBe('"staging"')
+    })
+  })
+
+  it('keeps a define the app sets', () => {
+    withNodeEnv('production', () => {
+      const config: Record<string, any> = { define: { 'process.env.NODE_ENV': '"custom"' } }
+      gurenVitePlugin().config?.(config, { command: 'build', mode: 'production', isSsrBuild: true })
+
+      expect(config.define['process.env.NODE_ENV']).toBe('"custom"')
+    })
+  })
+
+  it('leaves the client build and the dev server alone', () => {
+    withNodeEnv('production', () => {
+      const client: Record<string, any> = {}
+      gurenVitePlugin().config?.(client, { command: 'build', mode: 'production' })
+      const serve: Record<string, any> = {}
+      gurenVitePlugin().config?.(serve, { command: 'serve', mode: 'development' })
+
+      expect(client.define).not.toHaveProperty(['process.env.NODE_ENV'])
+      expect(serve.define).not.toHaveProperty(['process.env.NODE_ENV'])
+    })
+  })
+})
+
+const rolldownContext = { meta: { rolldownVersion: '1.2.14' } }
+
+type ChunkGroup = { name: string | ((id: string) => string | null); test?: (id: string) => boolean; priority?: number }
+
+describe('chunk groups under Rolldown', () => {
+  function clientGroups(options?: Parameters<typeof gurenVitePlugin>[0]): ChunkGroup[] {
+    const config: Record<string, any> = {}
+    gurenVitePlugin(options).config?.call(rolldownContext, config, { command: 'build' })
+    expect(config.build.rollupOptions.output.manualChunks).toBeUndefined()
+    return config.build.rollupOptions.output.codeSplitting.groups
+  }
+
+  function nameFunction(group: ChunkGroup | undefined): (id: string) => string | null {
+    const name = group?.name
+    if (typeof name !== 'function') throw new Error('expected a group whose name is a function')
+    return name
+  }
+
+  it('claims React in a group that outranks the rest of the vendor grouping', () => {
+    const [react, rest] = clientGroups()
+
+    expect(react?.name).toBe('react-vendor')
+    expect(react?.priority).toBeGreaterThan(rest?.priority ?? 0)
+    expect(react?.test?.('/app/node_modules/react-dom/cjs/react-dom-client.production.js')).toBe(true)
+    expect(react?.test?.('/app/node_modules/.bun/scheduler@0.27.0/node_modules/scheduler/index.js')).toBe(true)
+    expect(react?.test?.('/app/node_modules/@inertiajs/react/dist/index.js')).toBe(false)
+    expect(react?.test?.('/app/node_modules/@guren/inertia-client/dist/app.js')).toBe(false)
+  })
+
+  it('names the other vendor chunks and leaves application modules to the bundler', () => {
+    const [, rest] = clientGroups()
+    const name = nameFunction(rest)
+
+    expect(name('/app/node_modules/@inertiajs/react/dist/index.js')).toBe('inertia-vendor')
+    expect(name('/app/node_modules/@guren/inertia-client/dist/app.js')).toBe('framework-vendor')
+    expect(name('/app/node_modules/clsx/dist/clsx.mjs')).toBe('vendor')
+    expect(name(`${process.cwd()}/resources/js/pages/Home.tsx`)).toBeNull()
+  })
+
+  it('leaves React to the manualChunks option when it names another chunk', () => {
+    const [react, rest] = clientGroups({ manualChunks: (id) => (id.includes('/node_modules/react-dom/') ? 'dom' : undefined) })
+
+    expect(react?.test?.('/app/node_modules/react-dom/index.js')).toBe(false)
+    expect(nameFunction(rest)('/app/node_modules/react-dom/index.js')).toBe('dom')
+  })
+
+  it('applies to the prototype build', () => {
+    const config: Record<string, any> = { build: { rollupOptions: { input: '/app/index.html' } } }
+    gurenVitePlugin({ prototype: { shell: 'index.html' } }).config?.call(rolldownContext, config, {
+      command: 'build',
+      mode: 'prototype',
+    })
+
+    expect(config.build.rollupOptions.output.codeSplitting.groups[0].name).toBe('react-vendor')
+  })
+
+  it('sets no chunk groups for the SSR build', () => {
+    const config: Record<string, any> = {}
+    gurenVitePlugin().config?.call(rolldownContext, config, { command: 'build', isSsrBuild: true })
+
+    expect(config.build.rollupOptions.output.codeSplitting).toBeUndefined()
+  })
+})
+
 describe('the manualChunks option', () => {
   const splitZod = (id: string) => (id.includes('/node_modules/zod/') ? 'zod' : undefined)
 
@@ -129,6 +246,22 @@ describe('the manualChunks option', () => {
       expect(config.build.rollupOptions.output.manualChunks).toBe(own)
       expect(warn).toHaveBeenCalledTimes(1)
       expect(String(warn.mock.calls[0]?.[0])).toContain('build.rollupOptions.output.manualChunks')
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
+  it('keeps an explicit output.codeSplitting and warns that the option is unused', () => {
+    const own = { groups: [{ name: 'everything' }] }
+    const config: Record<string, any> = { build: { rollupOptions: { output: { codeSplitting: own } } } }
+    const warn = spyOn(console, 'warn').mockImplementation(() => {})
+
+    try {
+      gurenVitePlugin({ manualChunks: splitZod }).config?.call(rolldownContext, config, { command: 'build' })
+
+      expect(config.build.rollupOptions.output.codeSplitting).toBe(own)
+      expect(config.build.rollupOptions.output.manualChunks).toBeUndefined()
+      expect(String(warn.mock.calls[0]?.[0])).toContain('build.rollupOptions.output.codeSplitting')
     } finally {
       warn.mockRestore()
     }

@@ -47,7 +47,8 @@ export interface GurenVitePluginOptions {
   assetFileNames?: string
   /**
    * Chooses a module's chunk ahead of the built-in vendor grouping, for the client
-   * and prototype builds. Unused when `build.rollupOptions.output.manualChunks` is set.
+   * and prototype builds. Unused when `build.rollupOptions.output.manualChunks` or
+   * `codeSplitting` is set.
    */
   manualChunks?: GurenManualChunks
   /** Prototype mode (`vite --mode prototype`, RFC 0021): the static, server-less build. */
@@ -110,10 +111,11 @@ export function gurenVitePlugin(options: GurenVitePluginOptions = {}) {
   return {
     name: 'guren:vite-config',
     enforce: 'pre' as const,
-    config(config: Record<string, any>, env: Record<string, any>) {
+    config(this: unknown, config: Record<string, any>, env: Record<string, any>) {
+      const bundler = chunkBundler(this)
       mcpApp = undefined
       if (env?.mode === PROTOTYPE_MODE) {
-        prototype = ensurePrototype(config, resolved)
+        prototype = ensurePrototype(config, resolved, bundler)
         return
       }
       prototype = undefined
@@ -121,7 +123,7 @@ export function gurenVitePlugin(options: GurenVitePluginOptions = {}) {
         mcpApp = ensureMcpApp(config, resolved, process.env[MCP_APP_PAGE_ENV])
         return
       }
-      ensureDefaults(config, resolved, env)
+      ensureDefaults(config, resolved, env, bundler)
     },
     configResolved(config: Record<string, any>) {
       if (prototype) {
@@ -312,7 +314,7 @@ interface ResponseLike {
  * `ensureBuild`'s outDir/base/publicDir reasoning applies: there is no server
  * to serve `public/`, no manifest to read, and the entry is an HTML shell.
  */
-function ensurePrototype(config: Record<string, any>, options: ResolvedOptions): ResolvedPrototype {
+function ensurePrototype(config: Record<string, any>, options: ResolvedOptions, bundler: ChunkBundler): ResolvedPrototype {
   const root = resolveRoot(config.root)
   const prototype = options.prototype ?? {}
 
@@ -353,7 +355,7 @@ function ensurePrototype(config: Record<string, any>, options: ResolvedOptions):
   output.entryFileNames ??= options.entryFileNames
   output.chunkFileNames ??= options.chunkFileNames
   output.assetFileNames ??= options.assetFileNames
-  applyManualChunks(output, root, options.manualChunks)
+  applyChunkGrouping(output, root, options.manualChunks, bundler)
   config.build.rollupOptions.output = output
 
   return { root, outDir: path.resolve(root, config.build.outDir), shellPath, copiedBuildDir }
@@ -436,7 +438,12 @@ function finishPrototypeBuild(prototype: ResolvedPrototype): void {
 
 export default gurenVitePlugin
 
-function ensureDefaults(config: Record<string, any>, options: ResolvedOptions, env: Record<string, any>) {
+function ensureDefaults(
+  config: Record<string, any>,
+  options: ResolvedOptions,
+  env: Record<string, any>,
+  bundler: ChunkBundler,
+) {
   const root = resolveRoot(config.root)
 
   // A literal in every mode, so `import.meta.env.GUREN_PROTOTYPE ? … : undefined`
@@ -448,7 +455,7 @@ function ensureDefaults(config: Record<string, any>, options: ResolvedOptions, e
   ensureAliases(config, options, root)
   ensureServer(config, options)
   ensurePreview(config, options)
-  ensureBuild(config, options, root, env)
+  ensureBuild(config, options, root, env, bundler)
 }
 
 function ensureAliases(config: Record<string, any>, options: ResolvedOptions, root: string) {
@@ -503,6 +510,7 @@ function ensureBuild(
   options: ResolvedOptions,
   root: string,
   env: Record<string, any>,
+  bundler: ChunkBundler,
 ) {
   config.build ??= {}
   const isSsrBuild = Boolean(env?.ssrBuild ?? env?.isSsrBuild)
@@ -518,6 +526,14 @@ function ensureBuild(
     config.ssr ??= {}
     if (config.ssr.noExternal === undefined) {
       config.ssr.noExternal = true
+    }
+
+    // Vite keeps `process.env` in server builds, so bundled CommonJS such as
+    // react-dom would carry its development and production builds both and
+    // pick one at run time. The value is Vite's own client-build expression.
+    const nodeEnv = process.env.NODE_ENV || env?.mode
+    if (nodeEnv) {
+      config.define['process.env.NODE_ENV'] ??= JSON.stringify(nodeEnv)
     }
 
     if (config.build.outDir === undefined) {
@@ -590,7 +606,7 @@ function ensureBuild(
   }
 
   if (!isSsrBuild) {
-    applyManualChunks(output, root, options.manualChunks)
+    applyChunkGrouping(output, root, options.manualChunks, bundler)
   }
 
   config.build.rollupOptions.output = output
@@ -599,16 +615,43 @@ function ensureBuild(
 /** `@guren/inertia-client`'s prototype entry (src or dist) and the Hono router it alone imports. */
 const PROTOTYPE_RUNTIME_MODULE = /\/inertia-client\/(?:src|dist)\/prototype(?:-[^/]+)?\.[jt]sx?$|\/node_modules\/hono\/dist\/router\//u
 
-function applyManualChunks(output: Record<string, any>, root: string, custom: GurenManualChunks | undefined) {
-  if (output.manualChunks !== undefined) {
+/** Which bundler reads the output options: Vite 8 builds with Rolldown, Vite 7 with Rollup. */
+type ChunkBundler = 'rolldown' | 'rollup'
+
+function chunkBundler(context: unknown): ChunkBundler {
+  const meta = (context as { meta?: { rolldownVersion?: unknown } } | undefined)?.meta
+  return typeof meta?.rolldownVersion === 'string' ? 'rolldown' : 'rollup'
+}
+
+function applyChunkGrouping(
+  output: Record<string, any>,
+  root: string,
+  custom: GurenManualChunks | undefined,
+  bundler: ChunkBundler,
+) {
+  const own = ['manualChunks', 'codeSplitting'].find((key) => output[key] !== undefined)
+  if (own) {
     if (custom) {
       console.warn(
-        '[guren] The `manualChunks` plugin option is unused: `build.rollupOptions.output.manualChunks` is set and decides every chunk. Remove one of the two.',
+        `[guren] The \`manualChunks\` plugin option is unused: \`build.rollupOptions.output.${own}\` is set and decides every chunk. Remove one of the two.`,
       )
     }
     return
   }
-  output.manualChunks = createManualChunks(root, custom)
+  const chunkOf = createManualChunks(root, custom)
+  if (bundler === 'rollup') {
+    output.manualChunks = chunkOf
+    return
+  }
+  // Rolldown runs `manualChunks` as one group that also captures each module's
+  // dependencies, so `inertia-vendor` would take React in with `@inertiajs/react`.
+  // The higher-priority group claims React first and keeps it in its own chunk.
+  output.codeSplitting = {
+    groups: [
+      { name: 'react-vendor', test: (id: string) => chunkOf(id) === 'react-vendor', priority: 1 },
+      { name: (id: string) => chunkOf(id) ?? null },
+    ],
+  }
 }
 
 function createManualChunks(root: string, custom: GurenManualChunks | undefined) {
