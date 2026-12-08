@@ -69,7 +69,8 @@ IDE's built-in browser) and `bun` is on PATH. Otherwise ask in text.
 
 The page only collects choices: it runs nothing and writes nothing. It restates
 the scaffolder's options, so it can fall behind them. If `create-guren-app`
-refuses a flag the page produced, tell the person and go on in text.
+refuses a flag the page produced, tell the person and go on in text. Do the
+same when the script is missing or exits before printing its URL.
 
 ### In text
 
