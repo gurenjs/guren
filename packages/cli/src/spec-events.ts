@@ -43,18 +43,19 @@ function cell(values: string[]): string {
  * and the edit hook regenerate the same bytes. No line number is written, so an edit above a
  * call does not move the view.
  */
-export async function generateEventsSpec(cwd: string): Promise<SpecArtifact> {
+export async function generateEventsSpec(cwd: string, cache?: ParseCache): Promise<SpecArtifact> {
   // A source tree the reader cannot walk (`routes` a file, an unreadable directory) degrades the view, as screens.md does.
-  return readEventsSpec(cwd).catch((error: unknown) => ({
+  return readEventsSpec(cwd, cache).catch((error: unknown) => ({
     fileName: FILE_NAME,
     content: '',
     degraded: `event flow failed to read: ${error instanceof Error ? error.message : String(error)}`,
   }))
 }
 
-async function readEventsSpec(cwd: string): Promise<SpecArtifact> {
+async function readEventsSpec(cwd: string, cache: ParseCache | undefined): Promise<SpecArtifact> {
   const targets = await readSideEffectTargets(cwd)
-  const { flow } = await scanEventFlow(cwd, new ParseCache(), targets.map(({ kind, file, className }) => ({ kind, file, className })))
+  // A view, not the caller's cache: a file this scan cannot parse is not a skip the caller reports.
+  const { flow } = await scanEventFlow(cwd, cache?.sharing() ?? new ParseCache(), targets.map(({ kind, file, className }) => ({ kind, file, className })))
 
   const lines = specHeader('Event Flow', 'Events, listeners, jobs, mail and notifications, and what causes each, grouped by module.')
   lines.push(

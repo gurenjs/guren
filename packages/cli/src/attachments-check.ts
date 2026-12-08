@@ -7,7 +7,7 @@ import { advisory, check, type CheckResult } from './check-result'
 import { attributeManifestTable, resolveSchemaTableBinding, specifierBase, withoutExtension, type SchemaTableBinding } from './schema-binding'
 import { discoverAppConfigFiles } from './discovery'
 import { introspectedSection, judgedFromManifest, judgedFromSource, mergeVerdicts, readManifestSection, sole, unverifiedResult, type IntrospectedSection, type IntrospectSource } from './manifest-section'
-import { parseModelSource } from './model-parser'
+import { parseModelFile } from './model-parser'
 import type { ParseCache, ParsedFile } from './parse-cache'
 import { schemaPathFor, type SchemaTable } from './schema-parser'
 
@@ -160,10 +160,12 @@ export async function checkAttachableModels(options: {
 
   // Only files naming the mixin are worth parsing.
   const sources = await Promise.all(files.map((file) => cache.source(file)))
-  const attachableModels = files.flatMap((filePath, index) => {
+  const infos = await Promise.all(files.map((filePath, index) => {
     const source = sources[index]
-    if (!source || !source.includes('Attachable')) return []
-    const info = parseModelSource(source, filePath)
+    return source?.includes('Attachable') ? parseModelFile(filePath, cache) : null
+  }))
+  const attachableModels = files.flatMap((filePath, index) => {
+    const info = infos[index]
     if (!info || info.attachments === null) return []
     return [{ className: info.className, relPath: relative(cwd, filePath) }]
   })
