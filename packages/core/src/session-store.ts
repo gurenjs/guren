@@ -1,6 +1,6 @@
 import { Model, type PlainObject } from '@guren/orm'
 import type { SessionData, SessionStore } from '@guren/server'
-import { decodeJsonColumn, isExpired, toColumnValue } from './store-utils.js'
+import { decodeJsonColumn, deleteDiscardingResult, forceUpdateDiscardingResult, isExpired, toColumnValue } from './store-utils.js'
 
 export interface DatabaseSessionStoreOptions {
   /**
@@ -42,7 +42,7 @@ export class DatabaseSessionStore implements SessionStore {
     if (isExpired(record.expiresAt)) {
       // Only the observed row version, so a concurrent request that just
       // refreshed this id does not lose its fresh session.
-      await this.model.where({ id, expiresAt: record.expiresAt }).delete()
+      await deleteDiscardingResult(this.model, this.model.where({ id, expiresAt: record.expiresAt }))
       return undefined
     }
 
@@ -77,7 +77,7 @@ export class DatabaseSessionStore implements SessionStore {
   }
 
   async destroy(id: string): Promise<void> {
-    await this.model.where({ id }).delete()
+    await deleteDiscardingResult(this.model, this.model.where({ id }))
   }
 
   /**
@@ -86,10 +86,8 @@ export class DatabaseSessionStore implements SessionStore {
    * `SessionStore.touch` contract.
    */
   async touch(id: string, ttlSeconds: number): Promise<void> {
-    await this.model
-      .where({ id })
-      .where('expiresAt', '>', this.expiresAt(new Date()))
-      .forceUpdate({ expiresAt: this.expiryDate(ttlSeconds) })
+    const live = this.model.where({ id }).where('expiresAt', '>', this.expiresAt(new Date()))
+    await forceUpdateDiscardingResult(this.model, live, { expiresAt: this.expiryDate(ttlSeconds) })
   }
 
   /**
@@ -97,7 +95,7 @@ export class DatabaseSessionStore implements SessionStore {
    * missing; this only keeps the table small.
    */
   async deleteExpired(now: Date = new Date()): Promise<void> {
-    await this.model.where('expiresAt', '<=', this.expiresAt(now)).delete()
+    await deleteDiscardingResult(this.model, this.model.where('expiresAt', '<=', this.expiresAt(now)))
   }
 
   private deserialize(record: PlainObject): SessionData {
