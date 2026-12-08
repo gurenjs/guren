@@ -342,3 +342,55 @@ describeMySql('QueryBuilder aggregates and toDrizzle against a real MySQL server
     expect(narrowed.map((row) => row.amount)).toEqual([20])
   })
 })
+
+const BULK_COUNT_DATABASE = 'guren_orm_mysql_bulk_count_test'
+
+function createTasksMigrationsFolder(): string {
+  const migrationsFolder = mkdtempSync(join(tmpdir(), 'guren-orm-mysql-bulk-count-'))
+  const migrationDir = join(migrationsFolder, '20240101000000_init')
+  mkdirSync(migrationDir, { recursive: true })
+  writeFileSync(
+    join(migrationDir, 'migration.sql'),
+    'CREATE TABLE `tasks` (`id` int AUTO_INCREMENT PRIMARY KEY NOT NULL, `status` varchar(32) NOT NULL);',
+  )
+  return migrationsFolder
+}
+
+const tasksTable = mysqlTable('tasks', {
+  id: int('id').autoincrement().primaryKey(),
+  status: varchar('status', { length: 32 }).notNull(),
+})
+
+// mysql2 connects with FOUND_ROWS, so `affectedRows` counts the rows an update
+// matched, as Postgres and SQLite do, including a row already holding the value.
+describeMySql('bulk writes with { returning: false } against a real MySQL server (requires MYSQL_URL)', () => {
+  let database: MySqlDatabase
+
+  class Task extends defineModel(tasksTable) {
+    static override fillable = ['status']
+  }
+
+  beforeAll(async () => {
+    const url = MYSQL_URL as string
+    await ensureTestDatabase(url, BULK_COUNT_DATABASE)
+    database = createMySqlDatabase({
+      migrationsFolder: createTasksMigrationsFolder(),
+      connectionString: () => databaseUrl(url, BULK_COUNT_DATABASE),
+    })
+    await database.resetDatabase()
+    const db = await database.getDatabase()
+    DrizzleAdapter.configure(db as never)
+    await db.insert(tasksTable).values([{ status: 'open' }, { status: 'open' }, { status: 'closed' }, { status: 'done' }])
+  })
+
+  afterAll(async () => {
+    await database?.closeDatabase()
+  })
+
+  it('resolves update and delete to the rows matched', async () => {
+    expect(await Task.whereIn('status', ['open', 'closed']).update({ status: 'closed' }, { returning: false })).toBe(3)
+    expect(await Task.where({ status: 'missing' }).update({ status: 'closed' }, { returning: false })).toBe(0)
+    expect(await Task.where({ status: 'closed' }).delete({ returning: false })).toBe(3)
+    expect(await Task.where({ status: 'done' }).count()).toBe(1)
+  })
+})
