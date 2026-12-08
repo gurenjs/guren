@@ -133,6 +133,23 @@ describe('a proposed screens-first plan (RFC 0040 §5)', () => {
     const waits = 'its screens task waits for task/foundation, whose work runs in production'
     await expect(planVerifyFile(plan, { appRoot: app, app: planAppState(), step: SCREENS_STEPS[0] })).rejects.toThrow(waits)
     await expect(planScaffoldFile(plan, { appRoot: app, step: SCREENS_STEPS[0]! })).rejects.toThrow(waits)
+    await expect(planVerifyFile(plan, { appRoot: app, app: planAppState() })).rejects.toThrow(waits)
+  })
+
+  test('should not hand out the screens behind a foundation whose records stand from an earlier approval', async () => {
+    const commands = [{ id: 'command.verified', command: 'guren make:middleware EnsureVerified', reason: 'A route checks the address is verified.' }]
+    const document = approvedAgainst({ ...SCREENS_DRAFT, commands })
+    const parsed = parsePlanDocument(document)
+    const steps = planStepIds(derivePlanTasks(parsed))
+    const foundation = steps.filter((id) => id.startsWith('task/foundation/'))
+    const record = { ...standing(), planDigest: planDigest(parsed) }
+    const { app, plan } = await createApp('foundation-done', document, { state: { steps: Object.fromEntries(foundation.map((id) => [id, record])) } })
+
+    const report = await planNextFile(plan, { appRoot: app, app: planAppState(), now: NOW })
+
+    expect(report.step).toBeNull()
+    expect(report.awaitingApproval).toEqual(steps.filter((id) => !foundation.includes(id)))
+    expect(formatPlanNext(report, 'comments.plan.json')).toContain('its screens task depends on the foundation, whose work runs in production')
   })
 
   test('should refuse a screens-first draft until it is proposed, in every command that works a step', async () => {
@@ -156,7 +173,12 @@ describe('a proposed screens-first plan (RFC 0040 §5)', () => {
 
     await expect(planScaffoldFile(plan, { appRoot: app, step: other })).rejects.toThrow(`only its screens task (${SCREENS_TASK_ID}) is worked, and ${other} belongs to`)
     await expect(planVerifyFile(plan, { appRoot: app, app: planAppState(), step: other })).rejects.toThrow('only its screens task')
-    await expect(planVerifyFile(plan, { appRoot: app, app: planAppState(), fresh: { steps: [other], redRuns: [] } })).rejects.toThrow('only its screens task')
+  })
+
+  test('should refuse a fresh run of a proposed plan, even of its screens task', async () => {
+    const { app, plan } = await createApp('fresh')
+
+    await expect(planVerifyFile(plan, { appRoot: app, app: planAppState(), fresh: { steps: [SCREENS_STEPS[0]!], redRuns: [] } })).rejects.toThrow('is proposed at its hash')
   })
 })
 
@@ -213,6 +235,14 @@ describe('beyondScreens', () => {
     expect(beyondScreens(DERIVATION, elements(onFixture, element(otherAdd.id, 'models', 'planned')))).toEqual([])
     expect(beyondScreens(DERIVATION, elements(promoted))).toEqual([`${createdRoute.id}: served by CommentController.store, off its prototype fixture`])
     expect(beyondScreens(DERIVATION, elements(element(otherAdd.id, 'models', 'present')))).toEqual([`${otherAdd.id}: present`])
+  })
+
+  test('should find a created route an inline handler serves, and an addition found with properties nobody could read', () => {
+    const inline = element(createdRoute.id, 'routes', 'present', [{ property: 'action', verdict: 'unknown', planned: 'CommentController.store', reason: 'the route is served by an inline handler' }])
+    const unread = { ...element(otherAdd.id, 'models', 'unjudged'), files: ['app/Models/Comment.ts'] }
+
+    expect(beyondScreens(DERIVATION, elements(inline))).toEqual([`${createdRoute.id}: served by an inline handler, off its prototype fixture`])
+    expect(beyondScreens(DERIVATION, elements(unread))).toEqual([`${otherAdd.id}: unjudged`])
   })
 
   test('should pass what a reader could not tell, an element that is no addition, and a plan with no screens task', () => {

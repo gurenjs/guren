@@ -21,7 +21,7 @@ import { readPlanFile } from './plan-render'
 import { planScaffoldEntriesWork, planScaffoldTargets, planScreensPromotion, type PlanScaffoldTargets, type PlanScreensPromotion } from './plan-scaffold'
 import { planStatusFile } from './plan-status'
 import { loadPlanAppState, type PlanAppState } from './plan/app-state'
-import { approvedAcceptance, requirePlanWork, type PlanApprovedStanding } from './plan/approvals'
+import { approvedAcceptance, requirePlanWork, workedWhileProposed, type PlanApprovedStanding } from './plan/approvals'
 import { planBesideExclusions } from './plan/beside'
 import { describeCloseBlockers, formatCloseBlocker, type CloseBlocker } from './plan/close-remedy'
 import { PLAN_COMMAND_FORM, refusedPlanCommands } from './plan/command-allowlist'
@@ -332,6 +332,8 @@ export async function planNextFile(planPath: string, options: PlanNextFileOption
   const awaitingApproval: string[] = []
   // A held step holds the rest of its task and every task waiting for it: a step depends on the ones before it.
   const heldBy = new Map<string, Set<string>>()
+  // The tasks a held step of a task they depend on holds, as against a step held earlier in their own task.
+  const behindDependency = new Set<string>()
   let next: { task: PlanDerivedTask; step: PlanDerivedStep } | undefined
   for (const entry of listPlanSteps(derivation)) {
     const { task, step } = entry
@@ -339,6 +341,7 @@ export async function planNextFile(planPath: string, options: PlanNextFileOption
     if (!behind) {
       behind = new Set(task.dependsOn.flatMap((id) => [...(heldBy.get(id) ?? [])]))
       heldBy.set(task.id, behind)
+      if (behind.size > 0) behindDependency.add(task.id)
     }
     const record = records[step.id]
     if (record && recordStillHolds(record, digest, hashes, log.waived)) {
@@ -346,8 +349,9 @@ export async function planNextFile(planPath: string, options: PlanNextFileOption
       if (Object.keys(record.fingerprint.files).length === 0) onCommandsAlone.push(step.id)
       continue
     }
-    // Under a proposal the foundation's work, which the screens task waits for, runs in production and so waits too.
-    if (proposed && task.id !== SCREENS_TASK_ID) {
+    // Under a proposal the foundation's work, which the screens task waits for, runs in production and so waits too,
+    // and so does a screens task depending on it whose foundation steps stand from an earlier approval.
+    if (proposed && (task.id !== SCREENS_TASK_ID || (!workedWhileProposed(standing, task) && !behindDependency.has(task.id)))) {
       awaitingApproval.push(step.id)
       behind.add(step.id)
       continue
@@ -455,7 +459,8 @@ export async function planNextFile(planPath: string, options: PlanNextFileOption
   // Named only while something is missing: a provider a command wrote, or a key it declared, is left to plan:status.
   const entries = approval ? await entriesOf(root, plan, step, planPath) : undefined
   // As the entries' command, named for an approved plan only: a draft's entry may yet fail the plan's checks.
-  const navigation = approval ? await navigationOf(root, plan, step, log.waived) : undefined
+  // A proposal passed the same checks, and its screens task completes the entries with no `can` (RFC 0040 §5).
+  const navigation = approval || proposed ? await navigationOf(root, plan, step, log.waived) : undefined
 
   return {
     ...head,
@@ -644,9 +649,14 @@ function describeExpectation(behaviour: PlanAcceptance): string {
 function proposedLines(report: PlanNextReport, planArgument: string): string[] {
   const approve = `Merging its pull request with an approving review approves it; then run bunx guren plan:approve ${planArgument} --from-merge.`
   const foundation = [...new Set(report.waiting.flatMap((entry) => entry.on))]
+  const screens = (id: string): boolean => id.startsWith(`${SCREENS_TASK_ID}/`)
   const first = foundation.length > 0
     ? `The plan is proposed, and its screens task waits for ${foundation.join(', ')}: the foundation's work runs in production, so it waits for the approval, and the screens with it.`
-    : 'The screens task is verified. The plan is proposed, so the rest of it waits for the approval: walk the screens in the Dev Center and revise the plan from what the walk finds.'
+    : (report.awaitingApproval ?? []).some(screens)
+      ? 'The plan is proposed, and its screens task depends on the foundation, whose work runs in production, so it waits for the approval, and the screens with it.'
+      : report.verified.some(screens)
+        ? 'The screens task is verified. The plan is proposed, so the rest of it waits for the approval: walk the screens in the Dev Center and revise the plan from what the walk finds.'
+        : 'The plan is proposed and adds no screens, so all of it waits for the approval.'
   return [first, approve, `Waiting for the approval: ${(report.awaitingApproval ?? []).join(', ')}`]
 }
 

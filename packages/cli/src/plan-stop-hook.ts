@@ -19,7 +19,7 @@ import { alreadyHoldingIds } from './plan/acceptance-status'
 import { describeUnapproved, readPlanApprovalStanding, workedWhileProposed } from './plan/approvals'
 import { describeDependency, type PlanStepContextElement } from './plan/step-context'
 import { listPlanStates, planDigest, planSlug, writePlanActiveStep, type PlanActiveStep, type PlanStepRecord } from './plan/state'
-import { derivePlanTasks, findPlanStep, type PlanTaskDerivation } from './plan/tasks'
+import { derivePlanTasks, findPlanStep, SCREENS_TASK_ID, type PlanTaskDerivation } from './plan/tasks'
 import { changedFiles, hashFiles, readPlanWaivers, recordedRedRuns, recordStillHolds, sha256 } from './plan/verification'
 import { acceptanceKey } from './plan/verify'
 
@@ -176,7 +176,7 @@ async function verifyActiveStep(appRoot: string, slug: string, records: Readonly
     await writePlanActiveStep(appRoot, slug, { ...active, stalled: { at, reason, cause: 'approval' } })
     return withNotice({
       block: false,
-      message: `${heading}: giving up, ${reason}\nThe step is recorded as stalled; \`bunx guren plan:next ${active.plan}\` returns it once an approval names the plan's hash.`,
+      message: `${heading}: giving up, ${reason}\nThe step is recorded as stalled; \`bunx guren plan:next ${active.plan}\` returns it once an approval names the plan's hash${plan.screens === 'first' && markedTask?.id === SCREENS_TASK_ID ? ', or, for this screens step, a proposal does' : ''}.`,
     })
   }
   const digest = planDigest(plan)
@@ -233,7 +233,7 @@ async function verifyActiveStep(appRoot: string, slug: string, records: Readonly
     await writePlanActiveStep(appRoot, slug, { ...active, lastSignature: judgement.signature, stalled: { at, reason: judgement.reason, output } })
     return withNotice({
       block: false,
-      message: `${heading}: giving up, ${judgement.reason}.\n${output}\nThe step is recorded as stalled. Fix the environment, edit the plan (and approve it), or waive an element with \`bunx guren plan:waive ${active.plan} <element-id> --reason "<why>"\`; \`bunx guren plan:next ${active.plan}\` then returns it again.`,
+      message: `${heading}: giving up, ${judgement.reason}.\n${output}\nThe step is recorded as stalled. ${screensWork ? 'Fix the environment, or revise the plan and propose it again (a proposed plan takes no waiver)' : `Fix the environment, edit the plan (and approve it), or waive an element with \`bunx guren plan:waive ${active.plan} <element-id> --reason "<why>"\``}; \`bunx guren plan:next ${active.plan}\` then returns it again.`,
     })
   }
   const continuations = active.continuations + 1

@@ -176,13 +176,15 @@ export function beyondScreens(derivation: PlanTaskDerivation, elements: Readonly
   const found: string[] = []
   for (const element of elements.values()) {
     if (created.has(element.id) && element.section === 'routes' && element.state !== 'planned') {
+      // Only the fixture reads as a differ naming the prototype handler; an inline handler reads as unknown, with no actual.
       const action = element.properties.find((property) => property.property === 'action')
-      if (action?.actual !== undefined && action.actual !== PROTOTYPE_HANDLER) found.push(`${element.id}: served by ${action.actual}, off its prototype fixture`)
+      if (action?.verdict !== 'differ' || action.actual !== PROTOTYPE_HANDLER) found.push(`${element.id}: served by ${action?.actual ?? 'an inline handler'}, off its prototype fixture`)
       continue
     }
-    // Only a state that says the element exists: `unjudged` and `blocked` are what a reader could not tell.
     if (own.has(element.id) || element.change !== 'add') continue
-    if (element.state === 'present' || element.state === 'wired' || element.state === 'drifted') found.push(`${element.id}: ${element.state}`)
+    // An `unjudged` element a reader found files for exists with properties nobody could read; `blocked` and a file-less `unjudged` say nothing.
+    const exists = element.state === 'present' || element.state === 'wired' || element.state === 'drifted' || (element.state === 'unjudged' && element.files.length > 0)
+    if (exists) found.push(`${element.id}: ${element.state}`)
   }
   return found
 }
@@ -374,6 +376,7 @@ export class PlanVerifier {
     const requests = await this.requestCheck(found.step, false)
     const findings = [...carried, ...capFindings(requests?.findings ?? [])]
     const reason = carried.length > 0 ? NOT_CARRIED : requests?.reason
+    const beyond = await this.beyond(found.task)
     const command: PlanCommandRecord = {
       command: 'tests:fail',
       label,
@@ -386,7 +389,7 @@ export class PlanVerifier {
       stepId,
       taskId: found.task.id,
       record: {
-        outcome: findings.length > 0 ? 'failed' : 'verified',
+        outcome: findings.length > 0 || beyond.length > 0 ? 'failed' : 'verified',
         planDigest: this.options.planDigest,
         ranAt,
         durationMs: Math.round(performance.now() - started),
@@ -395,8 +398,15 @@ export class PlanVerifier {
         incomplete: [],
         waived: [],
         fingerprint: { files: Object.fromEntries(await hashFiles(this.options.root, files)), environment: currentEnvironment() },
+        ...(beyond.length > 0 ? { beyondScreens: beyond } : {}),
       },
     }
+  }
+
+  /** Under a proposal, what the application holds beyond the screens task, judged for a step of that task alone. */
+  private async beyond(task: PlanDerivedTask): Promise<string[]> {
+    if (this.options.proposed !== true || task.id !== SCREENS_TASK_ID) return []
+    return beyondScreens(this.derivation, (await this.load()).elements)
   }
 
   private async runStep(step: PlanDerivedStep, ranAt: string, task: PlanDerivedTask): Promise<Omit<PlanStepRecord, 'planDigest' | 'ranAt' | 'durationMs'>> {
@@ -442,7 +452,7 @@ export class PlanVerifier {
     const report = (await this.outcomes.get(this.testKey(step))?.catch(() => undefined))?.report
     const behaviours = report?.state === 'judged' ? report.behaviours : []
     const judged = stepOutcome(commands, incomplete)
-    const beyond = this.options.proposed === true && task.id === SCREENS_TASK_ID && judged !== 'blocked' ? beyondScreens(this.derivation, elements) : []
+    const beyond = judged === 'blocked' ? [] : await this.beyond(task)
     const outcome = beyond.length > 0 ? 'failed' : judged
     // Kept whatever the outcome: a run that fails on another behaviour must not lose the one observation no run can make again.
     const carried = this.carried(step)
