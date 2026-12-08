@@ -180,7 +180,7 @@ export const { getDatabase, migrateDatabase, closeDatabase, configureOrm, seedDa
 
 ### 従来の RDS + RDS Proxy
 
-関数を VPC 内で動かすなら、`createPostgresDatabase` で RDS に接続できます。接続は RDS Proxy を経由させ、プリペアドステートメントは無効にしてください。有効のままだと、プロキシでセッションピニングが起きます。
+関数を VPC 内で動かすなら、`createPostgresDatabase` で RDS に接続できます。接続は RDS Proxy を経由させ、インスタンスごとの接続を 1 本にしてください。
 
 ```typescript
 // config/database.ts
@@ -193,6 +193,9 @@ const database = createPostgresDatabase({
   clientOptions: { prepare: false, max: 1 },
 })
 ```
+
+- `max: 1` は、既定の 10 本のプールを置き換えます。Lambda のインスタンスは一度に 1 つのリクエストしか処理しないので、2 本目以降の接続は使われないまま、プロキシとデータベースの接続数の上限を消費します。インスタンスが増えれば、その分だけ消費も増えます。
+- `prepare: false` が効くのは、postgres のクライアントに直接送るクエリです。モデルとクエリビルダーのクエリはもともと名前のないステートメントとして送られるので、この指定の影響を受けません。
 
 このリゾルバは、アプリの起動時には検証済みの環境変数を受け取ります。アプリの外から `guren db:migrate` に呼ばれたときは、自分でスキーマを解析します（[データベース接続](./configuration.md#データベース接続)）。
 

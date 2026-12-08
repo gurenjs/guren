@@ -14,6 +14,9 @@ import { describeServerDatabase, type DatabaseDescription } from './database-des
 type PostgresJsDrizzle = typeof import('drizzle-orm/postgres-js')
 type DrizzleConfig = Exclude<Parameters<PostgresJsDrizzle['drizzle']>[0], string>
 
+/** The app client's `max`; docs/en and docs/ja `guides/database.md` state it. */
+const DEFAULT_POOL_SIZE = 10
+
 // The postgres driver packages are loaded lazily so importing @guren/orm
 // does not require `postgres` to be installed (e.g. SQLite-only apps).
 async function loadPostgresModules(): Promise<{
@@ -176,8 +179,10 @@ export function createPostgresDatabase(options: PostgresDatabaseOptions): Postgr
     const url = resolveConnectionString()
     // Held locally as well as in closure state: a newer evaluation may close
     // this client while the await below is suspended, which clears `client`.
+    // A pool, so one open transaction does not stall every other request; the
+    // migration and admin clients stay at one connection. Sockets open on demand.
     const activeClient = postgresFactory(url, {
-      max: 1,
+      max: DEFAULT_POOL_SIZE,
       ...clientOptions,
     })
     client = activeClient
