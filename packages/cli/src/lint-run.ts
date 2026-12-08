@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { BUILD_OUTPUT_DIR } from './discovery'
 import { bunExecutable, runCaptured, type CapturedExec } from './subprocess'
 
 /**
@@ -9,7 +10,8 @@ import { bunExecutable, runCaptured, type CapturedExec } from './subprocess'
  */
 
 const LINTABLE = /\.(?:ts|tsx|js|jsx|mjs|cjs)$/u
-const UNLINTED_PREFIXES = ['.guren/', 'node_modules/', 'dist/', 'public/build/']
+// Kept in step with `ignorePatterns` in templates/scaffold/lint/.oxlintrc.json.
+const UNLINTED_PREFIXES = ['.guren/', 'node_modules/', 'dist/', `${BUILD_OUTPUT_DIR}/`]
 
 /** Whether oxlint covers this app-relative POSIX path: a source extension outside generated and vendored trees. */
 export function isLintable(relPath: string): boolean {
