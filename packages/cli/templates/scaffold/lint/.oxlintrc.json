@@ -5,7 +5,7 @@
   // (`process.env.FOO ?? 'x'` keeps a blank `FOO=` as ''), no-unvalidated-env-read
   // (below), and the comment rules.
   "jsPlugins": ["@guren/cli/oxlint"],
-  "ignorePatterns": ["node_modules/**", ".guren/**", "dist/**", "public/build/**"],
+  "ignorePatterns": ["node_modules/**", ".guren/**", "dist/**", "public/assets/**"],
   "rules": {
     "guren/await-async-assertion": "error",
     "guren/no-nullish-env-default": "error",
