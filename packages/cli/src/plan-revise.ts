@@ -317,11 +317,14 @@ export function formatPlanRevise(report: PlanReviseReport, planArgument: string)
     )
   }
   if (report.decisionsUnreadable) lines.push(`Warning: the decision log could not be read, so its waivers were not compared: ${report.decisionsUnreadable}`)
+  const proposeHint = report.plan.screensFirst
+    ? ` Its screens are built first: guren plan:approve ${planArgument} --propose proposes it instead, and its screens task is worked from the proposal.`
+    : ''
   lines.push(
     '',
     report.approvalNeeded
-      ? `Next: guren plan:approve ${planArgument}. No approval names the new hash yet, so ${PLAN_APPROVAL_GATED_COMMANDS.join(', ')} refuse the plan until then.${report.plan.screensFirst ? ` Its screens are built first: guren plan:approve ${planArgument} --propose proposes it instead, and its screens task is worked from the proposal.` : ''}`
-      : `Next: guren plan:render ${planArgument} to review the revised draft, then guren plan:approve ${planArgument}.`,
+      ? `Next: guren plan:approve ${planArgument}. No approval names the new hash yet, so ${PLAN_APPROVAL_GATED_COMMANDS.join(', ')} refuse the plan until then.${proposeHint}`
+      : `Next: guren plan:render ${planArgument} to review the revised draft, then guren plan:approve ${planArgument}.${proposeHint}`,
   )
   return lines.join('\n')
 }

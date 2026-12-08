@@ -163,7 +163,7 @@ function approvalLine(standing: PlanApprovalStanding, screensFirst: boolean): st
     case 'approved':
       return `Approved at this hash ${standing.approval.approvedAt}${standing.approval.approvedBy ? ` by ${standing.approval.approvedBy}` : ''}${standing.approval.merged ? ` in pull request #${standing.approval.merged.pull} of ${standing.approval.merged.repository}, merged as ${standing.approval.merged.mergeCommit.slice(0, 12)}` : ''}`
     case 'proposed':
-      return `Proposed at this hash ${standing.proposal.proposedAt}, not approved: ${screensFirst ? `plan:next, plan:scaffold and plan:verify work its screens task alone, and plan:waive and plan:close refuse the plan,` : refusing} until its pull request is merged with an approving review by someone other than its author and guren plan:approve --from-merge reads it.`
+      return `Proposed at this hash ${standing.proposal.proposedAt}, not approved: ${screensFirst ? `plan:next, plan:scaffold and plan:verify work its screens task alone unless it waits for a foundation task, and plan:waive and plan:close refuse the plan,` : refusing} until its pull request is merged with an approving review by someone other than its author and guren plan:approve --from-merge reads it.`
     case 'unapproved':
       return `Not approved at this hash: ${refusing} until guren plan:approve records an approval of it.`
     case 'baseline-removed':

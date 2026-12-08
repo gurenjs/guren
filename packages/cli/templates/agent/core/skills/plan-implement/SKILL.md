@@ -39,7 +39,8 @@ which approves only when GitHub shows an approving review by someone other than
 the pull request's author. A plan with `"screens": "first"` is worked from its
 proposal: `plan:next` hands out its screens task and nothing else, so the person
 can walk the screens in the Dev Center before approving. Build those steps as
-usual; when `plan:next` says the rest waits for the approval, report that and
+usual; when `plan:next` says the rest waits for the approval (or that the
+screens wait for a foundation task, which runs in production), report that and
 stop. In a session nobody approves from (a
 non-interactive run) the same holds: report the unapproved plan and stop, and
 do not build what it describes by hand.

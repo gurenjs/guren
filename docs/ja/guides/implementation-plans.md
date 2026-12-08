@@ -185,7 +185,7 @@ Accepted as complete on their step's verified run, since no behaviour can reach 
 bunx guren plan:approve docs/plans/comments/plan.json --propose
 ```
 
-`--propose` は `plan:approve` と同じ検査と拒否を行い、基準点も同じように書き込みます。そのうえで `approvals.json` の代わりに `proposal.json` を計画の隣に書きます。中身は、承認なら記録していたハッシュ、`alter` ごとの読み取り、振る舞いなしで了承する要素です。計画と提案をコミットしてプルリクエストを開きます。マージされるまで計画は `proposed`（提案中）で、確認のあるコマンドは次に実行するコマンドを示して計画を拒否します。ただし `"screens": "first"` の計画は、提案の段階で画面のタスクだけを進められるので、レビューする人は承認の前に画面を歩けます（[画面先行](./implementation-plan-format.md#画面先行)）。
+`--propose` は `plan:approve` と同じ検査と拒否を行い、基準点も同じように書き込みます。そのうえで `approvals.json` の代わりに `proposal.json` を計画の隣に書きます。中身は、承認なら記録していたハッシュ、`alter` ごとの読み取り、振る舞いなしで了承する要素です。計画と提案をコミットしてプルリクエストを開きます。マージされるまで計画は `proposed`（提案中）で、確認のあるコマンドは次に実行するコマンドを示して計画を拒否します。ただし `"screens": "first"` の計画は、提案の段階で画面のタスクだけを進められるので（本番で動く Foundation のタスクを待つ場合を除きます）、レビューする人は承認の前に画面を歩けます（[画面先行](./implementation-plan-format.md#画面先行)）。
 
 マージのあと、最新にしたチェックアウトで次を実行します。
 

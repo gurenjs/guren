@@ -85,7 +85,7 @@ describe('a proposed screens-first plan (RFC 0040 §5)', () => {
     const report = await planStatusFile(plan, { appRoot: app, app: planAppState() })
 
     expect(report.plan.screensFirst).toBe(true)
-    expect(formatPlanStatus(report)).toContain('plan:next, plan:scaffold and plan:verify work its screens task alone, and plan:waive and plan:close refuse the plan')
+    expect(formatPlanStatus(report)).toContain('plan:next, plan:scaffold and plan:verify work its screens task alone unless it waits for a foundation task, and plan:waive and plan:close refuse the plan')
   })
 
   test('should hand out the screens task and say every other step waits for the approval', async () => {
