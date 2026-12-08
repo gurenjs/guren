@@ -6,7 +6,7 @@
 import type { MiddlewareHandler } from 'hono'
 import { createLoopbackGuard } from '../http/middleware/loopback-guard'
 
-export { isLoopbackAddress, isLoopbackOrigin } from '../http/middleware/loopback-guard'
+export { isLoopbackAddress, isLoopbackHost, isLoopbackOrigin } from '../http/middleware/loopback-guard'
 
 export const MCP_ENDPOINT_PATH = '/_guren/mcp'
 
@@ -65,7 +65,7 @@ export function isMcpEndpointEnabled(): boolean {
  * Restricts the MCP endpoint to the developer's own machine. The endpoint is
  * CSRF-exempt (agent clients carry no token), so this guard takes over: a web
  * page is rejected unless its `Origin` is loopback, and every caller unless its
- * socket peer is. It fails closed when the runtime reports no peer at all.
+ * socket peer and its `Host` name are. It fails closed when the runtime reports no peer at all.
  */
 export function createMcpAccessGuard(): MiddlewareHandler {
   return createLoopbackGuard('the MCP endpoint')

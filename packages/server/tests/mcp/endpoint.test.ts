@@ -5,6 +5,7 @@ import { Hono } from 'hono'
 import {
   createMcpAccessGuard,
   isLoopbackAddress,
+  isLoopbackHost,
   isLoopbackOrigin,
   isMcpEndpointEnabled,
   MCP_ENDPOINT_PATH,
@@ -100,6 +101,20 @@ describe('isLoopbackAddress', () => {
   })
 })
 
+describe('isLoopbackHost', () => {
+  test('accepts the loopback names on any port', () => {
+    for (const host of ['localhost', 'localhost:3333', '127.0.0.1', '127.0.0.1:3333', '127.4.5.6:80', '[::1]', '[::1]:3333', 'LOCALHOST:3333']) {
+      expect(isLoopbackHost(host)).toBe(true)
+    }
+  })
+
+  test('rejects any other name, lookalikes and user information included', () => {
+    for (const host of ['rebind.evil.example.com', 'rebind.evil.example.com:3333', 'localhost.evil.example.com', '127.0.0.1.evil.example.com', 'evil@localhost', '0.0.0.0:3333', '192.168.1.50', '', 'local host']) {
+      expect(isLoopbackHost(host)).toBe(false)
+    }
+  })
+})
+
 describe('createMcpAccessGuard', () => {
   function createGuardedApp() {
     const app = new Hono()
@@ -185,6 +200,26 @@ describe('createMcpAccessGuard', () => {
     expect(res.status).toBe(200)
   })
 
+  test('blocks a rebound page, whose same-origin GET carries no Origin', async () => {
+    // A loopback peer and no Origin, so only the Host rule can produce this 403.
+    const res = await createGuardedApp().request(
+      `http://rebind.evil.example.com:3333${MCP_ENDPOINT_PATH}`,
+      { method: 'GET' },
+      bunEnv('127.0.0.1'),
+    )
+
+    expect(res.status).toBe(403)
+    expect((await res.json()).message).toContain('the MCP endpoint answers a loopback host name only')
+  })
+
+  test('lets every loopback host name through, on any port', async () => {
+    for (const origin of ['http://localhost:3333', 'http://127.0.0.1:3333', 'http://[::1]:3333']) {
+      const res = await createGuardedApp().request(`${origin}${MCP_ENDPOINT_PATH}`, { method: 'POST' }, bunEnv('127.0.0.1'))
+
+      expect(res.status).toBe(200)
+    }
+  })
+
   test('applies to every method the transport serves', async () => {
     for (const method of ['GET', 'POST', 'DELETE']) {
       const res = await createGuardedApp().request(
@@ -242,7 +277,7 @@ describe('createMcpAccessGuard', () => {
     expect(await res.text()).toBe('jsonrpc')
   })
 
-  test('the opt-out does not disable the origin or peer rules', async () => {
+  test('the opt-out does not disable the origin, peer or host rules', async () => {
     process.env.GUREN_ALLOW_UNVERIFIED_PEER = '1'
     const app = createGuardedApp()
 
@@ -258,6 +293,9 @@ describe('createMcpAccessGuard', () => {
       bunEnv('192.168.1.50'),
     )
     expect(remotePeer.status).toBe(403)
+
+    const reboundHost = await app.request(`http://rebind.evil.example.com${MCP_ENDPOINT_PATH}`, { method: 'GET' })
+    expect(reboundHost.status).toBe(403)
   })
 
   test('needs the opt-out spelled exactly 1, like every other GUREN_ flag', async () => {

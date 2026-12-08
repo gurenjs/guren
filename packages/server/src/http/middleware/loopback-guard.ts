@@ -1,12 +1,11 @@
 /**
- * Loopback-only access guard shared by the dev-only framework endpoints
- * (`/_guren/mcp`, `/_guren/docs`). Two classes of caller are stopped (see
- * `.claude/rules/common-pitfalls.md`): browser pages, rejected unless `Origin`
- * is loopback (also defeats DNS rebinding), and non-browser clients, rejected
- * unless the socket peer is loopback — templates bind `0.0.0.0`, `Host` is
- * trivially forged, and a client sending no `Origin` looks like a local process.
- * Fails closed: no reported peer is denied ("no `Origin`, no peer" is a remote
- * `curl`); peer-less runtimes (Node, `app.fetch()`) need `GUREN_ALLOW_UNVERIFIED_PEER=1`.
+ * Loopback-only access guard shared by the dev-only framework endpoints (`/_guren/mcp`, the Dev Center,
+ * `/_guren/docs`, `/_guren/runtime/errors`); see `.claude/rules/common-pitfalls.md`. Three checks: a present
+ * `Origin` must be loopback (browser pages), the socket peer must be (templates bind `0.0.0.0`, and a client
+ * sending no `Origin` looks like a local process), and so must the `Host` name: a DNS-rebound page's same-origin
+ * GET carries no `Origin` and a loopback peer, but a browser sends its own name as `Host`. A non-browser client
+ * forges `Host` at will, so it never stands in for the peer. Fails closed: no reported peer is denied;
+ * peer-less runtimes (Node, `app.fetch()`) need `GUREN_ALLOW_UNVERIFIED_PEER=1`.
  */
 import type { Context, MiddlewareHandler } from 'hono'
 
@@ -22,10 +21,27 @@ const LOOPBACK_IPV4 = /^127\.\d+\.\d+\.\d+$/
  */
 export function isLoopbackOrigin(origin: string): boolean {
   try {
-    const { hostname } = new URL(origin)
-    return LOOPBACK_HOSTNAMES.has(hostname) || LOOPBACK_IPV4.test(hostname)
+    return isLoopbackHostname(new URL(origin).hostname)
   } catch {
     // Opaque origins ('null', from sandboxed iframes or file://) land here.
+    return false
+  }
+}
+
+/** The rule `guren dev-center` holds `Host` and `Origin` to; `URL` has already lowercased the name. */
+function isLoopbackHostname(hostname: string): boolean {
+  return LOOPBACK_HOSTNAMES.has(hostname) || LOOPBACK_IPV4.test(hostname)
+}
+
+/**
+ * Whether a `Host` header value (`localhost:3333`, `[::1]:3333`) names this machine. Anything `URL`
+ * cannot read, or that carries user information (`evil@localhost`), is refused.
+ */
+export function isLoopbackHost(host: string): boolean {
+  if (host.includes('@')) return false
+  try {
+    return isLoopbackHostname(new URL(`http://${host}`).hostname)
+  } catch {
     return false
   }
 }
@@ -98,6 +114,20 @@ export function createLoopbackGuard(resource: string): MiddlewareHandler {
             'cannot confirm the request came from this machine. Serve the app with ' +
             'Application.listen() on Bun, or set GUREN_ALLOW_UNVERIFIED_PEER=1 to accept ' +
             'requests from anywhere the process is reachable.',
+        },
+        403,
+      )
+    }
+
+    // Last, so every earlier denial keeps its message. `req.url` is built from `Host` under `Bun.serve`,
+    // and an in-process `Request` has no `Host` header at all.
+    const host = ctx.req.header('host') ?? new URL(ctx.req.url).host
+    if (!isLoopbackHost(host)) {
+      return ctx.json(
+        {
+          message:
+            `Forbidden: ${resource} answers a loopback host name only (localhost, 127.0.0.1 or [::1]), ` +
+            'so a page on a rebound DNS name cannot read it.',
         },
         403,
       )

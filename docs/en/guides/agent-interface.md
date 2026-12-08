@@ -714,7 +714,7 @@ them apart:
 | Ships in | the framework | `@guren/plugin-mcp` |
 | Operates on | your project on disk | your application's data |
 | Audience | your coding agent | agents your users point at the app |
-| Gate | `GUREN_MCP=1` **and** a verified loopback peer; fails closed | a bearer token, then its tool scopes |
+| Gate | `GUREN_MCP=1` **and** a verified loopback peer and `Host`; fails closed | a bearer token, then its tool scopes |
 | Tools | fixed framework tools (context, checks, scaffolding) | the routes you gave `.agent()` |
 | In production | absent — the gate is settled at bundle time by every deploy plugin | mounted |
 
