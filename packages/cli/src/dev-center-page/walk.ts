@@ -6,6 +6,9 @@ import { componentOfHistoryState, viewsForComponent, withWalkComment } from './w
 
 // How often the panel reads the frame's history entry: an `inertia:navigate` fired before its listener is caught by this.
 const FRAME_POLL_MS = 1_000
+// A build answers at once and is read back here; the server gives up on one after 5 minutes, so this outlasts it.
+const BUILD_POLL_MS = 2_000
+const BUILD_POLL_LIMIT_MS = 6 * 60_000
 
 interface WalkParts {
   status: HTMLElement
@@ -33,6 +36,7 @@ async function readSaved(slug: string): Promise<SavedRead> {
 }
 
 function buildLine(build: WalkBuild): HTMLElement {
+  if (build.state === 'building') return el('p', 'meta', `Building since ${build.since}: codegen, then vite build --mode prototype.`)
   if (build.state === 'built') return el('p', 'meta mono', `Built ${build.builtAt} from this checkout's working tree.`)
   if (build.state === 'none') return el('p', 'meta', 'Not built yet. Building runs codegen and vite build --mode prototype in this checkout.')
   const box = el('div', '')
@@ -169,20 +173,32 @@ export async function loadWalk(slug: string, parts: WalkParts, stopFollowing: { 
     const line = el('div', '')
     line.append(buildLine(report.build))
     body.append(toolbar, line)
+    const settle = async (): Promise<void> => {
+      build.disabled = true
+      line.replaceChildren(buildLine(report.build.state === 'building' ? report.build : { state: 'building', since: new Date().toISOString() }))
+      const deadline = Date.now() + BUILD_POLL_LIMIT_MS
+      while (Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, BUILD_POLL_MS))
+        const next = await readWalk(slug)
+        if (next === 'unmounted' || next.build.state !== 'building') break
+      }
+      await loadWalk(slug, parts, stopFollowing)
+    }
     build.onclick = async () => {
       build.disabled = true
-      line.replaceChildren(el('p', 'meta', 'Building… codegen, then vite build --mode prototype.'))
       try {
         const response = await fetch(walkBuildPath(slug), { method: 'POST', redirect: 'error' })
         const answer = await response.json().catch(() => undefined) as (WalkReport & { error?: { message?: string } }) | undefined
-        if (response.status === 404 && answer === undefined) throw new Error('this dev server predates the walk; update @guren/core')
+        // An older dev server mounts no build route: 404 or 405 with no JSON.
+        if ((response.status === 404 || response.status === 405) && answer === undefined) throw new Error('this dev server predates the walk; update @guren/core')
         if (!response.ok || answer === undefined) throw new Error(answer?.error?.message ?? `HTTP ${response.status}`)
-        await loadWalk(slug, parts, stopFollowing)
+        await settle()
       } catch (error) {
         line.replaceChildren(el('p', 'meta error', `Not built: ${error instanceof Error ? error.message : 'request failed'}`))
         build.disabled = false
       }
     }
+    if (report.build.state === 'building') { void settle(); return }
     if (report.build.state !== 'built') return
     const layout = el('div', 'walk-layout')
     const frame = el('iframe', 'walk-frame')

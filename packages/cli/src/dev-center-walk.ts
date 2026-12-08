@@ -29,6 +29,7 @@ export interface WalkView {
 
 export type WalkBuild =
   | { state: 'none' }
+  | { state: 'building'; since: string }
   | { state: 'built'; builtAt: string }
   | { state: 'failed'; at: string; output: string }
 
@@ -85,7 +86,7 @@ const CONTENT_TYPES: Record<string, string> = {
 }
 
 interface WalkState {
-  running?: Promise<WalkBuild>
+  running?: { since: string; done: Promise<void> }
   failed?: { at: string; output: string }
 }
 
@@ -108,7 +109,7 @@ async function walkReport(cwd: string, slug: string, state: WalkState): Promise<
     planDigest: located.digest,
     planHash: planHashOrNull(plan),
     ...(refusal ? { refusal } : {}),
-    views: plan.views.map((view) => ({ id: view.id, page: view.page, purpose: view.purpose })),
+    views: plan.views.filter((view) => view.change.kind !== 'drop').map((view) => ({ id: view.id, page: view.page, purpose: view.purpose })),
     starts: [...new Set(plan.routes.filter((route) => route.method === 'GET' && route.change.kind !== 'drop' && !route.path.includes(':')).map((route) => route.path))],
     build: await buildState(cwd, slug, state),
     site: walkSitePath(slug),
@@ -117,6 +118,7 @@ async function walkReport(cwd: string, slug: string, state: WalkState): Promise<
 }
 
 async function buildState(cwd: string, slug: string, state: WalkState): Promise<WalkBuild> {
+  if (state.running) return { state: 'building', since: state.running.since }
   const index = await stat(join(cwd, walkBuildDir(slug), 'index.html')).catch(() => undefined)
   const builtAt = index?.isFile() ? index.mtime.toISOString() : undefined
   if (state.failed && (builtAt === undefined || state.failed.at > builtAt)) return { state: 'failed', ...state.failed }
@@ -151,7 +153,8 @@ async function runBuild(cwd: string, slug: string, exec: CapturedExec): Promise<
   const codegen = await exec([bunExecutable(), cliEntry(), 'codegen'], cwd, { ...options, timeoutMs: CODEGEN_TIMEOUT_MS })
   if (codegen.timedOut || codegen.exitCode !== 0) return fail(`guren codegen ${codegen.timedOut ? 'timed out' : `exited with ${codegen.exitCode}`}:\n${codegen.stdout}${codegen.stderr}`)
   const build = await exec(
-    [bunExecutable(), vite.bin, 'build', '--mode', 'prototype', '--base', walkSitePath(slug), '--outDir', walkBuildDir(slug), '--emptyOutDir'],
+    // Absolute, since Vite resolves a relative outDir against a `root` the app's config may move.
+    [bunExecutable(), vite.bin, 'build', '--mode', 'prototype', '--base', walkSitePath(slug), '--outDir', join(cwd, walkBuildDir(slug)), '--emptyOutDir'],
     cwd,
     { ...options, timeoutMs: BUILD_TIMEOUT_MS },
   )
@@ -170,7 +173,7 @@ async function siteFile(cwd: string, slug: string, encoded: string): Promise<str
   } catch {
     return undefined
   }
-  if (segments.some((segment) => segment === '' || segment === '.' || segment === '..' || /[\\\0]/u.test(segment))) return undefined
+  if (segments.some((segment) => segment === '' || segment === '.' || segment === '..' || /[/\\\0]/u.test(segment))) return undefined
   const root = join(cwd, walkBuildDir(slug))
   const realRoot = await realpath(root).catch(() => undefined)
   if (realRoot === undefined) return undefined
@@ -218,11 +221,18 @@ export function createWalkHandler(cwd: string, options: WalkOptions = {}): (requ
       if (request.headers.get('origin') !== new URL(request.url).origin) return problem(403, 'origin', 'A walk is built from the Dev Center page only.')
       const report = await walkReport(cwd, route.slug, state)
       if (report.refusal) return problem(409, 'no-walk', report.refusal)
-      // One build per plan at a time: a second click waits for the first.
-      state.running ??= runBuild(cwd, route.slug, exec).finally(() => { state.running = undefined })
-      const build = await state.running
-      state.failed = build.state === 'failed' ? { at: build.at, output: build.output } : undefined
-      return Response.json({ ...report, build }, { headers: NO_STORE })
+      // Answered at once and read back from walk.json: a dev server closes a request idle past its 10 s.
+      // One build per plan at a time: a second click joins the first.
+      if (!state.running) {
+        const since = new Date().toISOString()
+        const done = runBuild(cwd, route.slug, exec).then((build) => {
+          state.failed = build.state === 'failed' ? { at: build.at, output: build.output } : undefined
+        }, (error: unknown) => {
+          state.failed = { at: new Date().toISOString(), output: error instanceof Error ? error.message : String(error) }
+        }).finally(() => { state.running = undefined })
+        state.running = { since, done }
+      }
+      return Response.json({ ...report, build: { state: 'building', since: state.running.since } }, { status: 202, headers: NO_STORE })
     } catch (error) {
       if (error instanceof Response) return error
       return problem(503, 'read-failed', 'The plan could not be read.')

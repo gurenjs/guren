@@ -64,6 +64,16 @@ function fakeBuild(files: Record<string, string>, exitCode = 0): { exec: Capture
   return { exec, calls }
 }
 
+/** The walk's JSON once its build settled: the build route answers 202 and the page reads this back. */
+async function settled(handler: { fetch(request: Request): Promise<Response> }): Promise<WalkReport> {
+  for (let attempt = 0; attempt < 200; attempt++) {
+    const report = await (await handler.fetch(get(walkJsonPath('comments')))).json() as WalkReport
+    if (report.build.state !== 'building') return report
+    await new Promise((resolve) => setTimeout(resolve, 5))
+  }
+  throw new Error('the build did not settle')
+}
+
 describe('walkRoute (RFC 0040 §5)', () => {
   test('should read the page, its JSON, its build and its site, and refuse a slug no walk is built for', () => {
     expect(walkRoute(walkPagePath('comments'))).toEqual({ slug: 'comments', resource: 'page' })
@@ -105,25 +115,32 @@ describe('the walk handler', () => {
 
   test('should build with codegen and then the app\'s own Vite under the walk\'s base, once for two clicks', async () => {
     const app = await createApp()
-    const { exec, calls } = fakeBuild({ 'index.html': '<!doctype html><title>prototype</title>' })
+    const { exec: write, calls } = fakeBuild({ 'index.html': '<!doctype html><title>prototype</title>' })
+    let release!: () => void
+    const held = new Promise<void>((resolve) => { release = resolve })
+    // Held until both clicks are in, so the second finds the first still running.
+    const exec: CapturedExec = async (command, cwd, options) => { await held; return write(command, cwd, options) }
     const handler = createDevCenterHandler({ cwd: app, walk: { exec } })
-    const [first, second] = await Promise.all([handler.fetch(post(walkBuildPath('comments'))), handler.fetch(post(walkBuildPath('comments')))])
+    const first = await handler.fetch(post(walkBuildPath('comments')))
+    const second = await handler.fetch(post(walkBuildPath('comments')))
 
-    expect(first.status).toBe(200)
-    expect(((await second.json()) as WalkReport).build.state).toBe('built')
+    expect(first.status).toBe(202)
+    expect(((await second.json()) as WalkReport).build.state).toBe('building')
+    expect(((await (await handler.fetch(get(walkJsonPath('comments')))).json()) as WalkReport).build.state).toBe('building')
+    release()
+    expect((await settled(handler)).build.state).toBe('built')
     expect(calls).toHaveLength(2)
     expect(calls[0]!.slice(-1)).toEqual(['codegen'])
-    expect(calls[1]!.slice(1)).toEqual([join(app, 'node_modules/vite/bin/vite.js'), 'build', '--mode', 'prototype', '--base', '/_guren/walk/comments/site/', '--outDir', walkBuildDir('comments'), '--emptyOutDir'])
+    expect(calls[1]!.slice(1)).toEqual([join(app, 'node_modules/vite/bin/vite.js'), 'build', '--mode', 'prototype', '--base', '/_guren/walk/comments/site/', '--outDir', join(app, walkBuildDir('comments')), '--emptyOutDir'])
     expect(await readFile(join(app, '.guren/dev-center/.gitignore'), 'utf8')).toBe('*\n')
   })
 
   test('should keep a failed build\'s output, and refuse a build another site asks for', async () => {
     const app = await createApp()
     const handler = createDevCenterHandler({ cwd: app, walk: fakeBuild({}, 1) })
-    const failed = await (await handler.fetch(post(walkBuildPath('comments')))).json() as WalkReport
+    await handler.fetch(post(walkBuildPath('comments')))
 
-    expect(failed.build).toMatchObject({ state: 'failed', output: 'vite build exited with 1:\nerror TS2322: broken' })
-    expect(((await (await handler.fetch(get(walkJsonPath('comments')))).json()) as WalkReport).build.state).toBe('failed')
+    expect((await settled(handler)).build).toMatchObject({ state: 'failed', output: 'vite build exited with 1:\nerror TS2322: broken' })
     expect((await handler.fetch(post(walkBuildPath('comments'), 'https://hostile.example'))).status).toBe(403)
     expect((await handler.fetch(get(walkBuildPath('comments')))).status).toBe(405)
   })
@@ -132,6 +149,7 @@ describe('the walk handler', () => {
     const app = await createApp()
     const handler = createDevCenterHandler({ cwd: app, walk: fakeBuild({ 'index.html': '<!doctype html>shell', 'assets/app.js': 'console.log(1)' }) })
     await handler.fetch(post(walkBuildPath('comments')))
+    await settled(handler)
     await writeFile(join(app, 'secret.txt'), 'secret')
     await symlink(join(app, 'secret.txt'), join(app, walkBuildDir('comments'), 'linked.txt'))
 
@@ -142,7 +160,9 @@ describe('the walk handler', () => {
     expect(await (await handler.fetch(get(`${walkSitePath('comments')}posts/1`))).text()).toBe('<!doctype html>shell')
     expect(await (await handler.fetch(get(walkSitePath('comments')))).text()).toBe('<!doctype html>shell')
     expect((await handler.fetch(get(`${walkSitePath('comments')}assets/missing.js`))).status).toBe(404)
-    expect((await handler.fetch(get(`${walkSitePath('comments')}%2E%2E/%2E%2E/%2E%2E/secret.txt`))).status).toBe(404)
+    // `%2F` is left alone by URL parsing, so the handler sees the encoded slashes and decodes them itself.
+    expect((await handler.fetch(get(`${walkSitePath('comments')}..%2F..%2F..%2Fsecret.txt`))).status).toBe(404)
+    expect((await handler.fetch(get(`${walkSitePath('comments')}assets%2Fapp.js`))).status).toBe(404)
     expect((await handler.fetch(get(`${walkSitePath('comments')}linked.txt`))).status).toBe(404)
   })
 
@@ -165,6 +185,9 @@ describe('the walk in the inbox', () => {
   test('should link a screens-first plan to review to its walk, and no other plan', () => {
     expect(inboxFromPlans(overview([plan({ screens: true })]), '/app').items[0]?.walk).toBe('/_guren/walk/comments')
     expect(inboxFromPlans(overview([plan({})]), '/app').items[0]?.walk).toBeUndefined()
+    // The walk happens while the plan is proposed and its screens task is worked on.
+    const proposed = plan({ standing: 'proposed', screens: true, steps: [{ id: 'task/screens/pages', task: 'Screens', state: 'verified' }] as DevCenterPlan['steps'] })
+    expect(inboxFromPlans(overview([proposed]), '/app').items[0]?.walk).toBe('/_guren/walk/comments')
   })
 })
 

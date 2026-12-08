@@ -313,7 +313,8 @@ A plan with `"screens": "first"` also gets **Walk the screens**, on its plan pag
 and on its inbox card while it waits for review. It opens `/_guren/walk/<slug>`,
 where **Build the prototype** runs `guren codegen` and then the app's own
 `vite build --mode prototype` into `.guren/dev-center/walk/<slug>/`, from this
-checkout's working tree, and shows the build's output when it fails. The build
+checkout's working tree, and shows the build's output when it fails. The button
+answers at once and the page follows the build until it settles. The build
 opens in a frame beside a comment box, starting at the plan's first GET route
 with no parameter, or at a path you type. The frame is served from the Dev
 Center's own origin, so the page reads which page component is open: the box
@@ -322,9 +323,12 @@ that view in the saved review, after any comment it has, keeping its verdict and
 every other element. It reads the review again right before it writes, but a
 review page still open in another tab overwrites the file with its own copy when
 it next saves, so reload that tab first. The build runs the application's Vite
-config, so the route takes a request from the page's own origin only. The walk
-needs the prototype fixture (`guren add prototype`), and a plan whose slug is
-not a plain name of letters, digits, `-` and `_` has none.
+config, so the route takes a request from the page's own origin only. The framed
+prototype is the application's own code, run unsandboxed on the Dev Center's
+origin. The walk needs the prototype fixture (`guren add prototype`), with the
+client entry passing `base: import.meta.env.BASE_URL` as that command writes it,
+since the build is served below `/_guren/walk/<slug>/site/`. A plan whose slug is
+not a plain name of letters, digits, `-` and `_` has no walk.
 
 Where a decision is yours, the plan page offers a check for it: **Check
 plan:approve** on a draft or a plan edited after approval, **Check plan:close**
