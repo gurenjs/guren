@@ -19,7 +19,7 @@ import { modelLifecycle } from './model-lifecycle'
 import type { ModelObserver, ModelObserverConstructor } from './ModelObserver'
 import { ModelNotFoundException } from './ModelNotFoundException'
 import { everyFilterDropped } from './where-conditions'
-import { LIFECYCLE_DELETE, PREPARED_UPDATE, RAW_RESULTS, READ_TRANSFORMS, RELATION_DEFINITIONS, SEAL_SCOPES } from './internal-keys'
+import { CONCURRENT_LOOKUPS, LIFECYCLE_DELETE, PREPARED_UPDATE, RAW_RESULTS, READ_TRANSFORMS, RELATION_DEFINITIONS, SEAL_SCOPES } from './internal-keys'
 import { QueryBuilder } from './QueryBuilder'
 import type {
   EagerLoadConstraint,
@@ -621,6 +621,14 @@ export abstract class Model<TRecord extends PlainObject = PlainObject> {
     const where = { [key]: id } as WhereClauseFor<T>
     const record = await this.getAdapter().findUnique(table, where, queryOptions) as TRecordFor<T> | null
     return record && this.applyReadTransforms(record)
+  }
+
+  /**
+   * @internal Whether a `findOrFail()` here may be in flight beside another
+   * lookup: the ORM's own `find`/`findOrFail`, on an adapter that allows it now.
+   */
+  static [CONCURRENT_LOOKUPS](): boolean {
+    return this.find === Model.find && this.findOrFail === Model.findOrFail && readsMayOverlap(this.getAdapter())
   }
 
   /** @throws ModelNotFoundException (404) when no record matches. */

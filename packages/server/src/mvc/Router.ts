@@ -1696,15 +1696,19 @@ function resolveHandler(
       // `this.model()` is keyed by class, so remember the classes a route-level
       // bind claimed: a router-level bind() must not overwrite them.
       const routeBoundModels = new Set<unknown>()
-      if (routeBindings && routeBindings.size > 0) {
-        const params = c.req.param() as Record<string, string>
-        for (const [paramName, binding] of routeBindings) {
-          const value = params[paramName]
-          if (value !== undefined) {
-            controller.setResolvedModel(binding.model, await resolveModelBinding(binding, value))
-            routeBoundModels.add(binding.model)
-          }
-        }
+      const routeLookups = routeBindings && routeBindings.size > 0 ? routeBindingLookups(c, routeBindings) : []
+      // Router-level bindings travel as positional arguments after the context,
+      // in path-parameter order; model ones also reach `this.model(Model)`.
+      const routerLookups = modelBindings.size > 0 ? routerBindingLookups(c, modelBindings, path) : []
+      // Started together, but each group is read where the loop awaited it, so a
+      // missing action is still reported ahead of a router-level 404.
+      const together = lookupsMayOverlap([...routeLookups, ...routerLookups])
+      const routeSettled = together ? Promise.allSettled(routeLookups.map((lookup) => lookup.resolve())) : undefined
+      const routerSettled = together ? Promise.allSettled(routerLookups.map((lookup) => lookup.resolve())) : undefined
+
+      for (const { model, value } of await resolveLookups(routeLookups, routeSettled)) {
+        controller.setResolvedModel(model, value)
+        routeBoundModels.add(model)
       }
 
       const method = controller[methodName]
@@ -1712,13 +1716,8 @@ function resolveHandler(
         throw new Error(`Controller method ${String(methodName)} is not defined on ${ControllerClass.name}.`)
       }
 
-      // Router-level bindings travel as positional arguments after the context,
-      // in path-parameter order; model ones also reach `this.model(Model)`.
-      const resolvedBindings = modelBindings.size > 0
-        ? await resolveModelBindings(c, modelBindings, path)
-        : []
       const args: unknown[] = [c]
-      for (const { model, value } of resolvedBindings) {
+      for (const { model, value } of await resolveLookups(routerLookups, routerSettled)) {
         if (model && !routeBoundModels.has(model)) controller.setResolvedModel(model, value)
         args.push(value)
       }
@@ -1739,29 +1738,71 @@ function resolveHandler(
   }
 }
 
-async function resolveModelBindings(
+/** One bound parameter of a request: its model (absent for a custom resolver) and the lookup, not yet started. */
+interface BindingLookupTask<TModel extends BindableModel | undefined> {
+  model: TModel
+  resolve(): Promise<unknown>
+}
+
+function routeBindingLookups(c: Context, routeBindings: Map<string, ModelBinding>): Array<BindingLookupTask<BindableModel>> {
+  const params = c.req.param() as Record<string, string>
+  const lookups: Array<BindingLookupTask<BindableModel>> = []
+  for (const [paramName, binding] of routeBindings) {
+    const value = params[paramName]
+    if (value !== undefined) lookups.push({ model: binding.model, resolve: () => resolveModelBinding(binding, value) })
+  }
+  return lookups
+}
+
+function routerBindingLookups(
   c: Context,
   modelBindings: Map<string, RegisteredBinding>,
   path?: string,
-): Promise<Array<{ model?: BindableModel; value: unknown }>> {
-  if (modelBindings.size === 0) {
-    return []
-  }
-
-  const resolved: Array<{ model?: BindableModel; value: unknown }> = []
-  const params = c.req.param()
-
-  const pathParams = path ? extractPathParamNames(path) : []
-
-  for (const param of pathParams) {
+): Array<BindingLookupTask<BindableModel | undefined>> {
+  const params = c.req.param() as Record<string, string>
+  const lookups: Array<BindingLookupTask<BindableModel | undefined>> = []
+  for (const param of path ? extractPathParamNames(path) : []) {
     const binding = modelBindings.get(param)
-    if (!binding) continue
     const value = params[param]
-    if (value !== undefined) {
-      resolved.push({ model: binding.model, value: await binding.resolve(value) })
-    }
+    if (binding && value !== undefined) lookups.push({ model: binding.model, resolve: async () => binding.resolve(value) })
+  }
+  return lookups
+}
+
+// Registered by `@guren/orm`'s Model under the same key (`CONCURRENT_LOOKUPS` in its internal-keys.ts).
+const CONCURRENT_LOOKUPS = Symbol.for('guren.orm.concurrentLookups')
+
+/**
+ * Lookups may run together only when each is a model's own `findOrFail()` that
+ * the model says may overlap another: a custom resolver may read what an
+ * earlier one produced, and the model knows whether a transaction is open.
+ */
+function lookupsMayOverlap(lookups: ReadonlyArray<BindingLookupTask<BindableModel | undefined>>): boolean {
+  return lookups.length > 1 && lookups.every(({ model }) => {
+    const probe = model && (model as unknown as Record<symbol, unknown>)[CONCURRENT_LOOKUPS]
+    return typeof probe === 'function' && probe.call(model) === true
+  })
+}
+
+/**
+ * The lookups' values in order: from `settled` when they were started together,
+ * throwing the failure a loop would have stopped at first, else one at a time.
+ */
+async function resolveLookups<TModel extends BindableModel | undefined>(
+  lookups: ReadonlyArray<BindingLookupTask<TModel>>,
+  settled: Promise<Array<PromiseSettledResult<unknown>>> | undefined,
+): Promise<Array<{ model: TModel; value: unknown }>> {
+  if (settled) {
+    return (await settled).map((outcome, index) => {
+      if (outcome.status === 'rejected') throw outcome.reason
+      return { model: lookups[index].model, value: outcome.value }
+    })
   }
 
+  const resolved: Array<{ model: TModel; value: unknown }> = []
+  for (const lookup of lookups) {
+    resolved.push({ model: lookup.model, value: await lookup.resolve() })
+  }
   return resolved
 }
 
