@@ -17,11 +17,27 @@ This document defines how to respond when the nightly canary workflow fails.
 ### P2 — Medium (fix within 1 week)
 - **Audit failure**: any `audit:*` step fails → convention drift
 - **Bundle budget failure**: `audit:bundle-budgets` fails → output size regression
+- **Performance baseline failure**: `perf-baseline` fails → a server bundle, the core import graph or the blog build grew (see below)
 - **Packed artifact failure**: `smoke:starter:packed` fails → npm packaging issue
 
 ### P3 — Low (fix in next sprint)
 - **Docs audit failure**: `audit:docs` fails → documentation out of sync
 - **Web app build failure**: web site build fails → docs site issue only
+
+## Performance Baseline
+
+The `perf-baseline` job runs `bun run perf:baseline measure --out <file>` (`scripts/benchmarks/perf-baseline.ts`) and compares the result with the baseline the last accepted run on `main` uploaded. It records only numbers that do not depend on how fast the runner is:
+
+- the size and module count of a deploy-shaped server bundle (the `lambda:build` options and stubs, for an app with no database client) for a minimal app and for one that uses Redis, built against the packages' `dist` in a fixture outside the workspace
+- the modules and bytes in the static import graph of the built `@guren/core` entry
+- the client JavaScript and CSS bytes (raw, gzip, brotli) and the SSR bytes of a production `vite build` of `examples/blog`
+- the ratio of a minimal Guren app's `app.fetch()` time to a bare Hono app's, measured in one process (reported, never gated)
+
+Two runs on one commit with one lockfile and one Bun version give the same byte and count values, so a change in them is a code or dependency change. The job fails when one grows by more than 2% and by more than 2 KB (3 for counts). A run against a baseline taken with another Bun version prints the table and passes, since the bundler's output changes with it.
+
+When the job fails, the job summary names the metrics. Find the commit that grew them; the `perf-baseline-rejected` artifact holds the measurement. If the increase is intended, run **Nightly Canary** by hand on `main` with `accept_size_increase` checked: the comparison reports the increase, passes, and that run's measurement becomes the baseline. Until then the job keeps failing, because a failed run uploads no baseline.
+
+Growth below the threshold each night never fails, so compare against an older baseline (the artifacts are kept 90 days) when a release looks heavier than expected.
 
 ## Triage Process
 
