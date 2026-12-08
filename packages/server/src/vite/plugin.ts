@@ -471,7 +471,17 @@ function ensureServer(config: Record<string, any>, options: ResolvedOptions) {
   if (config.server.port === undefined) {
     config.server.port = options.devPort
   }
+
+  // The Dev Center writes its state and walk builds there; a build's HTML would log a page reload per file.
+  // `null` is Vite's watcher turned off, which an object would turn back on.
+  if (config.server.watch === null) return
+  config.server.watch ??= {}
+  const ignored = config.server.watch.ignored
+  config.server.watch.ignored = [...(ignored === undefined ? [] : Array.isArray(ignored) ? ignored : [ignored]), DEV_CENTER_WATCH_IGNORED]
 }
+
+/** What the dev server's watcher leaves out: the Dev Center's directory, which `@guren/cli` writes to. */
+export const DEV_CENTER_WATCH_IGNORED = '**/.guren/dev-center/**'
 
 function ensurePreview(config: Record<string, any>, options: ResolvedOptions) {
   config.preview ??= {}
