@@ -115,6 +115,16 @@ describe('plan:rows-source', () => {
     }
   })
 
+  test('should fail rows beside validation errors, whose body holds the errors', () => {
+    const plan = document(6, [], (draft) => {
+      delete draft.tasks[0].acceptance[0].expect.rows
+      draft.tasks[0].acceptance[1].expect.rows = [{ rows: { json: 'data' }, has: [value('id', '1')] }]
+    })
+    expect(messages(plan)).toEqual([
+      'Behaviour "AC-comments-2" expects rows and validation errors (expect.errors), and a response that fails validation carries its errors, not rows.',
+    ])
+  })
+
   test('should fail a name with an empty segment and a number too large to read, which assertRows() refuses', () => {
     expect(messages(document(6, [{ rows: { prop: 'comments.data' }, has: [value('author.', '"Ada"')] }]))).toEqual([
       'Behaviour "AC-comments-1" names "author." in expect.rows[0], a name with an empty segment, which assertRows() refuses.',
@@ -193,7 +203,8 @@ describe('plan:rows-missing and plan:rows-given', () => {
   test('should fail a missing with no database row beside it', () => {
     const plan = document(6, [], (draft) => {
       delete draft.tasks[0].acceptance[0].expect.rows
-      Object.assign(draft.tasks[0].acceptance[1].expect, { inertia: 'view.posts.show', rows: [HIDDEN] })
+      delete draft.tasks[0].acceptance[1].expect.errors
+      Object.assign(draft.tasks[0].acceptance[1].expect, { status: 200, inertia: 'view.posts.show', rows: [HIDDEN] })
     })
     expect(findings(plan)).toEqual([
       [

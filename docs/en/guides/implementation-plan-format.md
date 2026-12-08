@@ -208,7 +208,7 @@ A command behaviour is `success` or `state`, and cannot be marked `alreadyHolds`
 | `{ "prop": "comments" }` | A dot path into the props of the page in `expect.inertia`, whose first segment the view declares | A route that renders a page |
 | `{ "json": "data" }` | A dot path into the JSON body, `""` for the body itself | A route that renders none |
 
-`by` lists the keys in order, each with a `direction` of `asc` or `desc`; a later key breaks the ties of the ones before it. `"as": "number"` compares a printed number as a number. A key of `by` has to be one of the `fields`, and no key or field is named twice.
+`by` lists the keys in order, each with a `direction` of `asc` or `desc`; a later key breaks the ties of the ones before it. `"as": "number"` compares a printed number as a number. A key of `by` has to be one of the `fields`, and no key or field is named twice. On a route, the checks refuse an order beside `expect.redirect`, a status whose response has no rows (204, 205, 3xx) or `expect.errors`, since a test against any of them can only fail.
 
 The assertion fails on rows that could not have shown a wrong order, so the `given` decides whether the test can pass: insert the rows in another order than the expected one and, for every key after the first, include two rows equal on the keys before it. The checks warn about an order with an empty `given`.
 
@@ -246,7 +246,7 @@ These three (`command`, `expect.exitCode`, `expect.order`) need `planVersion` `4
 
 An entry holds one row, as an `expect.database` entry does, so a behaviour that expects two rows listed writes two entries. A row matches when each `name` reads its `json` value, compared as JSON. On a prop or a JSON body a dotted name reads into the row; on printed lines a name is one of the `fields`, read whole, and its value is a string. The checks refuse:
 
-- a source the behaviour's target does not answer with, by the same rules as `expect.order`, and rows beside `expect.redirect` or a status whose response has no rows (204, 205, 3xx);
+- a source the behaviour's target does not answer with, by the same rules as `expect.order`, and rows beside `expect.redirect`, a status whose response has no rows (204, 205, 3xx) or `expect.errors`;
 - an entry with neither `has` nor `missing`, a name given twice in one row, a name with an empty or `__proto__` segment, and a number too large to read;
 - on printed lines, a name outside the `fields`, a value that is not a string, and a value holding the separator the line is split on;
 - a `missing` row that a `has` of the same source matches, which no response satisfies;

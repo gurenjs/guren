@@ -831,7 +831,31 @@ function rowsSourceProblems(
   return problems
 }
 
-/** An `expect.order` (RFC 0046 §3): its source, and keys its lines hold, each once. */
+/**
+ * What `expect.order` and `expect.rows` refuse of a route's response alike: a redirect, a status
+ * whose response has no body rows, and validation errors, whose body is `{ message, errors }`. A
+ * command's are `plan:command-expect`'s. `subject` is what is expected, in English and Japanese.
+ */
+function rowlessResponseProblems(behaviour: PlanAcceptance, [subject, ja]: readonly [string, string]): Array<[string, string]> {
+  if (behaviour.command !== undefined) return []
+  const problems: Array<[string, string]> = []
+  const { redirect, status, errors } = behaviour.expect
+  if (redirect !== undefined) {
+    problems.push([`expects ${subject} and a redirect, and a redirect carries no rows.`, `は${ja}と転送 (redirect) の両方を期待していますが、転送のレスポンスは行を持ちません。`])
+  }
+  if (status !== undefined && (status === 204 || status === 205 || (status >= 300 && status < 400))) {
+    problems.push([`expects ${subject} and the status ${status}, and a response with that status carries no rows.`, `は${ja}とステータス ${status} の両方を期待していますが、このステータスのレスポンスは行を持ちません。`])
+  }
+  if (errors !== undefined && errors.length > 0) {
+    problems.push([
+      `expects ${subject} and validation errors (expect.errors), and a response that fails validation carries its errors, not rows.`,
+      `は${ja}と検証エラー (expect.errors) の両方を期待していますが、検証に失敗したレスポンスが持つのはエラーで、行ではありません。`,
+    ])
+  }
+  return problems
+}
+
+/** An `expect.order` (RFC 0046 §3): a response that has rows, its source, and keys its lines hold, each once. */
 function checkOrders(plan: PlanDraft, results: PlanCheckResult[]): void {
   const views = new Map(plan.views.map((view) => [view.id, view]))
   for (const behaviour of plan.tasks.flatMap((task) => task.acceptance)) {
@@ -844,6 +868,7 @@ function checkOrders(plan: PlanDraft, results: PlanCheckResult[]): void {
         ja: { message: `振る舞い「${behaviour.id}」${ja}` },
       }))
     }
+    for (const [message, ja] of rowlessResponseProblems(behaviour, ['an order', '並び順'])) fail(message, ja)
     for (const [message, ja] of rowsSourceProblems(order.rows, behaviour, views, '並び')) fail(message, ja)
     if ('lines' in order.rows) {
       const { fields } = order.rows.lines
@@ -917,13 +942,7 @@ function checkRows(plan: PlanDraft, results: PlanCheckResult[]): void {
         ja: { message: `振る舞い「${behaviour.id}」${ja}` },
       }))
     }
-    if (behaviour.expect.redirect !== undefined) {
-      fail('plan:rows-source', 'expects rows and a redirect, and a redirect carries no rows.', 'は行と転送 (redirect) の両方を期待していますが、転送のレスポンスは行を持ちません。')
-    }
-    const status = behaviour.expect.status
-    if (status !== undefined && (status === 204 || status === 205 || (status >= 300 && status < 400))) {
-      fail('plan:rows-source', `expects rows and the status ${status}, and a response with that status carries no rows.`, `は行とステータス ${status} の両方を期待していますが、このステータスのレスポンスは行を持ちません。`)
-    }
+    for (const [message, ja] of rowlessResponseProblems(behaviour, ['rows', '行'])) fail('plan:rows-source', message, ja)
 
     const seen = new Set<string>()
     for (const [position, entry] of entries.entries()) {
