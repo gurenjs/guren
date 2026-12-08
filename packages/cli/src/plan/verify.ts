@@ -34,8 +34,8 @@ import { assertedSideEffectIds } from './expected-side-effects'
 import { discoverSectionFiles } from './discovery'
 import type { Plan, PlanDraft } from './schema'
 import type { PlanCommandRecord, PlanFingerprint, PlanRedRun, PlanStepRecord } from './state'
-import { awaitsVerification, createdByStep, type PlanElementStatus, type PlanStatus } from './status'
-import { findPlanStep, type PlanDerivedStep, type PlanTaskDerivation, type PlanVerifyCommand } from './tasks'
+import { awaitsVerification, createdByStep, PROTOTYPE_HANDLER, type PlanElementStatus, type PlanStatus } from './status'
+import { findPlanStep, SCREENS_TASK_ID, type PlanDerivedStep, type PlanDerivedTask, type PlanTaskDerivation, type PlanVerifyCommand } from './tasks'
 import { isUnreadable, type PlanAppUnreadable } from './unreadable'
 import { behaviourShape, carriedRedRuns, hashFiles } from './verification'
 
@@ -63,6 +63,8 @@ export interface PlanVerifierOptions {
   waived?: ReadonlySet<string>
   /** The records this run starts from, by step id: where a `tests:fail` step's red runs are carried from. */
   previous?: Readonly<Record<string, PlanStepRecord>>
+  /** The plan is proposed (RFC 0040 §5): a screens step does not verify over work {@link beyondScreens} finds. */
+  proposed?: boolean
   /**
    * Defaults to an introspecting `runCheck()` against `root`: every verify list opens with a
    * `codegen` that must pass first, so the entry imports by the time the check runs.
@@ -159,6 +161,30 @@ function carrierFiles(carriers: ReadonlyMap<string, readonly string[]>): string[
 /** The test files, app-relative, whose source carries any of `ids` as a literal bracketed token. */
 export async function acceptanceTestFiles(root: string, files: readonly string[], ids: readonly string[]): Promise<string[]> {
   return carrierFiles(await acceptanceCarriers(root, files, ids))
+}
+
+/**
+ * What a proposed plan's application holds beyond its screens task (RFC 0040 §5): an added element another task completes
+ * that exists, or a route the screens task creates that is served by anything but the prototype handler. Before approval only work
+ * that cannot run in production is built, so a full implementation cannot pass as screens.
+ */
+export function beyondScreens(derivation: PlanTaskDerivation, elements: ReadonlyMap<string, PlanElementStatus>): string[] {
+  const screens = derivation.tasks.find((task) => task.id === SCREENS_TASK_ID)
+  if (!screens) return []
+  const created = new Set(screens.steps.flatMap((step) => step.creates ?? []))
+  const own = new Set([...created, ...screens.steps.flatMap((step) => step.elementIds)])
+  const found: string[] = []
+  for (const element of elements.values()) {
+    if (created.has(element.id) && element.section === 'routes' && element.state !== 'planned') {
+      const action = element.properties.find((property) => property.property === 'action')
+      if (action?.actual !== undefined && action.actual !== PROTOTYPE_HANDLER) found.push(`${element.id}: served by ${action.actual}, off its prototype fixture`)
+      continue
+    }
+    // Only a state that says the element exists: `unjudged` and `blocked` are what a reader could not tell.
+    if (own.has(element.id) || element.change !== 'add') continue
+    if (element.state === 'present' || element.state === 'wired' || element.state === 'drifted') found.push(`${element.id}: ${element.state}`)
+  }
+  return found
 }
 
 /** A failed command leaves the implementation something to fix whatever else was blocked, so it names the outcome. */
@@ -304,7 +330,7 @@ export class PlanVerifier {
     if (!found) throw new Error(`no step ${stepId} is derived from this plan`)
     const started = performance.now()
     const ranAt = this.now().toISOString()
-    const run = await this.runStep(found.step, ranAt)
+    const run = await this.runStep(found.step, ranAt, found.task)
     return {
       stepId,
       taskId: found.task.id,
@@ -373,7 +399,7 @@ export class PlanVerifier {
     }
   }
 
-  private async runStep(step: PlanDerivedStep, ranAt: string): Promise<Omit<PlanStepRecord, 'planDigest' | 'ranAt' | 'durationMs'>> {
+  private async runStep(step: PlanDerivedStep, ranAt: string, task: PlanDerivedTask): Promise<Omit<PlanStepRecord, 'planDigest' | 'ranAt' | 'durationMs'>> {
     const commands = await this.runCommands(step)
     const { elements } = await this.load()
 
@@ -415,7 +441,9 @@ export class PlanVerifier {
     // Peeked, never asked for: asking would spawn `bun test` for a step whose tests command was blocked.
     const report = (await this.outcomes.get(this.testKey(step))?.catch(() => undefined))?.report
     const behaviours = report?.state === 'judged' ? report.behaviours : []
-    const outcome = stepOutcome(commands, incomplete)
+    const judged = stepOutcome(commands, incomplete)
+    const beyond = this.options.proposed === true && task.id === SCREENS_TASK_ID && judged !== 'blocked' ? beyondScreens(this.derivation, elements) : []
+    const outcome = beyond.length > 0 ? 'failed' : judged
     // Kept whatever the outcome: a run that fails on another behaviour must not lose the one observation no run can make again.
     const carried = this.carried(step)
     const seenRed = outcome === 'verified' && step.verify.includes('tests:fail')
@@ -436,10 +464,11 @@ export class PlanVerifier {
       outcome,
       commands,
       acceptance,
-      incomplete: outcome === 'failed' || outcome === 'blocked' ? [] : incomplete,
+      incomplete: judged === 'failed' || judged === 'blocked' ? [] : incomplete,
       waived,
       fingerprint,
       ...(asserted.length > 0 ? { assertedSideEffects: asserted } : {}),
+      ...(beyond.length > 0 ? { beyondScreens: beyond } : {}),
     }
   }
 

@@ -189,6 +189,9 @@ export function awaitsVerification(element: PlanElementStatus<PlanElementState>)
   return element.state === 'unjudged' || element.state === element.completesAt
 }
 
+/** What a route's `action` property reads while the route is registered on its prototype fixture (RFC 0040 §5). */
+export const PROTOTYPE_HANDLER = 'the prototype handler'
+
 /** An element a step creates for a later one to complete (RFC 0040 §5, a step's `creates`) is done there once it exists. */
 export function createdByStep(element: PlanElementStatus<PlanElementState>): boolean {
   if (element.change === 'existing') return false
@@ -1256,8 +1259,8 @@ class StatusContext {
       compare('path', route.path, actual.path, ''),
       actual.prototype
         ? awaitsPromotion
-          ? withholding(differ('action', action, 'the prototype handler'), `the route is on its prototype fixture and awaits promotion to ${action}`)
-          : differ('action', action, 'the prototype handler')
+          ? withholding(differ('action', action, PROTOTYPE_HANDLER), `the route is on its prototype fixture and awaits promotion to ${action}`)
+          : differ('action', action, PROTOTYPE_HANDLER)
         : compare('action', action, actual.action, 'the route is served by an inline handler'),
     ]
     for (const name of route.middleware) {

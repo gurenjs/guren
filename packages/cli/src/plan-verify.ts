@@ -16,14 +16,14 @@ import { refuseSharedPlanSlug } from './plan-check'
 import { readPlanFile } from './plan-render'
 import { formatPlanStatus, type PlanStatusReport, PLAN_STATUS_REPORT_VERSION } from './plan-status'
 import type { PlanAppState } from './plan/app-state'
-import { approvedReadings, requirePlanApproval } from './plan/approvals'
+import { approvedReadings, requirePlanWork, requireScreensTaskWhileProposed } from './plan/approvals'
 import { judgeFreshness, type PlanFreshness } from './plan/freshness'
 import { hasBaseline } from './plan/render'
 import { describeDependency, HELD_STEP_REMEDY, judgeStepContext, stepInProgress, type PlanStepContext } from './plan/step-context'
 import type { Plan, PlanDraft } from './plan/schema'
 import { planDigest, planSlug, readPlanState, writePlanStepRecord, type PlanStepRecord, type PlanStepWork } from './plan/state'
 import { judgePlan, type PlanStatus } from './plan/status'
-import { derivePlanTasks, findPlanStep, planStepIds } from './plan/tasks'
+import { derivePlanTasks, findPlanStep, planStepIds, SCREENS_TASK_ID } from './plan/tasks'
 import { behaviourShape, hashFiles, overlayVerification, readPlanWaivers, recordDrift, recordStillHolds, type PlanVerificationSummary } from './plan/verification'
 import { PlanVerifier, type PlanStepVerification } from './plan/verify'
 import { measureStepWork, stepWork } from './plan/work'
@@ -99,7 +99,10 @@ export async function planVerifyFile(planPath: string, options: PlanVerifyFileOp
   const { path, plan } = await readPlanFile(planPath, options.cwd)
   // Judged on the plan this run read, never a caller's earlier reading: the file may have changed since.
   // Before anything runs or is recorded: a result about a hash nobody approved verifies nothing anyone agreed to.
-  const approval = await requirePlanApproval(path, plan, 'no step is verified against it')
+  const standing = await requirePlanWork(path, plan, 'no step is verified against it')
+  const approval = standing?.state === 'approved' ? standing : undefined
+  // RFC 0040 §5: under a proposal the screens task alone is verified, and it does not verify over work beyond it.
+  const proposed = standing?.state === 'proposed'
   const readings = approvedReadings(approval)
   const app = options.app
   const loadApp = typeof app === 'function' ? app : async () => app
@@ -122,17 +125,22 @@ export async function planVerifyFile(planPath: string, options: PlanVerifyFileOp
   const records = before.state?.steps ?? {}
   const hashes = await hashFiles(root, Object.values(records).flatMap((record) => Object.keys(record.fingerprint.files)))
   const drifted = (id: string): boolean => records[id] !== undefined && recordDrift(records[id], digest, hashes, log.waived).length > 0
+  const worked = (id: string): boolean => !proposed || findPlanStep(derivation, id)?.task.id === SCREENS_TASK_ID
   if (fresh) {
     const ids = planStepIds(derivation)
     const unknown = fresh.steps.find((id) => !ids.includes(id))
     if (unknown !== undefined) throw new CliError(`No step "${unknown}" is derived from this plan.`)
+    for (const id of fresh.steps) {
+      const found = findPlanStep(derivation, id)
+      if (found) requireScreensTaskWhileProposed(path, standing, found.task, id, 'no step is verified against it')
+    }
     stepIds = ids.filter((id) => fresh.steps.includes(id))
     rechecks = []
   } else if (options.step === undefined) {
     // A whole-plan run redoes nothing that stands. The record lives in this checkout only, so a
     // fresh one has nothing to keep; a `tests` step run again under a revision passes on the red
     // runs its record carries (`carriedRedRuns()`), and without one it cannot pass once implemented.
-    stepIds = planStepIds(derivation).filter((id) => {
+    stepIds = planStepIds(derivation).filter(worked).filter((id) => {
       const record = records[id]
       if (record && recordStillHolds(record, digest, hashes, log.waived)) {
         skipped.push(id)
@@ -143,8 +151,10 @@ export async function planVerifyFile(planPath: string, options: PlanVerifyFileOp
     rechecks = stepIds.filter(drifted)
     stepIds = stepIds.filter((id) => !drifted(id))
   } else if (findPlanStep(derivation, options.step)) {
+    const found = findPlanStep(derivation, options.step)!
+    requireScreensTaskWhileProposed(path, standing, found.task, options.step, 'no step is verified against it')
     const ids = planStepIds(derivation)
-    rechecks = ids.slice(0, ids.indexOf(options.step)).filter(drifted)
+    rechecks = ids.slice(0, ids.indexOf(options.step)).filter(worked).filter(drifted)
     stepIds = [options.step]
   } else {
     throw new CliError(`No step "${options.step}" is derived from this plan. The steps are:\n${planStepIds(derivation).map((id) => `  ${id}`).join('\n')}`)
@@ -162,6 +172,7 @@ export async function planVerifyFile(planPath: string, options: PlanVerifyFileOp
     timeoutMs: options.timeoutMs ?? DEFAULT_VERIFY_TIMEOUT_MS,
     scripts: await readScripts(root),
     waived: log.waived,
+    proposed,
     previous: fresh ? { 'change:observed': observedRedRunRecord(plan, fresh.redRuns, digest, new Date().toISOString()) } : records,
   })
   const steps: PlanStepVerification[] = []
@@ -224,7 +235,7 @@ export async function planVerifyFile(planPath: string, options: PlanVerifyFileOp
   })
   return {
     reportVersion: PLAN_STATUS_REPORT_VERSION,
-    plan: { file: basename(path), title: plan.title, hash: approval?.hash ?? null },
+    plan: { file: basename(path), title: plan.title, hash: standing?.hash ?? null },
     devCenter: planPagePath(slug),
     ...overlaid.status,
     verification: overlaid.verification,
@@ -282,6 +293,7 @@ export function formatPlanStepRecord(stepId: string, record: PlanStepRecord): st
     for (const [offset, row] of (order?.rows ?? []).entries()) lines.push(`      ${first + offset}: ${escapeControls(row)}`)
   }
   for (const element of record.incomplete) lines.push(`  not at its completion state: ${element}`)
+  for (const element of record.beyondScreens ?? []) lines.push(`  built beyond the screens before approval: ${element}`)
   for (const element of record.waived) lines.push(`  waived, so not judged here: ${element}`)
   if (record.work) lines.push(`  work: ${describeStepWork(record.work)}`)
   return lines

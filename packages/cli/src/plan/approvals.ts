@@ -17,6 +17,7 @@ import { canonicalJson, planHash } from './identity'
 import { planAppRoot, planPathInApp, planProposalDigest, readPlanMergeApproval, readPlanProposal, type PlanMergeApproval, type PlanProposal } from './proposal'
 import { hasBaseline } from './render'
 import { listPlanAlterIds, type Plan, type PlanDraft } from './schema'
+import { SCREENS_TASK_ID } from './tasks'
 import type { PlanPropertyReading } from './status'
 
 const PLAN_APPROVALS_VERSION = 1
@@ -293,4 +294,38 @@ export async function requirePlanApproval(planPath: string, plan: PlanDraft | Pl
   const standing = await readPlanApprovalStanding(planPath, plan)
   if (standing === undefined || standing.state === 'approved') return standing
   throw new CliError(describeUnapproved(planPath, standing, consequence))
+}
+
+export type PlanProposedStanding = Extract<PlanApprovalStanding, { state: 'proposed' }>
+
+/**
+ * The standing a step is worked under (RFC 0040 §5): an approval, a draft nobody approved, or a screens-first plan's
+ * proposal, under which its screens task alone is worked. A screens-first draft is refused until it is proposed,
+ * since its baseline is what tells the screens' own work from a collision at approval.
+ */
+export async function requirePlanWork(planPath: string, plan: PlanDraft | Plan, consequence: string): Promise<PlanApprovedStanding | PlanProposedStanding | undefined> {
+  const standing = await readPlanApprovalStanding(planPath, plan)
+  if (standing === undefined) {
+    if (plan.screens !== 'first') return undefined
+    throw new CliError(
+      `${planPath} builds its screens first and is a draft, so ${consequence}: it is proposed before its screens task is worked, which stamps the baseline its screens are told apart by. Run guren plan:approve ${planPath} --propose.`,
+    )
+  }
+  if (standing.state === 'approved') return standing
+  if (standing.state === 'proposed' && plan.screens === 'first') return standing
+  throw new CliError(describeUnapproved(planPath, standing, consequence))
+}
+
+/** Under a proposal only the screens task is worked; every other task waits for the approval (RFC 0040 §5). */
+export function requireScreensTaskWhileProposed(
+  planPath: string,
+  standing: PlanApprovedStanding | PlanProposedStanding | undefined,
+  task: { id: string },
+  stepId: string,
+  consequence: string,
+): void {
+  if (standing?.state !== 'proposed' || task.id === SCREENS_TASK_ID) return
+  throw new CliError(
+    `${planPath} is proposed and not approved yet, so ${consequence}: until it is approved only its screens task (${SCREENS_TASK_ID}) is worked, and ${stepId} belongs to ${task.id}. Merging its pull request with an approving review approves it; then run guren plan:approve ${planPath} --from-merge.`,
+  )
 }

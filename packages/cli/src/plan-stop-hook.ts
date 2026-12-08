@@ -19,7 +19,7 @@ import { alreadyHoldingIds } from './plan/acceptance-status'
 import { describeUnapproved, readPlanApprovalStanding } from './plan/approvals'
 import { describeDependency, type PlanStepContextElement } from './plan/step-context'
 import { listPlanStates, planDigest, planSlug, writePlanActiveStep, type PlanActiveStep, type PlanStepRecord } from './plan/state'
-import { derivePlanTasks, findPlanStep, type PlanTaskDerivation } from './plan/tasks'
+import { derivePlanTasks, findPlanStep, SCREENS_TASK_ID, type PlanTaskDerivation } from './plan/tasks'
 import { changedFiles, hashFiles, readPlanWaivers, recordedRedRuns, recordStillHolds, sha256 } from './plan/verification'
 import { acceptanceKey } from './plan/verify'
 
@@ -55,6 +55,7 @@ export function recordSignature(record: PlanStepRecord): string {
         order ? { ...behaviour, order: { outcome: order.outcome, key: order.key, direction: order.direction, at: order.at } } : behaviour,
       ),
       incomplete: record.incomplete,
+      beyondScreens: record.beyondScreens,
       files: record.fingerprint.files,
     }),
   )
@@ -164,8 +165,11 @@ async function verifyActiveStep(appRoot: string, slug: string, records: Readonly
     notice === undefined ? verdict : { ...verdict, message: verdict.message ? `${notice}\n${verdict.message}` : notice }
 
   // A stall rather than a block: no continuation approves a plan. plan:next drops it once one does.
+  // Under a screens-first plan's proposal its screens task is worked, so a step of it is verified as usual (RFC 0040 §5).
   const approval = await readPlanApprovalStanding(planPath, plan)
-  if (approval && approval.state !== 'approved') {
+  const derivation = derivePlanTasks(plan, { apiOnly: await isConfirmedApiOnlyApp(appRoot).catch(() => false) })
+  const screensWork = approval?.state === 'proposed' && plan.screens === 'first' && findPlanStep(derivation, active.step)?.task.id === SCREENS_TASK_ID
+  if (approval && approval.state !== 'approved' && !screensWork) {
     const reason = describeUnapproved(active.plan, approval, 'the step is not verified against it')
     const at = (deps.now ?? (() => new Date()))().toISOString()
     await writePlanActiveStep(appRoot, slug, { ...active, stalled: { at, reason, cause: 'approval' } })
@@ -175,7 +179,6 @@ async function verifyActiveStep(appRoot: string, slug: string, records: Readonly
     })
   }
   const digest = planDigest(plan)
-  const derivation = derivePlanTasks(plan, { apiOnly: await isConfirmedApiOnlyApp(appRoot).catch(() => false) })
   const step = findPlanStep(derivation, active.step)?.step
   if (!step) {
     await writePlanActiveStep(appRoot, slug, undefined)

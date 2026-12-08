@@ -351,7 +351,9 @@ screens タスクの `pages` ステップは `plan:scaffold` で書けます。�
 
 その `http` ステップで、各ルートを昇格させます。`prototype` の代わりにアクションを書き、計画にある `bind` と `agent` のオプションを足して、それらが指すものを import します。ファイルが screens タスクの書いたままなら、すべてのルートを昇格させた後の形を `plan:next` が表示します。変更レーンが昇格として読むのはこの編集だけなので、ファイルのほかの部分は変えないでください。
 
-`screens` を持つ計画は `planVersion` を `5` にします。`plan:revise` で `screens` を付けると、計画は `5` に上がります。`plan:scaffold` が screens タスクについて書くのは、`tests` ステップのテストの雛形と、`pages` ステップのページ以外のすべてです。提案中の計画の画面を作って承認前に確かめるコマンドは、まだありません。そのため `guren plan --print-prompt` は、`screens` を書かないよう指示します。
+画面先行の計画は、提案（`plan:approve --propose`）した状態で進めます。人が承認の前に画面を確かめられるようにするためです。`plan:next`、`plan:scaffold`、`plan:verify` は、こうした計画が draft のうちは拒否します。提案中は screens タスクだけを扱います。`plan:next` は screens タスクのステップを返し、ほかのステップは承認待ちとして一覧に出します。計画全体の `plan:verify` も screens タスクだけを実行し、Stop hook は印の付いた screens のステップを検証します。ほかのタスクのステップを渡すと、名前を挙げて拒否します。Foundation に作業があるときは、screens タスクがそれを待ちます。Foundation の作業は本番で動くので承認を待ち、その計画の画面は承認の後に確かめることになります。ほかのタスクの足す要素がすでにある間と、作るルートが `prototype` ハンドラー以外で動いている間は、screens のステップは検証が通りません。記録には、それぞれが画面より先に作られたものとして並びます。`plan:waive` と `plan:close` は今までどおり提案中の計画を拒否し、`change:evidence` も提案中の計画のステップは実行しません。画面の検証が通ったら、Dev Center の歩きで画面をビルドし、開いているページの view にコメントを残せます。
+
+`screens` を持つ計画は `planVersion` を `5` にします。`plan:revise` で `screens` を付けると、計画は `5` に上がります。`plan:scaffold` が screens タスクについて書くのは、`tests` ステップのテストの雛形と、`pages` ステップのページ以外のすべてです。提案中の計画を改訂しても、足したり名前を変えたりした要素の stamp はまだ書かれません。そのため、歩いた結果の改訂で足した要素は、作った後の承認で衝突として拒否されます。`guren plan --print-prompt` が `screens` を書かないよう指示するのも、そのためです。
 
 ## コマンド
 
