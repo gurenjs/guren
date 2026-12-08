@@ -1,4 +1,5 @@
 import { serveStatic } from 'hono/bun'
+import type { Context } from 'hono'
 import { dirname, resolve, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Application } from './Application'
@@ -98,14 +99,14 @@ export function configureInertiaAssets(app: Application, options: InertiaAssetsO
   const rewriteRequestPath = createStaticRewrite(publicRoute)
   const hashedAssetsPrefix = `${publicRouteBase(publicRoute)}/assets/`
 
-  app.use(
-    publicRoute,
+  const serve = (precompressed: boolean) =>
     serveStatic({
       root: publicDir,
       rewriteRequestPath,
+      precompressed,
       // Vite content-hashes filenames under `assets/`, so those can be cached
       // forever; names elsewhere in public/ are stable and must revalidate.
-      onFound: (path, ctx) => {
+      onFound: (path: string, ctx: Context) => {
         if (!options.inlineDocuments) {
           guardStaticDocument(path, ctx)
         }
@@ -114,7 +115,18 @@ export function configureInertiaAssets(app: Application, options: InertiaAssetsO
           ctx.header('Cache-Control', 'public, max-age=31536000, immutable')
         }
       },
-    }),
+    })
+  const serveFile = serve(false)
+  // Only the build output gets the `.br`/`.gz` lookup: the Vite plugin writes those
+  // siblings from the same bytes, while a sibling elsewhere in public/ is the
+  // author's file. A range request stays on the plain file: with no validator,
+  // ranges of two encodings could be spliced into one body.
+  const serveBuiltFile = serve(true)
+
+  app.use(publicRoute, (ctx, next) =>
+    ctx.req.path.startsWith(hashedAssetsPrefix) && !ctx.req.header('Range')
+      ? serveBuiltFile(ctx, next)
+      : serveFile(ctx, next),
   )
 
   if (options.favicon !== false) {
@@ -270,6 +282,10 @@ export function autoConfigureInertiaAssets(app: Application, options: AutoConfig
     )
   }
 
+  if (clientManifest?.__path__) {
+    setEnvIfUserDidNotProvide('GUREN_INERTIA_CLIENT_MANIFEST', clientManifest.__path__)
+  }
+
   if (clientEntryFile) {
     setEnvIfUserDidNotProvide('GUREN_INERTIA_ENTRY', `${PUBLIC_ASSETS_URL_PREFIX}${clientEntryFile.replace(/^\//u, '')}`)
   }
@@ -337,6 +353,7 @@ type InertiaEnvKey =
   | 'GUREN_INERTIA_SSR_ENTRY'
   | 'GUREN_INERTIA_SSR_MANIFEST'
   | 'GUREN_INERTIA_VERSION'
+  | 'GUREN_INERTIA_CLIENT_MANIFEST'
 
 function captureInertiaEnvFlags(): Record<InertiaEnvKey, boolean> {
   return {
@@ -345,6 +362,7 @@ function captureInertiaEnvFlags(): Record<InertiaEnvKey, boolean> {
     GUREN_INERTIA_SSR_ENTRY: process.env.GUREN_INERTIA_SSR_ENTRY !== undefined,
     GUREN_INERTIA_SSR_MANIFEST: process.env.GUREN_INERTIA_SSR_MANIFEST !== undefined,
     GUREN_INERTIA_VERSION: process.env.GUREN_INERTIA_VERSION !== undefined,
+    GUREN_INERTIA_CLIENT_MANIFEST: process.env.GUREN_INERTIA_CLIENT_MANIFEST !== undefined,
   }
 }
 

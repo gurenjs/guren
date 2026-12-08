@@ -81,6 +81,16 @@ function defineHidden(manifest: ViteManifest, key: '__path__' | '__raw__', value
   Object.defineProperty(manifest, key, { value, enumerable: false })
 }
 
+/** The raw `GUREN_VITE_MANIFEST` text, or undefined when it is unset or empty. */
+export function injectedClientManifestText(): string | undefined {
+  // This one exact member expression on purpose: the Vercel plugin substitutes
+  // it with a bundler `define`, which matches nothing else — an optional chain
+  // or an indexed read silently opts back into a runtime read serverless
+  // bundles cannot answer. Pinned by tests/env-gate-form.test.ts.
+  const raw = process.env.GUREN_VITE_MANIFEST
+  return typeof raw === 'string' && raw.length > 0 ? raw : undefined
+}
+
 /**
  * The client manifest a deploy build injected for runtimes that do not ship
  * `public/assets/manifest.json`: `GUREN_VITE_MANIFEST` holds the manifest *JSON
@@ -89,12 +99,8 @@ function defineHidden(manifest: ViteManifest, key: '__path__' | '__raw__', value
  * — a diagnosis pointing away from the variable that is actually broken.
  */
 export function injectedClientManifest(): ViteManifest | undefined {
-  // This one exact member expression on purpose: the Vercel plugin substitutes
-  // it with a bundler `define`, which matches nothing else — an optional chain
-  // or an indexed read silently opts back into a runtime read serverless
-  // bundles cannot answer. Pinned by tests/env-gate-form.test.ts.
-  const raw = process.env.GUREN_VITE_MANIFEST
-  if (typeof raw !== 'string' || raw.length === 0) {
+  const raw = injectedClientManifestText()
+  if (raw === undefined) {
     return undefined
   }
 

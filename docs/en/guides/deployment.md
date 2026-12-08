@@ -41,6 +41,8 @@ NODE_ENV=production bun run build
 
 The scaffolded build script runs both `bunx vite build` and `bunx vite build --ssr`, producing the client manifest at `public/assets/.vite/manifest.json` and the SSR manifest at `public/assets/.vite/ssr-manifest.json`. At runtime `src/main.ts` calls `autoConfigureInertiaAssets`, which reads those files and wires the `GUREN_INERTIA_*` environment variables automatically.
 
+The client build also writes `.br` and `.gz` copies beside the larger files in `public/assets/`. Ship them with the rest of `public/`: the app serves them to browsers that accept the encoding, so a server with no CDN in front still sends compressed scripts and stylesheets. See [Compressed assets](./frontend.md#compressed-assets) to turn them off.
+
 ## 4. Run Database Migrations (and Seeders)
 
 ```bash

@@ -9,6 +9,7 @@ import { warnDeprecatedSetter } from "../../support/deprecate";
 import { INITIAL_PAGE_SELECTOR, initialPageElement } from "./initial-page";
 import { readPartialReload, resolveInertiaProps, type LivePropEntry } from "./props";
 import { withDefaultHeaders } from "../../support/default-headers";
+import { modulePreloadUrls, preloadManifest } from "./module-preload";
 
 ensureErrorStackTracePolyfill();
 
@@ -346,6 +347,9 @@ async function renderDocument(
   };
   const importMap = JSON.stringify({ imports: importMapEntries }, null, 2);
   const stylesheetLinks = renderStyles(styles);
+  const modulePreloads = isProduction && !isDevServerEntry(entry)
+    ? renderModulePreloads(entry, page.component)
+    : "";
   const criticalCss = resolveDocumentValue(
     "criticalCss",
     options,
@@ -382,6 +386,7 @@ async function renderDocument(
     criticalCss ? `<style id="guren-critical">${criticalCss}</style>` : "",
     prepaintScript ? `<script>${prepaintScript}</script>` : "",
     stylesheetLinks,
+    modulePreloads,
     ...headElements,
     Object.keys(importMapEntries).length > 0
       ? `<script type="importmap">${importMap}</script>`
@@ -555,6 +560,18 @@ function renderStyles(styles: string[]): string {
     .map((href) => `<link rel="stylesheet" href="${escapeAttribute(href)}" />`)
     .join("\n    ");
 }
+function renderModulePreloads(entry: string, component: string): string {
+  const manifest = preloadManifest();
+
+  if (!manifest) {
+    return "";
+  }
+
+  return modulePreloadUrls(manifest, entry, component)
+    .map((href) => `<link rel="modulepreload" href="${escapeAttribute(href)}" />`)
+    .join("\n    ");
+}
+
 function normalizeHeadElement(element: unknown): string {
   const markup = typeof element === "string" ? element : String(element ?? "");
   const pattern = /href="\/(?!public\/)([^"?]+\.(?:js|css))(\?[^"']*)?"/g;

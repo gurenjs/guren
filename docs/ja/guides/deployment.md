@@ -41,6 +41,8 @@ NODE_ENV=production bun run build
 
 雛形のビルドスクリプトは `bunx vite build` と `bunx vite build --ssr` を実行し、`public/assets/.vite/manifest.json` と `public/assets/.vite/ssr-manifest.json` を書き出します。実行時には `src/main.ts` の `autoConfigureInertiaAssets` がこの 2 つを読み、`GUREN_INERTIA_*` を自動で設定します。
 
+クライアントのビルドは、`public/assets/` の大きめのファイルの隣に `.br` と `.gz` のコピーも書き出します。`public/` のほかのファイルと一緒にサーバーへ置いてください。アプリがこれを対応するブラウザに返すので、前段に CDN がないサーバーでもスクリプトとスタイルシートを圧縮して送れます。止める方法は[圧縮済みのアセット](./frontend.md#圧縮済みのアセット)を見てください。
+
 ## 4. マイグレーション（必要ならシード）
 
 ```bash
