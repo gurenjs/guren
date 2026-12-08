@@ -19,8 +19,7 @@
   ],
   "type": "module",
   "sideEffects": [
-    "./src/instance-guard.ts",
-    "./dist/index.js"
+    "./src/instance-guard.ts"
   ],
   "license": "MIT",
   "repository": {

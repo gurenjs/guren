@@ -647,6 +647,9 @@ bunx guren queue:work --max-jobs 100
 
 # キューが空になったら停止
 bunx guren queue:work --stop-when-empty
+
+# 最大 10 件のジョブを同時に実行（1 より大きいと順序は保証されない）
+bunx guren queue:work --concurrency 10
 ```
 
 ## 共通オプション

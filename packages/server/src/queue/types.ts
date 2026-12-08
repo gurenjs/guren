@@ -134,6 +134,14 @@ export interface WorkerOptions {
    * @default false
    */
   stopWhenEmpty?: boolean
+
+  /**
+   * Jobs run at once in this worker; a positive integer. Above 1, one loop still
+   * pops one job at a time, and jobs may finish, retry and fail out of order.
+   * Helps jobs that wait on I/O; CPU-bound jobs share one thread and gain nothing.
+   * @default 1
+   */
+  concurrency?: number
 }
 
 /** Job handler function type. */
