@@ -49,6 +49,11 @@ function liveAmbient(owner?: ConnectionRuntime): AmbientTransaction | undefined 
   return owner && ambient.owner !== owner ? undefined : ambient
 }
 
+/** Whether the async context carries an open transaction, on any connection. */
+export function transactionInContext(): boolean {
+  return liveAmbient() !== undefined
+}
+
 /**
  * The open transaction, as the async context carries it. `settled` is what tells
  * a live handle from one whose transaction has already committed or rolled back;

@@ -2,11 +2,11 @@ import { and, asc, count, desc, eq, inArray, isNull, max, min, sql } from 'drizz
 import type { AnyColumn, SQL } from 'drizzle-orm'
 import { DECIMAL_LITERAL } from '../increment-amount'
 import type { IncrementValue } from '../increment-amount'
-import { DEFAULT_IN_LIST_SIZE } from '../internal-keys'
+import { CONCURRENT_READS, DEFAULT_IN_LIST_SIZE } from '../internal-keys'
 import type { AdapterQueryOptions, FindManyOptions, OrderByClause, PlainObject, WhereClause } from '../Model'
 import type { AggregateFunction, ORMAdapterAdvanced, WhereCondition } from '../QueryBuilder'
 import { buildDrizzleConditions, resolveColumn } from './drizzle-conditions'
-import { configureConnection, currentConnection } from './drizzle-connection'
+import { configureConnection, currentConnection, transactionInContext } from './drizzle-connection'
 import type { DrizzleDatabase, DrizzleLikeSelect, DrizzleLikeInsertResult, DrizzleLikeUpdate, DrizzleLikeDelete } from './drizzle-types'
 import { isPromiseLike } from './is-promise-like'
 
@@ -275,11 +275,18 @@ async function countChangedRows(query: DrizzleLikeUpdate, column: AnyColumn): Pr
 export const DrizzleAdapter: ORMAdapterAdvanced & {
   configure(db: DrizzleDatabase): void
   getDatabase<TDatabase extends DrizzleDatabase = DrizzleDatabase>(): TDatabase
+  [CONCURRENT_READS](queryOptions?: AdapterQueryOptions): boolean
 } = {
   configure: configureConnection,
 
   getDatabase<TDatabase extends DrizzleDatabase = DrizzleDatabase>(): TDatabase {
     return connection().database as TDatabase
+  },
+
+  // Never inside a transaction: whether one transaction handle takes statements
+  // in parallel, and what a failing one does to the rest, differs per driver.
+  [CONCURRENT_READS](queryOptions?: AdapterQueryOptions): boolean {
+    return !queryOptions?.trx && !transactionInContext()
   },
 
   maxInListSize(): number {

@@ -23,6 +23,50 @@ export function groupRelationPaths(relationNames: readonly string[]): Map<string
   return groups
 }
 
+/** The keys of the parent row a relation's loader reads. */
+export function parentKeysRead(definition: RelationDefinition): string[] {
+  switch (definition.type) {
+    case 'hasMany':
+    case 'hasOne':
+    case 'hasManyThrough':
+    case 'morphMany':
+      return [definition.localKey]
+    case 'belongsTo':
+      return [definition.foreignKey]
+    case 'belongsToMany':
+      return [definition.parentKey]
+    case 'morphTo':
+      return [`${definition.morphName}Type`, `${definition.morphName}Id`]
+  }
+}
+
+/**
+ * One loader per sibling, all in flight at once when `together`. Each writes onto
+ * views of the records (reads fall through to the record itself), copied back in
+ * sibling order up to the first failure, so the records end with the keys, key
+ * order and partial state a loop awaiting each in turn leaves.
+ */
+export async function loadSiblings<T>(
+  records: PlainObject[],
+  siblings: readonly T[],
+  together: boolean,
+  load: (records: PlainObject[], sibling: T) => Promise<void>,
+): Promise<void> {
+  if (!together || siblings.length < 2) {
+    for (const sibling of siblings) await load(records, sibling)
+    return
+  }
+
+  const views = siblings.map(() => records.map((record) => Object.create(record) as PlainObject))
+  const outcomes = await Promise.allSettled(siblings.map((sibling, index) => load(views[index], sibling)))
+  for (const [index, outcome] of outcomes.entries()) {
+    views[index].forEach((view, position) => {
+      for (const key of Object.keys(view)) records[position][key] = view[key]
+    })
+    if (outcome.status === 'rejected') throw outcome.reason
+  }
+}
+
 export async function loadRelationChildren({
   modelName, records, definition, head, tails, projected, currentPath, queryOptions, constraints,
 }: {
