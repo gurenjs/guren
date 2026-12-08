@@ -1,0 +1,292 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>New Guren app</title>
+<style>
+  :root {
+    --ground: #141112;
+    --surface: #1d191a;
+    --raised: #272122;
+    --line: #3a3233;
+    --text: #f4eeea;
+    --muted: #a99f9b;
+    --accent: #e5483b;
+    --accent-strong: #c6281d;
+    --accent-wash: rgba(229, 72, 59, 0.12);
+    --ok: #7fc8a0;
+    --mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--ground);
+    color: var(--text);
+    font: 15px/1.5 -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Hiragino Sans', sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  main { max-width: 640px; margin: 0 auto; padding: 28px 20px 220px; }
+  header { display: flex; align-items: baseline; gap: 12px; margin-bottom: 6px; }
+  .mark { font-size: 13px; letter-spacing: 0.18em; text-transform: uppercase; color: var(--accent); font-weight: 600; }
+  h1 { font-size: 26px; line-height: 1.2; margin: 0 0 6px; font-weight: 650; letter-spacing: -0.01em; }
+  .lede { color: var(--muted); margin: 0 0 28px; }
+  section { margin-bottom: 26px; }
+  h2 { font-size: 13px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); margin: 0 0 10px; }
+  .hint { color: var(--muted); font-size: 13px; margin: 8px 0 0; }
+
+  input[type='text'] {
+    width: 100%;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    color: var(--text);
+    font: 16px var(--mono);
+    padding: 11px 13px;
+  }
+  input[type='text']:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-color: transparent; }
+
+  .grid { display: grid; gap: 10px; }
+  .grid.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .grid.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  @media (max-width: 460px) { .grid.two, .grid.three { grid-template-columns: 1fr; } }
+
+  .card {
+    position: relative;
+    display: block;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 12px 14px;
+    cursor: pointer;
+    transition: border-color 120ms, background 120ms;
+  }
+  .card:hover { border-color: #5a4d4e; }
+  .card input { position: absolute; opacity: 0; pointer-events: none; }
+  .card:has(input:checked) { border-color: var(--accent); background: var(--accent-wash); }
+  .card:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .card:has(input:disabled) { cursor: default; opacity: 0.6; }
+  .card .title { display: block; font-weight: 600; }
+  .card .body { display: block; color: var(--muted); font-size: 13px; margin-top: 2px; }
+
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+  .chip { padding: 7px 13px; border-radius: 999px; }
+  .chip .title { font-weight: 500; font-size: 14px; }
+  .chip:has(input:checked) .title::before { content: '✓ '; color: var(--accent); }
+
+  .row { display: flex; align-items: flex-start; gap: 12px; }
+  .row .title { font-weight: 600; }
+  .switch { flex: none; width: 38px; height: 22px; border-radius: 999px; background: var(--raised); border: 1px solid var(--line); position: relative; margin-top: 1px; transition: background 120ms; }
+  .switch::after { content: ''; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: var(--muted); transition: transform 120ms, background 120ms; }
+  .card:has(input:checked) .switch { background: var(--accent-strong); border-color: var(--accent-strong); }
+  .card:has(input:checked) .switch::after { transform: translateX(16px); background: #fff; }
+
+  footer {
+    position: fixed; left: 0; right: 0; bottom: 0;
+    background: linear-gradient(to bottom, rgba(20, 17, 18, 0), var(--ground) 22px);
+    padding: 30px 20px 18px;
+  }
+  .bar { max-width: 640px; margin: 0 auto; }
+  .where { color: var(--muted); font-size: 13px; margin: 0 0 6px; overflow-wrap: anywhere; }
+  .where b { color: var(--text); font-weight: 500; }
+  pre {
+    margin: 0 0 12px;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 10px 12px;
+    font: 13px/1.5 var(--mono);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    min-height: 42px;
+  }
+  pre.error { color: #ffb4a8; border-color: #6d3530; }
+  .actions { display: flex; gap: 10px; }
+  button {
+    font: inherit; font-weight: 600;
+    border-radius: 10px; border: 1px solid var(--line);
+    padding: 11px 18px; cursor: pointer;
+    background: var(--surface); color: var(--text);
+  }
+  button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  button.primary { flex: 1; background: var(--accent-strong); border-color: var(--accent-strong); color: #fff; }
+  button.primary:hover:not(:disabled) { background: #d6362a; }
+  button:disabled { opacity: 0.45; cursor: default; }
+
+  .done { text-align: center; padding: 18vh 0 0; }
+  .done .badge { width: 54px; height: 54px; border-radius: 50%; margin: 0 auto 18px; display: grid; place-items: center; font-size: 26px; background: var(--accent-wash); color: var(--accent); border: 1px solid var(--accent); }
+  .done p { color: var(--muted); max-width: 420px; margin: 8px auto 0; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main id="form">
+  <header><span class="mark">Guren</span></header>
+  <h1>Start a new app</h1>
+  <p class="lede">Pick what you want. Your agent runs the scaffolder with these choices and takes it from there.</p>
+
+  <section>
+    <h2><label for="name">Name</label></h2>
+    <input id="name" type="text" autocomplete="off" autocapitalize="off" spellcheck="false">
+  </section>
+
+  <section>
+    <h2 id="h-blueprint">Starter</h2>
+    <div class="grid two" role="radiogroup" aria-labelledby="h-blueprint" id="blueprints"></div>
+  </section>
+
+  <section>
+    <h2 id="h-db">Database</h2>
+    <div class="grid three" role="radiogroup" aria-labelledby="h-db" id="databases"></div>
+  </section>
+
+  <section id="mode-section">
+    <h2 id="h-mode">Rendering</h2>
+    <div class="grid two" role="radiogroup" aria-labelledby="h-mode" id="modes"></div>
+  </section>
+
+  <section>
+    <h2>Sign-in</h2>
+    <label class="card row">
+      <input type="checkbox" id="auth">
+      <span class="switch" aria-hidden="true"></span>
+      <span><span class="title">Authentication</span><span class="body" id="auth-note"></span></span>
+    </label>
+  </section>
+
+  <section>
+    <h2 id="h-agents">Agents on this project</h2>
+    <div class="chips" role="group" aria-labelledby="h-agents" id="agents"></div>
+    <p class="hint">Each one gets the project's rules, skills and hooks.</p>
+  </section>
+
+  <section>
+    <h2>Git</h2>
+    <label class="card row">
+      <input type="checkbox" id="git" checked>
+      <span class="switch" aria-hidden="true"></span>
+      <span><span class="title">Initialize a repository</span><span class="body">With a first commit of the scaffolded files.</span></span>
+    </label>
+  </section>
+</main>
+
+<footer id="footer">
+  <div class="bar">
+    <p class="where" id="where"></p>
+    <pre id="command" aria-live="polite"></pre>
+    <div class="actions">
+      <button type="button" id="cancel">Cancel</button>
+      <button type="button" class="primary" id="create" disabled>Create app</button>
+    </div>
+  </div>
+</footer>
+
+<div class="done" id="done" hidden>
+  <div class="badge" id="done-badge" aria-hidden="true">✓</div>
+  <h1 id="done-title"></h1>
+  <p id="done-body"></p>
+</div>
+
+<script>
+(async () => {
+  const $ = (id) => document.getElementById(id)
+  const el = (tag, className, text) => {
+    const node = document.createElement(tag)
+    if (className) node.className = className
+    if (text !== undefined) node.textContent = text
+    return node
+  }
+
+  const options = await (await fetch('/options.json')).json()
+  const state = {
+    name: options.suggestedName,
+    blueprint: options.blueprints[0].value,
+    db: options.databases[0].value,
+    mode: options.modes[0].value,
+    auth: false,
+    agents: [options.agents[0].value],
+    git: true,
+  }
+
+  function choices(container, list, key, type, cardClass) {
+    for (const choice of list) {
+      const label = el('label', `card ${cardClass}`)
+      const input = el('input')
+      input.type = type
+      input.name = key
+      input.value = choice.value
+      input.checked = type === 'radio' ? state[key] === choice.value : state[key].includes(choice.value)
+      input.addEventListener('change', () => {
+        if (type === 'radio') state[key] = choice.value
+        else state[key] = list.map((c) => c.value).filter((v) => container.querySelector(`input[value="${v}"]`).checked)
+        render()
+      })
+      label.append(input, el('span', 'title', choice.label))
+      if (choice.description) label.append(el('span', 'body', choice.description))
+      container.append(label)
+    }
+  }
+
+  choices($('blueprints'), options.blueprints, 'blueprint', 'radio', '')
+  choices($('databases'), options.databases, 'db', 'radio', '')
+  choices($('modes'), options.modes, 'mode', 'radio', '')
+  choices($('agents'), options.agents, 'agents', 'checkbox', 'chip')
+
+  $('name').value = state.name
+  $('name').addEventListener('input', (event) => { state.name = event.target.value.trim(); render() })
+  $('auth').addEventListener('change', (event) => { state.auth = event.target.checked; render() })
+  $('git').addEventListener('change', (event) => { state.git = event.target.checked; render() })
+
+  const AUTH_NOTES = {
+    optional: 'Register, sign in and sign out pages, with the session wired up.',
+    included: 'Already part of this starter.',
+    unavailable: 'This starter has no pages to sign in on. Guard its routes with bearer tokens.',
+  }
+
+  let ticket = 0
+  async function render() {
+    const blueprint = options.blueprints.find((b) => b.value === state.blueprint)
+    $('mode-section').hidden = !blueprint.pages
+    $('auth').disabled = blueprint.auth !== 'optional'
+    $('auth').checked = blueprint.auth === 'included' || (blueprint.auth === 'optional' && state.auth)
+    $('auth-note').textContent = AUTH_NOTES[blueprint.auth]
+
+    const where = $('where')
+    where.replaceChildren('Creates ', el('b', '', `${state.name || '…'}/`), ` in ${options.cwd}`)
+
+    const mine = ++ticket
+    const response = await fetch('/preview', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(state) })
+    const result = await response.json()
+    if (mine !== ticket) return
+    const command = $('command')
+    command.classList.toggle('error', !response.ok)
+    command.textContent = response.ok ? result.command.join(' ') : result.error
+    $('create').disabled = !response.ok
+  }
+
+  function finish(title, body, badge) {
+    $('form').hidden = true
+    $('footer').hidden = true
+    $('done-title').textContent = title
+    $('done-body').textContent = body
+    $('done-badge').textContent = badge
+    $('done').hidden = false
+  }
+
+  $('create').addEventListener('click', async () => {
+    $('create').disabled = true
+    const response = await fetch('/submit', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(state) })
+    if (!response.ok) return render()
+    finish('Sent to your agent', `It is creating ${state.name} now. Follow along in the chat; you can close this panel.`, '✓')
+  })
+  $('cancel').addEventListener('click', async () => {
+    await fetch('/cancel', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })
+    finish('Cancelled', 'Nothing was created. Ask your agent when you want to start again.', '×')
+  })
+
+  render()
+})()
+</script>
+</body>
+</html>

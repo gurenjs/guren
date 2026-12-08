@@ -11,6 +11,7 @@ import {
   assertCommandsAndFlags,
   assertMinCli,
   assertPortableManifest,
+  assertSetupOptions,
   assertTargets,
   changesetNames,
   claudePluginValidate,
@@ -49,6 +50,9 @@ describe('renderCatalog', () => {
         'plugins/guren/plugin.json',
         'plugins/guren/skills/guren-harness/SKILL.md',
         'plugins/guren/skills/guren-new-app/SKILL.md',
+        'plugins/guren/skills/guren-new-app/assets/setup-options.json',
+        'plugins/guren/skills/guren-new-app/assets/setup.html',
+        'plugins/guren/skills/guren-new-app/scripts/setup.ts',
       ].sort(),
     )
     for (const file of files) {
@@ -196,6 +200,81 @@ describe('audit: targets', () => {
   })
   it('accepts `all`', () => {
     expect(assertTargets(md('x.md', '`bunx guren agent:init --target all`'))).toEqual([])
+  })
+})
+
+describe('audit: setup page options', () => {
+  const OPTIONS = 'plugins/guren/skills/guren-new-app/assets/setup-options.json'
+  const SCRIPT = 'plugins/guren/skills/guren-new-app/scripts/setup.ts'
+
+  /** The real payload with one of the two setup files rewritten. */
+  async function withEdit(path: string, edit: (content: string) => string) {
+    return (await catalog()).map((f) => (f.path === path ? { path, content: edit(f.content) } : f))
+  }
+  const editOptions = (edit: (options: Record<string, Array<Record<string, unknown>>>) => void) =>
+    withEdit(OPTIONS, (content) => {
+      const options = JSON.parse(content) as Record<string, Array<Record<string, unknown>>>
+      edit(options)
+      return JSON.stringify(options)
+    })
+
+  it('passes on the real payload, against the real --help', async () => {
+    expect(assertSetupOptions(await catalog())).toEqual([])
+  })
+  it('fails on a starter the scaffolder lacks and on one the page lacks', async () => {
+    const files = await editOptions((options) => {
+      options.blueprints = options.blueprints!.filter((b) => b.value !== 'worker')
+      options.blueprints.push({ value: 'shop', label: 'Shop', pages: true, auth: 'optional' })
+    })
+    const problems = assertSetupOptions(files)
+    expect(problems).toHaveLength(2)
+    expect(problems.join('\n')).toContain('lacks worker')
+    expect(problems.join('\n')).toContain('offers shop')
+  })
+  it('fails on a starter whose auth or pages the scaffolder judges otherwise', async () => {
+    const files = await editOptions((options) => {
+      options.blueprints!.find((b) => b.value === 'blog')!.auth = 'optional'
+      options.blueprints!.find((b) => b.value === 'api')!.pages = true
+    })
+    const problems = assertSetupOptions(files)
+    expect(problems).toHaveLength(2)
+    expect(problems.join('\n')).toContain('blueprint blog has auth: optional')
+    expect(problems.join('\n')).toContain('blueprint api has pages: true')
+  })
+  it('fails on a database, mode or agent the scaffolder does not take', async () => {
+    const files = await editOptions((options) => {
+      options.databases!.push({ value: 'mssql', label: 'SQL Server', container: true })
+      options.modes!.push({ value: 'ssg', label: 'SSG' })
+      options.agents!.push({ value: 'windsurf', label: 'Windsurf' })
+    })
+    const problems = assertSetupOptions(files).join('\n')
+    expect(problems).toContain('databases offers mssql')
+    expect(problems).toContain('modes offers ssg')
+    expect(problems).toContain('agents offers windsurf')
+  })
+  it('fails on a database whose container claim is wrong', async () => {
+    const files = await editOptions((options) => {
+      options.databases!.find((d) => d.value === 'sqlite')!.container = true
+    })
+    expect(assertSetupOptions(files)).toEqual([expect.stringContaining('database sqlite has container: true')])
+  })
+  it('fails on a flag --help does not list', async () => {
+    const files = await withEdit(SCRIPT, (content) => content.replace("'--blueprint'", "'--starter'"))
+    expect(assertSetupOptions(files)).toEqual([expect.stringContaining('create-guren-app --starter')])
+  })
+  it('does not read a flag out of an option description', async () => {
+    const help = '  --blueprint    Starter (see --starter)\n  --db  x\n  --mode  x\n  --auth  x\n  --agents  x\n  --git  x\n'
+    const files = await withEdit(SCRIPT, (content) => content.replace("'--blueprint'", "'--starter'"))
+    expect(assertSetupOptions(files, () => help)).toEqual([expect.stringContaining('create-guren-app --starter')])
+  })
+  it('fails when the help text could not be read, or the script names no flag', async () => {
+    expect(assertSetupOptions(await catalog(), () => undefined)).toEqual([expect.stringContaining('could not read')])
+    const noFlags = await withEdit(SCRIPT, () => 'export {}')
+    expect(assertSetupOptions(noFlags)).toEqual([expect.stringContaining('no quoted --flag')])
+  })
+  it('fails when either setup file is missing from the payload', async () => {
+    const files = (await catalog()).filter((f) => f.path !== OPTIONS)
+    expect(assertSetupOptions(files)).toEqual([`${OPTIONS} was not rendered`])
   })
 })
 

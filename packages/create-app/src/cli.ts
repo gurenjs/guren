@@ -3,11 +3,10 @@ import { join, relative, resolve } from 'node:path'
 import process from 'node:process'
 import { consola } from 'consola'
 import { defineCommand, runMain } from 'citty'
-import { DATABASE_DRIVERS, DEFAULT_RESOURCE_EXAMPLE, getAppBlueprint, listAppBlueprints, scaffoldAppBlueprint, usesDatabaseContainer, type DatabaseDriver, type RenderingMode } from './blueprints'
+import { DATABASE_DRIVERS, DEFAULT_RESOURCE_EXAMPLE, RENDERING_MODES, getAppBlueprint, listAppBlueprints, scaffoldAppBlueprint, usesDatabaseContainer, type DatabaseDriver, type RenderingMode } from './blueprints'
 import { directoryExists, isDirectoryEmpty } from './utils'
 import { initGitRepository, isInsideGitWorkTree } from './git'
 
-const RENDERING_MODES = ['spa', 'ssr'] as const
 const RENDERING_MODE_SET = new Set<RenderingMode>(RENDERING_MODES)
 const DATABASE_DRIVER_SET = new Set<DatabaseDriver>(DATABASE_DRIVERS)
 

@@ -1,0 +1,24 @@
+{
+  "blueprints": [
+    { "value": "default", "label": "Default", "description": "A clean starter with Inertia and React pages.", "pages": true, "auth": "optional" },
+    { "value": "blog", "label": "Blog", "description": "Posts CRUD, session sign-in and a seeded demo account.", "pages": true, "auth": "included" },
+    { "value": "worker", "label": "Worker", "description": "The default starter plus queue, events, cache and scheduling.", "pages": true, "auth": "optional" },
+    { "value": "api", "label": "API only", "description": "JSON routes. No Inertia, React or frontend assets.", "pages": false, "auth": "unavailable" }
+  ],
+  "databases": [
+    { "value": "sqlite", "label": "SQLite", "description": "A file in the project. Nothing else to run.", "container": false },
+    { "value": "postgres", "label": "PostgreSQL", "description": "Runs in a Docker Compose container.", "container": true },
+    { "value": "mysql", "label": "MySQL", "description": "Runs in a Docker Compose container.", "container": true }
+  ],
+  "modes": [
+    { "value": "ssr", "label": "SSR", "description": "Pages render on the server, then hydrate." },
+    { "value": "spa", "label": "SPA", "description": "Pages render in the browser only." }
+  ],
+  "agents": [
+    { "value": "claude", "label": "Claude Code" },
+    { "value": "codex", "label": "Codex" },
+    { "value": "cursor", "label": "Cursor" },
+    { "value": "copilot", "label": "GitHub Copilot" },
+    { "value": "opencode", "label": "opencode" }
+  ]
+}

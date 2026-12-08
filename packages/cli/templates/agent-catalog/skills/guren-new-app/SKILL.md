@@ -40,6 +40,39 @@ real command comes from an app's local `@guren/cli`.
 
 ## Scaffold
 
+There are two ways to collect the choices. Use the setup page when you can show
+the person a local web page beside the chat (Claude Desktop's preview pane, an
+IDE's built-in browser) and `bun` is on PATH. Otherwise ask in text.
+
+### With a preview pane: the setup page
+
+1. From the directory the app should be created in, start the page in the
+   background:
+
+   ```bash
+   bun <this skill's directory>/scripts/setup.ts
+   ```
+
+   Add `--name <name>` when the person has already named the app.
+2. Read its first stdout line, `GUREN_SETUP_URL http://127.0.0.1:<port>/`, open
+   that URL in the preview pane, and say in one line that the choices are on
+   the page.
+3. Wait for the process to exit. Do not ask the same questions in chat
+   meanwhile. Its last stdout line is one of:
+   - `GUREN_SETUP_RESULT {"selection":{…},"command":[…]}`: run `command` exactly
+     as given, from the same directory. The page's server built every word of
+     it from its own lists, so do not add, drop or reword a flag.
+   - `GUREN_SETUP_CANCELLED`: the person backed out. Stop and ask what they want
+     instead.
+   - `GUREN_SETUP_TIMEOUT` (exit 1): nobody answered within 30 minutes. Go on
+     in text.
+
+The page only collects choices: it runs nothing and writes nothing. It restates
+the scaffolder's options, so it can fall behind them. If `create-guren-app`
+refuses a flag the page produced, tell the person and go on in text.
+
+### In text
+
 ```bash
 bunx create-guren-app <name>
 ```

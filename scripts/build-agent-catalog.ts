@@ -15,6 +15,7 @@ import process from 'node:process'
 import { AGENT_TARGETS } from '../packages/cli/src/agent-targets'
 import { builtinSubCommands } from '../packages/cli/src/commands'
 import { compareVersions } from '../packages/cli/src/codemods'
+import { DATABASE_DRIVERS, RENDERING_MODES, getAppBlueprint, listAppBlueprints, usesDatabaseContainer } from '../packages/create-app/src/blueprints'
 import { parseChangeset } from './smoke/core-semver-audit'
 import { manifestAtRev, repoRoot, versionOf } from './workspace-packages'
 
@@ -95,6 +96,21 @@ async function loadTemplate(name: string): Promise<string> {
   return readFile(join(repoRoot, TEMPLATE_DIR, name), 'utf8')
 }
 
+/**
+ * Every text file of a skill, POSIX paths relative to it. Dotfiles are left out:
+ * a `.DS_Store` on a maintainer's disk is not part of the skill.
+ */
+async function skillFiles(dir: string, prefix = ''): Promise<string[]> {
+  const found: string[] = []
+  for (const entry of await readdir(join(dir, prefix), { withFileTypes: true })) {
+    if (entry.name.startsWith('.')) continue
+    const path = prefix ? `${prefix}/${entry.name}` : entry.name
+    if (entry.isDirectory()) found.push(...(await skillFiles(dir, path)))
+    else if (entry.isFile()) found.push(path)
+  }
+  return found
+}
+
 /** Every file of the payload, fully rendered. */
 export async function renderCatalog(): Promise<RenderedFile[]> {
   const ctx = await readContext()
@@ -121,8 +137,15 @@ export async function renderCatalog(): Promise<RenderedFile[]> {
   const skillsDir = join(repoRoot, TEMPLATE_DIR, 'skills')
   for (const entry of await readdir(skillsDir, { withFileTypes: true })) {
     if (!entry.isDirectory()) continue
-    const skillFile = join(skillsDir, entry.name, 'SKILL.md')
-    add(`${pluginRoot}/skills/${entry.name}/SKILL.md`, substitute(await readFile(skillFile, 'utf8'), ctx))
+    const names = await skillFiles(join(skillsDir, entry.name))
+    if (!names.includes('SKILL.md')) {
+      throw new Error(`${TEMPLATE_DIR}/skills/${entry.name} has no SKILL.md`)
+    }
+    for (const name of names) {
+      const source = await readFile(join(skillsDir, entry.name, name), 'utf8')
+      // A skill's scripts and assets ship as written; only SKILL.md takes substitutions.
+      add(`${pluginRoot}/skills/${entry.name}/${name}`, name === 'SKILL.md' ? substitute(source, ctx) : source)
+    }
   }
 
   // LICENSE is copied, not templated: the published license can never
@@ -227,6 +250,84 @@ export function assertTargets(files: readonly RenderedFile[]): string[] {
           problems.push(`${file.path}: --target ${t} is not in AGENT_TARGETS`)
         }
       }
+    }
+  }
+  return problems
+}
+
+const SETUP_OPTIONS = 'plugins/guren/skills/guren-new-app/assets/setup-options.json'
+const SETUP_SCRIPT = 'plugins/guren/skills/guren-new-app/scripts/setup.ts'
+const QUOTED_FLAG_RE = /'--([a-z][a-z-]*)'/gu
+const HELP_FLAG_RE = /^\s*(?:-[a-z],\s+)?--([a-z][a-z-]*)\s/gmu
+
+function createAppHelp(): string | undefined {
+  const run = Bun.spawnSync([process.execPath, 'packages/create-app/src/cli.ts', '--help'], {
+    cwd: repoRoot,
+    env: { ...process.env, NO_COLOR: '1' },
+  })
+  return run.success ? run.stdout.toString() : undefined
+}
+
+function setDifference(label: string, actual: readonly string[], expected: readonly string[]): string[] {
+  const missing = expected.filter((value) => !actual.includes(value))
+  const extra = actual.filter((value) => !expected.includes(value))
+  return [
+    ...(missing.length > 0 ? [`${SETUP_OPTIONS}: ${label} lacks ${missing.join(', ')}, which create-guren-app offers`] : []),
+    ...(extra.length > 0 ? [`${SETUP_OPTIONS}: ${label} offers ${extra.join(', ')}, which create-guren-app does not`] : []),
+  ]
+}
+
+/**
+ * The setup page restates create-guren-app's choices, since a plugin cannot import the
+ * scaffolder: its option lists are held to the scaffolder's own, and every quoted `--flag`
+ * of the script (the words of the command it prints) to `create-guren-app --help`.
+ * `readHelp` is injectable for the tests; a help text that could not be read is a problem.
+ */
+export function assertSetupOptions(files: readonly RenderedFile[], readHelp: () => string | undefined = createAppHelp): string[] {
+  const optionsFile = files.find((f) => f.path === SETUP_OPTIONS)
+  const script = files.find((f) => f.path === SETUP_SCRIPT)
+  if (!optionsFile || !script) return [`${optionsFile ? SETUP_SCRIPT : SETUP_OPTIONS} was not rendered`]
+
+  type Entry = { value: string; pages?: boolean; auth?: string; container?: boolean }
+  let options: Record<'blueprints' | 'databases' | 'modes' | 'agents', Entry[]>
+  try {
+    options = JSON.parse(optionsFile.content) as typeof options
+  } catch (error) {
+    return [`${SETUP_OPTIONS} is not valid JSON: ${(error as Error).message}`]
+  }
+  const values = (list: Entry[] | undefined): string[] => (list ?? []).map((entry) => entry.value)
+  const known = new Set<string>(listAppBlueprints())
+
+  const problems = [
+    ...setDifference('blueprints', values(options.blueprints), listAppBlueprints()),
+    ...setDifference('databases', values(options.databases), DATABASE_DRIVERS),
+    ...setDifference('modes', values(options.modes), RENDERING_MODES),
+    ...setDifference('agents', values(options.agents), AGENT_TARGETS),
+  ]
+  for (const entry of options.blueprints ?? []) {
+    if (!known.has(entry.value)) continue
+    const blueprint = getAppBlueprint(entry.value)
+    // The order create-guren-app judges `--auth` in: a starter that ships auth, then one with no pages.
+    const auth = blueprint.includesAuth ? 'included' : blueprint.apiOnly ? 'unavailable' : 'optional'
+    if (entry.pages !== !blueprint.apiOnly) problems.push(`${SETUP_OPTIONS}: blueprint ${entry.value} has pages: ${String(entry.pages)}, the scaffolder says ${String(!blueprint.apiOnly)}`)
+    if (entry.auth !== auth) problems.push(`${SETUP_OPTIONS}: blueprint ${entry.value} has auth: ${String(entry.auth)}, the scaffolder says ${auth}`)
+  }
+  for (const entry of options.databases ?? []) {
+    if (!(DATABASE_DRIVERS as readonly string[]).includes(entry.value)) continue
+    const container = usesDatabaseContainer(entry.value as (typeof DATABASE_DRIVERS)[number])
+    if (entry.container !== container) problems.push(`${SETUP_OPTIONS}: database ${entry.value} has container: ${String(entry.container)}, the scaffolder says ${String(container)}`)
+  }
+
+  const flags = [...script.content.matchAll(QUOTED_FLAG_RE)].map((match) => match[1] ?? '')
+  const help = flags.length > 0 ? readHelp() : undefined
+  if (flags.length === 0) {
+    problems.push(`${SETUP_SCRIPT}: no quoted --flag found, so its command was not checked`)
+  } else if (help === undefined) {
+    problems.push('could not read `create-guren-app --help`, so the setup page\'s flags were not checked')
+  } else {
+    const declared = new Set([...help.matchAll(HELP_FLAG_RE)].map((match) => match[1] ?? ''))
+    for (const flag of new Set(flags)) {
+      if (!declared.has(flag)) problems.push(`${SETUP_SCRIPT}: prints \`create-guren-app --${flag}\`, which its --help does not list`)
     }
   }
   return problems
@@ -478,6 +579,7 @@ export async function auditRenderedFiles(files: readonly RenderedFile[]): Promis
   return [
     ...(await assertCommandsAndFlags(files)),
     ...assertTargets(files),
+    ...assertSetupOptions(files),
     ...(await assertMinCli()),
     ...(await assertPortableManifest(files)),
   ]

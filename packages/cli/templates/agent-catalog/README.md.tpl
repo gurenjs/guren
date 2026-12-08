@@ -34,7 +34,9 @@ repository directly.
 Two skills that get you *to* a Guren app and *into* its harness:
 
 - **`guren-new-app`** — explains Guren to an agent that has never seen it,
-  scaffolds an app with `bunx create-guren-app`, and hands off.
+  scaffolds an app with `bunx create-guren-app`, and hands off. Where the
+  client can show a local page beside the chat, you pick the starter, the
+  database and the agents on a setup page instead of answering in text.
 - **`guren-harness`** — installs the app's own agent harness with
   `bunx guren agent:init --target <agents>` and explains the
   `guren context` → edit → `guren check` → `guren audit` loop.
