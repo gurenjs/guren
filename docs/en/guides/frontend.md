@@ -246,6 +246,8 @@ guren({
 })
 ```
 
+The copies are made from the files on disk once every plugin has written them. A build also deletes a `.br` or `.gz` left beside a file it writes but no longer compresses, which matters when `build.emptyOutDir` is off; with `precompress: false` it deletes all of them beside the files it writes.
+
 The deploy plugins for Cloudflare, Vercel, Lambda and Amplify leave the copies out of what they upload, because those CDNs compress responses themselves.
 
 ### Module preloading

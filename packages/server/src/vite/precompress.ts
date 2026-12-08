@@ -1,4 +1,4 @@
-import { writeFile } from 'node:fs/promises'
+import { lstat, readFile, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import { brotliCompress, constants, gzip } from 'node:zlib'
@@ -19,64 +19,84 @@ export const PRECOMPRESS_MIN_BYTES = 1024
 /** The suffixes `serveStatic({ precompressed })` looks for, in the order it prefers them. */
 export const PRECOMPRESSED_SUFFIXES = ['.br', '.gz'] as const
 
-export interface PrecompressItem {
-  fileName: string
-  type: 'chunk' | 'asset'
-  code?: string
-  source?: string | Uint8Array
+function normalize(fileName: string): string {
+  return fileName.replace(/\\/gu, '/')
 }
 
-/** The emitted files worth a `.br`/`.gz` sibling: compressible, large enough, and not Vite's own bookkeeping. */
-export function precompressCandidates(items: readonly PrecompressItem[]): { fileName: string; bytes: Uint8Array }[] {
-  const encoder = new TextEncoder()
-  const candidates: { fileName: string; bytes: Uint8Array }[] = []
+/** The emitted file names worth a `.br`/`.gz` sibling by name: compressible, and not Vite's own bookkeeping. */
+export function precompressCandidates(fileNames: readonly string[]): string[] {
+  return fileNames
+    .map(normalize)
+    .filter((fileName) => !fileName.startsWith('.vite/') && COMPRESSIBLE_EXTENSIONS.has(path.posix.extname(fileName).toLowerCase()))
+}
 
-  for (const item of items) {
-    const fileName = item.fileName.replace(/\\/gu, '/')
-    if (fileName.startsWith('.vite/') || !COMPRESSIBLE_EXTENSIONS.has(path.posix.extname(fileName).toLowerCase())) {
-      continue
-    }
-    const content = item.type === 'chunk' ? item.code : item.source
-    if (content === undefined) {
-      continue
-    }
-    const bytes = typeof content === 'string' ? encoder.encode(content) : content
-    if (bytes.byteLength >= PRECOMPRESS_MIN_BYTES) {
-      candidates.push({ fileName, bytes })
-    }
+async function readWritten(file: string): Promise<Buffer | undefined> {
+  try {
+    return await readFile(file)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
+    throw error
   }
-
-  return candidates
 }
 
 /**
- * Writes `<file>.br` and `<file>.gz` beside each candidate in `outDir`, skipping
- * an encoding that does not come out smaller. Returns the paths written,
- * relative to `outDir`. Runs once per production build, so it spends the time
- * on the highest levels.
+ * Encodes the emitted files as they are on disk, keeping each encoding that
+ * comes out smaller, then removes every other `.br`/`.gz` beside an emitted file:
+ * a leftover from an earlier build must not be served for new bytes. Siblings of
+ * files this build did not emit are left alone. Paths are relative to `outDir`.
  */
-export async function writePrecompressedSiblings(outDir: string, items: readonly PrecompressItem[]): Promise<string[]> {
-  const written: string[] = []
+export async function syncPrecompressedSiblings(
+  outDir: string,
+  emitted: readonly string[],
+  options: { compress: boolean },
+): Promise<{ written: string[]; removed: string[] }> {
+  const fileNames = emitted.map(normalize)
+  const emittedSet = new Set(fileNames)
+  const written = new Set<string>()
+  const removed: string[] = []
 
-  await Promise.all(
-    precompressCandidates(items).map(async ({ fileName, bytes }) => {
-      const [br, gz] = await Promise.all([
-        brotli(bytes, {
-          params: {
-            [constants.BROTLI_PARAM_QUALITY]: constants.BROTLI_MAX_QUALITY,
-            [constants.BROTLI_PARAM_SIZE_HINT]: bytes.byteLength,
-          },
-        }),
-        gzipAsync(bytes, { level: constants.Z_BEST_COMPRESSION }),
-      ])
-      for (const [suffix, encoded] of [['.br', br], ['.gz', gz]] as const) {
-        if (encoded.byteLength < bytes.byteLength) {
-          await writeFile(path.join(outDir, `${fileName}${suffix}`), encoded)
-          written.push(`${fileName}${suffix}`)
+  if (options.compress) {
+    await Promise.all(
+      precompressCandidates(fileNames).map(async (fileName) => {
+        const bytes = await readWritten(path.join(outDir, fileName))
+        if (!bytes || bytes.byteLength < PRECOMPRESS_MIN_BYTES) return
+        const [br, gz] = await Promise.all([
+          brotli(bytes, {
+            params: {
+              [constants.BROTLI_PARAM_QUALITY]: constants.BROTLI_MAX_QUALITY,
+              [constants.BROTLI_PARAM_SIZE_HINT]: bytes.byteLength,
+            },
+          }),
+          gzipAsync(bytes, { level: constants.Z_BEST_COMPRESSION }),
+        ])
+        for (const [suffix, encoded] of [['.br', br], ['.gz', gz]] as const) {
+          if (encoded.byteLength < bytes.byteLength) {
+            await writeFile(path.join(outDir, `${fileName}${suffix}`), encoded)
+            written.add(`${fileName}${suffix}`)
+          }
         }
-      }
-    }),
-  )
+      }),
+    )
+  }
 
-  return written.sort()
+  for (const fileName of fileNames) {
+    for (const suffix of PRECOMPRESSED_SUFFIXES) {
+      const sibling = `${fileName}${suffix}`
+      if (written.has(sibling) || emittedSet.has(sibling)) continue
+      const file = path.join(outDir, sibling)
+      const present = await lstat(file).then(
+        () => true,
+        (error: NodeJS.ErrnoException) => {
+          if (error.code === 'ENOENT') return false
+          throw error
+        },
+      )
+      if (present) {
+        await rm(file, { force: true })
+        removed.push(sibling)
+      }
+    }
+  }
+
+  return { written: [...written].sort(), removed: removed.sort() }
 }

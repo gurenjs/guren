@@ -17,7 +17,7 @@ import {
   type GurenMcpAppOptions,
   type McpAppBuildContext,
 } from './mcp-app'
-import { writePrecompressedSiblings, type PrecompressItem } from './precompress'
+import { syncPrecompressedSiblings } from './precompress'
 
 export interface GurenVitePluginOptions {
   /** Alias prefix for application imports such as `@/.guren/routes.gen` (defaults to `@`). */
@@ -116,7 +116,8 @@ export function gurenVitePlugin(options: GurenVitePluginOptions = {}) {
   const resolved = { ...defaultOptions, ...options }
   let prototype: ResolvedPrototype | undefined
   let mcpApp: ResolvedMcpApp | undefined
-  let precompressDir: string | undefined
+  let clientOutDir: string | undefined
+  let emittedToClient: string[] | undefined
 
   return {
     name: 'guren:vite-config',
@@ -137,10 +138,8 @@ export function gurenVitePlugin(options: GurenVitePluginOptions = {}) {
     },
     configResolved(config: Record<string, any>) {
       const clientBuild = config.command === 'build' && !config.build?.ssr && !prototype && !mcpApp
-      precompressDir =
-        clientBuild && resolved.precompress
-          ? path.resolve(config.root ?? process.cwd(), config.build?.outDir ?? resolved.outDir)
-          : undefined
+      clientOutDir = clientBuild ? path.resolve(config.root ?? process.cwd(), config.build?.outDir ?? resolved.outDir) : undefined
+      emittedToClient = undefined
       if (prototype) {
         prototype.outDir = path.resolve(config.root ?? prototype.root, config.build?.outDir ?? prototype.outDir)
       }
@@ -175,6 +174,12 @@ export function gurenVitePlugin(options: GurenVitePluginOptions = {}) {
       },
     },
     async closeBundle() {
+      // After every plugin's writeBundle, so the files read here are the ones on disk.
+      const emitted = emittedToClient
+      emittedToClient = undefined
+      if (clientOutDir && emitted) {
+        await syncPrecompressedSiblings(clientOutDir, emitted, { compress: resolved.precompress })
+      }
       const driver = mcpApp
       if (!driver || driver.page) return
       await runMcpAppBuild({
@@ -205,12 +210,12 @@ export function gurenVitePlugin(options: GurenVitePluginOptions = {}) {
         })
       }
     },
-    async writeBundle(outputOptions?: { dir?: string }, bundle?: Record<string, PrecompressItem>) {
+    writeBundle(outputOptions?: { dir?: string }, bundle?: Record<string, { fileName: string }>) {
       if (prototype) finishPrototypeBuild(prototype)
       // A builder run can hand this one instance the SSR environment's output too.
-      const dir = outputOptions?.dir === undefined ? precompressDir : path.resolve(outputOptions.dir)
-      if (precompressDir && bundle && dir === precompressDir) {
-        await writePrecompressedSiblings(precompressDir, Object.values(bundle))
+      const dir = outputOptions?.dir === undefined ? clientOutDir : path.resolve(outputOptions.dir)
+      if (clientOutDir && bundle && dir === clientOutDir) {
+        emittedToClient = [...(emittedToClient ?? []), ...Object.values(bundle).map((item) => item.fileName)]
       }
     },
   }
