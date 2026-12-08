@@ -15,7 +15,7 @@ export interface DevMcpCliApi {
   }
 }
 
-/** Every path the Dev Center reads; a CLI that does not know one answers it with 404. The status path is RFC 0041 M3's. */
+/** Every path the Dev Center reads; a CLI that does not know one answers it with 404. The status path is RFC 0041 M3's, the walk's RFC 0040 §5's. */
 const DEV_CENTER_READ_PATHS = [
   '/_guren', '/_guren/', '/_guren/graph.json',
   '/_guren/plans.json', '/_guren/plans/:slug', '/_guren/plans/:slug/review', '/_guren/plans/:slug/evidence', '/_guren/plans/:slug/readiness/:decision',
@@ -24,6 +24,7 @@ const DEV_CENTER_READ_PATHS = [
   '/_guren/boards', '/_guren/boards.json', '/_guren/boards/:slug', '/_guren/boards/:slug/board.json', '/_guren/boards/:slug/status',
   '/_guren/inbox.json', '/_guren/inbox/line.json', '/_guren/inbox/remote.json',
   '/_guren/changes/:id', '/_guren/changes/:id/change.json', '/_guren/line', '/_guren/line.json', '/_guren/decisions.json',
+  '/_guren/walk/:slug', '/_guren/walk/:slug/walk.json', '/_guren/walk/:slug/site', '/_guren/walk/:slug/site/*',
 ]
 
 export const DEV_MCP_CLI_TOO_OLD =

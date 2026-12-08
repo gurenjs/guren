@@ -56,6 +56,7 @@ import {
   type PlanModel,
   type PlanFlowNode,
   type PlanRoute,
+  type PlanRowsSource,
   type PlanSideEffect,
 } from './schema'
 
@@ -210,6 +211,7 @@ export function validatePlan(plan: PlanDraft, app: PlanAppState): PlanCheckResul
   checkTriggers(plan, index, results)
   checkCommandBehaviours(plan, app, results)
   checkOrders(plan, results)
+  checkRows(plan, results)
   checkChangeConsistency(plan, results)
   checkEntryNames(plan, results)
   checkEnvDeclarations(plan, results)
@@ -294,6 +296,10 @@ const TITLES: Record<string, string> = {
   'plan:command-expect': 'Plan command behaviours',
   'plan:order-rows': 'Plan order expectations',
   'plan:order-given': 'Plan order expectations',
+  'plan:rows-source': 'Plan row expectations',
+  'plan:rows-fields': 'Plan row expectations',
+  'plan:rows-missing': 'Plan row expectations',
+  'plan:rows-given': 'Plan row expectations',
 }
 
 /** {@link TITLES} in Japanese, plus the keys that have no English title and print as the key itself. */
@@ -331,6 +337,10 @@ const TITLES_JA: Record<string, string> = {
   'plan:command-expect': 'コマンドの振る舞い',
   'plan:order-rows': '並び順の期待',
   'plan:order-given': '並び順の期待',
+  'plan:rows-source': '行の期待',
+  'plan:rows-fields': '行の期待',
+  'plan:rows-missing': '行の期待',
+  'plan:rows-given': '行の期待',
 }
 
 /** `result` with its Japanese replaced; `undefined` drops it, so the page falls back to the English. */
@@ -782,9 +792,46 @@ function checkCommandBehaviours(plan: PlanDraft, app: PlanAppState, results: Pla
 }
 
 /**
- * An `expect.order` (RFC 0046 §3) reads its rows from where the behaviour's target puts them: the
- * lines of a command's output, a prop of the page a route renders, or the JSON body of one that renders none.
+ * What `expect.order` and `expect.rows` refuse of a source alike (RFC 0046 §3, RFC 0047 §2): the rows
+ * are read from where the behaviour's target puts them, the lines of a command's output, a prop of
+ * the page a route renders, or the JSON body of one that renders none. `what` is the Japanese noun
+ * for what is read (並び or 行).
  */
+function rowsSourceProblems(
+  rows: PlanRowsSource,
+  behaviour: PlanAcceptance,
+  views: ReadonlyMap<string, PlanDraft['views'][number]>,
+  what: string,
+): Array<[string, string]> {
+  const problems: Array<[string, string]> = []
+  const command = behaviour.command !== undefined
+  const page = behaviour.expect.inertia
+  if ('lines' in rows) {
+    const { fields } = rows.lines
+    if (!command) problems.push(['reads its rows from printed lines, which only a console command writes; it requests a route.', `は出力の行から${what}を読みますが、行を出力するのはコンソールコマンドだけです。この振る舞いはルートをリクエストします。`])
+    const repeated = fields.find((field, index) => fields.indexOf(field) !== index)
+    if (repeated !== undefined) problems.push([`names the field "${repeated}" twice in its lines.`, `は、行のフィールド「${repeated}」を二度書いています。`])
+  } else if ('prop' in rows) {
+    const [first] = rows.prop.split('.')
+    const view = page === undefined ? undefined : views.get(page)
+    if (command) {
+      problems.push([`reads its rows from the prop "${rows.prop}", and a console command answers with printed lines.`, `は prop「${rows.prop}」から${what}を読みますが、コンソールコマンドが返すのは出力の行です。`])
+    } else if (page === undefined) {
+      problems.push([`reads its rows from the prop "${rows.prop}" and expects no page (expect.inertia), so nothing says which page holds it.`, `は prop「${rows.prop}」から${what}を読みますが、期待するページ (expect.inertia) がないため、どのページの prop かが決まりません。`])
+    } else if (view && !view.props.some((prop) => prop.name === first)) {
+      problems.push([`reads its rows from the prop "${rows.prop}", and the page "${view.page}" declares no prop "${first}".`, `は prop「${rows.prop}」から${what}を読みますが、ページ「${view.page}」に「${first}」という prop がありません。`])
+    }
+  } else if (command || page !== undefined) {
+    problems.push(
+      command
+        ? ['reads its rows from a JSON body, and a console command answers with printed lines.', `は JSON のボディから${what}を読みますが、コンソールコマンドが返すのは出力の行です。`]
+        : ['reads its rows from a JSON body and expects a page (expect.inertia), whose rows are a prop.', `は JSON のボディから${what}を読みますが、ページ (expect.inertia) を期待しています。ページの行は prop から読みます。`],
+    )
+  }
+  return problems
+}
+
+/** An `expect.order` (RFC 0046 §3): its source, and keys its lines hold, each once. */
 function checkOrders(plan: PlanDraft, results: PlanCheckResult[]): void {
   const views = new Map(plan.views.map((view) => [view.id, view]))
   for (const behaviour of plan.tasks.flatMap((task) => task.acceptance)) {
@@ -797,32 +844,12 @@ function checkOrders(plan: PlanDraft, results: PlanCheckResult[]): void {
         ja: { message: `振る舞い「${behaviour.id}」${ja}` },
       }))
     }
-    const command = behaviour.command !== undefined
-    const page = behaviour.expect.inertia
-
+    for (const [message, ja] of rowsSourceProblems(order.rows, behaviour, views, '並び')) fail(message, ja)
     if ('lines' in order.rows) {
       const { fields } = order.rows.lines
-      if (!command) fail('reads its rows from printed lines, which only a console command writes; it requests a route.', 'は出力の行から並びを読みますが、行を出力するのはコンソールコマンドだけです。この振る舞いはルートをリクエストします。')
-      const repeated = fields.find((field, index) => fields.indexOf(field) !== index)
-      if (repeated !== undefined) fail(`names the field "${repeated}" twice in its lines.`, `は、行のフィールド「${repeated}」を二度書いています。`)
       for (const { key } of order.by) {
         if (!fields.includes(key)) fail(`orders by "${key}", which is not one of the fields of its lines (${fields.join(', ')}).`, `は「${key}」で並べますが、行のフィールド (${fields.join('、')}) にありません。`)
       }
-    } else if ('prop' in order.rows) {
-      const [first] = order.rows.prop.split('.')
-      const view = page === undefined ? undefined : views.get(page)
-      if (command) {
-        fail(`reads its rows from the prop "${order.rows.prop}", and a console command answers with printed lines.`, `は prop「${order.rows.prop}」から並びを読みますが、コンソールコマンドが返すのは出力の行です。`)
-      } else if (page === undefined) {
-        fail(`reads its rows from the prop "${order.rows.prop}" and expects no page (expect.inertia), so nothing says which page holds it.`, `は prop「${order.rows.prop}」から並びを読みますが、期待するページ (expect.inertia) がないため、どのページの prop かが決まりません。`)
-      } else if (view && !view.props.some((prop) => prop.name === first)) {
-        fail(`reads its rows from the prop "${order.rows.prop}", and the page "${view.page}" declares no prop "${first}".`, `は prop「${order.rows.prop}」から並びを読みますが、ページ「${view.page}」に「${first}」という prop がありません。`)
-      }
-    } else if (command || page !== undefined) {
-      fail(
-        command ? 'reads its rows from a JSON body, and a console command answers with printed lines.' : 'reads its rows from a JSON body and expects a page (expect.inertia), whose rows are a prop.',
-        command ? 'は JSON のボディから並びを読みますが、コンソールコマンドが返すのは出力の行です。' : 'は JSON のボディから並びを読みますが、ページ (expect.inertia) を期待しています。ページの行は prop から読みます。',
-      )
     }
 
     const twice = order.by.find((entry, index) => order.by.findIndex((other) => other.key === entry.key) !== index)
@@ -840,6 +867,157 @@ function checkOrders(plan: PlanDraft, results: PlanCheckResult[]): void {
       }))
     }
   }
+}
+
+/** Keys in any order: two sources are one when they read the same rows. */
+function sameRowsSource(a: PlanRowsSource, b: PlanRowsSource): boolean {
+  const canonical = (value: unknown): string =>
+    Array.isArray(value)
+      ? `[${value.map(canonical).join(',')}]`
+      : value !== null && typeof value === 'object'
+        ? `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${canonical((value as Record<string, unknown>)[key])}`).join(',')}}`
+        : JSON.stringify(value)
+  return canonical(a) === canonical(b)
+}
+
+/** The character `splitLine()` in `@guren/testing` splits a printed line on, for each separator. */
+const LINE_SEPARATORS = { tab: '\t', comma: ',', space: ' ' } as const
+
+/** Whether every number in a parsed JSON value is finite: `1e309` parses as `Infinity`, which `assertRows()` refuses. */
+function finiteJson(value: unknown): boolean {
+  if (typeof value === 'number') return Number.isFinite(value)
+  if (Array.isArray(value)) return value.every(finiteJson)
+  if (value !== null && typeof value === 'object') return Object.values(value).every(finiteJson)
+  return true
+}
+
+function parsedJson(text: string): unknown {
+  try {
+    return JSON.parse(text)
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * An `expect.rows` (RFC 0047 §2): a source `assertRows()` can read for the behaviour's target, rows
+ * of names a literal can spell, a `missing` beside the database row it leaves out, and names the
+ * page's resource declares. Each entry holds one row, as an `expect.database` entry does.
+ */
+function checkRows(plan: PlanDraft, results: PlanCheckResult[]): void {
+  const views = new Map(plan.views.map((view) => [view.id, view]))
+  const resources = new Map(plan.resources.map((resource) => [resource.id, resource]))
+  for (const behaviour of plan.tasks.flatMap((task) => task.acceptance)) {
+    const entries = behaviour.expect.rows
+    if (entries === undefined) continue
+    const fail = (code: 'plan:rows-source' | 'plan:rows-fields' | 'plan:rows-missing', message: string, ja: string): void => {
+      results.push(finding(code, 'fail', `Behaviour "${behaviour.id}" ${message}`, {
+        elementId: behaviour.id,
+        section: 'acceptance',
+        ja: { message: `振る舞い「${behaviour.id}」${ja}` },
+      }))
+    }
+    if (behaviour.expect.redirect !== undefined) {
+      fail('plan:rows-source', 'expects rows and a redirect, and a redirect carries no rows.', 'は行と転送 (redirect) の両方を期待していますが、転送のレスポンスは行を持ちません。')
+    }
+    const status = behaviour.expect.status
+    if (status !== undefined && (status === 204 || status === 205 || (status >= 300 && status < 400))) {
+      fail('plan:rows-source', `expects rows and the status ${status}, and a response with that status carries no rows.`, `は行とステータス ${status} の両方を期待していますが、このステータスのレスポンスは行を持ちません。`)
+    }
+
+    const seen = new Set<string>()
+    for (const [position, entry] of entries.entries()) {
+      const label = `expect.rows[${position}]`
+      for (const [message, ja] of rowsSourceProblems(entry.rows, behaviour, views, '行')) {
+        const key = `${message}\u0000${ja}`
+        if (!seen.has(key)) fail('plan:rows-source', message, ja)
+        seen.add(key)
+      }
+      if (entry.has === undefined && entry.missing === undefined) {
+        fail('plan:rows-source', `states neither has nor missing in ${label}.`, `の ${label} には has も missing もありません。`)
+      }
+      for (const [side, row] of [['has', entry.has], ['missing', entry.missing]] as const) {
+        if (row === undefined) continue
+        const twice = row.find((pair, index) => row.findIndex((other) => other.name === pair.name) !== index)
+        if (twice) fail('plan:rows-source', `names "${twice.name}" twice in the ${side} of ${label}.`, `の ${label} の ${side} に「${twice.name}」が二度あります。`)
+        for (const pair of row) {
+          if (pair.name.split('.').includes('')) {
+            fail('plan:rows-source', `names "${pair.name}" in ${label}, a name with an empty segment, which assertRows() refuses.`, `の ${label} の「${pair.name}」は空の部分を含む名前で、assertRows() が受け付けません。`)
+          }
+          if (!finiteJson(parsedJson(pair.json))) {
+            fail('plan:rows-source', `gives "${pair.name}" in ${label} a number too large to read as one, which assertRows() refuses.`, `の ${label} の「${pair.name}」の値に、数として読めないほど大きい数があり、assertRows() が受け付けません。`)
+          }
+          if (pair.name.split('.').includes('__proto__')) {
+            fail('plan:rows-source', `names "${pair.name}" in ${label}, and a test cannot spell a __proto__ segment as a literal key.`, `の ${label} に「${pair.name}」がありますが、__proto__ を含む名前はテストのリテラルで書けません。`)
+          }
+          if ('lines' in entry.rows) {
+            const { fields } = entry.rows.lines
+            if (!fields.includes(pair.name)) {
+              fail('plan:rows-source', `names "${pair.name}" in ${label}, which is not one of the fields of its lines (${fields.join(', ')}).`, `の ${label} の「${pair.name}」は、行のフィールド (${fields.join('、')}) にありません。`)
+            } else if (typeof parsedJson(pair.json) !== 'string') {
+              fail('plan:rows-source', `gives "${pair.name}" in ${label} a value that is not a string, and a field of a printed line is one.`, `の ${label} の「${pair.name}」の値が文字列ではありません。出力の行のフィールドは文字列です。`)
+            } else if ((parsedJson(pair.json) as string).includes(LINE_SEPARATORS[entry.rows.lines.separator])) {
+              fail('plan:rows-source', `gives "${pair.name}" in ${label} a value holding the separator of its lines, which a field split from a line never holds.`, `の ${label} の「${pair.name}」の値に行の区切り文字が含まれていますが、行を区切って得たフィールドに区切り文字は残りません。`)
+            }
+          }
+        }
+      }
+      if (entry.missing !== undefined) {
+        const subsumed = entries.some(
+          (other) =>
+            other.has !== undefined &&
+            sameRowsSource(other.rows, entry.rows) &&
+            entry.missing!.every((pair) => other.has!.some((held) => held.name === pair.name && sameJsonValue(parsedJson(held.json), parsedJson(pair.json)))),
+        )
+        if (subsumed) {
+          fail('plan:rows-source', `expects the rows of ${label} to leave out a row that a has of the same source requires, which no response satisfies.`, `の ${label} が除くと書いた行は、同じ取り出し元の has が含むと書いた行に一致するので、どのレスポンスも満たせません。`)
+        }
+      }
+
+      if ('prop' in entry.rows && !entry.rows.prop.includes('.') && behaviour.expect.inertia !== undefined) {
+        const prop = views.get(behaviour.expect.inertia)?.props.find((candidate) => candidate.name === (entry.rows as { prop: string }).prop)
+        const resource = prop?.resource === undefined ? undefined : resources.get(prop.resource)
+        if (resource) {
+          const declared = resource.fields.map((field) => field.name)
+          for (const pair of [...(entry.has ?? []), ...(entry.missing ?? [])]) {
+            const [first] = pair.name.split('.')
+            if (!declared.includes(first)) {
+              fail('plan:rows-fields', `names "${pair.name}" in ${label}, and the resource "${resource.name}" of the prop "${prop!.name}" has no field "${first}" (${declared.join(', ')}).`, `の ${label} の「${pair.name}」について、prop「${prop!.name}」のリソース「${resource.name}」には「${first}」というフィールドがありません (${declared.join('、')})。`)
+            }
+          }
+        }
+      }
+    }
+
+    if (entries.some((entry) => entry.missing !== undefined) && !(behaviour.expect.database ?? []).some((entry) => (entry.has ?? []).length > 0)) {
+      fail('plan:rows-missing', 'expects rows to be left out and states no database row with has, so its test passes whether or not that row was ever created.', 'は行が除かれることを期待していますが、has を持つ expect.database がないため、その行がそもそも作られなくてもテストが通ります。')
+    }
+
+    if (behaviour.given.length === 0) {
+      results.push(finding('plan:rows-given', 'warn', `Behaviour "${behaviour.id}" expects rows and gives no setup; a test can only show which rows are listed on rows it created.`, {
+        elementId: behaviour.id,
+        section: 'acceptance',
+        suggestion: 'Give the rows the test creates: one that stays listed beside each one left out, and fewer than a page of the list.',
+        ja: {
+          message: `振る舞い「${behaviour.id}」は行を期待していますが、準備 (given) がありません。どの行が表示されるかは、テストが作った行で初めて確かめられます。`,
+          suggestion: 'テストが作る行を書いてください。除かれる行ごとに表示されたままの行を添え、一覧の 1 ページに収まる件数にします。',
+        },
+      }))
+    }
+  }
+}
+
+/** JSON values compared as `assertRows()` compares them: object keys in any order, nothing coerced. */
+function sameJsonValue(a: unknown, b: unknown): boolean {
+  if (a === b) return true
+  if (Array.isArray(a) || Array.isArray(b)) {
+    return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((item, index) => sameJsonValue(item, b[index]))
+  }
+  if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return false
+  const left = a as Record<string, unknown>
+  const right = b as Record<string, unknown>
+  const keys = Object.keys(left)
+  return keys.length === Object.keys(right).length && keys.every((key) => Object.hasOwn(right, key) && sameJsonValue(left[key], right[key]))
 }
 
 function checkFlows(plan: PlanDraft, index: PlanIndex, results: PlanCheckResult[]): void {

@@ -14,7 +14,7 @@ import type { CallExpression, Node, Statement } from '@babel/types'
 
 import { canonicalSyntax, walk } from '../ast-walk'
 import { cliEntry } from '../cli-entry'
-import { NON_SOURCE_DIR_NAMES, TEST_FILE_PATTERN } from '../discovery'
+import { isBuildOutputPath, NON_SOURCE_DIR_NAMES, TEST_FILE_PATTERN } from '../discovery'
 import { ParseCache, parseSourceFile } from '../parse-cache'
 import { acceptanceStatus, alreadyHoldingIds, bracketedTokens, planAcceptanceIds, SKELETON_BOOT_FAILED } from '../plan/acceptance-status'
 import { behaviourRequestsHold, judgeBehaviourRequests } from '../plan/behaviour-requests'
@@ -103,7 +103,7 @@ export function changeBehaviours(derivation: PlanTaskDerivation, tasks: readonly
 /** A test file `plan:verify` would select: the suffix `discoverTestFiles()` reads, in no dot or non-source directory. */
 function isDiscoveredTest(path: string): boolean {
   const segments = path.split('/')
-  return TEST_FILE_PATTERN.test(path) && segments.every((segment, index) => !segment.startsWith('.') && (index === segments.length - 1 || !NON_SOURCE_DIR_NAMES.has(segment)))
+  return TEST_FILE_PATTERN.test(path) && !isBuildOutputPath(path) && segments.every((segment, index) => !segment.startsWith('.') && (index === segments.length - 1 || !NON_SOURCE_DIR_NAMES.has(segment)))
 }
 
 // A commit holding source beside its test was squashed: the test never ran without its implementation.

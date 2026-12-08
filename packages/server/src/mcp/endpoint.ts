@@ -18,10 +18,15 @@ const DEV_CENTER_FEEDBACK_PATH = /^\/_guren\/plans\/[^/]+\/feedback$/
 export const DEV_CENTER_BOARD_OPS_ROUTE = '/_guren/boards/:slug/ops'
 const DEV_CENTER_BOARD_OPS_PATH = /^\/_guren\/boards\/[^/]+\/ops$/
 
+/** Where the Dev Center's walk page builds a plan's prototype (RFC 0040 §5), which runs the application's Vite config. */
+export const DEV_CENTER_WALK_BUILD_ROUTE = '/_guren/walk/:slug/build'
+const DEV_CENTER_WALK_BUILD_PATH = /^\/_guren\/walk\/[^/]+\/build$/
+
 /** The Dev Center's write routes with what each refuses another origin with. No other Dev Center page route takes a POST without a token. */
 export const DEV_CENTER_WRITE_ROUTES = [
   { route: DEV_CENTER_FEEDBACK_ROUTE, refusal: 'Feedback is accepted from the Dev Center page only.' },
   { route: DEV_CENTER_BOARD_OPS_ROUTE, refusal: 'Board edits are accepted from the Dev Center page only.' },
+  { route: DEV_CENTER_WALK_BUILD_ROUTE, refusal: 'A walk is built from the Dev Center page only.' },
 ] as const
 
 /**
@@ -34,6 +39,7 @@ export function devCenterWriteRoute(path: string): string | undefined {
   if (!isMcpEndpointEnabled()) return undefined
   if (DEV_CENTER_FEEDBACK_PATH.test(path)) return DEV_CENTER_FEEDBACK_ROUTE
   if (DEV_CENTER_BOARD_OPS_PATH.test(path)) return DEV_CENTER_BOARD_OPS_ROUTE
+  if (DEV_CENTER_WALK_BUILD_PATH.test(path)) return DEV_CENTER_WALK_BUILD_ROUTE
   return undefined
 }
 

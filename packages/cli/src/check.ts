@@ -72,7 +72,7 @@ import { isMcpSkillInput } from './mcp-skills'
 import { checkMcpSkills } from './mcp-skills-check'
 import { runSpecCheck } from './spec-check'
 import { checkPlans, isPlanInput } from './plan-check'
-import { changesSource, getChangedFiles } from './changed-files'
+import { changesSource, getChangedFilesFromBase } from './changed-files'
 import { check, formatFixCommand, routesCommandFix, type CheckFix, type CheckResult, type CheckReport, type CheckStatus } from './check-result'
 
 export type { CheckStatus, CheckResult, CheckReport }
@@ -451,7 +451,9 @@ async function collectCheckReport(options: RunCheckOptions): Promise<CheckReport
   const checks: CheckResult[] = []
   const cache = new ParseCache()
 
-  const changedFiles = options.changedFiles !== undefined ? options.changedFiles : options.changed ? await getChangedFiles(cwd) : null
+  // Computed here only when no set was injected, and shared with the destructive-migration rule.
+  const fromBase = options.changedFiles === undefined && options.changed ? await getChangedFilesFromBase(cwd) : undefined
+  const changedFiles = options.changedFiles !== undefined ? options.changedFiles : options.changed ? (fromBase?.files ?? null) : null
   const filterChanged = (files: string[]): string[] =>
     changedFiles ? files.filter((f) => changedFiles.has(toPosixRelative(cwd, f))) : files
   // Whether any changed file could affect what the app's modules evaluate to:
@@ -817,7 +819,7 @@ async function collectCheckReport(options: RunCheckOptions): Promise<CheckReport
   // 10.8. Destructive migrations (RFC 0034 §3): the migrations not on the base branch yet,
   // whatever `--changed` says, since a historical drop that shipped is never the finding.
   if (runs('core')) {
-    checks.push(...(await checkDestructiveMigrations(cwd)))
+    checks.push(...(await checkDestructiveMigrations(cwd, fromBase !== undefined ? async () => fromBase : undefined)))
   }
 
   // 11. Check architecture boundaries (guren.arch.ts + derived module rules)

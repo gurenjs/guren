@@ -74,6 +74,14 @@ function rewrite(value: Loose, name: string, to: (old: Loose) => Loose): Loose {
   return Object.fromEntries(Object.entries(value).map(([key, child]) => [key, key === name ? to(child) : rewrite(child, name, to)]))
 }
 
+/** `plan` with the rows of its order and of every expected rows entry read from `rows`. */
+function withSource(plan: Loose, rows: Loose): Loose {
+  const copy = rewrite(plan, 'order', (old) => ({ ...old, rows }))
+  const expected = copy.tasks[0].acceptance[0].expect
+  expected.rows = expected.rows.map((entry: Loose) => ({ ...entry, rows }))
+  return copy
+}
+
 /**
  * The rich plan, then the same plan once per branch a single document cannot take
  * twice: a change is one kind, and a data migration says `reason` or `description`.
@@ -102,7 +110,10 @@ function everyBranch(): Loose[] {
   plan.sideEffects[0].triggeredBy = ['action.comments.store']
   plan.tasks[0].acceptance[0].expect.exitCode = 0
   plan.tasks[0].acceptance[0].expect.order = { rows: { prop: 'comments' }, by: [{ key: 'id', direction: 'asc', as: 'number' }] }
-  plan.planVersion = 5
+  plan.tasks[0].acceptance[0].expect.rows = [
+    { rows: { prop: 'comments' }, has: [{ name: 'body', json: '"Still here"' }], missing: [{ name: 'body', json: '"Spam"' }] },
+  ]
+  plan.planVersion = 6
   plan.screens = 'first'
   plan.providers = [{ id: 'provider.jobs', change: { kind: 'add' }, className: 'JobsProvider', purpose: 'Registers the queue jobs.' }]
   plan.config = [{ id: 'config.queue', change: { kind: 'add' }, name: 'queue' }]
@@ -129,8 +140,8 @@ function everyBranch(): Loose[] {
     plan,
     rewrite(plan, 'change', () => ({ kind: 'rename', from: 'Before' })),
     rewrite(plan, 'change', () => ({ kind: 'drop', reason: 'Unused.' })),
-    rewrite(plan, 'order', (old) => ({ ...old, rows: { lines: { separator: 'tab', fields: ['id', 'title'] } } })),
-    rewrite(plan, 'order', (old) => ({ ...old, rows: { json: 'data' } })),
+    withSource(plan, { lines: { separator: 'tab', fields: ['id', 'title'] } }),
+    withSource(plan, { json: 'data' }),
     rewrite(plan, 'acceptance', (old) => old.map(({ route: _route, ...behaviour }: Loose) => ({ ...behaviour, command: 'command.migrate' }))),
     rewrite(plan, 'dataMigration', (old) =>
       old.kind === 'none' ? { kind: 'manual', description: 'By hand.' } : { kind: 'none', reason: 'Nothing moves.' },
