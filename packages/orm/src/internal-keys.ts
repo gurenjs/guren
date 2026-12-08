@@ -37,3 +37,9 @@ export const PHYSICAL_DELETE = Symbol('guren.orm.physicalDelete')
 
 /** A static delete run inside the model's lifecycle, shared with SoftDeletes. */
 export const LIFECYCLE_DELETE = Symbol('guren.orm.lifecycleDelete')
+
+/**
+ * An adapter method saying whether independent reads may be in flight at once
+ * for these query options. An adapter without it is read one query at a time.
+ */
+export const CONCURRENT_READS = Symbol('guren.orm.concurrentReads')

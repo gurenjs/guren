@@ -6,7 +6,8 @@ import type {
 } from './relation-definitions'
 import * as relationLoading from './relation-loading'
 import { countByChunks, countOwnersPresent, distinctKeys, maxInListSize, relationCountPlan, resolveModelReference } from './relation-records'
-import { groupRelationPaths, loadRelationChildren } from './relation-tree'
+import { groupRelationPaths, loadRelationChildren, loadSiblings, parentKeysRead } from './relation-tree'
+import { readsMayOverlap } from './concurrent-reads'
 import { DrizzleAdapter } from './adapters/drizzle-adapter'
 import { applyAccessors, applyMutators } from './attributes'
 import type { AccessorDefinitions, MutatorDefinitions } from './attributes'
@@ -1422,9 +1423,10 @@ export abstract class Model<TRecord extends PlainObject = PlainObject> {
     }
 
     const relationList = normalizeRelations(relations)
-    for (const relationName of relationList) {
-      await this.loadRelationCountInto(records as Array<PlainObject>, relationName, queryOptions)
-    }
+    const together = this.loadRelationCountInto === Model.loadRelationCountInto
+      && this.siblingsMayOverlap(relationList, (name) => `${name}Count`, queryOptions)
+    await loadSiblings(records as Array<PlainObject>, relationList, together, (rows, relationName) =>
+      this.loadRelationCountInto(rows, relationName, queryOptions))
 
     return this[READ_TRANSFORMS](records) as Array<TRecordFor<T> & RelationCountPick<Names>>
   }
@@ -1485,9 +1487,43 @@ export abstract class Model<TRecord extends PlainObject = PlainObject> {
   ): Promise<void> {
     if (relationNames.length === 0) return
 
-    for (const [head, tails] of groupRelationPaths(relationNames)) {
-      await this.loadRelationLevel(records, head, tails, queryOptions, constraints, pathPrefix)
-    }
+    const groups = [...groupRelationPaths(relationNames)]
+    const together = this.usesOwnRelationLoaders()
+      && this.siblingsMayOverlap(groups.map(([head]) => head), (head) => head, queryOptions)
+    await loadSiblings(records, groups, together, (rows, [head, tails]) =>
+      this.loadRelationLevel(rows, head, tails, queryOptions, constraints, pathPrefix))
+  }
+
+  /** An override may read what an earlier sibling attached, so only the ORM's own loaders overlap. */
+  private static usesOwnRelationLoaders(): boolean {
+    return this.loadRelationsInto === Model.loadRelationsInto
+      && this.loadRelationLevel === Model.loadRelationLevel
+      && this.loadHasMany === Model.loadHasMany
+      && this.loadHasOne === Model.loadHasOne
+      && this.loadBelongsTo === Model.loadBelongsTo
+      && this.loadBelongsToMany === Model.loadBelongsToMany
+      && this.loadHasManyThrough === Model.loadHasManyThrough
+      && this.loadMorphMany === Model.loadMorphMany
+      && this.loadMorphTo === Model.loadMorphTo
+  }
+
+  /**
+   * Siblings that each write `writes(name)` on the parent rows may load together
+   * when the adapter allows it and no sibling reads a key another one writes: a
+   * loop would hand the later sibling the earlier one's value there.
+   */
+  private static siblingsMayOverlap(
+    names: readonly string[],
+    writes: (name: string) => string,
+    queryOptions?: ModelQueryOptions,
+  ): boolean {
+    if (names.length < 2 || !readsMayOverlap(this.getAdapter(), queryOptions)) return false
+    const written = names.map(writes)
+    return names.every((name, index) => {
+      const definition = this.getRelationDefinition(name)
+      if (!definition) return true
+      return parentKeysRead(definition).every((key) => written.every((other, at) => at === index || other !== key))
+    })
   }
 
   /**
