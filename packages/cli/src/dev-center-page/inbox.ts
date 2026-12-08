@@ -49,6 +49,8 @@ function itemCard(item: InboxItem, decide: DecisionsAvailability): HTMLElement {
   box.append(el('span', 'kind', KIND_LABEL[item.kind]), title, el('div', 'meta', item.detail))
   if (item.file) box.append(el('div', 'meta mono', item.file))
   if (item.external?.startsWith('https://')) box.append(link(item.external, 'Open on GitHub', 'meta'))
+  // The walk is the Dev Center's own path, never a link read from elsewhere.
+  if (item.walk?.startsWith('/_guren/walk/')) box.append(link(item.walk, 'Walk the screens', 'meta'))
   if (item.command) box.append(commandRow(item.command))
   if (item.issue !== undefined) box.append(...issueTriageLink(decide, item.issue))
   return box

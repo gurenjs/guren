@@ -1,0 +1,231 @@
+/**
+ * The walk of a screens-first plan in the Dev Center (RFC 0040 §5): `/_guren/walk/<slug>` frames the
+ * prototype this checkout builds under `.guren/dev-center/walk/<slug>/`, served beside the page at
+ * `site/`, so the page can read which Inertia component is open and save a comment against its view.
+ */
+
+import { existsSync } from 'node:fs'
+import { lstat, readFile, realpath, stat } from 'node:fs/promises'
+import { extname, join, sep } from 'node:path'
+
+import { findAppPackageBin } from './app-package-bin'
+import { cliEntry } from './cli-entry'
+import { DEV_CENTER_DIR, stateDir } from './dev-center-dir'
+import { walkSitePath, type WalkRoute } from './dev-center-links'
+import { locatePlan, NO_STORE, problem } from './dev-center-review'
+import { planHashOrNull } from './plan/identity'
+import { savedFeedbackFile } from './plan/saved-feedback'
+import { PROTOTYPE_FIXTURE_FILE } from './prototype-check'
+import { bunExecutable, runCaptured, type CapturedExec } from './subprocess'
+
+export const WALK_VERSION = 1
+
+export interface WalkView {
+  id: string
+  /** The page component, which Inertia reports as the open page's `component`. */
+  page: string
+  purpose: string
+}
+
+export type WalkBuild =
+  | { state: 'none' }
+  | { state: 'built'; builtAt: string }
+  | { state: 'failed'; at: string; output: string }
+
+export interface WalkReport {
+  schemaVersion: typeof WALK_VERSION
+  file: string
+  title: string
+  /** What the saved review is stamped with: a POST to the feedback route names it. */
+  planDigest: string
+  planHash: string | null
+  /** Why the plan has no walk: not screens first, or no prototype fixture to build with. */
+  refusal?: string
+  views: WalkView[]
+  /** The plan's GET routes with no parameter, where a walk can start: the app's own root may have no fixture entry. */
+  starts: string[]
+  build: WalkBuild
+  /** The build's base, which the frame opens. */
+  site: string
+  feedbackFile: string
+}
+
+/** The directory a walk is built into, app-relative: `stateDir()` makes `.guren/dev-center/` ignore itself. */
+export function walkBuildDir(slug: string): string {
+  return `${DEV_CENTER_DIR}/walk/${slug}`
+}
+
+// The output kept of a failed build: its tail, where Vite and the typecheck say what failed.
+const OUTPUT_TAIL = 4_000
+const CODEGEN_TIMEOUT_MS = 120_000
+const BUILD_TIMEOUT_MS = 300_000
+// A dev server's own mode and its Vite address would turn the build into a development one.
+const BUILD_UNSET = ['NODE_ENV', 'VITE_DEV_SERVER_URL']
+
+const CONTENT_TYPES: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json',
+  '.map': 'application/json',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.avif': 'image/avif',
+  '.ico': 'image/x-icon',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
+  '.ttf': 'font/ttf',
+  '.txt': 'text/plain; charset=utf-8',
+  '.wasm': 'application/wasm',
+}
+
+interface WalkState {
+  running?: Promise<WalkBuild>
+  failed?: { at: string; output: string }
+}
+
+export interface WalkOptions {
+  /** Runs codegen and the build, for tests. */
+  exec?: CapturedExec
+}
+
+/** What the page shows before and after a build; the plan's views come from the plan, never from the build. */
+async function walkReport(cwd: string, slug: string, state: WalkState): Promise<WalkReport> {
+  const located = await locatePlan(cwd, slug)
+  const plan = located.plan
+  const refusal = plan.screens !== 'first'
+    ? 'This plan does not order screens first, so it has no prototype to walk.'
+    : !existsSync(join(cwd, PROTOTYPE_FIXTURE_FILE)) ? `There is no prototype fixture (${PROTOTYPE_FIXTURE_FILE}) to build with: run bunx guren add prototype.` : undefined
+  return {
+    schemaVersion: WALK_VERSION,
+    file: located.file,
+    title: plan.title,
+    planDigest: located.digest,
+    planHash: planHashOrNull(plan),
+    ...(refusal ? { refusal } : {}),
+    views: plan.views.map((view) => ({ id: view.id, page: view.page, purpose: view.purpose })),
+    starts: [...new Set(plan.routes.filter((route) => route.method === 'GET' && route.change.kind !== 'drop' && !route.path.includes(':')).map((route) => route.path))],
+    build: await buildState(cwd, slug, state),
+    site: walkSitePath(slug),
+    feedbackFile: savedFeedbackFile(slug),
+  }
+}
+
+async function buildState(cwd: string, slug: string, state: WalkState): Promise<WalkBuild> {
+  const index = await stat(join(cwd, walkBuildDir(slug), 'index.html')).catch(() => undefined)
+  const builtAt = index?.isFile() ? index.mtime.toISOString() : undefined
+  if (state.failed && (builtAt === undefined || state.failed.at > builtAt)) return { state: 'failed', ...state.failed }
+  return builtAt === undefined ? { state: 'none' } : { state: 'built', builtAt }
+}
+
+function tail(text: string): string {
+  return text.length > OUTPUT_TAIL ? `…${text.slice(-OUTPUT_TAIL)}` : text
+}
+
+/** `.guren/dev-center/walk/<slug>/`, refused where a link stands in for a directory, as `stateDir()` refuses one above it. */
+async function buildDirectory(cwd: string, slug: string): Promise<string> {
+  const dir = await stateDir(cwd)
+  for (const path of [join(dir, 'walk'), join(dir, 'walk', slug)]) {
+    const info = await lstat(path).catch(() => undefined)
+    if (info?.isSymbolicLink()) throw new Error(`${path} is a symbolic link; a walk is built only into a directory of the checkout`)
+  }
+  return join(dir, 'walk', slug)
+}
+
+async function runBuild(cwd: string, slug: string, exec: CapturedExec): Promise<WalkBuild> {
+  const fail = (output: string): WalkBuild => ({ state: 'failed', at: new Date().toISOString(), output: tail(output.trim()) })
+  const vite = await findAppPackageBin(cwd, 'vite', 'vite')
+  if ('missing' in vite) return fail(`${vite.missing}, so the prototype cannot be built.`)
+  try {
+    await buildDirectory(cwd, slug)
+  } catch (error) {
+    return fail(error instanceof Error ? error.message : String(error))
+  }
+  const options = { processGroup: true, unset: BUILD_UNSET }
+  // The pages and routes the fixture imports are generated: a checkout whose dev server is not running has them stale.
+  const codegen = await exec([bunExecutable(), cliEntry(), 'codegen'], cwd, { ...options, timeoutMs: CODEGEN_TIMEOUT_MS })
+  if (codegen.timedOut || codegen.exitCode !== 0) return fail(`guren codegen ${codegen.timedOut ? 'timed out' : `exited with ${codegen.exitCode}`}:\n${codegen.stdout}${codegen.stderr}`)
+  const build = await exec(
+    [bunExecutable(), vite.bin, 'build', '--mode', 'prototype', '--base', walkSitePath(slug), '--outDir', walkBuildDir(slug), '--emptyOutDir'],
+    cwd,
+    { ...options, timeoutMs: BUILD_TIMEOUT_MS },
+  )
+  if (build.timedOut) return fail(`The build did not finish within ${BUILD_TIMEOUT_MS / 1000} s:\n${build.stdout}${build.stderr}`)
+  if (build.exitCode !== 0) return fail(`vite build exited with ${build.exitCode}:\n${build.stdout}${build.stderr}`)
+  const index = await stat(join(cwd, walkBuildDir(slug), 'index.html')).catch(() => undefined)
+  if (!index?.isFile()) return fail(`vite build wrote no index.html into ${walkBuildDir(slug)}: does the client entry pass \`prototype\` to startInertiaClient()?\n${build.stdout}${build.stderr}`)
+  return { state: 'built', builtAt: index.mtime.toISOString() }
+}
+
+/** The file below the build a site path names, or `undefined` for a path that leaves it or names no file. */
+async function siteFile(cwd: string, slug: string, encoded: string): Promise<string | undefined> {
+  let segments: string[]
+  try {
+    segments = encoded === '' ? [] : encoded.split('/').map((segment) => decodeURIComponent(segment))
+  } catch {
+    return undefined
+  }
+  if (segments.some((segment) => segment === '' || segment === '.' || segment === '..' || /[\\\0]/u.test(segment))) return undefined
+  const root = join(cwd, walkBuildDir(slug))
+  const realRoot = await realpath(root).catch(() => undefined)
+  if (realRoot === undefined) return undefined
+  const candidate = join(root, ...segments)
+  const info = await lstat(candidate).catch(() => undefined)
+  // The prototype client routes in the browser: a path with no file and no extension is one of its pages.
+  const path = info?.isFile() ? candidate : extname(segments.at(-1) ?? '') === '' ? join(root, 'index.html') : undefined
+  if (path === undefined) return undefined
+  const real = await realpath(path).catch(() => undefined)
+  return real !== undefined && real.startsWith(`${realRoot}${sep}`) ? real : undefined
+}
+
+async function serveSite(cwd: string, slug: string, encoded: string): Promise<Response> {
+  const file = await siteFile(cwd, slug, encoded)
+  if (file === undefined) return new Response('Not found', { status: 404, headers: NO_STORE })
+  return new Response(await readFile(file), {
+    headers: {
+      ...NO_STORE,
+      'Content-Type': CONTENT_TYPES[extname(file).toLowerCase()] ?? 'application/octet-stream',
+      // The walk page frames it from the same origin; nothing else may.
+      'Content-Security-Policy': "frame-ancestors 'self'",
+    },
+  })
+}
+
+/** The walk's JSON, its build and its static files; the page itself is the Dev Center shell. */
+export function createWalkHandler(cwd: string, options: WalkOptions = {}): (request: Request, route: WalkRoute) => Promise<Response> {
+  const exec = options.exec ?? runCaptured
+  const states = new Map<string, WalkState>()
+  const stateOf = (slug: string): WalkState => {
+    let state = states.get(slug)
+    if (!state) states.set(slug, state = {})
+    return state
+  }
+  return async (request, route) => {
+    const allowed = route.resource === 'build' ? 'POST' : 'GET'
+    if (request.method !== allowed && !(allowed === 'GET' && request.method === 'HEAD')) {
+      return new Response('Method not allowed', { status: 405, headers: { ...NO_STORE, Allow: allowed } })
+    }
+    try {
+      if (route.resource === 'site') return await serveSite(cwd, route.slug, route.file ?? '')
+      const state = stateOf(route.slug)
+      if (route.resource === 'json') return Response.json(await walkReport(cwd, route.slug, state), { headers: NO_STORE })
+      // Building runs the application's Vite config, so another site must not start one.
+      if (request.headers.get('origin') !== new URL(request.url).origin) return problem(403, 'origin', 'A walk is built from the Dev Center page only.')
+      const report = await walkReport(cwd, route.slug, state)
+      if (report.refusal) return problem(409, 'no-walk', report.refusal)
+      // One build per plan at a time: a second click waits for the first.
+      state.running ??= runBuild(cwd, route.slug, exec).finally(() => { state.running = undefined })
+      const build = await state.running
+      state.failed = build.state === 'failed' ? { at: build.at, output: build.output } : undefined
+      return Response.json({ ...report, build }, { headers: NO_STORE })
+    } catch (error) {
+      if (error instanceof Response) return error
+      return problem(503, 'read-failed', 'The plan could not be read.')
+    }
+  }
+}

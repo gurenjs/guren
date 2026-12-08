@@ -214,7 +214,7 @@ process, so plans, boards and the graph work. The runtime errors and the UI
 catalog's preview come from the running application: they stay unavailable at
 this address, and the Dev Center that `bun run dev` mounts on the app's own port
 shows them. It answers only a loopback peer, a loopback `Host` and a loopback
-`Origin`, takes its two writes only from its own origin, and refuses
+`Origin`, takes its writes only from its own origin, and refuses
 `NODE_ENV=production`.
 
 `--ensure` prints the address of the one running for the checkout, starting one
@@ -304,9 +304,27 @@ the next decision is yours.
 `.guren/plans/<slug>.feedback.json` as you make it. The plan page then counts
 the saved review and gives you the message to send the agent; `plan:revise`
 applies the file when it is run without `--feedback`. That route is one of the
-Dev Center's two writes; the other saves an edit to an event-storming board
-under `docs/boards/`. It takes the review document from the page's own origin,
-for the plan as it stands, and runs no command. Approving stays `plan:approve`.
+Dev Center's three writes; the others save an edit to an event-storming board
+under `docs/boards/` and build a walk (below). It takes the review document from
+the page's own origin, for the plan as it stands, and runs no command. Approving
+stays `plan:approve`.
+
+A plan with `"screens": "first"` also gets **Walk the screens**, on its plan page
+and on its inbox card while it waits for review. It opens `/_guren/walk/<slug>`,
+where **Build the prototype** runs `guren codegen` and then the app's own
+`vite build --mode prototype` into `.guren/dev-center/walk/<slug>/`, from this
+checkout's working tree, and shows the build's output when it fails. The build
+opens in a frame beside a comment box, starting at the plan's first GET route
+with no parameter, or at a path you type. The frame is served from the Dev
+Center's own origin, so the page reads which page component is open: the box
+names the plan view whose `page` it is, and **Save comment** adds your comment to
+that view in the saved review, after any comment it has, keeping its verdict and
+every other element. It reads the review again right before it writes, but a
+review page still open in another tab overwrites the file with its own copy when
+it next saves, so reload that tab first. The build runs the application's Vite
+config, so the route takes a request from the page's own origin only. The walk
+needs the prototype fixture (`guren add prototype`), and a plan whose slug is
+not a plain name of letters, digits, `-` and `_` has none.
 
 Where a decision is yours, the plan page offers a check for it: **Check
 plan:approve** on a draft or a plan edited after approval, **Check plan:close**

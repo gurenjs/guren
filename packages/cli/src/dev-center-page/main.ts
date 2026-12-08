@@ -1,7 +1,7 @@
 import type { GraphNode, GurenApplicationGraph, GraphResult } from '../application-graph'
 import type { PlanEvidence, StepBrowserEvidence, StepEvidence } from '../dev-center-evidence'
 import type { PlanReadiness } from '../dev-center-readiness'
-import { BOARDS_PAGE_PATH, boardSlugFromPath, changeRoute, LINE_PAGE_PATH, browserScreenshotPath, MCP_APPS_PAGE_PATH, planEvidencePath, planPagePath, planReadinessPath, planReviewPath, planSlugFromPath, savedReviewPrompt, UI_CATALOG_PAGE_PATH, type PlanDecision } from '../dev-center-links'
+import { BOARDS_PAGE_PATH, boardSlugFromPath, changeRoute, LINE_PAGE_PATH, browserScreenshotPath, MCP_APPS_PAGE_PATH, planEvidencePath, planPagePath, planReadinessPath, planReviewPath, planSlugFromPath, savedReviewPrompt, UI_CATALOG_PAGE_PATH, walkPagePath, walkRoute, type PlanDecision } from '../dev-center-links'
 import type { PlanOverview } from '../docs-viewer-plans'
 import { commandRow } from '../docs-viewer-page/dom'
 import type { RuntimeErrorResult } from '../runtime-errors'
@@ -14,6 +14,7 @@ import { planConfirmLink, readDecisions } from './decisions'
 import { loadLine } from './line'
 import { startMcpAppsPreview } from './mcp-apps'
 import { loadUiCatalog } from './ui'
+import { loadWalk } from './walk'
 import { attentionDecision, planAttention, sortPlans, STEP_TONE, stepRuntimeErrors, stepsByTask, verifiedCount, type DevCenterPlan, type PlanAttention } from './plans'
 
 function element<T extends HTMLElement>(id: string): T {
@@ -426,6 +427,11 @@ function reviewCard(plan: DevCenterPlan): HTMLElement {
   const link = text('a', 'Review this plan', 'g-btn g-btn-secondary') as HTMLAnchorElement
   link.href = planReviewPath(plan.slug)
   const parts: Node[] = [text('p', 'Mark each element and answer the open questions on the page plan:render wrote. Every change is saved for plan:revise to read.', 'meta'), link]
+  if (plan.screens) {
+    const walk = text('a', 'Walk the screens', 'g-btn g-btn-secondary') as HTMLAnchorElement
+    walk.href = walkPagePath(plan.slug)
+    parts.push(text('p', 'The plan builds its screens first: walk the prototype and comment on each screen before approving.', 'meta'), walk)
+  }
   const saved = plan.feedback
   if (saved) {
     parts.push(text('p', `Saved ${saved.savedAt}: ${saved.approved} approved, ${saved.changes} changes requested, ${saved.comments} commented, ${saved.answers} answered.`, 'meta mono'))
@@ -488,7 +494,16 @@ errorsButton.onclick = () => { void loadErrors() }
 const planPage = planSlugFromPath(location.pathname)
 const boardPage = boardSlugFromPath(location.pathname)
 const changePage = changeRoute(location.pathname)?.id
-if (location.pathname === LINE_PAGE_PATH) {
+const walkPage = walkRoute(location.pathname)
+if (walkPage?.resource === 'page') {
+  element('home').hidden = true
+  element('walk-view').hidden = false
+  document.title = 'Walk · Guren Dev Center'
+  const parts = { status: element('walk-status'), title: element('walk-title'), body: element('walk-body'), button: element<HTMLButtonElement>('refresh-walk') }
+  const following = {}
+  parts.button.onclick = () => { void loadWalk(walkPage.slug, parts, following) }
+  void loadWalk(walkPage.slug, parts, following)
+} else if (location.pathname === LINE_PAGE_PATH) {
   element('home').hidden = true
   element('line-view').hidden = false
   document.title = 'Line · Guren Dev Center'
