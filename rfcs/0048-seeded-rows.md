@@ -2,7 +2,10 @@
 
 **Author:** Guren contributors
 **Date:** 2026-12-09
-**Status:** Draft
+**Status:** Accepted (2026-12-09; the deciding maintainer explicitly approved
+the proposal and shortened the standard discussion period before
+implementation. The five open questions were decided with the acceptance; each
+decision is recorded under Open Questions.)
 
 ## Problem
 
@@ -164,12 +167,13 @@ approval, as the other §2 checks do.
 | --- | --- | --- |
 | `plan:seed-model` | fail | `model` names no element of `models` |
 | `plan:seed-row` | fail | an `as` repeats in one behaviour, or a ref names no earlier row |
-| `plan:seed-values` | fail | a value or ref names an attribute the model neither plans nor has in the app's schema; warn when the schema cannot be read |
+| `plan:seed-values` | fail | a value or ref names an attribute the model neither plans nor has in the app's schema, with the attribute's name suggested when the text is its SQL column name; warn when the schema cannot be read |
 | `plan:seed-required` | warn | a column the app's schema declares `NOT NULL` with no default is set by no value and no ref; the scaffold leaves it to an `unwritten()` call |
-| `plan:seed-actor` | warn | the actor names a row whose model is not the one the application signs in with |
+| `plan:seed-actor` | warn | the actor names a row whose model is not the model of the application's auth provider, read from the introspected manifest; nothing when that provider is `custom` or the application is not read |
 | `plan:order-given` | warn | (changed) with a seed, the rows of the ordered model are already in the expected order as listed, or no pair ties on a key before the last |
 | `plan:order-storage` | warn | the last deciding key of an order is the primary key ascending: a missing sort returns that order on SQLite (Problem) |
 | `plan:rows-missing` | fail | (changed) a `missing` row matches no seeded row, and no `expect.database` row of the behaviour has it after the request |
+| `plan:seed-model-unwaited` | warn | a route behaviour's task comes before a task that adds or alters a model the behaviour seeds (§4) |
 
 `plan:seed-required` reads the schema because a plan lists the columns it
 adds or changes, not every column a model has. The comments plan lists one
@@ -218,11 +222,14 @@ changes two existing rules:
 `acceptance.seed.model` is a reference in `plan/references.ts`, with these two
 consequences:
 
-- **Task placement.** A behaviour's task waits for every task that adds or
-  alters a model it seeds. A command behaviour that seeds `model.post` waits
-  for the task that adds `publishedAt`, which is the dependency RFC 0046
-  Open Question 1 left out. The `command-reads-unstated` note is then printed
-  only for a command behaviour with no seed.
+- **Task placement.** A command behaviour's task waits for every task that
+  adds or alters a model it seeds. A command behaviour that seeds
+  `model.post` waits for the task that adds `publishedAt`, which is the
+  dependency RFC 0046 Open Question 1 left out. The `command-reads-unstated`
+  note is then printed only for a command behaviour with no seed. A route
+  behaviour's seeds add no wait: its task already waits for its route's task.
+  Where it still comes before a task that writes a model it seeds, the
+  advisory `plan:seed-model-unwaited` says so (Open Question 5).
 - **Reach.** `REFERENCE_CARRIES_BEHAVIOUR['acceptance.seed.model']` is `false`.
   Inserting a row through a model checks nothing about the model, and a
   model that a verified behaviour only seeds must not be lifted to `verified`
@@ -263,6 +270,11 @@ On the evaluation repository with the release that carries M1 to M3:
 5. The sweep with the plan's tests (`sweep.py --plan-tests`) is run again with
    tests whose setup the scaffold wrote from the seeds. The count of versions
    a step separates is reported beside the count with hand-written setup.
+6. The storage-order probe of Problem is run on Postgres: rows with ids 8, 7,
+   9, selected with no `ORDER BY`, in a table scan and through an index on
+   another column. The result is recorded beside the SQLite one, and Open
+   Question 3 is opened again if a listed order that differs from the
+   expected one still returns the expected order there.
 
 ### Non-goals
 
@@ -273,9 +285,10 @@ On the evaluation repository with the release that carries M1 to M3:
   in the diff.
 - **Generated data.** RFC 0046 deferred property-based generation until
   `given` is structured. With a seed, the scaffold could insert the rows in
-  every order (6 for three rows, 24 for four). Open Question 3 asks whether to
-  add that loop. A library for generated data is not proposed.
+  every order (6 for three rows, 24 for four). That loop is not added (Open
+  Question 3), and neither is a library for generated data.
 - **Times relative to now** (Open Question 2).
+- **Attribute names in `expect.database`** (Open Question 1).
 - **Rows of a module's model.** A seed names a root model, as the scaffold
   writes root models only.
 
@@ -307,29 +320,61 @@ placement, no rows for `missing` to match.
 
 Additive. A plan without `seed` keeps its version and its hash. A plan that
 adds one moves to version 7 through `plan:revise`, which gives it a new hash
-and asks for its approval, as any revision does. The prompt gains a rule to
-state the rows a behaviour needs as `seed`, keeping `given` for what a row
-cannot say.
+and asks for its approval, as any revision does. The prompt gains two rules: state the
+rows a behaviour needs as `seed`, keeping `given` for what a row cannot say;
+and write a time as a fixed instant, far in the future or the past where the
+rule only compares it with now.
 
 ## Open Questions
 
-1. **Two spellings of a column.** A seed names attributes, `expect.database`
+1. ~~**Two spellings of a column.** A seed names attributes, `expect.database`
    names SQL columns. Is that acceptable, or should `expect.database` accept
-   attribute names in the same version?
-2. **Times relative to now.** Eight of the 30 say "tomorrow" or "an
-   hour ago". Fixed instants keep the runs deterministic and hold each rule
-   tested here. A relative form (`{ "name": "publishedAt", "fromNow": "P1D" }`)
+   attribute names in the same version?~~
+   **Decided 2026-12-09 by the maintainer: two spellings, and a suggestion.**
+   `expect.database` keeps SQL column names. It reads the table after the
+   request without the model, which is how it catches a write that goes
+   around the model, and a second spelling of an existing field is a change
+   of its own. `plan:seed-values` names the attribute when a seed uses a
+   column's SQL name (`published_at` suggests `publishedAt`), since copying
+   from `expect.database` is the likely mistake.
+2. ~~**Times relative to now.** Eight of the 30 say "tomorrow" or "an hour
+   ago". Fixed instants keep the runs deterministic and hold each rule tested
+   here. A relative form (`{ "name": "publishedAt", "fromNow": "P1D" }`)
    would keep the intent of a boundary near now and make the rows differ per
    run. Add it now, or on the first plan whose rule a fixed instant cannot
-   test?
-3. **Every insertion order.** On SQLite, the listed order already exposes a
+   test?~~
+   **Decided 2026-12-09 by the maintainer: on the first plan that needs one.**
+   Each of the eight rules compares a time with now, and a fixed instant far
+   in the future or the past tests it on every run with the same rows. The
+   prompt says so (Migration Path). A relative form is added when a plan's
+   rule is a distance from now ("within 24 hours"), which no fixed instant can
+   test.
+3. ~~**Every insertion order.** On SQLite, the listed order already exposes a
    missing sort for a key other than the primary key, and no order exposes it
    for the primary key. Should the scaffold still loop over every insertion
-   order, for databases whose storage order is not the rowid?
-4. **Which model is the actor's.** `plan:seed-actor` needs the model the
+   order, for databases whose storage order is not the rowid?~~
+   **Decided 2026-12-09 by the maintainer: not in this proposal.** On SQLite
+   the loop catches nothing the listed order and `plan:order-given` do not,
+   and it costs 6 to 24 fresh databases per behaviour and a more involved
+   skeleton. Postgres has not been measured; M4 runs the probe there
+   (How this is measured, item 6), and the question is opened again if a
+   listed order fails to expose a missing sort.
+4. ~~**Which model is the actor's.** `plan:seed-actor` needs the model the
    application signs in with. The introspected manifest's auth section names
    the user provider, and a plan read without the application cannot know it.
-   Is a warning only when the application is read enough?
-5. **Placement for route behaviours.** A route behaviour already waits for the
+   Is a warning only when the application is read enough?~~
+   **Decided 2026-12-09 by the maintainer: only when the manifest says.** The
+   auth section lists each provider with `kind` and, for `useModel()`, the
+   model's name. The check warns when that model is not the actor row's, and
+   says nothing for a `custom` provider or an application it did not read,
+   rather than guess from a model's name. The scaffold signs in with the row
+   either way, and a wrong model fails the test where it can be seen.
+5. ~~**Placement for route behaviours.** A route behaviour already waits for the
    task of its route. Should its seeds add waits too, which can only add
-   dependencies, or should only command behaviours read them?
+   dependencies, or should only command behaviours read them?~~
+   **Decided 2026-12-09 by the maintainer: command behaviours only, and an
+   advisory finding.** A route behaviour's task follows its route's task,
+   which usually follows the models the route reads. More waits widen the room
+   for the cycles RFC 0046 M2 met (`plan:command-model-unwaited`).
+   `plan:seed-model-unwaited` reports a route behaviour placed before a task
+   that writes a model it seeds, and waits are added if a real plan meets it.
