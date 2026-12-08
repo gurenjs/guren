@@ -110,7 +110,7 @@ Requests for one user may reach different instances, so nothing that must surviv
 
 ## Client IP and rate limits
 
-The server sees Amplify's own proxy as the peer of every request. On the default domain (production's `<app>.amplify.app` and each environment's own `amplify.app` URL), the client's address is the fourth entry from the end of `X-Forwarded-For`: the three after it are Amplify's proxies, and a value the client sends is added in front of it, so the client cannot move it. This was not measured on a custom domain or a deployment-specific URL: before relying on the setting there, send a request with an `X-Forwarded-For` header of your own and check that the app still finds your address fourth from the end.
+The server sees Amplify's own proxy as the peer of every request. On every hostname an environment answers on (its `amplify.app` URL, a custom domain, and each deployment's own URL), the client's address is the fourth entry from the end of `X-Forwarded-For`: the three after it are Amplify's proxies, and a value the client sends is added in front of it, so the client cannot move it.
 
 The login throttle that `guren add auth` generates reads `TRUST_PROXY_HOPS`. Set it to `4` on Amplify, as above. Without it, the throttle sees no client address and counts every attempt for an email together, so a few failed attempts lock that email out for everyone.
 
@@ -126,7 +126,7 @@ Never set `GUREN_ALLOW_UNVERIFIED_PEER` on Amplify. With no peer address, the de
 
 ## Hosts and HTTPS
 
-Production host authorization in `config/http.ts` admits only `APP_URL`'s hostname and answers any other `Host` with 403 (`/health` is exempt). An environment can also answer on a custom domain or a deployment-specific URL. List each hostname the app should serve explicitly:
+Production host authorization in `config/http.ts` admits only `APP_URL`'s hostname and answers any other `Host` with 403 (`/health` is exempt). An environment also answers on any custom domain you add, and every deployment gets its own URL (`https://<deployment-id>--<app>.amplify.app`, shown by `aws amplifygen3 deployment get`). The CDN replaces a client's `X-Forwarded-Host` with the hostname it was reached on, so a hostname you have not listed answers 403. A deployment URL changes with every deployment, so leave it unlisted, and list each custom domain the app should serve explicitly:
 
 ```ts
 : { allowedHosts: [`${new URL(env.APP_URL).hostname}:*`, 'www.example.com:*'], exclude }
