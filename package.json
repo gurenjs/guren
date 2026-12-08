@@ -89,6 +89,7 @@
     "db:down": "docker compose down",
     "db:logs": "docker compose logs -f postgres",
     "bench": "bun run ./scripts/benchmarks/run-benchmarks.ts",
+    "perf:baseline": "bun run ./scripts/benchmarks/perf-baseline.ts",
     "audit:vercel-build": "bun run ./scripts/smoke/vercel-build-audit.ts examples/blog"
   },
   "workspaces": [
