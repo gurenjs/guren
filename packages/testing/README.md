@@ -47,6 +47,22 @@ const http = await TestApp.fromApp(app)
 await http.get('/').assertOk()
 ```
 
+## Console commands and order
+
+`console()` runs a command through the kernel `src/console.ts` exports and keeps its exit code and printed lines. `assertOrdered()` checks a sort, on a command's lines or on a response's Inertia prop or JSON path, and a failure names the two rows that break it:
+
+```typescript
+import { kernel } from '../src/console.js'
+
+const result = await http.console(kernel, 'posts:scheduled')
+result.assertExitCode(0).assertOrdered({
+  rows: { lines: { separator: 'tab', fields: ['id', 'title', 'publishedAt'] } },
+  by: [{ key: 'publishedAt', direction: 'asc' }, { key: 'id', direction: 'asc', as: 'number' }],
+})
+
+await http.json().get('/posts/1').assertOrdered({ rows: { prop: 'comments' }, by: [{ key: 'id', direction: 'asc' }] })
+```
+
 ## Fakes
 
 Each one swaps a subsystem for an inspectable double, so a test asserts on what the app tried to do rather than on a side effect. `fakeEvent()`, `fakeMail()` and `fakeQueue()` are bound on the app with `app.container.fake()`, inside the test that needs them, and each binding wants the shape that subsystem resolves: the [testing guide](https://guren.dev/docs/guides/testing) gives the exact form for each, and the error you get when a fake is bound one level off.

@@ -52,6 +52,8 @@ export interface DocsViewerOpenPlan {
   approval?: { at: string; by?: string }
   /** The models it adds, alters or renames. */
   entities: string[]
+  /** The plan builds its screens first, so the Dev Center offers its walk (RFC 0040 §5). */
+  screens?: true
   steps: DocsViewerPlanStep[]
   waivers: Array<{ elementId: string; reason: string; at: string; by?: string }>
   /** `.guren/plans/<slug>.state.json`, the decision log or the saved review would not read. */
@@ -180,6 +182,7 @@ async function readViewerPlan(context: PlanReadContext, path: string, file: stri
         ? { approval: { at: standingRead.approval.approvedAt, ...(standingRead.approval.approvedBy ? { by: standingRead.approval.approvedBy } : {}) } }
         : {}),
       entities: touchedModels(plan as Plan).map((model) => model.name),
+      ...(plan.screens === 'first' ? { screens: true as const } : {}),
       steps,
       waivers: [...log.waivers.values()].map(({ elementId, reason: why, at, by }) => ({ elementId, reason: why, at, ...(by ? { by } : {}) })),
       ...(unreadable.length > 0 ? { unreadable } : {}),

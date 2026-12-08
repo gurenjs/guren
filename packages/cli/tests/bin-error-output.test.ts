@@ -213,4 +213,24 @@ describe('guren CLI error reporting', () => {
       await workspace.cleanup()
     }
   })
+
+  it('ends no usage line in whitespace, for root, subcommand and failure usage alike', async () => {
+    const workspace = await createTempWorkspace('guren-cli-bin-usage-trailing-')
+    try {
+      const runs = await Promise.all([
+        runBin(['--help'], workspace.dir),
+        runBin(['check', '--help'], workspace.dir),
+        runBin(['add', '--help'], workspace.dir),
+        runBin(['definitely-not-a-command'], workspace.dir),
+        runBin(['make:controller'], workspace.dir),
+      ])
+
+      for (const { stdout } of runs) {
+        expect(plainText(stdout)).toContain('USAGE guren')
+        expect(stripAnsi(stdout).split('\n').filter((line) => /\s$/u.test(line))).toEqual([])
+      }
+    } finally {
+      await workspace.cleanup()
+    }
+  })
 })

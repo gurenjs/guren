@@ -1,8 +1,9 @@
 import { consola } from 'consola'
 import { existsSync, readdirSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
-import { dirname, resolve } from 'node:path'
+import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { findAppPackageBin } from './app-package-bin'
 import { CliError } from './cli-error'
 import { findFirstExisting } from './discovery'
 import { bunExecutable } from './subprocess'
@@ -105,26 +106,9 @@ async function resolveDrizzleConfig(root = process.cwd()): Promise<string | unde
 /** The application's own drizzle-kit and the config it reads, or why there is none to ask. */
 export type AppDrizzleKit = { bin: string; config: string } | { missing: string }
 
-/**
- * The drizzle-kit `root` installs, found by Node's lookup (each `node_modules` from `root` up) and
- * never by `bun x`, which falls back to whatever npm serves: a different major with other flags.
- */
-export async function findAppDrizzleKitBin(root: string): Promise<{ bin: string } | { missing: string }> {
-  for (let dir = resolve(root); ; dir = dirname(dir)) {
-    const manifest = resolve(dir, 'node_modules', 'drizzle-kit', 'package.json')
-    const text = await readFile(manifest, 'utf8').catch(() => undefined)
-    if (text !== undefined) {
-      let declared: { bin?: string | Record<string, string> } | null
-      try {
-        declared = JSON.parse(text) as typeof declared
-      } catch {
-        return { missing: `${manifest} does not parse as JSON` }
-      }
-      const bin = typeof declared?.bin === 'string' ? declared.bin : declared?.bin?.['drizzle-kit']
-      if (bin) return { bin: resolve(dirname(manifest), bin) }
-    }
-    if (dirname(dir) === dir) return { missing: 'drizzle-kit is not installed in the application' }
-  }
+/** The drizzle-kit `root` installs: a different major from npm has other flags. */
+export function findAppDrizzleKitBin(root: string): Promise<{ bin: string } | { missing: string }> {
+  return findAppPackageBin(root, 'drizzle-kit', 'drizzle-kit')
 }
 
 /** {@link findAppDrizzleKitBin}, for a caller that hands drizzle-kit the app's config. */
