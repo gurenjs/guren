@@ -95,6 +95,48 @@ describe('queue helpers', () => {
     }
   })
 
+  it('queue:work --concurrency hands the worker the number of jobs to run at once', async () => {
+    const workspace = await createTempWorkspace('guren-cli-queue-concurrency-')
+    try {
+      await mkdir(join(workspace.dir, 'src'), { recursive: true })
+      await writeFile(join(workspace.dir, 'src/main.ts'), 'export default { listen() {} }', 'utf8')
+
+      await runCommand(builtinSubCommands['queue:work'], { rawArgs: ['--concurrency', '4', '--stop-when-empty'] })
+
+      expect(workerOptions).toMatchObject({ concurrency: 4, stopWhenEmpty: true })
+    } finally {
+      await workspace.cleanup()
+    }
+  })
+
+  it('queue:work defaults to one job at a time', async () => {
+    const workspace = await createTempWorkspace('guren-cli-queue-concurrency-default-')
+    try {
+      await mkdir(join(workspace.dir, 'src'), { recursive: true })
+      await writeFile(join(workspace.dir, 'src/main.ts'), 'export default { listen() {} }', 'utf8')
+
+      await runCommand(builtinSubCommands['queue:work'], { rawArgs: ['--stop-when-empty'] })
+
+      expect(workerOptions).toMatchObject({ concurrency: 1 })
+    } finally {
+      await workspace.cleanup()
+    }
+  })
+
+  it.each(['0', '-1', '2.5', 'abc'])('queue:work refuses --concurrency %p before booting the app', async (value) => {
+    const workspace = await createTempWorkspace('guren-cli-queue-concurrency-invalid-')
+    try {
+      await mkdir(join(workspace.dir, 'src'), { recursive: true })
+      await writeFile(join(workspace.dir, 'src/main.ts'), 'throw new Error("booted")', 'utf8')
+
+      await expect(runCommand(builtinSubCommands['queue:work'], { rawArgs: [`--concurrency=${value}`] }))
+        .rejects.toThrow('--concurrency must be a positive integer')
+      expect(workerOptions).toBeUndefined()
+    } finally {
+      await workspace.cleanup()
+    }
+  })
+
   it('hands the worker the driver and container of the booted app (RFC 0023)', async () => {
     const workspace = await createTempWorkspace('guren-cli-queue-container-')
     try {
