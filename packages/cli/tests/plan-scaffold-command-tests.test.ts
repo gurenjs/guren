@@ -13,7 +13,7 @@ import { approvedAgainst, loadCommentsPlan } from './plan-fixture'
 const WORKSPACE_ZOD = resolve(import.meta.dir, '../node_modules/zod')
 const WORKSPACE_DRIZZLE = resolve(import.meta.dir, '../../orm/node_modules/drizzle-orm')
 const TESTING_TYPES = resolve(import.meta.dir, '../../testing/dist/index.d.ts')
-const NONE: BehaviourRequestFindings = { misses: [], unreadable: [], unasserted: [], unreadAssertions: [], unrun: [], unreadRuns: [], unordered: [], unreadOrders: [] }
+const NONE: BehaviourRequestFindings = { misses: [], unreadable: [], unasserted: [], unreadAssertions: [], unrun: [], unreadRuns: [], unordered: [], unreadOrders: [], unreadRows: [] }
 const LINES = { rows: { lines: { separator: 'tab', fields: ['id', 'title', 'publishedAt'] } }, by: [{ key: 'publishedAt', direction: 'asc' }, { key: 'id', direction: 'asc', as: 'number' }] }
 const JSON_ROWS = { rows: { json: 'data' }, by: [{ key: 'id', direction: 'asc' }] }
 const APP: PlanTestsApp = { entry: 'src/app.ts', modelFiles: { Comment: 'app/Models/Comment.ts', Post: 'app/Models/Post.ts' }, consoleEntry: 'src/console.ts' }
