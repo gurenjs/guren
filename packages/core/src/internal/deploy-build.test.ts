@@ -306,7 +306,7 @@ describe('clientManifestJson', () => {
     expect(clientManifestJson(dir)).toContain('app-CssOnly.css')
   })
 
-  test('should trim entries to the fields the runtime reads (file, css)', () => {
+  test('should trim entries to the fields the runtime reads (file, css, imports, the entry dynamicImports)', () => {
     // The payload ships inside executable code, and a real manifest is dominated
     // by per-chunk graph metadata nothing at runtime consumes.
     mkdirSync(join(dir, 'assets'), { recursive: true })
@@ -327,8 +327,13 @@ describe('clientManifestJson', () => {
 
     expect(clientManifestJson(dir)).toBe(
       JSON.stringify({
-        'resources/js/app.tsx': { file: 'app-Abc123.js', css: ['app-Def456.css'] },
-        '_chunk-AAA.js': { file: 'chunk-AAA.js' },
+        'resources/js/app.tsx': {
+          file: 'app-Abc123.js',
+          css: ['app-Def456.css'],
+          imports: ['_chunk-AAA.js', '_chunk-BBB.js'],
+          dynamicImports: ['_lazy-CCC.js'],
+        },
+        '_chunk-AAA.js': { file: 'chunk-AAA.js', imports: ['_chunk-BBB.js'] },
       }),
     )
   })

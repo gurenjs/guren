@@ -280,6 +280,10 @@ export function autoConfigureInertiaAssets(app: Application, options: AutoConfig
     )
   }
 
+  if (clientManifest?.__path__) {
+    setEnvIfUserDidNotProvide('GUREN_INERTIA_CLIENT_MANIFEST', clientManifest.__path__)
+  }
+
   if (clientEntryFile) {
     setEnvIfUserDidNotProvide('GUREN_INERTIA_ENTRY', `${PUBLIC_ASSETS_URL_PREFIX}${clientEntryFile.replace(/^\//u, '')}`)
   }
@@ -347,6 +351,7 @@ type InertiaEnvKey =
   | 'GUREN_INERTIA_SSR_ENTRY'
   | 'GUREN_INERTIA_SSR_MANIFEST'
   | 'GUREN_INERTIA_VERSION'
+  | 'GUREN_INERTIA_CLIENT_MANIFEST'
 
 function captureInertiaEnvFlags(): Record<InertiaEnvKey, boolean> {
   return {
@@ -355,6 +360,7 @@ function captureInertiaEnvFlags(): Record<InertiaEnvKey, boolean> {
     GUREN_INERTIA_SSR_ENTRY: process.env.GUREN_INERTIA_SSR_ENTRY !== undefined,
     GUREN_INERTIA_SSR_MANIFEST: process.env.GUREN_INERTIA_SSR_MANIFEST !== undefined,
     GUREN_INERTIA_VERSION: process.env.GUREN_INERTIA_VERSION !== undefined,
+    GUREN_INERTIA_CLIENT_MANIFEST: process.env.GUREN_INERTIA_CLIENT_MANIFEST !== undefined,
   }
 }
 

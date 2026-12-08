@@ -24,6 +24,9 @@ export { AGENTS_CONFIG_FILE } from '@guren/server/internal/app-conventions'
 export type ManifestEntry = {
   file?: string
   css?: string[]
+  imports?: string[]
+  dynamicImports?: string[]
+  isEntry?: boolean
 }
 
 export type Manifest = Record<string, ManifestEntry>
@@ -195,9 +198,8 @@ export function resolveClientAssetEnv(
 /**
  * The client manifest as JSON for runtime injection (`GUREN_VITE_MANIFEST`): a
  * bundled function has no `public/assets/manifest.json`. Separate from
- * `resolveClientAssetEnv`, which answers only for the client entry. Trimmed to
- * `file`/`css` per entry (all the runtime reads; chunk graph metadata dominates
- * size and Workers caps bundles); a parseable non-manifest is rejected here.
+ * `resolveClientAssetEnv`. Trimmed to what the runtime reads (`file`, `css`, and the
+ * `imports`/entry `dynamicImports` modulepreload follows); a non-manifest is rejected.
  */
 export function clientManifestJson(publicDir: string): string | undefined {
   const manifest: unknown = readClientManifest(publicDir)
@@ -218,12 +220,18 @@ export function clientManifestJson(publicDir: string): string | undefined {
       continue
     }
 
-    const kept: { file?: string; css?: string[] } = {}
+    const kept: { file?: string; css?: string[]; imports?: string[]; dynamicImports?: string[] } = {}
     if (typeof entry.file === 'string') {
       kept.file = entry.file
     }
     if (Array.isArray(entry.css) && entry.css.length > 0) {
       kept.css = entry.css
+    }
+    if (Array.isArray(entry.imports) && entry.imports.length > 0) {
+      kept.imports = entry.imports
+    }
+    if (entry.isEntry === true && Array.isArray(entry.dynamicImports) && entry.dynamicImports.length > 0) {
+      kept.dynamicImports = entry.dynamicImports
     }
     if (kept.file !== undefined || kept.css !== undefined) {
       trimmed[key] = kept

@@ -248,6 +248,9 @@ guren({
 
 The deploy plugins for Cloudflare, Vercel, Lambda and Amplify leave the copies out of what they upload, because those CDNs compress responses themselves.
 
+### Module preloading
+In production the HTML document lists `<link rel="modulepreload">` tags for the chunks the client entry imports and for the current page's chunk, so the browser requests them together with the entry instead of discovering them one import at a time. The page chunk is found at `resources/js/pages/<Component>.tsx`, the path the generated `pageManifest` uses; a page your own `resolve` function loads from elsewhere gets the entry's chunks only. Chunks loaded through `import()` are never preloaded. The development server emits none.
+
 ## Favicon and Document Head
 The production document is built by the server, not from `public/index.html`, so a `<link>` added to that file never reaches a browser. Register site-wide head markup with the `inertia` option instead. The scaffold already links the placeholder `public/favicon.svg` from `src/app.ts`:
 
