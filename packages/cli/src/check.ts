@@ -38,7 +38,7 @@ import { checkLiveProps } from './live-props-check'
 import { checkAiAgents } from './ai-agent-check'
 import { checkSessionsConfig, readSessionWiring } from './sessions-check'
 import { checkPrototypeRoutes } from './prototype-check'
-import { checkDeployRuntime } from './deploy-runtime'
+import { checkDeployRuntimeInRun } from './deploy-runtime'
 import { loadRouteDefinitions } from './load-routes'
 import { DEFAULT_ROUTES_FILE, routesEntryOrDefault } from './route-registrar'
 import type { RouteDefinition } from '@guren/server'
@@ -481,7 +481,7 @@ async function collectCheckReport(options: RunCheckOptions): Promise<CheckReport
   // whenever package.json or any source could have moved: the verdict joins the two.
   const deployRuntime =
     runs('core') && (sourceChanged || changedFiles?.has('package.json'))
-      ? checkDeployRuntime(cwd, { introspect: introspect ?? false })
+      ? checkDeployRuntimeInRun(cwd, { introspect: introspect ?? false, cache })
       : undefined
   // Awaited at step 12; until then a rejection must not surface as unhandled.
   deployRuntime?.catch(() => {})
@@ -778,7 +778,7 @@ async function collectCheckReport(options: RunCheckOptions): Promise<CheckReport
   // 10. Spec drift checks (docs/spec/ vs regenerated views, RFC 0004). Under
   // --changed it only regenerates when a spec-relevant file changed.
   if (runs('spec')) {
-    const specResults = await runSpecCheck({ cwd, routesFile: options.routesFile, changedFiles })
+    const specResults = await runSpecCheck({ cwd, routesFile: options.routesFile, changedFiles, cache })
     checks.push(...specResults)
   }
 

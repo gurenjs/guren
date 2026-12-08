@@ -1,4 +1,5 @@
 import { discoverParsedModels, type DiscoveredModel, type ModelRelationship } from './model-parser'
+import type { ParseCache } from './parse-cache'
 import { parseSchemaTables, type SchemaTable } from './schema-parser'
 import { specHeader, compareStrings, mermaidToken, type SpecArtifact } from './spec-artifact'
 
@@ -208,8 +209,8 @@ export function renderErSpec(graph: ErGraph): SpecArtifact {
   return { fileName: 'er.md', content: lines.join('\n') }
 }
 
-export async function generateErSpec(cwd: string): Promise<SpecArtifact> {
-  const [tables, models] = await Promise.all([parseSchemaTables(cwd), discoverParsedModels(cwd)])
+export async function generateErSpec(cwd: string, cache?: ParseCache): Promise<SpecArtifact> {
+  const [tables, models] = await Promise.all([parseSchemaTables(cwd), discoverParsedModels(cwd, cache)])
   return renderErSpec(buildErGraph(tables, models))
 }
 
