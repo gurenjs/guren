@@ -5,6 +5,7 @@ import { signedAmount } from './increment-amount'
 import type { IncrementValue } from './increment-amount'
 import { BULK_DELETE, PHYSICAL_DELETE, PREPARED_UPDATE, RAW_RESULTS, READ_TRANSFORMS, SEAL_SCOPES } from './internal-keys'
 import { DEFAULT_PAGINATION_SIZE } from './Model'
+import { readsMayOverlap } from './concurrent-reads'
 import { ModelNotFoundException } from './ModelNotFoundException'
 import { groupConditionSequence } from './where-conditions'
 import type {
@@ -346,9 +347,32 @@ export class QueryBuilder<
 
   /** The one read pipeline: rows, then eager loads, then the model's transforms. */
   private async fetch(overrides?: QueryOverrides): Promise<TResult[]> {
-    const results = await this.fetchRaw(overrides)
+    return this.finishRows(this.executeQuery(overrides))
+  }
+
+  private async finishRows(rows: Promise<TResult[]>): Promise<TResult[]> {
+    const results = await this.loadEagerRelations(await rows)
     const projected = (this.options.selectFields?.length ?? 0) > 0
     return this.modelClass[READ_TRANSFORMS](results, projected)
+  }
+
+  /**
+   * The COUNT, and the rows of whichever page it settles on. Where the adapter
+   * allows, the requested page's rows are read beside the COUNT; they stand only
+   * when that page is in range, else the clamped page is read after the COUNT, as
+   * it always is without overlap. Eager loads run on the rows that stand only.
+   */
+  private readPage(requested: number, perPage: number): { total: Promise<number>; rows(page: number): Promise<TResult[]> } {
+    const total = this.count()
+    const pageRows = (page: number) => this.fetch({ limit: perPage, offset: (page - 1) * perPage })
+    if (!readsMayOverlap(this.adapter, { trx: this.options.trx })) {
+      return { total, rows: pageRows }
+    }
+
+    const early = this.executeQuery({ limit: perPage, offset: (requested - 1) * perPage })
+    // Discarded unread when the COUNT fails or the page is out of range.
+    early.catch(() => undefined)
+    return { total, rows: (page) => page === requested ? this.finishRows(early) : pageRows(page) }
   }
 
   private async fetchRaw(overrides?: QueryOverrides): Promise<TResult[]> {
@@ -539,12 +563,13 @@ export class QueryBuilder<
     const sanitizedPage = Number.isFinite(page) && page >= 1 ? Math.floor(page) : 1
     const sanitizedPerPage = Number.isFinite(perPage) && perPage >= 1 ? Math.floor(perPage) : DEFAULT_PAGINATION_SIZE
 
-    const total = await this.count()
+    const reading = this.readPage(sanitizedPage, sanitizedPerPage)
+    const total = await reading.total
     const totalPages = total === 0 ? 1 : Math.max(1, Math.ceil(total / sanitizedPerPage))
     const currentPage = Math.min(sanitizedPage, totalPages)
     const offset = (currentPage - 1) * sanitizedPerPage
 
-    const data = await this.fetch({ limit: sanitizedPerPage, offset })
+    const data = await reading.rows(currentPage)
 
     const from = total === 0 ? 0 : offset + 1
     const to = total === 0 ? 0 : offset + data.length
