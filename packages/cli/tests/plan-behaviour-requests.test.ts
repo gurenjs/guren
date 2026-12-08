@@ -63,7 +63,7 @@ test('[AC-comments-1] a signed-in user can comment', async () => {
   await app.post(\`/posts/\${postId}/comments\`, { body: 'hi' }).assertRedirect()
 })
 `)
-    expect(result).toEqual({ misses: [], unreadable: [], unasserted: [], unreadAssertions: [], unrun: [], unreadRuns: [], unordered: [], unreadOrders: [], unreadRows: [] })
+    expect(result).toEqual({ misses: [], unreadable: [], unasserted: [], unreadAssertions: [], unrun: [], unreadRuns: [], unordered: [], unreadOrders: [], unlisted: [], unreadRows: [] })
     expect(behaviourRequestFailure(result)).toBeUndefined()
   })
 
@@ -97,7 +97,7 @@ describe('[AC-comments-1] a signed-in user can comment', () => {
   })
 })
 `)
-    expect(result).toEqual({ misses: [], unreadable: [], unasserted: [], unreadAssertions: [], unrun: [], unreadRuns: [], unordered: [], unreadOrders: [], unreadRows: [] })
+    expect(result).toEqual({ misses: [], unreadable: [], unasserted: [], unreadAssertions: [], unrun: [], unreadRuns: [], unordered: [], unreadOrders: [], unlisted: [], unreadRows: [] })
   })
 
   test('should follow a same-file function the case calls by name', async () => {
@@ -109,7 +109,7 @@ test('[AC-comments-1] a signed-in user can comment', async () => {
   await comment(app, 'hi')
 })
 `)
-    expect(result).toEqual({ misses: [], unreadable: [], unasserted: [], unreadAssertions: [], unrun: [], unreadRuns: [], unordered: [], unreadOrders: [], unreadRows: [] })
+    expect(result).toEqual({ misses: [], unreadable: [], unasserted: [], unreadAssertions: [], unrun: [], unreadRuns: [], unordered: [], unreadOrders: [], unlisted: [], unreadRows: [] })
   })
 
   test('should report a request through an imported helper as unreadable, never as a miss', async () => {
@@ -176,7 +176,7 @@ test('[AC-comments-4] the author can delete', async () => {
 })
 ` }, ['AC-comments-4'], agentPlan)
 
-    expect(await tool('comments_destroy')).toEqual({ misses: [], unreadable: [], unasserted: [], unreadAssertions: [], unrun: [], unreadRuns: [], unordered: [], unreadOrders: [], unreadRows: [] })
+    expect(await tool('comments_destroy')).toEqual({ misses: [], unreadable: [], unasserted: [], unreadAssertions: [], unrun: [], unreadRuns: [], unordered: [], unreadOrders: [], unlisted: [], unreadRows: [] })
     expect((await tool('comments_store')).misses).toEqual([
       "[AC-comments-4] no test carrying it requests DELETE /comments/:id or agent().call('comments_destroy'): tests/comments.test.ts:7 requests agent().call('comments_store')",
     ])
@@ -206,7 +206,7 @@ test('[AC-comments-4] the author can delete', async () => {
 })
 ` }, ['AC-comments-4'], constrainedPlan)
 
-    expect(await request('`/comments/${id}`')).toEqual({ misses: [], unreadable: [], unasserted: [], unreadAssertions: [], unrun: [], unreadRuns: [], unordered: [], unreadOrders: [], unreadRows: [] })
+    expect(await request('`/comments/${id}`')).toEqual({ misses: [], unreadable: [], unasserted: [], unreadAssertions: [], unrun: [], unreadRuns: [], unordered: [], unreadOrders: [], unlisted: [], unreadRows: [] })
     expect((await request("'/comments/abc'")).misses).toEqual([
       '[AC-comments-4] no test carrying it requests DELETE /comments/:id{[0-9]+}: tests/comments.test.ts:8 requests DELETE /comments/abc',
     ])
@@ -218,7 +218,7 @@ test('[AC-comments-1] a signed-in user can comment', async () => {
   await app.post('/posts/1/comments', { body: 'hi' })
 })
 ` }, ['AC-comments-1'], draftPlan)
-    expect(result).toEqual({ misses: [], unreadable: ['[AC-comments-1] names route.comments.update, which is not a route of the plan'], unasserted: [], unreadAssertions: [], unrun: [], unreadRuns: [], unordered: [], unreadOrders: [], unreadRows: [] })
+    expect(result).toEqual({ misses: [], unreadable: ['[AC-comments-1] names route.comments.update, which is not a route of the plan'], unasserted: [], unreadAssertions: [], unrun: [], unreadRuns: [], unordered: [], unreadOrders: [], unlisted: [], unreadRows: [] })
   })
 
   test('should name a test with no body rather than say no title carries the id', async () => {
@@ -229,6 +229,6 @@ test.todo('[AC-comments-1] a signed-in user can comment')
   })
 
   test('should leave an id no file carries to the test run, which reports it pending', async () => {
-    expect(await one(`${HEAD}\ntest('x', () => {})\n`)).toEqual({ misses: [], unreadable: [], unasserted: [], unreadAssertions: [], unrun: [], unreadRuns: [], unordered: [], unreadOrders: [], unreadRows: [] })
+    expect(await one(`${HEAD}\ntest('x', () => {})\n`)).toEqual({ misses: [], unreadable: [], unasserted: [], unreadAssertions: [], unrun: [], unreadRuns: [], unordered: [], unreadOrders: [], unlisted: [], unreadRows: [] })
   })
 })

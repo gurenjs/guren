@@ -1,7 +1,7 @@
 /**
  * Whether each acceptance behaviour's test still requests the route the behaviour names (RFC 0030 §5)
- * or runs its console command, and asserts each side effect (RFC 0044 §4) and the order (RFC 0046 §4)
- * it expects, read from `test-requests.ts`'s per-case scan. Tamper detection, not proof: a call the
+ * or runs its console command, and asserts each side effect (RFC 0044 §4), the order (RFC 0046 §4) and
+ * the rows (RFC 0047 §3) it expects, read from `test-requests.ts`'s per-case scan. Tamper detection, not proof: a call the
  * file spells passes whether or not it runs. One the reader cannot resolve is reported apart, never as a miss.
  */
 
@@ -9,7 +9,7 @@ import { join } from 'node:path'
 
 import { ParseCache } from '../parse-cache'
 import { SIDE_EFFECT_DIRS } from '../discovery'
-import { CONSOLE_METHOD, mayReach, ORDER_ASSERTION, scanTestCaseRequests, testCoverage, type FakeAssertion, type FakeKind, type OrderLiteral, type OrderTarget, type TestCaseRequests, type TestCaseScan, type TestRequestRoute, type TestRequestSite, type UnresolvedReason } from '../test-requests'
+import { CONSOLE_METHOD, mayReach, ORDER_ASSERTION, ROWS_ASSERTION, scanTestCaseRequests, testCoverage, type FakeAssertion, type FakeKind, type OrderTarget, type RowsLiteral, type TestCaseRequests, type TestCaseScan, type TestRequestRoute, type TestRequestSite, type UnresolvedReason } from '../test-requests'
 import { readPlanConsoleCommand } from './console-command'
 import { EXPECTABLE_SIDE_EFFECTS, sideEffectClassPath } from './expected-side-effects'
 import type { Plan, PlanAcceptance, PlanDraft, PlanSideEffect } from './schema'
@@ -31,6 +31,9 @@ export interface BehaviourRequestFindings {
   unordered: string[]
   /** Behaviours whose tests may assert it in a way this reader cannot resolve. */
   unreadOrders: string[]
+  /** Behaviours whose tests assert an entry of the rows they expect on no result of their request or command. */
+  unlisted: string[]
+  /** Behaviours whose tests may assert it in a way this reader cannot resolve. */
   unreadRows: string[]
 }
 
@@ -126,9 +129,9 @@ function describeRoute(route: TestRequestRoute): string {
 }
 
 /** Objects hold the same keys in any order and arrays the same entries in the same order: `by` is the tie-break, `fields` the line. */
-function sameLiteral(literal: OrderLiteral, expected: unknown): boolean {
+function sameLiteral(literal: RowsLiteral, expected: unknown): boolean {
   if (Array.isArray(literal)) return Array.isArray(expected) && literal.length === expected.length && literal.every((entry, index) => sameLiteral(entry, expected[index]))
-  if (typeof literal !== 'object') return literal === expected
+  if (literal === null || typeof literal !== 'object') return literal === expected
   if (typeof expected !== 'object' || expected === null || Array.isArray(expected)) return false
   const keys = Object.keys(expected).filter((key) => (expected as Record<string, unknown>)[key] !== undefined)
   return keys.length === Object.keys(literal).length && keys.every((key) => Object.hasOwn(literal, key) && sameLiteral(literal[key]!, (expected as Record<string, unknown>)[key]))
@@ -153,6 +156,30 @@ function judgeOrder(behaviour: PlanAcceptance, cases: readonly RequestingCase[],
   else findings.unordered.push(`[${behaviour.id}] no test carrying it asserts its order with ${ORDER_ASSERTION}() on the result of ${target}${made.size > 0 ? `: ${[...made].join('; ')}` : ''}`)
 }
 
+/** A plan's rows entry in the form `assertRows()` takes: each row an object from name to the value its JSON text parses to. The scaffold writes this literal. */
+export function rowsArgument(entry: NonNullable<PlanAcceptance['expect']['rows']>[number]): Record<string, unknown> {
+  const row = (pairs: ReadonlyArray<{ name: string; json: string }>): Record<string, unknown> => Object.fromEntries(pairs.map((pair) => [pair.name, JSON.parse(pair.json) as unknown]))
+  return { rows: entry.rows, ...(entry.has === undefined ? {} : { has: row(entry.has) }), ...(entry.missing === undefined ? {} : { missing: row(entry.missing) }) }
+}
+
+/** Each rows entry `behaviour` expects, held to an `assertRows()` on the result of the planned request or command whose literal equals it. */
+function judgeRows(behaviour: PlanAcceptance, cases: readonly RequestingCase[], unread: ReadonlySet<string>, target: string, findings: BehaviourRequestFindings): void {
+  const onTarget = (found: RequestingCase, on: OrderTarget): boolean => found.sites.some((site) => site.line === on.line && site.text === on.text)
+  for (const [position, entry] of (behaviour.expect.rows ?? []).entries()) {
+    const expected = rowsArgument(entry)
+    if (cases.some((found) => found.entry.rows.some((rows) => onTarget(found, rows.on) && sameLiteral(rows.literal, expected)))) continue
+    const sites = new Set(unread)
+    const made = new Set<string>()
+    for (const found of cases) {
+      for (const site of found.entry.unreadRows) if (site.on === undefined || onTarget(found, site.on)) sites.add(`${site.file}:${site.line} ${site.text} (${site.reason})`)
+      for (const rows of found.entry.rows) made.add(`${rows.file}:${rows.line} ${rows.text} ${onTarget(found, rows.on) ? 'states other rows' : `is on ${rows.on.text}`}`)
+    }
+    const what = `expect.rows[${position}] on ${target}`
+    if (sites.size > 0) findings.unreadRows.push(`[${behaviour.id}] cannot tell whether its test asserts ${what}: ${[...sites].join('; ')}`)
+    else findings.unlisted.push(`[${behaviour.id}] no test carrying it asserts ${what} with ${ROWS_ASSERTION}(${JSON.stringify(expected)})${made.size > 0 ? `: ${[...made].join('; ')}` : ''}`)
+  }
+}
+
 /**
  * An id no file carries is left to the tests themselves, which report it pending. A whole
  * path segment filled at runtime reaches a constrained parameter here: whether the value
@@ -166,17 +193,12 @@ export function judgeBehaviourRequests(
   // A `tests:fail` run is not held to them: a class the step cannot import yet leaves its assertion to write.
   options: { sideEffects?: boolean } = {},
 ): BehaviourRequestFindings {
-  const findings: BehaviourRequestFindings = { misses: [], unreadable: [], unasserted: [], unreadAssertions: [], unrun: [], unreadRuns: [], unordered: [], unreadOrders: [], unreadRows: [] }
+  const findings: BehaviourRequestFindings = { misses: [], unreadable: [], unasserted: [], unreadAssertions: [], unrun: [], unreadRuns: [], unordered: [], unreadOrders: [], unlisted: [], unreadRows: [] }
   const behaviours = new Map(plan.tasks.flatMap((task) => task.acceptance.map((behaviour) => [behaviour.id, behaviour] as const)))
   for (const id of ids) {
     const files = carriers.get(id) ?? []
     const behaviour = behaviours.get(id)
     if (!behaviour) continue
-    // Nothing reads an `assertRows()` call yet, and a test nothing reads must not verify its step (RFC 0047 §2).
-    if (behaviour.expect.rows !== undefined) {
-      findings.unreadRows.push(`[${id}] expects rows, and this CLI does not read an assertRows() call yet`)
-      continue
-    }
     if (files.length === 0) continue
     const cases = scan.cases.get(id) ?? []
     // Code the reader does not follow, which may request the route, run the command or assert what is expected.
@@ -191,6 +213,7 @@ export function judgeBehaviourRequests(
     if (found === undefined) continue
     if (options.sideEffects !== false) judgeExpected(plan, behaviour, found.cases, opaque, findings)
     judgeOrder(behaviour, found.cases, opaque, found.target, findings)
+    judgeRows(behaviour, found.cases, opaque, found.target, findings)
   }
   return findings
 }
@@ -301,7 +324,8 @@ const REASONS: ReadonlyArray<[keyof BehaviourRequestFindings, string]> = [
   ['unordered', 'a behaviour\'s test does not assert the order the behaviour expects on the result of its request or command'],
   ['unreadAssertions', 'a behaviour\'s test asserts a side effect in a way this check cannot read: spell the assertion and its class in the test'],
   ['unreadOrders', 'a behaviour\'s test asserts an order in a way this check cannot read: spell the assertOrdered() argument as a literal, on the awaited call or a const bound to it'],
-  ['unreadRows', 'a behaviour expects rows, and this CLI does not read an assertRows() call yet: leave expect.rows out of the plan until it does'],
+  ['unlisted', 'a behaviour\'s test does not assert the rows the behaviour expects on the result of its request or command'],
+  ['unreadRows', 'a behaviour\'s test asserts rows in a way this check cannot read: spell the assertRows() argument as a literal, on the awaited call or a const bound to it'],
 ]
 
 /** Whether the findings leave every behaviour's test requesting its route or running its command, and asserting what it expects. */
@@ -313,6 +337,6 @@ export function behaviourRequestsHold(findings: BehaviourRequestFindings): boole
 export function behaviourRequestFailure(findings: BehaviourRequestFindings): { reason: string; findings: string[] } | undefined {
   const reason = REASONS.find(([list]) => findings[list].length > 0)?.[1]
   if (reason === undefined) return undefined
-  const all = [...findings.misses, ...findings.unrun, ...findings.unreadable, ...findings.unreadRuns, ...findings.unasserted, ...findings.unordered, ...findings.unreadAssertions, ...findings.unreadOrders, ...findings.unreadRows]
+  const all = [...findings.misses, ...findings.unrun, ...findings.unreadable, ...findings.unreadRuns, ...findings.unasserted, ...findings.unordered, ...findings.unreadAssertions, ...findings.unreadOrders, ...findings.unlisted, ...findings.unreadRows]
   return { reason, findings: all }
 }

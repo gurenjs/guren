@@ -367,6 +367,17 @@ AC-reports-4  failing  rows violated: comments holds a row expected missing, at 
     2: {"body":"Spam"}
 ```
 
+**Amended in implementation:** the text prints the headline without the
+source (`rows violated: holds a row expected missing, at row 2`), since the
+`guren:rows` payload carries no source to rebuild it from. The findings are
+`unlisted` (no matching call) and `unreadRows` (a call outside the grammar or
+on a result the reader cannot bind), beside `unordered` and `unreadOrders`.
+A literal key `__proto__` is outside the grammar, since it sets the
+prototype. The scaffold counts an entry as failing before the route exists
+when it has a `has` or reads a prop: a `missing` alone on the JSON body
+passes against a 404's error body, so such a behaviour leans on the
+`expect.database` row §2 asks for.
+
 On a Bun that writes no failure message the behaviour still fails by its id
 and the record holds no rows, as RFC 0046 §4 settles for an order.
 

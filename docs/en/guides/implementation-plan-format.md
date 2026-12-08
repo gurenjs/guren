@@ -255,7 +255,7 @@ An entry holds one row, as an `expect.database` entry does, so a behaviour that 
 
 A row is only left out when the test created it, so the checks warn about `expect.rows` with an empty `given`.
 
-`expect.rows` needs `planVersion` `6`, and a release that reads only versions 1 to 5 refuses it. `plan:revise` moves a plan to `6` when it adds one. `plan:verify` does not read an `assertRows()` call yet, so it fails the step of a behaviour that expects rows before any test runs, and `guren plan --print-prompt` tells the producer to leave `expect.rows` out.
+`expect.rows` needs `planVersion` `6`, and a release that reads only versions 1 to 5 refuses it. `plan:revise` moves a plan to `6` when it adds one. `plan:scaffold` writes one `assertRows()` per entry on the planned request or the `console()` result, after `assertInertia()` or `assertExitCode()` and before `assertOrdered()`, with `has` and `missing` written as objects of the names and their values. `plan:verify` reads a test before it runs it: each entry needs an `assertRows()` whose literal equals it on the result of that request or command, chained on the call or on a `const` the call was bound to, and a test missing one fails the step before any test runs. A failed `assertRows()` reports its outcome (`violated`, `unexercised` or `unreadable`), the row it was given and the rows it read, and the step record keeps them.
 
 ## Questions
 

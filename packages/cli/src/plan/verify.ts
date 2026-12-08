@@ -23,6 +23,7 @@ import { bunExecutable, type CapturedExec, type CapturedRun } from '../subproces
 import {
   acceptanceStatus,
   alreadyHoldingIds,
+  copyRowsReport,
   planAcceptanceIds,
   SKELETON_BOOT_FAILED,
   type AcceptanceBehaviourStatus,
@@ -427,7 +428,8 @@ export class PlanVerifier {
       const observed = seenRed && (!this.holding.has(id) || seenFailing(behaviour))
       const shape = observed ? behaviourShape(this.plan, id) : undefined
       const order = behaviour?.order && { ...behaviour.order, rows: [...behaviour.order.rows] }
-      return { id, status: behaviour?.status ?? 'pending', ...(shape === undefined ? {} : { red: { shape, ranAt } }), ...(order ? { order } : {}) }
+      const rows = behaviour?.rows && copyRowsReport(behaviour.rows)
+      return { id, status: behaviour?.status ?? 'pending', ...(shape === undefined ? {} : { red: { shape, ranAt } }), ...(order ? { order } : {}), ...(rows ? { rows } : {}) }
     })
     // Only a run whose tests command read the assertions may lift what its behaviours expect (RFC 0044 §4).
     const asserted = outcome === 'verified' && step.verify.includes('tests') ? assertedSideEffectIds(this.plan, step.acceptanceIds) : []

@@ -32,6 +32,8 @@ export const BUILDERS: ReadonlySet<string> = new Set(['actingAs', 'json', 'withH
 export const CONSOLE_METHOD = 'console'
 /** The member asserting an order on a response or a console result (RFC 0046 §2), pinned to those classes by the same test. */
 export const ORDER_ASSERTION = 'assertOrdered'
+/** The member asserting rows on a response or a console result (RFC 0047 §1), pinned to those classes by the same test. */
+export const ROWS_ASSERTION = 'assertRows'
 
 /** A `TestApp` fake an expected side effect is asserted on (RFC 0044 §4), by the member that binds it. */
 export type FakeKind = 'events' | 'broadcasts' | 'queue' | 'notifications'
@@ -126,6 +128,18 @@ export interface UnreadOrderAssertion extends TestRequestSite {
   on?: OrderTarget
   reason: string
 }
+
+/** What an `assertRows()` argument may spell: the order grammar with booleans, `null` and negative numbers, which a row may hold. */
+export type RowsLiteral = null | boolean | string | number | RowsLiteral[] | { [key: string]: RowsLiteral }
+
+/** An `assertRows()` on the result of a request or a `console()` call, bound as an `assertOrdered()` is. */
+export interface RowsAssertion extends TestRequestSite {
+  on: OrderTarget
+  literal: RowsLiteral
+}
+
+/** An `assertRows()` whose argument is outside the literal grammar, or whose receiver is no call the reader binds. */
+export type UnreadRowsAssertion = UnreadOrderAssertion
 
 /** A path segment the file spells, or one a runtime value fills whole. */
 export type TestRequestSegment = { literal: string } | { runtime: true }
@@ -429,6 +443,8 @@ type ScannedCall =
   | { kind: 'unreadConsole'; run: UnreadConsoleRun }
   | { kind: 'order'; order: OrderAssertion }
   | { kind: 'unreadOrder'; order: UnreadOrderAssertion }
+  | { kind: 'rows'; rows: RowsAssertion }
+  | { kind: 'unreadRows'; rows: UnreadRowsAssertion }
 
 function calleeText(callee: BabelNode): string | undefined {
   if (callee.type === 'Identifier') return callee.name as string
@@ -518,7 +534,7 @@ function scanFile(ast: File, file: string, bindings: ReadonlyMap<string, readonl
     if (node.type !== 'CallExpression' || typeof node.start !== 'number') return
     const args = node.arguments as BabelNode[]
     const member = calleeMember(node)
-    const call = member && (sent(member, args) ?? scanAssertion(member, args, file, receivers, classes) ?? scanOrder(member, args, file, node.start, bindings, sent))
+    const call = member && (sent(member, args) ?? scanAssertion(member, args, file, receivers, classes) ?? scanResultAssertion(member, args, file, node.start, bindings, sent))
     if (call) entries.push({ start: node.start, call })
     if (member && (isTestApp(member.object, receivers) || isAgent(member.object, receivers))) return
     if (args.some((arg) => isTestApp(arg, receivers) || isAgent(arg, receivers))) {
@@ -691,11 +707,39 @@ function orderLiteral(value: unknown): OrderLiteral | undefined {
   return Object.fromEntries(fields)
 }
 
+/** The value an `assertRows()` argument spells, or `undefined` outside the literal grammar. */
+function rowsLiteral(value: unknown): RowsLiteral | undefined {
+  const node = unwrapTypeAssertion(value as BabelNode)
+  if (!node) return undefined
+  const text = literalString(node)
+  if (text !== null) return text
+  if (node.type === 'NumericLiteral') return node.value as number
+  if (node.type === 'BooleanLiteral') return node.value as boolean
+  if (node.type === 'NullLiteral') return null
+  if (node.type === 'UnaryExpression' && node.operator === '-' && (node.argument as BabelNode).type === 'NumericLiteral') return -((node.argument as BabelNode).value as number)
+  if (node.type === 'ArrayExpression') {
+    const entries = (node.elements as Array<BabelNode | null>).map((element) => (element ? rowsLiteral(element) : undefined))
+    return entries.some((entry) => entry === undefined) ? undefined : (entries as RowsLiteral[])
+  }
+  if (node.type !== 'ObjectExpression') return undefined
+  const fields: Array<[string, RowsLiteral]> = []
+  for (const property of node.properties as BabelNode[]) {
+    if (property.type !== 'ObjectProperty' || property.computed) return undefined
+    const key = property.key as BabelNode
+    const name = key.type === 'Identifier' ? (key.name as string) : literalString(key)
+    const field = rowsLiteral(property.value)
+    // `__proto__` as a literal key sets the prototype, so the call reads no such path; a key spelled twice is left to the runtime.
+    if (name === null || name === '__proto__' || field === undefined || fields.some(([seen]) => seen === name)) return undefined
+    fields.push([name, field])
+  }
+  return Object.fromEntries(fields)
+}
+
 /** The members a result returns itself from, so an assertion chained after one is still on that result. */
 const SAME_RESULT = /^assert[A-Z]/u
 
-/** An `assertOrdered()` call, bound to the request or `console()` call it is on the result of (RFC 0046 §4). */
-function scanOrder(
+/** An `assertOrdered()` (RFC 0046 §4) or `assertRows()` (RFC 0047 §3) call, bound to the request or `console()` call it is on the result of. */
+function scanResultAssertion(
   member: CalleeMember,
   args: BabelNode[],
   file: string,
@@ -703,8 +747,8 @@ function scanOrder(
   bindings: ReadonlyMap<string, readonly NameBinding[]>,
   sent: (member: CalleeMember, args: BabelNode[]) => ScannedCall | undefined,
 ): ScannedCall | undefined {
-  if (member.name !== ORDER_ASSERTION) return undefined
-  const site = { file, line: member.line, text: `${ORDER_ASSERTION}(…)` }
+  if (member.name !== ORDER_ASSERTION && member.name !== ROWS_ASSERTION) return undefined
+  const site = { file, line: member.line, text: `${member.name}(…)` }
   // The call the receiver is the result of: through an `await`, an assertion chained on it, or the `const` in scope.
   const target = (value: unknown, at: number, depth = 0): OrderTarget | 'unresolved' | undefined => {
     const node = unwrapTypeAssertion(value as BabelNode)
@@ -724,10 +768,19 @@ function scanOrder(
     return SAME_RESULT.test(callee.name) ? target(callee.object, at, depth + 1) : undefined
   }
   const on = target(member.object, start)
-  if (on === 'unresolved') return { kind: 'unreadOrder', order: { ...site, reason: 'it is on a request or a console() call this reader cannot resolve' } }
-  if (on === undefined) return { kind: 'unreadOrder', order: { ...site, reason: 'its receiver is not a request or a console() call of the test, an assertion chained on one, nor a const bound to one' } }
+  const unread = (reason: string, at?: OrderTarget): ScannedCall => {
+    const found = { ...site, ...(at === undefined ? {} : { on: at }), reason }
+    return member.name === ROWS_ASSERTION ? { kind: 'unreadRows', rows: found } : { kind: 'unreadOrder', order: found }
+  }
+  if (on === 'unresolved') return unread('it is on a request or a console() call this reader cannot resolve')
+  if (on === undefined) return unread('its receiver is not a request or a console() call of the test, an assertion chained on one, nor a const bound to one')
+  if (member.name === ROWS_ASSERTION) {
+    const literal = args.length === 0 ? undefined : rowsLiteral(args[0])
+    if (literal === undefined) return unread('its argument is not a literal of strings, numbers, booleans, null, arrays and objects', on)
+    return { kind: 'rows', rows: { ...site, on, literal } }
+  }
   const literal = args.length === 0 ? undefined : orderLiteral(args[0])
-  if (literal === undefined) return { kind: 'unreadOrder', order: { ...site, on, reason: 'its argument is not a literal of strings, numbers, arrays and objects' } }
+  if (literal === undefined) return unread('its argument is not a literal of strings, numbers, arrays and objects', on)
   return { kind: 'order', order: { ...site, on, literal } }
 }
 
@@ -765,6 +818,9 @@ export interface TestCaseRequests extends Omit<TestRequestScan, 'unparsed'> {
   unreadConsoleRuns: UnreadConsoleRun[]
   orders: OrderAssertion[]
   unreadOrders: UnreadOrderAssertion[]
+  /** The `assertRows()` calls the case makes (RFC 0047 §3). */
+  rows: RowsAssertion[]
+  unreadRows: UnreadRowsAssertion[]
 }
 
 export interface TestCaseScan {
@@ -896,7 +952,7 @@ function scanCases(ast: File, file: string, accept: (token: string) => boolean, 
       return
     }
     const ranges = caseRanges(range, bindings, calls)
-    const entry: TestCaseRequests = { file, line, title: shown, requests: [], unresolved: [], handedOff: [], assertions: [], unreadAssertions: [], consoleRuns: [], unreadConsoleRuns: [], orders: [], unreadOrders: [] }
+    const entry: TestCaseRequests = { file, line, title: shown, requests: [], unresolved: [], handedOff: [], assertions: [], unreadAssertions: [], consoleRuns: [], unreadConsoleRuns: [], orders: [], unreadOrders: [], rows: [], unreadRows: [] }
     for (const { start, call } of found) {
       if (!within(ranges, start)) continue
       if (call.kind === 'request') entry.requests.push(call.request)
@@ -907,6 +963,8 @@ function scanCases(ast: File, file: string, accept: (token: string) => boolean, 
       else if (call.kind === 'unreadConsole') entry.unreadConsoleRuns.push(call.run)
       else if (call.kind === 'order') entry.orders.push(call.order)
       else if (call.kind === 'unreadOrder') entry.unreadOrders.push(call.order)
+      else if (call.kind === 'rows') entry.rows.push(call.rows)
+      else if (call.kind === 'unreadRows') entry.unreadRows.push(call.rows)
       else if (call.callee === undefined || !bindingsInScope(bindings, call.callee, start).some((binding) => binding.fn !== undefined)) entry.handedOff.push(call.site)
     }
     for (const token of tokens) scan.cases.set(token, [...(scan.cases.get(token) ?? []), entry])

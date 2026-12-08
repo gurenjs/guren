@@ -215,11 +215,10 @@ describe('plan:rows-missing and plan:rows-given', () => {
   })
 })
 
-describe('plan:verify before it reads assertRows()', () => {
-  test('should fail a behaviour that expects rows without a run', () => {
+describe('plan:verify on a behaviour that expects rows', () => {
+  test('should leave a behaviour no test file carries to the run, as any other', () => {
     const scan = { cases: new Map(), opaqueTitles: [], bodiless: new Map(), unparsed: [] }
-    expect(judgeBehaviourRequests(parse(document(6)), ['AC-comments-1'], scan, new Map()).unreadRows).toEqual([
-      '[AC-comments-1] expects rows, and this CLI does not read an assertRows() call yet',
-    ])
+    const findings = judgeBehaviourRequests(parse(document(6)), ['AC-comments-1'], scan, new Map())
+    expect(Object.values(findings).flat()).toEqual([])
   })
 })
