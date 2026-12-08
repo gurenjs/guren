@@ -216,8 +216,8 @@ jobs:
 
   build-and-test:
     runs-on: ubuntu-latest
-    # Trial lanes report but never block a PR: they soak the next Bun line
-    # before it is promoted, and a red one is data rather than a merge
+    # Trial lanes report but never block: they soak the next Bun line on
+    # main before it is promoted, and a red one is data rather than a merge
     # decision. `trial: true` lives on a matrix `include` entry, not on a
     # version literal, so promoting a trial version to primary cannot
     # silently flip which lane gates.
@@ -241,9 +241,12 @@ jobs:
         bun-version: ['1.4.5', '1.4.4']
         # scripts/workflow-shards.test.ts holds this list to 1/n..n/n.
         shard: ['1/3', '2/3', '3/3']
-        include:
-          - bun-version: '1.4.4'
-            trial: true
+        # Pull requests run the first version only; the trial lane runs on every
+        # other event. Both keys must change together: `include` is applied after
+        # `exclude` and would add back a bare trial job with no shard.
+        # scripts/workflow-trial-lane.test.ts holds the two to the same versions.
+        exclude: ${{ fromJSON(github.event_name == 'pull_request' && '[{"bun-version":"1.4.4"}]' || '[]') }}
+        include: ${{ fromJSON(github.event_name == 'pull_request' && '[]' || '[{"bun-version":"1.4.4","trial":true}]') }}
     services:
       redis:
         image: redis:7-alpine
