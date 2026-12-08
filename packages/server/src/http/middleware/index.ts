@@ -26,7 +26,7 @@ export type {
   MemorySessionDriverOptions,
   RedisSessionDriverOptions,
 } from './session-manager'
-export type { SessionCookieOptions, SessionInlineCodec } from './session'
+export type { SessionCookieOptions, SessionInlineCodec, StoredSession } from './session'
 export { defaultCookieSecure } from './session'
 export type { Session, SessionData, SessionStore } from './session'
 export {

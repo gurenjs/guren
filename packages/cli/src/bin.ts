@@ -1,13 +1,14 @@
 #!/usr/bin/env bun
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { showUsage, type CommandDef } from 'citty'
+import type { CommandDef } from 'citty'
 import { consola } from 'consola'
 import { builtinSubCommands } from './commands'
 import { discoverPluginCommands, createPluginCommandProxy } from './plugin-commands'
 import { defineCommand, exitsWhenDone } from './define-command'
 import { exitWhenFlushed, trackStdioWrites } from './process-exit'
 import { resolveSubCommand, runCli, UsageError } from './run-cli'
+import { showUsage } from './usage'
 
 trackStdioWrites()
 

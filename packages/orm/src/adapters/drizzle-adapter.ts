@@ -229,21 +229,47 @@ function amountLiteral(amount: IncrementValue): SQL {
 }
 
 /**
+ * Where each driver reports the rows a write matched: postgres-js and bun-sql
+ * `count` (on the result array itself), node-postgres and neon `rowCount`,
+ * mysql2 and pglite `affectedRows`, libsql `rowsAffected`, bun:sqlite and
+ * better-sqlite3 `changes`, D1 `meta.changes`, the Data API `numberOfRecordsUpdated`.
+ */
+const AFFECTED_ROW_KEYS = ['count', 'rowCount', 'affectedRows', 'rowsAffected', 'changes', 'numberOfRecordsUpdated'] as const
+
+function readAffectedRows(value: unknown): number | undefined {
+  if (value === null || typeof value !== 'object') return undefined
+  const record = value as Record<string, unknown>
+  for (const key of AFFECTED_ROW_KEYS) {
+    if (typeof record[key] === 'number') return record[key]
+  }
+  const meta = record.meta as Record<string, unknown> | null | undefined
+  return typeof meta?.changes === 'number' ? meta.changes : undefined
+}
+
+/**
+ * Runs a write that has no RETURNING and resolves to the driver's count. The
+ * result's own keys come first: postgres-js resolves to an array carrying
+ * `count`, mysql2 to `[ResultSetHeader, fields]`. Throws after the write when
+ * the driver reports no count, rather than answer with a guess.
+ */
+async function countAffectedRows(query: DrizzleLikeUpdate | DrizzleLikeDelete): Promise<number> {
+  const result = await resolveMutation(query)
+  const affected = readAffectedRows(result) ?? (Array.isArray(result) ? readAffectedRows(result[0]) : undefined)
+  if (affected === undefined) {
+    throw new Error('DrizzleAdapter: the write ran, but the driver reported no count of the rows it changed.')
+  }
+  return affected
+}
+
+/**
  * Runs an update and counts the rows it changed: the RETURNING rows where the
- * dialect has them (`column` keeps each one small), else the driver's header,
- * which mysql2 resolves as `[ResultSetHeader, fields]`.
+ * dialect has them (`column` keeps each one small), else the driver's count.
  */
 async function countChangedRows(query: DrizzleLikeUpdate, column: AnyColumn): Promise<number> {
   if (typeof query.returning === 'function') {
     return (await query.returning({ value: column })).length
   }
-  const result = await resolveMutation(query)
-  const header = (Array.isArray(result) ? result[0] : result) as Record<string, unknown> | null | undefined
-  for (const key of ['affectedRows', 'rowsAffected'] as const) {
-    const value = header?.[key]
-    if (typeof value === 'number') return value
-  }
-  throw new Error('DrizzleAdapter: the write ran, but the driver reported no count of the rows it changed.')
+  return countAffectedRows(query)
 }
 
 export const DrizzleAdapter: ORMAdapterAdvanced & {
@@ -336,6 +362,11 @@ export const DrizzleAdapter: ORMAdapterAdvanced & {
         if (clause) {
           query = query.where(clause) as DrizzleLikeSelect
         }
+      }
+
+      // `find(value, key)` reaches here with non-unique keys, so bound the read.
+      if (typeof query.limit === 'function') {
+        query = query.limit(1) as DrizzleLikeSelect
       }
 
       const row = await resolveSingle(query)
@@ -532,6 +563,22 @@ export const DrizzleAdapter: ORMAdapterAdvanced & {
     })
   },
 
+  async updateCountAdvanced(
+    table: unknown,
+    conditions: WhereCondition[],
+    data: PlainObject,
+    writeOptions?: AdapterQueryOptions,
+  ): Promise<number> {
+    return connection().run(writeOptions, async (db) => {
+      if (!db.update) {
+        throw new Error('DrizzleAdapter: configured database does not support updates.')
+      }
+
+      const clause = buildDrizzleConditions(table, conditions)
+      return countAffectedRows(clause ? db.update(table).set(data).where(clause) : db.update(table).set(data))
+    })
+  },
+
   async incrementAdvanced(
     table: unknown,
     conditions: WhereCondition[],
@@ -569,6 +616,21 @@ export const DrizzleAdapter: ORMAdapterAdvanced & {
       if (usedReturning) return row
       const result = await resolveMutation(finalQuery)
       return result as number | PlainObject | void
+    })
+  },
+
+  async deleteCountAdvanced(
+    table: unknown,
+    conditions: WhereCondition[],
+    writeOptions?: AdapterQueryOptions,
+  ): Promise<number> {
+    return connection().run(writeOptions, async (db) => {
+      if (!db.delete) {
+        throw new Error('DrizzleAdapter: configured database does not support deletes.')
+      }
+
+      const clause = buildDrizzleConditions(table, conditions)
+      return countAffectedRows(clause ? db.delete(table).where(clause) : db.delete(table))
     })
   },
 

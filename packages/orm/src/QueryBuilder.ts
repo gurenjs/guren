@@ -592,24 +592,33 @@ export class QueryBuilder<
    * exactly as in `Model.update()`; per-record hooks and observers are skipped.
    * `set` holds the columns the server chooses (RFC 0031); `data` is untyped
    * here, so a key in both is refused at runtime only, by `filterFillable()`.
+   * `returning: false` sends no RETURNING and resolves to the rows matched.
    */
-  async update(data: PlainObject, options?: { set?: PlainObject }): Promise<TRecord> {
-    return this.runBulkUpdate(data, true, options?.set)
+  async update(data: PlainObject, options: { set?: PlainObject; returning: false }): Promise<number>
+  async update(data: PlainObject, options: { set?: PlainObject; returning: true }): Promise<TRecord>
+  async update(data: PlainObject, options: { set?: PlainObject; returning: boolean }): Promise<TRecord | number>
+  async update(data: PlainObject, options?: { set?: PlainObject }): Promise<TRecord>
+  async update(data: PlainObject, options?: { set?: PlainObject; returning?: boolean }): Promise<TRecord | number> {
+    return this.runBulkUpdate(data, true, options?.set, options?.returning)
   }
 
   /**
    * Bulk update bypassing mass-assignment protection. Trusted server-side data
-   * only, never raw request input.
+   * only, never raw request input. `returning: false` as in `update()`.
    */
-  async forceUpdate(data: PlainObject): Promise<TRecord> {
-    return this.runBulkUpdate(data, false)
+  async forceUpdate(data: PlainObject, options: { returning: false }): Promise<number>
+  async forceUpdate(data: PlainObject, options: { returning: true }): Promise<TRecord>
+  async forceUpdate(data: PlainObject, options: { returning: boolean }): Promise<TRecord | number>
+  async forceUpdate(data: PlainObject): Promise<TRecord>
+  async forceUpdate(data: PlainObject, options?: { returning?: boolean }): Promise<TRecord | number> {
+    return this.runBulkUpdate(data, false, undefined, options?.returning)
   }
 
-  private async runBulkUpdate(data: PlainObject, applyFillable: boolean, set?: PlainObject): Promise<TRecord> {
+  private async runBulkUpdate(data: PlainObject, applyFillable: boolean, set?: PlainObject, returning?: boolean): Promise<TRecord | number> {
     const model = this.modelClass as typeof Model
     const filtered = applyFillable ? model.filterFillable(data, set) : { ...data }
     const payload = await model.prepareBulkPersistencePayload(filtered)
-    return this[PREPARED_UPDATE](payload)
+    return this[PREPARED_UPDATE](payload, { returning })
   }
 
   /**
@@ -619,8 +628,17 @@ export class QueryBuilder<
    * column). Symbol-keyed and never re-exported: a named public method here
    * would be a supported way to bypass mass-assignment protection entirely.
    */
-  async [PREPARED_UPDATE](payload: PlainObject): Promise<TRecord> {
+  async [PREPARED_UPDATE](payload: PlainObject, options: { returning: false }): Promise<number>
+  async [PREPARED_UPDATE](payload: PlainObject, options?: { returning?: boolean }): Promise<TRecord>
+  async [PREPARED_UPDATE](payload: PlainObject, options?: { returning?: boolean }): Promise<TRecord | number> {
     const adapter = this.assertWritable('update')
+
+    if (options?.returning === false) {
+      if (typeof adapter.updateCountAdvanced !== 'function') {
+        throw new Error(`${this.modelClass.name}: update({ returning: false }) needs an adapter that implements updateCountAdvanced.`)
+      }
+      return adapter.updateCountAdvanced(this.table, this.effectiveConditions(), payload, { trx: this.options.trx })
+    }
 
     if (typeof adapter.updateAdvanced === 'function') {
       return adapter.updateAdvanced(this.table, this.effectiveConditions(), payload, { trx: this.options.trx }) as Promise<TRecord>
@@ -681,16 +699,30 @@ export class QueryBuilder<
     }
   }
 
-  async delete(): Promise<number | PlainObject | void> {
+  /**
+   * Bulk delete; hooks and observers do not run. `returning: false` asks for
+   * no RETURNING and resolves to the number of rows deleted (on a SoftDeletes
+   * model, the rows marked deleted).
+   */
+  async delete(options: { returning: false }): Promise<number>
+  async delete(options?: { returning?: boolean }): Promise<number | PlainObject | void>
+  async delete(options?: { returning?: boolean }): Promise<number | PlainObject | void> {
     const model = this.modelClass as typeof Model & {
-      [BULK_DELETE]?: (query: QueryBuilder<TRecord, TResult>) => Promise<number | PlainObject | void>
+      [BULK_DELETE]?: (query: QueryBuilder<TRecord, TResult>, options?: { returning?: boolean }) => Promise<number | PlainObject | void>
     }
-    if (model[BULK_DELETE]) return model[BULK_DELETE](this)
-    return this[PHYSICAL_DELETE]()
+    if (model[BULK_DELETE]) return model[BULK_DELETE](this, options)
+    return this[PHYSICAL_DELETE](options)
   }
 
-  async [PHYSICAL_DELETE](): Promise<number | PlainObject | void> {
+  async [PHYSICAL_DELETE](options?: { returning?: boolean }): Promise<number | PlainObject | void> {
     const adapter = this.assertWritable('delete')
+
+    if (options?.returning === false) {
+      if (typeof adapter.deleteCountAdvanced !== 'function') {
+        throw new Error(`${this.modelClass.name}: delete({ returning: false }) needs an adapter that implements deleteCountAdvanced.`)
+      }
+      return adapter.deleteCountAdvanced(this.table, this.effectiveConditions(), { trx: this.options.trx })
+    }
 
     if (typeof adapter.deleteAdvanced === 'function') {
       return adapter.deleteAdvanced(this.table, this.effectiveConditions(), { trx: this.options.trx })
@@ -969,6 +1001,16 @@ export interface ORMAdapterAdvanced extends ORMAdapter {
     writeOptions?: AdapterQueryOptions,
   ): Promise<TRecord>
   /**
+   * `updateAdvanced()` with no RETURNING, resolving to the number of rows the
+   * statement matched as the driver reports it. Backs `update({ returning: false })`.
+   */
+  updateCountAdvanced?(
+    table: unknown,
+    conditions: WhereCondition[],
+    data: PlainObject,
+    writeOptions?: AdapterQueryOptions,
+  ): Promise<number>
+  /**
    * `UPDATE ... SET field = field + amount` under `conditions`, resolving to
    * the number of rows changed. A string `amount` is a decimal literal.
    */
@@ -985,4 +1027,10 @@ export interface ORMAdapterAdvanced extends ORMAdapter {
     conditions: WhereCondition[],
     writeOptions?: AdapterQueryOptions,
   ): Promise<number | PlainObject | void>
+  /** `deleteAdvanced()` with no RETURNING, resolving to the number of rows deleted. Backs `delete({ returning: false })`. */
+  deleteCountAdvanced?(
+    table: unknown,
+    conditions: WhereCondition[],
+    writeOptions?: AdapterQueryOptions,
+  ): Promise<number>
 }

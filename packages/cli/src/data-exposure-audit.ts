@@ -6,6 +6,7 @@
  */
 import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
+import type { File } from '@babel/types'
 
 import type { AppManifest } from '@guren/server'
 
@@ -73,13 +74,22 @@ function credentialList(...fields: Array<string | null>): string[] | 'unreadable
   return fields.every((field): field is string => field !== null) ? fields : 'unreadable'
 }
 
+async function parsedOrNull(cache: ParseCache, path: string): Promise<File | null> {
+  const outcome = await cache.read(path)
+  return outcome.status === 'parsed' ? outcome.ast : null
+}
+
+async function readAndParse(path: string): Promise<File | null> {
+  const source = await readFile(path, 'utf8').catch(() => null)
+  return source === null ? null : parseSourceFile(source, path)
+}
+
 /** Each model with its columns and the lists that hide them, read statically; `guren change:policy` reads it too. */
-export async function readModels(cwd: string, skipped?: string[]): Promise<ModelFacts[]> {
+export async function readModels(cwd: string, skipped?: string[], cache?: ParseCache): Promise<ModelFacts[]> {
   const [files, tables] = await Promise.all([discoverModelFiles(cwd), parseSchemaTables(cwd).catch(() => [])])
   const models: ModelFacts[] = []
   for (const path of files) {
-    const source = await readFile(path, 'utf8').catch(() => null)
-    const ast = source === null ? null : parseSourceFile(source, path)
+    const ast = cache ? await parsedOrNull(cache, path) : await readAndParse(path)
     const classDecl = ast ? firstClassDeclaration(ast.program.body) : null
     const className = classDecl?.id?.name
     if (!classDecl || !className) {
@@ -219,7 +229,7 @@ export async function auditDataExposure(input: {
   const { cwd, routes, findings } = input
   const controllers = await discoverControllerFiles(cwd)
   if (controllers.length === 0) return undefined
-  const [models, resources] = await Promise.all([readModels(cwd), discoverResourceFiles(cwd)])
+  const [models, resources] = await Promise.all([readModels(cwd, undefined, input.cache), discoverResourceFiles(cwd)])
   const scan = await scanColumnConsumers(cwd, {
     models: models.map((entry) => entry.model),
     controllers: controllers.map((file) => toPosixRelative(cwd, file)),

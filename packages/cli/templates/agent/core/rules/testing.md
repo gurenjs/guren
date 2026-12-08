@@ -50,13 +50,14 @@ decides. Prime after `actingAs()`, so the token belongs to that user's session.
 `assertUnauthorized()` · `assertUnprocessable()` · `assertJson(exact)` ·
 `assertJsonCount(n, key?)` · `assertJsonStructure(keys)` ·
 `assertJsonPath(path, value)` · `assertInertia(component, props?)` ·
+`assertOrdered(order)` ·
 `assertCookie(name, value?)` · `assertCookieMissing(name)` ·
 `assertHeader(name, value?)` · `assertHeaderMissing(name)`
 
 The awaited `TestResponse` has `status`, `headers`, `raw`, `await text()`,
 `await json<T>()`, the status and header asserts, `assertSuccessful()`,
 `assertBadRequest()`, `assertServerError()`, and the async
-`await res.assertJson / assertJsonPath / assertJsonContains / assertBodyContains`.
+`await res.assertJson / assertJsonPath / assertJsonContains / assertBodyContains / assertOrdered`.
 `assertInertia`, `assertJsonCount`, `assertJsonStructure` and the cookie asserts
 exist only on the chain.
 
@@ -69,6 +70,32 @@ an `X-Inertia` GET without that version answers 409.
 
 Validation failures are 422 with `{ message, errors: Record<string, string[]> }`:
 `assertJsonPath('errors.title.0', 'Title is required')`.
+
+## Console commands and the order of a list
+
+`http.console(kernel, name, ...args)` runs a console command in the test
+process, with `kernel` the export of `src/console.ts`. The result has
+`exitCode` and `stdout` / `stderr` (one entry per line), plus
+`assertExitCode(n)` and `assertOrdered()`. A line printed with `console.log`
+is not captured, and a name the kernel has not registered throws.
+
+`assertOrdered()` checks a sort and names the two rows that break it. A
+console result reads printed lines, and a response reads an Inertia prop
+(`rows: { prop: 'comments' }`, sent with `http.json()`) or a JSON path
+(`rows: { json: 'data' }`):
+
+```typescript
+const result = await http.console(kernel, 'posts:scheduled')
+result.assertExitCode(0).assertOrdered({
+  rows: { lines: { separator: 'tab', fields: ['id', 'title', 'publishedAt'] } },
+  by: [{ key: 'publishedAt', direction: 'asc' }, { key: 'id', direction: 'asc', as: 'number' }],
+})
+```
+
+It fails as unexercised when a `by` key decides no pair of neighbouring
+rows (one row, or no two rows equal on the keys before it): the example
+above needs three posts, two of them sharing a `publishedAt`. Insert them in another order than the expected one: rows
+already in order pass against a query that does not sort.
 
 ## Mistakes that cost a rerun
 

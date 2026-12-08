@@ -108,6 +108,26 @@ function parseWebSocketClientMessage(data: unknown): WebSocketClientMessage | un
   return { action, channel }
 }
 
+function sseFrame(event: string, data: unknown): string {
+  return `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`
+}
+
+function webSocketFrame(event: string, data: unknown, channel: string | undefined): string {
+  return JSON.stringify(channel === undefined ? { event, data } : { event, channel, data })
+}
+
+/**
+ * One driver event on one channel as every recipient but its sender gets it,
+ * with each transport's frame once built, so a fan-out serializes it once.
+ */
+interface Delivery {
+  readonly source: BroadcastEvent
+  readonly channel: string
+  readonly data: unknown
+  sse?: string
+  ws?: string
+}
+
 type ChannelAuthResult =
   | { authorized: false }
   | { authorized: true; subscribed: boolean; member?: PresenceMember }
@@ -133,6 +153,16 @@ export class BroadcastManager {
    * Redis, keeps that channel's SUBSCRIBE open for as long as the process lives.
    */
   protected driverSubscriptions: Map<string, Map<string, () => void>> = new Map()
+
+  /**
+   * The last event fanned out. Matched on the event object, never the payload, which may be
+   * published again after a mutation. One slot: a driver hands an event to all its subscribers
+   * before the next, and a map keyed on events would live as long as the memory driver's record.
+   */
+  private lastDelivery: Delivery | undefined
+
+  /** The delivery a subscription callback is handing to `client.send()` right now. */
+  private activeDelivery: Delivery | undefined
 
   constructor(options: BroadcastManagerOptions = {}) {
     if (options.default) {
@@ -239,19 +269,62 @@ export class BroadcastManager {
   }
 
   /**
-   * What one client receives of a delivered event: nothing when it is the
-   * sender's own socket, else the payload without the reserved fields. The ids
+   * Whether the client is the sender's own socket, which receives nothing of the
+   * event; every other client gets the payload without the reserved fields. The ids
    * compare strictly, as `authMiddleware()` compares an owner: `7` is not `'7'`.
    */
-  private deliveryFor(client: SSEClient | WebSocketClient, data: unknown): { data: unknown } | undefined {
+  private sentBy(client: SSEClient | WebSocketClient, data: unknown): boolean {
     const sender = readSender(data)
-    const own =
+    return (
       sender !== undefined
       && 'socketId' in client
       && client.socketId === sender.socketId
       && client.userId !== undefined
       && client.userId === sender.userId
-    return own ? undefined : { data: stripSender(data) }
+    )
+  }
+
+  private deliveryFor(event: BroadcastEvent, channel: string): Delivery {
+    const cached = this.lastDelivery
+    if (cached !== undefined && cached.source === event && cached.channel === channel) return cached
+    const delivery: Delivery = { source: event, channel, data: stripSender(event.data) }
+    this.lastDelivery = delivery
+    return delivery
+  }
+
+  /** Hands one event to one client; `send` reads the shared frame through `activeDelivery`. */
+  private deliver<T>(
+    client: SSEClient | WebSocketClient,
+    channel: string,
+    event: BroadcastEvent,
+    send: (data: unknown) => T,
+  ): T | undefined {
+    if (!client.channels.has(channel) || this.sentBy(client, event.data)) return undefined
+    const delivery = this.deliveryFor(event, channel)
+    const previous = this.activeDelivery
+    this.activeDelivery = delivery
+    try {
+      return send(delivery.data)
+    } finally {
+      this.activeDelivery = previous
+    }
+  }
+
+  /**
+   * The frame for a `send()` call, shared with every other recipient when the
+   * call carries the payload of the delivery in progress, built here otherwise.
+   */
+  private frameFor(kind: 'sse' | 'ws', event: string, data: unknown, channel: string | undefined): string {
+    const delivery = this.activeDelivery
+    const shared =
+      delivery !== undefined
+      && delivery.data === data
+      && delivery.source.event === event
+      && (kind === 'sse' || delivery.channel === channel)
+    if (!shared) return kind === 'sse' ? sseFrame(event, data) : webSocketFrame(event, data, channel)
+    return kind === 'sse'
+      ? (delivery.sse ??= sseFrame(event, data))
+      : (delivery.ws ??= webSocketFrame(event, data, channel))
   }
 
   toChannel(name: string): Channel {
@@ -381,8 +454,7 @@ export class BroadcastManager {
             userId: clientUserId,
             channels: new Set(),
             send: (event: string, data: unknown) => {
-              const message = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`
-              sendRaw(message)
+              sendRaw(this.frameFor('sse', event, data, undefined))
             },
             close: cleanup,
           }
@@ -469,7 +541,7 @@ export class BroadcastManager {
       const upgrade = upgradeWebSocket(() => ({
         onOpen: (_event, ws) => {
           const send = (event: string, data: unknown, channel?: string) =>
-            ws.send(JSON.stringify(channel === undefined ? { event, data } : { event, channel, data }))
+            ws.send(this.frameFor('ws', event, data, channel))
           clientId = this.registerWebSocketClient({ userId, send, close: () => ws.close() })
           const { socketId } = this.wsClients.get(clientId)!
           send('connected', { clientId, socketId, channels: authorizedChannels })
@@ -587,8 +659,7 @@ export class BroadcastManager {
 
     client.channels.add(channel)
     this.openDriverSubscription(clientId, channel, (event) => {
-      const delivery = client.channels.has(channel) ? this.deliveryFor(client, event.data) : undefined
-      if (delivery) client.send(event.event, delivery.data, channel)
+      this.deliver(client, channel, event, (data) => client.send(event.event, data, channel))
     })
 
     return true
@@ -678,8 +749,7 @@ export class BroadcastManager {
 
     client.channels.add(channel)
     this.openDriverSubscription(clientId, channel, async (event) => {
-      const delivery = client.channels.has(channel) ? this.deliveryFor(client, event.data) : undefined
-      if (delivery) await client.send(event.event, delivery.data, channel)
+      await this.deliver(client, channel, event, (data) => client.send(event.event, data, channel))
     })
 
     return true

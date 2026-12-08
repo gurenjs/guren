@@ -1,4 +1,3 @@
-import nodemailer from 'nodemailer'
 import { isLoopbackAddress } from '../../http/middleware/loopback-guard'
 import type { MailTransport, MailMessage, SendResult, SmtpTransportOptions } from '../types'
 
@@ -47,15 +46,22 @@ function formatAddress(addr: { email: string; name?: string }): string {
   return addr.email
 }
 
-/** SMTP mail transport using Nodemailer. */
+/**
+ * SMTP mail transport using Nodemailer, imported at the first `send()` or `verify()` so an app
+ * that never sends mail does not load it at start. The specifier stays a literal for bundlers.
+ */
 export class SmtpTransport implements MailTransport {
   readonly name = 'smtp'
+  private readonly transportOptions: Record<string, unknown>
   // `any` avoids nodemailer type gymnastics.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  private readonly transporter: any
+  private transporter: any
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  private pendingTransporter: Promise<any> | undefined
+  private closed = false
 
   constructor(options: SmtpTransportOptions) {
-    this.transporter = nodemailer.createTransport({
+    this.transportOptions = {
       host: options.host,
       port: options.port ?? 587,
       secure: options.secure ?? false,
@@ -64,11 +70,30 @@ export class SmtpTransport implements MailTransport {
       auth: options.auth,
       pool: options.pool ?? true,
       maxConnections: options.maxConnections ?? 5,
+    }
+  }
+
+  // A failed import is not kept, so the next call tries again.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  private loadTransporter(): Promise<any> {
+    if (this.transporter) return Promise.resolve(this.transporter)
+    this.pendingTransporter ??= (async () => {
+      const { default: nodemailer } = await import('nodemailer')
+      const transporter = nodemailer.createTransport(this.transportOptions)
+      // `close()` before the first send leaves it closed, as when the constructor built it.
+      if (this.closed) transporter.close()
+      this.transporter = transporter
+      return transporter
+    })().catch((error: unknown) => {
+      this.pendingTransporter = undefined
+      throw error
     })
+    return this.pendingTransporter
   }
 
   async send(message: MailMessage): Promise<SendResult> {
     try {
+      const transporter = await this.loadTransporter()
       const mailOptions = {
         from: message.from ? formatAddress(message.from) : undefined,
         to: message.to.map(formatAddress).join(', '),
@@ -88,7 +113,7 @@ export class SmtpTransport implements MailTransport {
         headers: message.headers,
       }
 
-      const result = await this.transporter.sendMail(mailOptions)
+      const result = await transporter.sendMail(mailOptions)
 
       return {
         success: true,
@@ -105,7 +130,7 @@ export class SmtpTransport implements MailTransport {
 
   async verify(): Promise<boolean> {
     try {
-      await this.transporter.verify()
+      await (await this.loadTransporter()).verify()
       return true
     } catch {
       return false
@@ -113,6 +138,7 @@ export class SmtpTransport implements MailTransport {
   }
 
   close(): void {
-    this.transporter.close()
+    this.closed = true
+    this.transporter?.close()
   }
 }

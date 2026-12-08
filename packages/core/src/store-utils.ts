@@ -7,6 +7,8 @@
  * (core depends on server, never the reverse). Deliberately not re-exported
  * from this package's index, which would make them public API.
  */
+import type { Model, ORMAdapterAdvanced, PlainObject, QueryBuilder } from '@guren/orm'
+
 export { isExpired, toDate, toOptionalExpiry } from '@guren/server/support/expiry'
 
 /**
@@ -52,4 +54,20 @@ export function toColumnValue<T>(table: unknown, field: string, value: T): T | s
   if (kind === 'number') return value.getTime()
   if (kind === 'bigint') return BigInt(value.getTime())
   return value
+}
+
+/**
+ * A bulk delete whose result the store discards: without RETURNING where the
+ * model's adapter can count rows instead, else as a plain `delete()`, since
+ * `returning: false` throws on an adapter that has no count method.
+ */
+export async function deleteDiscardingResult(model: typeof Model, query: QueryBuilder<PlainObject>): Promise<void> {
+  const adapter = model.getAdapter() as ORMAdapterAdvanced
+  await (typeof adapter.deleteCountAdvanced === 'function' ? query.delete({ returning: false }) : query.delete())
+}
+
+/** `forceUpdate()` on a builder, discarding the result as `deleteDiscardingResult()` does. */
+export async function forceUpdateDiscardingResult(model: typeof Model, query: QueryBuilder<PlainObject>, data: PlainObject): Promise<void> {
+  const adapter = model.getAdapter() as ORMAdapterAdvanced
+  await (typeof adapter.updateCountAdvanced === 'function' ? query.forceUpdate(data, { returning: false }) : query.forceUpdate(data))
 }

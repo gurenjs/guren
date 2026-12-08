@@ -13,9 +13,10 @@ import { createFactoryRead, createLineHandler, createStatsRead } from './dev-cen
 import type { ChangeStatsReport } from './change-stats'
 import type { FactoryStatusReport } from './factory-status'
 import { handleEvidenceRequest, serveBrowserScreenshot } from './dev-center-evidence'
-import { boardRoute, BOARDS_JSON_PATH, DECISIONS_JSON_PATH, type DecisionsAvailability, INBOX_JSON_PATH, INBOX_LINE_PATH, INBOX_REMOTE_PATH, changeRoute, LINE_JSON_PATH, LINE_PAGE_PATH, BOARDS_PAGE_PATH, boardSlugFromPath, browserScreenshotRoute, MCP_APPS_PAGE_PATH, MCP_APPS_SANDBOX_PATH, mcpAppsSandboxOrigin, planEvidenceSlug, planReadinessRoute, planSlugFromPath, reviewRoute, UI_CATALOG_JSON_PATH, UI_CATALOG_PAGE_PATH } from './dev-center-links'
+import { boardRoute, BOARDS_JSON_PATH, DECISIONS_JSON_PATH, type DecisionsAvailability, INBOX_JSON_PATH, INBOX_LINE_PATH, INBOX_REMOTE_PATH, changeRoute, LINE_JSON_PATH, LINE_PAGE_PATH, BOARDS_PAGE_PATH, boardSlugFromPath, browserScreenshotRoute, MCP_APPS_PAGE_PATH, MCP_APPS_SANDBOX_PATH, mcpAppsSandboxOrigin, planEvidenceSlug, planReadinessRoute, planSlugFromPath, reviewRoute, UI_CATALOG_JSON_PATH, UI_CATALOG_PAGE_PATH, walkRoute } from './dev-center-links'
 import { handleReadinessRequest, type ReadinessRunner } from './dev-center-readiness'
 import { handleReviewRequest } from './dev-center-review'
+import { createWalkHandler, type WalkOptions } from './dev-center-walk'
 import { devCenterShell } from './dev-center-shell'
 import { readPlanOverview, type PlanOverview } from './docs-viewer-plans'
 import { serveMcpAppsSandbox } from './mcp-apps-sandbox'
@@ -41,6 +42,8 @@ export function createDevCenterHandler(options: {
   line?: (cwd: string) => Promise<FactoryStatusReport>
   /** The §11 count the line page shows; defaults to `change:stats --remote`. */
   stats?: (cwd: string) => Promise<ChangeStatsReport>
+  /** How a walk is built, for tests. */
+  walk?: WalkOptions
   /** The app's Vite dev server, which renders the catalog's preview. */
   viteUrl?: () => string | undefined
   /** Where the decisions listener answers; `guren dev-center` passes its own, and a mounted Dev Center opens one under `GUREN_DECISIONS=1`. */
@@ -57,6 +60,7 @@ export function createDevCenterHandler(options: {
   const remote = createRemoteHandler(options.cwd, options.remote)
   const change = createChangeHandler(options.cwd, options.change)
   const line = createLineHandler(options.cwd, factory, createStatsRead(options.cwd, options.stats))
+  const walk = createWalkHandler(options.cwd, options.walk)
   const viteUrl = options.viteUrl ?? (() => process.env.VITE_DEV_SERVER_URL)
   const decisions = options.decisions ?? mountedDecisions({ cwd: options.cwd, log: (entry) => appendDecision(options.cwd, entry), active: options.active })
   let running: Promise<GraphResult> | undefined
@@ -89,6 +93,8 @@ export function createDevCenterHandler(options: {
       if (readiness) return handleReadinessRequest(options.cwd, request, readiness, options.readiness)
       const board = boardRoute(path)
       if (board) return handleBoardRequest(options.cwd, request, board, options.boardStatus)
+      const walked = walkRoute(path)
+      if (walked && walked.resource !== 'page') return walk(request, walked)
       if (request.method !== 'GET') return new Response('Method not allowed', { status: 405, headers: { ...headers, Allow: 'GET' } })
       if (path === MCP_APPS_SANDBOX_PATH) return serveMcpAppsSandbox(request)
       if (path === '/_guren/graph.json') {
@@ -121,13 +127,15 @@ export function createDevCenterHandler(options: {
       // A plan page is the same shell; the page looks its slug up in plans.json and never reads a path from it.
       const page = path === '/_guren' || path === '/_guren/' || path === UI_CATALOG_PAGE_PATH || path === MCP_APPS_PAGE_PATH || planSlugFromPath(path) !== undefined
         || path === BOARDS_PAGE_PATH || boardSlugFromPath(path) !== undefined || changeRoute(path)?.resource === 'page' || path === LINE_PAGE_PATH
+        || walked?.resource === 'page'
       if (!page) return new Response('Not found', { status: 404, headers })
       const html = devCenterShell()
       const scripts = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script\b[^>]*>/gi)]
         .map((match) => `'sha256-${createHash('sha256').update(match[1]!).digest('base64')}'`).join(' ')
       // The catalog frames its preview from the Vite dev server, and the MCP Apps preview its sandbox proxy.
       const preview = path === UI_CATALOG_PAGE_PATH ? uiCatalogPreviewOrigin(viteUrl())
-        : path === MCP_APPS_PAGE_PATH ? mcpAppsSandboxOrigin(new URL(request.url).origin) : undefined
+        : path === MCP_APPS_PAGE_PATH ? mcpAppsSandboxOrigin(new URL(request.url).origin)
+          : walked?.resource === 'page' ? "'self'" : undefined
       return new Response(html, { headers: { ...headers, 'Content-Type': 'text/html; charset=utf-8',
         'Content-Security-Policy': `default-src 'none'; script-src ${scripts}; style-src 'unsafe-inline'; img-src 'self'; connect-src 'self';${preview ? ` frame-src ${preview};` : ''} base-uri 'none'; frame-ancestors 'none'; form-action 'none'`,
       } })
