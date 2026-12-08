@@ -251,17 +251,19 @@ describe('plan:order-rows and plan:order-given', () => {
     parse(document(4, (draft) => { Object.assign(draft.tasks[0].acceptance[index].expect, { status: 200 }, expect) }))
   const byId = [{ key: 'id', direction: 'asc' }]
 
-  test('should fail an order on a response that carries no rows: a redirect, a status with no body rows, validation errors', () => {
-    const on = (index: number): string[] => findings(parse(document(4, (draft) => {
+  test('should fail an order on a status that forbids a body, and warn beside a redirect, another 3xx or validation errors', () => {
+    const on = (index: number): Array<[string, string]> => findings(parse(document(4, (draft) => {
       draft.tasks[0].acceptance[index].expect.order = { rows: { json: 'data' }, by: byId }
-    }))).map((entry) => entry[3])
-    expect(on(0)).toEqual(['Behaviour "AC-comments-1" expects an order and the status 302, and a response with that status carries no rows.'])
-    expect(on(1)).toEqual(['Behaviour "AC-comments-2" expects an order and validation errors (expect.errors), and a response that fails validation carries its errors, not rows.'])
-    expect(on(2)).toEqual(['Behaviour "AC-comments-3" expects an order and a redirect, and a redirect carries no rows.'])
+    }))).map((entry) => [entry[1], entry[3]])
+    expect(on(0)).toEqual([['warn', 'Behaviour "AC-comments-1" expects an order and the status 302, whose response seldom carries rows; its test passes only if that body holds them.']])
+    expect(on(1)).toEqual([['warn', 'Behaviour "AC-comments-2" expects an order and validation errors (expect.errors); a validation failure answers { message, errors }, so its test passes only if the application renders rows beside them.']])
+    expect(on(2)).toEqual([['warn', 'Behaviour "AC-comments-3" expects an order and a redirect, whose response seldom carries rows; its test passes only if the redirect\'s body holds them.']])
     expect(on(3)).toEqual([])
-    expect(findings(routed(0, { status: 204, order: { rows: { json: 'data' }, by: byId } })).map((entry) => entry[3])).toEqual([
-      'Behaviour "AC-comments-1" expects an order and the status 204, and a response with that status carries no rows.',
-    ])
+    for (const status of [204, 205, 304]) {
+      expect(findings(routed(0, { status, order: { rows: { json: 'data' }, by: byId } })).map((entry) => [entry[1], entry[3]])).toEqual([
+        ['fail', `Behaviour "AC-comments-1" expects an order and the status ${status}, whose response has no body.`],
+      ])
+    }
   })
 
   test('should pass a prop of the page a route behaviour expects, and a JSON path where it expects none', () => {
