@@ -234,6 +234,25 @@ The function receives each module's path with forward slashes and returns one of
 
 The option does not apply to the SSR build. It is also unused when you set `build.rollupOptions.output.manualChunks` or `codeSplitting` yourself, since your setting then decides every chunk.
 
+### Compressed assets
+`vite build` writes a brotli (`.br`) and a gzip (`.gz`) copy beside each compressible file of 1 KB or more in `public/assets/` (JavaScript, CSS, SVG, JSON, source maps, WebAssembly), keeping a copy only when it comes out smaller. When the app serves those files itself (`bun bin/serve.ts`, the Docker image), a browser that sends `Accept-Encoding: br` gets the `.br` file with `Content-Encoding: br` and `Vary: Accept-Encoding`, so the React vendor chunk travels at about a fifth of its size. A request without `Accept-Encoding`, or with a `Range` header, gets the plain file as before. Only files under `public/assets/` are looked up this way: a `.gz` you put elsewhere in `public/` is served as the file it is.
+
+The copies cost build time (about half a second for a small app) and disk space. Turn them off in `vite.config.ts`:
+
+```ts
+// vite.config.ts
+guren({
+  precompress: false,
+})
+```
+
+The copies are made from the files on disk once every plugin has written them. A build also deletes a `.br` or `.gz` left beside a file it writes but no longer compresses, which matters when `build.emptyOutDir` is off; with `precompress: false` it deletes all of them beside the files it writes.
+
+The deploy plugins for Cloudflare, Vercel, Lambda and Amplify leave the copies out of what they upload, because those CDNs compress responses themselves.
+
+### Module preloading
+In production the HTML document lists `<link rel="modulepreload">` tags for the chunks the client entry imports and for the current page's chunk, so the browser requests them together with the entry instead of discovering them one import at a time. The page chunk is found at `resources/js/pages/<Component>.tsx`, the path the generated `pageManifest` uses; a page your own `resolve` function loads from elsewhere gets the entry's chunks only. Chunks loaded through `import()` are never preloaded. The development server emits none.
+
 ## Favicon and Document Head
 The production document is built by the server, not from `public/index.html`, so a `<link>` added to that file never reaches a browser. Register site-wide head markup with the `inertia` option instead. The scaffold already links the placeholder `public/favicon.svg` from `src/app.ts`:
 

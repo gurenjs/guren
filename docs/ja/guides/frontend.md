@@ -236,6 +236,25 @@ guren({
 
 このオプションは SSR ビルドには適用されません。`build.rollupOptions.output.manualChunks` か `codeSplitting` を自分で設定した場合も使われず、その設定がすべてのチャンクを決めます。
 
+### 圧縮済みのアセット
+`vite build` は、`public/assets/` に出力した 1 KB 以上の圧縮の効くファイル（JavaScript、CSS、SVG、JSON、ソースマップ、WebAssembly）の隣に、brotli（`.br`）と gzip（`.gz`）で圧縮したコピーを書き出します。元のファイルより小さくならないコピーは書き出しません。アプリ自身がファイルを配信する構成（`bun bin/serve.ts` や Docker イメージ）では、`Accept-Encoding: br` を送るブラウザに `.br` のファイルが `Content-Encoding: br` と `Vary: Accept-Encoding` 付きで返ります。React の vendor チャンクなら、転送量はおよそ 5 分の 1 になります。`Accept-Encoding` のないリクエストと `Range` ヘッダー付きのリクエストには、これまでどおり元のファイルを返します。この探し方をするのは `public/assets/` の下だけなので、`public/` のほかの場所に自分で置いた `.gz` は、そのファイルのまま配信されます。
+
+コピーを作る分だけビルドに時間がかかり（小さなアプリで 0.5 秒ほど）、ディスクも使います。不要なら `vite.config.ts` で止められます。
+
+```ts
+// vite.config.ts
+guren({
+  precompress: false,
+})
+```
+
+コピーは、すべてのプラグインが書き出しを終えたあとのディスク上のファイルから作ります。ビルドは、書き出したファイルの隣にある `.br` と `.gz` のうち今回作らなかったものを削除します。`build.emptyOutDir` を切っているときに古いコピーが残らないようにするためで、`precompress: false` のときは書き出したファイルの隣のコピーをすべて削除します。
+
+Cloudflare、Vercel、Lambda、Amplify のデプロイ用プラグインは、このコピーをアップロードしません。これらの CDN は自分でレスポンスを圧縮するためです。
+
+### モジュールの先読み
+本番の HTML には、クライアントのエントリが読み込むチャンクと、表示するページのチャンクを指す `<link rel="modulepreload">` が入ります。ブラウザは import を 1 段ずつたどらずに、これらをエントリと同時に取りに行けます。ページのチャンクは、生成される `pageManifest` と同じ `resources/js/pages/<Component>.tsx` から探します。自前の `resolve` 関数で別の場所から読み込むページには、エントリのチャンクだけを先読みします。`import()` で読み込むチャンクは先読みしません。開発サーバーでは出力しません。
+
 ## favicon とドキュメント head
 本番の HTML はサーバー側で組み立てるもので、`public/index.html` は読み込まれません。そのため、このファイルに `<link>` を書いてもブラウザには届きません。サイト全体の head に入れるマークアップは `inertia` オプションで登録します。生成されたアプリでは、`src/app.ts` からプレースホルダーの `public/favicon.svg` にリンクしてあります。
 

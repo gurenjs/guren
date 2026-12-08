@@ -280,4 +280,44 @@ describe('createPostgresDatabase', () => {
 
     await expect(database.seedDatabase()).rejects.toThrow('No seeders folder configured')
   })
+
+  it('opens the app client as a pool of ten connections by default', async () => {
+    const database = createPostgresDatabase({
+      migrationsFolder: createMigrationsFolder(false),
+      connectionString: () => 'postgres://example',
+    })
+
+    postgresMock.mockClear()
+    await database.getDatabase()
+
+    expect(postgresMock).toHaveBeenCalledTimes(1)
+    expect(postgresMock.mock.calls[0]?.[1]).toMatchObject({ max: 10 })
+  })
+
+  it('lets clientOptions.max replace the pool size', async () => {
+    const database = createPostgresDatabase({
+      migrationsFolder: createMigrationsFolder(false),
+      connectionString: () => 'postgres://example',
+      clientOptions: { max: 1 },
+    })
+
+    postgresMock.mockClear()
+    await database.getDatabase()
+
+    expect(postgresMock).toHaveBeenCalledTimes(1)
+    expect(postgresMock.mock.calls[0]?.[1]).toMatchObject({ max: 1 })
+  })
+
+  it('keeps the migration client at one connection', async () => {
+    const database = createPostgresDatabase({
+      migrationsFolder: createMigrationsFolder(true),
+      connectionString: () => 'postgres://example',
+    })
+
+    postgresMock.mockClear()
+    await database.migrateDatabase()
+
+    expect(postgresMock).toHaveBeenCalledTimes(1)
+    expect(postgresMock.mock.calls[0]?.[1]).toMatchObject({ max: 1 })
+  })
 })
