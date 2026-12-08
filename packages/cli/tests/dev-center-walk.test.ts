@@ -132,8 +132,25 @@ describe('the walk handler', () => {
     expect((await settled(handler)).build.state).toBe('built')
     expect(calls).toHaveLength(2)
     expect(calls[0]!.slice(-1)).toEqual(['codegen'])
-    expect(calls[1]!.slice(1)).toEqual([join(app, 'node_modules/vite/bin/vite.js'), 'build', '--mode', 'prototype', '--base', '/_guren/walk/comments/site/', '--outDir', join(app, walkBuildDir('comments')), '--emptyOutDir'])
+    const outDir = calls[1]![calls[1]!.indexOf('--outDir') + 1]!
+    expect(calls[1]!.slice(1)).toEqual([join(app, 'node_modules/vite/bin/vite.js'), 'build', '--mode', 'prototype', '--base', '/_guren/walk/comments/site/', '--outDir', outDir, '--no-emptyOutDir'])
+    // Built beside the walk and moved over it: the staging directory is gone, the walk holds the build.
+    expect(dirname(outDir)).toBe(join(app, dirname(walkBuildDir('comments'))))
+    expect(outDir).not.toBe(join(app, walkBuildDir('comments')))
+    expect(await readFile(join(app, walkBuildDir('comments'), 'index.html'), 'utf8')).toBe('<!doctype html><title>prototype</title>')
+    expect(await readFile(join(outDir, 'index.html'), 'utf8').catch(() => 'gone')).toBe('gone')
     expect(await readFile(join(app, '.guren/dev-center/.gitignore'), 'utf8')).toBe('*\n')
+  })
+
+  test('should leave the last build in place when a rebuild fails', async () => {
+    const app = await createApp()
+    await mkdir(join(app, walkBuildDir('comments')), { recursive: true })
+    await writeFile(join(app, walkBuildDir('comments'), 'index.html'), 'earlier')
+    const handler = createDevCenterHandler({ cwd: app, walk: fakeBuild({ 'index.html': 'half' }, 1) })
+    await handler.fetch(post(walkBuildPath('comments')))
+
+    expect((await settled(handler)).build.state).toBe('failed')
+    expect(await readFile(join(app, walkBuildDir('comments'), 'index.html'), 'utf8')).toBe('earlier')
   })
 
   test('should keep a failed build\'s output, and refuse a build another site asks for', async () => {
@@ -165,6 +182,23 @@ describe('the walk handler', () => {
     expect((await handler.fetch(get(`${walkSitePath('comments')}..%2F..%2F..%2Fsecret.txt`))).status).toBe(404)
     expect((await handler.fetch(get(`${walkSitePath('comments')}assets%2Fapp.js`))).status).toBe(404)
     expect((await handler.fetch(get(`${walkSitePath('comments')}linked.txt`))).status).toBe(404)
+    // A frame opening a page whose last segment has a dot still gets the shell; a script asking for it does not.
+    const frameRequest = new Request(`${ORIGIN}${walkSitePath('comments')}reports/2026.12`, { headers: { 'sec-fetch-dest': 'iframe' } })
+    expect(await (await handler.fetch(frameRequest)).text()).toBe('<!doctype html>shell')
+    expect((await handler.fetch(get(`${walkSitePath('comments')}reports/2026.12`))).status).toBe(404)
+  })
+
+  test('should serve nothing when a link stands in for a directory above the build', async () => {
+    const app = await createApp()
+    const outside = join(ROOT, `outside-${apps}`)
+    await mkdir(join(outside, 'walk', 'comments'), { recursive: true })
+    await writeFile(join(outside, 'walk', 'comments', 'index.html'), 'outside')
+    await mkdir(join(app, '.guren'), { recursive: true })
+    await symlink(outside, join(app, '.guren/dev-center'))
+    const handler = createDevCenterHandler({ cwd: app })
+
+    expect((await handler.fetch(get(walkSitePath('comments')))).status).toBe(404)
+    expect((await handler.fetch(get(`${walkSitePath('comments')}index.html`))).status).toBe(404)
   })
 
   test('should serve the walk page as the shell, framing its own origin only', async () => {
@@ -215,6 +249,9 @@ describe('the walk panel', () => {
     })
     expect(withWalkComment(null, 'h2', 'view.posts.index', 'Paginate.')).toEqual({ planHash: 'h2', answers: [], elements: [{ elementId: 'view.posts.index', verdict: null, comment: 'Paginate.' }] })
     expect(withWalkComment(null, null, 'view.posts.index', 'Paginate.')).toEqual({ answers: [], elements: [{ elementId: 'view.posts.index', verdict: null, comment: 'Paginate.' }] })
+    // The plan as it reads now names the hash; a review saved before it had one keeps none of its own.
+    expect(withWalkComment({ ...saved, planHash: 'stale' }, 'h3', 'view.posts.show', 'x').planHash).toBe('h3')
+    expect(withWalkComment(saved, null, 'view.posts.show', 'x').planHash).toBe('h1')
   })
 
   test('should keep a typed path below the build, every segment and query value encoded again', () => {
@@ -224,6 +261,8 @@ describe('the walk panel', () => {
     expect(framePath('/posts/%2E%2E/x')).toBe('x')
     expect(framePath('//evil.example/x')).toBe('evil.example/x')
     expect(framePath('javascript:alert(1)')).toBe('javascript%3Aalert(1)')
+    // A value may hold `=` and a query may hold a second `?`: only the first of each splits.
+    expect(framePath('/search?q=a=b&next=/x?y')).toBe('search?q=a%3Db&next=%2Fx%3Fy')
   })
 
   test('should read the component of the page a history entry holds, and nothing from an encrypted one', () => {

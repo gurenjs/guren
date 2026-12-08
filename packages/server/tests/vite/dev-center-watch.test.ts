@@ -15,4 +15,10 @@ describe('the dev server watcher and the Dev Center', () => {
     gurenVitePlugin().config?.(list, { command: 'serve' })
     expect(list.server.watch).toEqual({ ignored: [/\.log$/u, '**/.guren/dev-center/**'], usePolling: true })
   })
+
+  it('keeps a watcher the app turned off turned off', () => {
+    const off: Record<string, any> = { server: { watch: null } }
+    gurenVitePlugin().config?.(off, { command: 'serve' })
+    expect(off.server.watch).toBeNull()
+  })
 })

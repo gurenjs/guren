@@ -19,7 +19,8 @@ export function withWalkComment(saved: PlanFeedback | null, planHash: string | n
       ? { ...element, comment: element.comment.trim() === '' ? text : `${element.comment.trimEnd()}\n\n${text}` }
       : element)
     : [...base.elements, { elementId, verdict: null, comment: text }]
-  const hash = base.planHash ?? planHash ?? undefined
+  // The plan as it reads now names the hash: a saved review of this digest carries the same one, or none.
+  const hash = planHash ?? base.planHash ?? undefined
   return { ...(hash ? { planHash: hash } : {}), answers: base.answers, elements }
 }
 

@@ -5,7 +5,7 @@
  */
 
 import { existsSync } from 'node:fs'
-import { lstat, readFile, realpath, stat } from 'node:fs/promises'
+import { lstat, mkdir, readFile, realpath, rename, rm, stat } from 'node:fs/promises'
 import { extname, join, sep } from 'node:path'
 
 import { findAppPackageBin } from './app-package-bin'
@@ -119,7 +119,8 @@ async function walkReport(cwd: string, slug: string, state: WalkState): Promise<
 
 async function buildState(cwd: string, slug: string, state: WalkState): Promise<WalkBuild> {
   if (state.running) return { state: 'building', since: state.running.since }
-  const index = await stat(join(cwd, walkBuildDir(slug), 'index.html')).catch(() => undefined)
+  const root = await servedRoot(cwd, slug)
+  const index = root === undefined ? undefined : await stat(join(root, 'index.html')).catch(() => undefined)
   const builtAt = index?.isFile() ? index.mtime.toISOString() : undefined
   if (state.failed && (builtAt === undefined || state.failed.at > builtAt)) return { state: 'failed', ...state.failed }
   return builtAt === undefined ? { state: 'none' } : { state: 'built', builtAt }
@@ -136,37 +137,62 @@ async function buildDirectory(cwd: string, slug: string): Promise<string> {
     const info = await lstat(path).catch(() => undefined)
     if (info?.isSymbolicLink()) throw new Error(`${path} is a symbolic link; a walk is built only into a directory of the checkout`)
   }
+  await mkdir(join(dir, 'walk'), { recursive: true })
   return join(dir, 'walk', slug)
+}
+
+/** The build's directory as served: only where it is that very directory of the checkout, no link on the way. */
+async function servedRoot(cwd: string, slug: string): Promise<string | undefined> {
+  const [realCwd, realRoot] = await Promise.all([realpath(cwd), realpath(join(cwd, walkBuildDir(slug)))].map((read) => read.catch(() => undefined)))
+  return realCwd !== undefined && realRoot === join(realCwd, walkBuildDir(slug)) ? realRoot : undefined
 }
 
 async function runBuild(cwd: string, slug: string, exec: CapturedExec): Promise<WalkBuild> {
   const fail = (output: string): WalkBuild => ({ state: 'failed', at: new Date().toISOString(), output: tail(output.trim()) })
-  const vite = await findAppPackageBin(cwd, 'vite', 'vite')
-  if ('missing' in vite) return fail(`${vite.missing}, so the prototype cannot be built.`)
+  let target: string
   try {
-    await buildDirectory(cwd, slug)
+    target = await buildDirectory(cwd, slug)
   } catch (error) {
     return fail(error instanceof Error ? error.message : String(error))
   }
+  // Built beside the walk and moved over it once it succeeds: a failed or concurrent build never leaves a half-written one.
+  // A dot cannot open a slug, so no plan's walk is named so.
+  const staging = join(target, '..', `.${slug}-${process.pid}-${Date.now()}`)
+  try {
+    return await buildInto(cwd, slug, exec, staging, target, fail)
+  } finally {
+    await rm(staging, { recursive: true, force: true }).catch(() => undefined)
+  }
+}
+
+async function buildInto(cwd: string, slug: string, exec: CapturedExec, staging: string, target: string, fail: (output: string) => WalkBuild): Promise<WalkBuild> {
+  const vite = await findAppPackageBin(cwd, 'vite', 'vite')
+  if ('missing' in vite) return fail(`${vite.missing}, so the prototype cannot be built.`)
   const options = { processGroup: true, unset: BUILD_UNSET }
   // The pages and routes the fixture imports are generated: a checkout whose dev server is not running has them stale.
   const codegen = await exec([bunExecutable(), cliEntry(), 'codegen'], cwd, { ...options, timeoutMs: CODEGEN_TIMEOUT_MS })
   if (codegen.timedOut || codegen.exitCode !== 0) return fail(`guren codegen ${codegen.timedOut ? 'timed out' : `exited with ${codegen.exitCode}`}:\n${codegen.stdout}${codegen.stderr}`)
   const build = await exec(
-    // Absolute, since Vite resolves a relative outDir against a `root` the app's config may move.
-    [bunExecutable(), vite.bin, 'build', '--mode', 'prototype', '--base', walkSitePath(slug), '--outDir', join(cwd, walkBuildDir(slug)), '--emptyOutDir'],
+    // Absolute, since Vite resolves a relative outDir against a `root` the app's config may move. Nothing is emptied:
+    // an app's `rollupOptions.output.dir` wins over `--outDir`, and Vite would empty that directory instead.
+    [bunExecutable(), vite.bin, 'build', '--mode', 'prototype', '--base', walkSitePath(slug), '--outDir', staging, '--no-emptyOutDir'],
     cwd,
     { ...options, timeoutMs: BUILD_TIMEOUT_MS },
   )
   if (build.timedOut) return fail(`The build did not finish within ${BUILD_TIMEOUT_MS / 1000} s:\n${build.stdout}${build.stderr}`)
   if (build.exitCode !== 0) return fail(`vite build exited with ${build.exitCode}:\n${build.stdout}${build.stderr}`)
-  const index = await stat(join(cwd, walkBuildDir(slug), 'index.html')).catch(() => undefined)
-  if (!index?.isFile()) return fail(`vite build wrote no index.html into ${walkBuildDir(slug)}: does the client entry pass \`prototype\` to startInertiaClient()?\n${build.stdout}${build.stderr}`)
+  const built = await stat(join(staging, 'index.html')).catch(() => undefined)
+  if (!built?.isFile()) {
+    return fail(`vite build wrote no index.html into ${walkBuildDir(slug)}: does the client entry pass \`prototype\` to startInertiaClient(), and does the Vite config leave rollupOptions.output.dir unset?\n${build.stdout}${build.stderr}`)
+  }
+  await rm(target, { recursive: true, force: true })
+  await rename(staging, target)
+  const index = await stat(join(target, 'index.html'))
   return { state: 'built', builtAt: index.mtime.toISOString() }
 }
 
 /** The file below the build a site path names, or `undefined` for a path that leaves it or names no file. */
-async function siteFile(cwd: string, slug: string, encoded: string): Promise<string | undefined> {
+async function siteFile(cwd: string, slug: string, encoded: string, navigation: boolean): Promise<string | undefined> {
   let segments: string[]
   try {
     segments = encoded === '' ? [] : encoded.split('/').map((segment) => decodeURIComponent(segment))
@@ -174,20 +200,21 @@ async function siteFile(cwd: string, slug: string, encoded: string): Promise<str
     return undefined
   }
   if (segments.some((segment) => segment === '' || segment === '.' || segment === '..' || /[/\\\0]/u.test(segment))) return undefined
-  const root = join(cwd, walkBuildDir(slug))
-  const realRoot = await realpath(root).catch(() => undefined)
-  if (realRoot === undefined) return undefined
+  const root = await servedRoot(cwd, slug)
+  if (root === undefined) return undefined
   const candidate = join(root, ...segments)
   const info = await lstat(candidate).catch(() => undefined)
-  // The prototype client routes in the browser: a path with no file and no extension is one of its pages.
-  const path = info?.isFile() ? candidate : extname(segments.at(-1) ?? '') === '' ? join(root, 'index.html') : undefined
+  // The prototype client routes in the browser: a document the build has no file for, or a path with no extension, is one of its pages.
+  const path = info?.isFile() ? candidate : navigation || extname(segments.at(-1) ?? '') === '' ? join(root, 'index.html') : undefined
   if (path === undefined) return undefined
   const real = await realpath(path).catch(() => undefined)
-  return real !== undefined && real.startsWith(`${realRoot}${sep}`) ? real : undefined
+  return real !== undefined && real.startsWith(`${root}${sep}`) ? real : undefined
 }
 
-async function serveSite(cwd: string, slug: string, encoded: string): Promise<Response> {
-  const file = await siteFile(cwd, slug, encoded)
+async function serveSite(cwd: string, slug: string, encoded: string, request: Request): Promise<Response> {
+  const dest = request.headers.get('sec-fetch-dest')
+  const navigation = dest === 'document' || dest === 'iframe'
+  const file = await siteFile(cwd, slug, encoded, navigation)
   if (file === undefined) return new Response('Not found', { status: 404, headers: NO_STORE })
   return new Response(await readFile(file), {
     headers: {
@@ -214,7 +241,7 @@ export function createWalkHandler(cwd: string, options: WalkOptions = {}): (requ
       return new Response('Method not allowed', { status: 405, headers: { ...NO_STORE, Allow: allowed } })
     }
     try {
-      if (route.resource === 'site') return await serveSite(cwd, route.slug, route.file ?? '')
+      if (route.resource === 'site') return await serveSite(cwd, route.slug, route.file ?? '', request)
       const state = stateOf(route.slug)
       if (route.resource === 'json') return Response.json(await walkReport(cwd, route.slug, state), { headers: NO_STORE })
       // Building runs the application's Vite config, so another site must not start one.

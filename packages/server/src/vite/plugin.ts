@@ -473,6 +473,8 @@ function ensureServer(config: Record<string, any>, options: ResolvedOptions) {
   }
 
   // The Dev Center writes its state and walk builds there; a build's HTML would log a page reload per file.
+  // `null` is Vite's watcher turned off, which an object would turn back on.
+  if (config.server.watch === null) return
   config.server.watch ??= {}
   const ignored = config.server.watch.ignored
   config.server.watch.ignored = [...(ignored === undefined ? [] : Array.isArray(ignored) ? ignored : [ignored]), DEV_CENTER_WATCH_IGNORED]

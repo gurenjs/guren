@@ -313,8 +313,11 @@ A plan with `"screens": "first"` also gets **Walk the screens**, on its plan pag
 and on its inbox card while it waits for review. It opens `/_guren/walk/<slug>`,
 where **Build the prototype** runs `guren codegen` and then the app's own
 `vite build --mode prototype` into `.guren/dev-center/walk/<slug>/`, from this
-checkout's working tree, and shows the build's output when it fails. The button
-answers at once and the page follows the build until it settles. The build
+checkout's working tree, and shows the build's output when it fails. It builds
+beside the last walk and replaces it only once the build succeeds, and empties no
+directory, so a Vite config that sets `build.rollupOptions.output.dir` fails the
+walk without touching that directory. The button answers at once and the page
+follows the build until it settles. The build
 opens in a frame beside a comment box, starting at the plan's first GET route
 with no parameter, or at a path you type. The frame is served from the Dev
 Center's own origin, so the page reads which page component is open: the box

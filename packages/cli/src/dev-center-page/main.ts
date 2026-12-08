@@ -1,7 +1,7 @@
 import type { GraphNode, GurenApplicationGraph, GraphResult } from '../application-graph'
 import type { PlanEvidence, StepBrowserEvidence, StepEvidence } from '../dev-center-evidence'
 import type { PlanReadiness } from '../dev-center-readiness'
-import { BOARDS_PAGE_PATH, boardSlugFromPath, changeRoute, LINE_PAGE_PATH, browserScreenshotPath, MCP_APPS_PAGE_PATH, planEvidencePath, planPagePath, planReadinessPath, planReviewPath, planSlugFromPath, savedReviewPrompt, UI_CATALOG_PAGE_PATH, walkPagePath, walkRoute, type PlanDecision } from '../dev-center-links'
+import { BOARDS_PAGE_PATH, boardSlugFromPath, changeRoute, isWalkSlug, LINE_PAGE_PATH, browserScreenshotPath, MCP_APPS_PAGE_PATH, planEvidencePath, planPagePath, planReadinessPath, planReviewPath, planSlugFromPath, savedReviewPrompt, UI_CATALOG_PAGE_PATH, walkPagePath, walkRoute, type PlanDecision } from '../dev-center-links'
 import type { PlanOverview } from '../docs-viewer-plans'
 import { commandRow } from '../docs-viewer-page/dom'
 import type { RuntimeErrorResult } from '../runtime-errors'
@@ -14,7 +14,7 @@ import { planConfirmLink, readDecisions } from './decisions'
 import { loadLine } from './line'
 import { startMcpAppsPreview } from './mcp-apps'
 import { loadUiCatalog } from './ui'
-import { loadWalk } from './walk'
+import { loadWalk, showOnceWalkServed } from './walk'
 import { attentionDecision, planAttention, sortPlans, STEP_TONE, stepRuntimeErrors, stepsByTask, verifiedCount, type DevCenterPlan, type PlanAttention } from './plans'
 
 function element<T extends HTMLElement>(id: string): T {
@@ -427,10 +427,12 @@ function reviewCard(plan: DevCenterPlan): HTMLElement {
   const link = text('a', 'Review this plan', 'g-btn g-btn-secondary') as HTMLAnchorElement
   link.href = planReviewPath(plan.slug)
   const parts: Node[] = [text('p', 'Mark each element and answer the open questions on the page plan:render wrote. Every change is saved for plan:revise to read.', 'meta'), link]
-  if (plan.screens) {
+  if (plan.screens && isWalkSlug(plan.slug)) {
     const walk = text('a', 'Walk the screens', 'g-btn g-btn-secondary') as HTMLAnchorElement
     walk.href = walkPagePath(plan.slug)
-    parts.push(text('p', 'The plan builds its screens first: walk the prototype and comment on each screen before approving.', 'meta'), walk)
+    const why = text('p', 'The plan builds its screens first: walk the prototype and comment on each screen before approving.', 'meta')
+    showOnceWalkServed(plan.slug, [why, walk])
+    parts.push(why, walk)
   }
   const saved = plan.feedback
   if (saved) {
