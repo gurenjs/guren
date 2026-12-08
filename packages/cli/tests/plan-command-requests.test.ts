@@ -20,7 +20,7 @@ const LINES = "{ rows: { lines: { separator: 'tab', fields: ['id', 'title', 'pub
 const JSON_ROWS = "{ rows: { json: 'data' }, by: [{ key: 'id', direction: 'asc' }] }"
 const RUN = "console('posts:scheduled')"
 const STORE = 'POST /posts/:postId/comments'
-const NONE = { misses: [], unreadable: [], unasserted: [], unreadAssertions: [], unrun: [], unreadRuns: [], unordered: [], unreadOrders: [] }
+const NONE = { misses: [], unreadable: [], unasserted: [], unreadAssertions: [], unrun: [], unreadRuns: [], unordered: [], unreadOrders: [], unreadRows: [] }
 
 /** The comments fixture with a behaviour that runs `posts:scheduled` and expects an order of its lines, and an order on `AC-comments-1`. */
 function plan(edit: (document: Record<string, any>) => void = () => {}): PlanDraft {
