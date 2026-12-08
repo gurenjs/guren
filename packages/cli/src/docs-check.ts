@@ -113,7 +113,7 @@ export async function runDocsCheck(options: DocsCheckOptions): Promise<CheckResu
   // Lowercased name → canonical class name, parsed from model sources (the
   // same identity `guren context <Entity>` resolves against); filename is
   // the fallback for unparsable files.
-  const parsedModels = await Promise.all(modelFiles.map((file) => parseModelFile(file)))
+  const parsedModels = await Promise.all(modelFiles.map((file) => parseModelFile(file, cache)))
   const modelNames = new Map(
     parsedModels.map((info, index) => {
       const className = info?.className ?? classNameFromPath(modelFiles[index])

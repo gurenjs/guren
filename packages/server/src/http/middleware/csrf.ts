@@ -58,10 +58,21 @@ interface CsrfClaims extends Record<string, unknown> {
   n?: string
 }
 
-// Same shape as the other createXSigner()s: a purpose-scoped keyring derived
-// per call (one HKDF derivation is cheap), MessageSigner owns the rest.
-function createCsrfSigner(): MessageSigner {
-  return new MessageSigner(deriveAppKeyring(getAppKeyringFromEnv(), 'csrf-token'))
+let cachedCsrfSigner: { appKey: string | undefined; previousKeys: string | undefined; signer: MessageSigner } | undefined
+
+// Keyed on the exact env strings the keyring is parsed from, so a changed or
+// rotated key derives a new signer; one entry, so a replaced key is not retained.
+// A key that fails to parse throws on every call, as nothing is cached for it.
+function csrfSigner(): MessageSigner {
+  const appKey = process.env.APP_KEY
+  const previousKeys = process.env.APP_PREVIOUS_KEYS
+  const cached = cachedCsrfSigner
+  if (cached !== undefined && cached.appKey === appKey && cached.previousKeys === previousKeys) {
+    return cached.signer
+  }
+  const signer = new MessageSigner(deriveAppKeyring(getAppKeyringFromEnv(), 'csrf-token'))
+  cachedCsrfSigner = { appKey, previousKeys, signer }
+  return signer
 }
 
 function randomNonce(): string {
@@ -90,14 +101,14 @@ function bindableSessionId(session: Session | undefined): string | undefined {
  * for guests, who carry no authenticated state to protect.
  */
 function mintCsrfToken(sessionId: string | undefined): string {
-  const signer = createCsrfSigner()
+  const signer = csrfSigner()
   return sessionId
     ? signer.sign({ sid: sessionId }, { purpose: CSRF_PURPOSE })
     : signer.sign({ n: randomNonce() }, { purpose: CSRF_PURPOSE })
 }
 
 function verifiedClaims(token: string): CsrfClaims | null {
-  return createCsrfSigner().verify<CsrfClaims>(token, { purpose: CSRF_PURPOSE })
+  return csrfSigner().verify<CsrfClaims>(token, { purpose: CSRF_PURPOSE })
 }
 
 /**

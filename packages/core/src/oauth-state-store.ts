@@ -1,6 +1,6 @@
 import { Model } from '@guren/orm'
 import type { OAuthStatePayload, OAuthStateStore } from '@guren/server'
-import { isExpired, toColumnValue, toDate } from './store-utils.js'
+import { deleteDiscardingResult, isExpired, toColumnValue, toDate } from './store-utils.js'
 
 /**
  * Database-backed OAuth state store built on the Guren ORM, for serverless, where
@@ -46,7 +46,7 @@ export class DatabaseOAuthStateStore implements OAuthStateStore {
     if (isExpired(record.expiresAt)) {
       // Only the observed row version, so a concurrent re-issue of the same hash
       // is not deleted out from under its request.
-      await this.model.where({ stateHash, expiresAt: record.expiresAt }).delete()
+      await deleteDiscardingResult(this.model, this.model.where({ stateHash, expiresAt: record.expiresAt }))
       return null
     }
 
@@ -54,7 +54,7 @@ export class DatabaseOAuthStateStore implements OAuthStateStore {
   }
 
   async delete(stateHash: string): Promise<void> {
-    await this.model.where({ stateHash }).delete()
+    await deleteDiscardingResult(this.model, this.model.where({ stateHash }))
   }
 
   /**
@@ -82,7 +82,7 @@ export class DatabaseOAuthStateStore implements OAuthStateStore {
    * only keeps the table small.
    */
   async deleteExpired(now: Date = new Date()): Promise<void> {
-    await this.model.where('expiresAt', '<=', toColumnValue(this.table, 'expiresAt', now)).delete()
+    await deleteDiscardingResult(this.model, this.model.where('expiresAt', '<=', toColumnValue(this.table, 'expiresAt', now)))
   }
 }
 

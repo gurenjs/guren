@@ -3,12 +3,26 @@ import { createHmac, timingSafeEqual } from 'node:crypto'
 import type { MiddlewareHandler } from 'hono'
 import { deriveAppKeyring, getAppKeyringFromEnv } from '../../encryption/app-key'
 import { DEPLOY_RUNTIME_LABELS, detectDeployRuntime } from '../../runtime/serverless'
+import { toDate } from '../../support/expiry'
 
 export type SessionData = Record<string, unknown>
+
+/** A stored session together with when its stored copy expires. */
+export interface StoredSession {
+  data: SessionData
+  expiresAt: Date
+}
 
 export interface SessionStore {
   /** Returns undefined when the session does not exist or has expired. */
   read(id: string): Promise<SessionData | undefined>
+  /**
+   * `read` plus the stored expiry, from the same lookup; the middleware calls it
+   * in place of `read` when present. An unchanged session is then not touched
+   * while more than half of `ttlSeconds` remains. Stores without it are touched
+   * on every request.
+   */
+  readEntry?(id: string): Promise<StoredSession | undefined>
   /** Persist a session using upsert semantics. */
   write(id: string, data: SessionData, ttlSeconds: number): Promise<void>
   /** Implementations must treat repeated calls as safe. */
@@ -432,26 +446,43 @@ function warnAboutMemoryStore(store: SessionStore): void {
  */
 interface SessionTransport {
   load(cookieValue: string | undefined): Promise<{ id: string; data: SessionData } | null>
-  /** The cookie value for an unchanged session, whose expiry still rolls forward. */
-  refresh(id: string, session: SessionImpl): Promise<string>
+  /**
+   * The cookie value for an unchanged session, whose expiry still rolls forward.
+   * `remainingSeconds` is set when the stored expiry did not move, so the cookie
+   * can end with the stored copy rather than outlive it.
+   */
+  refresh(id: string, session: SessionImpl): Promise<{ value: string; remainingSeconds?: number }>
   persist(id: string, data: SessionData, context: { regeneratedFrom: string | null }): Promise<string>
   discard(id: string): Promise<void>
 }
 
 function keyedTransport(store: SessionStore, signer: SessionCookieSigner, ttlSeconds: number): SessionTransport {
+  // Built per request, so this holds one row's expiry for one request only.
+  let loadedExpiry: Date | null = null
   return {
     async load(cookieValue) {
       const id = signer.verify(cookieValue)
-      return id === null ? null : { id, data: (await store.read(id)) ?? {} }
+      if (id === null) return null
+      if (store.readEntry) {
+        const entry = await store.readEntry(id)
+        loadedExpiry = entry ? toDate(entry.expiresAt) : null
+        return { id, data: entry?.data ?? {} }
+      }
+      return { id, data: (await store.read(id)) ?? {} }
     },
     async refresh(id, session) {
+      const remainingMs = loadedExpiry === null ? null : loadedExpiry.getTime() - Date.now()
+      // More than ttl means `ttlSeconds` was lowered since the write; slide to apply it.
+      if (remainingMs !== null && remainingMs > ttlSeconds * 500 && remainingMs <= ttlSeconds * 1000) {
+        return { value: signer.sign(id), remainingSeconds: Math.floor(remainingMs / 1000) }
+      }
       // A TTL refresh rather than a full rewrite, when the store supports it.
       if (store.touch) {
         await store.touch(id, ttlSeconds)
       } else {
         await store.write(id, session.snapshot(), ttlSeconds)
       }
-      return signer.sign(id)
+      return { value: signer.sign(id) }
     },
     async persist(id, data, { regeneratedFrom }) {
       await store.write(id, data, ttlSeconds)
@@ -475,7 +506,7 @@ function inlineTransport(codec: SessionInlineCodec, ttlSeconds: number): Session
     },
     async refresh(id, session) {
       // The expiry lives in the cookie, so re-encoding *is* the refresh.
-      return codec.encode(id, session.snapshot(), ttlSeconds)
+      return { value: codec.encode(id, session.snapshot(), ttlSeconds) }
     },
     async persist(id, data) {
       // Nothing server-side holds the old session, so a regeneration leaves
@@ -572,10 +603,9 @@ export function createSessionMiddleware(options: CreateSessionMiddlewareOptions 
         // An untouched session still rolls its expiry forward, and only one
         // that already exists has a cookie to refresh.
         if (existingId) {
-          setCookie(ctx, cookieName, await write(transport.refresh(existingId, session)), {
-            ...cookieOptions,
-            maxAge: cookieMaxAgeSeconds ?? ttlSeconds,
-          })
+          const refreshed = await transport.refresh(existingId, session)
+          const maxAge = cookieMaxAgeSeconds ?? refreshed.remainingSeconds ?? ttlSeconds
+          setCookie(ctx, cookieName, write(refreshed.value, maxAge), { ...cookieOptions, maxAge })
         }
         return
       }
@@ -584,16 +614,13 @@ export function createSessionMiddleware(options: CreateSessionMiddlewareOptions 
       const value = await transport.persist(nextId, session.snapshot(), {
         regeneratedFrom: session.wasRegenerated() ? session.originalSessionId() : null,
       })
-      setCookie(ctx, cookieName, await write(value), {
-        ...cookieOptions,
-        maxAge: cookieMaxAgeSeconds ?? ttlSeconds,
-      })
+      const maxAge = cookieMaxAgeSeconds ?? ttlSeconds
+      setCookie(ctx, cookieName, write(value, maxAge), { ...cookieOptions, maxAge })
     }
 
     /** Refuses a value whose `Set-Cookie` would exceed what a browser keeps. */
-    const write = async (value: string | Promise<string>): Promise<string> => {
-      const resolved = await value
-      const bytes = assembledCookieBytes(cookieName, resolved, cookieOptions, cookieMaxAgeSeconds ?? ttlSeconds)
+    const write = (resolved: string, maxAge: number): string => {
+      const bytes = assembledCookieBytes(cookieName, resolved, cookieOptions, maxAge)
       if (bytes > maxCookieBytes) {
         throw new Error(
           `The session cookie would be ${bytes} bytes, over the ${maxCookieBytes}-byte limit browsers keep. `

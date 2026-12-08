@@ -28,7 +28,8 @@ export class Worker {
   private readonly maxJobs: number
   private readonly timeout: number
   private readonly stopWhenEmpty: boolean
-  private currentJob: QueuedJob | null = null
+  private readonly concurrency: number
+  private activeJobs = 0
 
   constructor(
     private readonly driver: QueueDriver,
@@ -40,6 +41,10 @@ export class Worker {
     this.maxJobs = options.maxJobs ?? 0
     this.timeout = options.timeout ?? 60000
     this.stopWhenEmpty = options.stopWhenEmpty ?? false
+    this.concurrency = options.concurrency ?? 1
+    if (!Number.isInteger(this.concurrency) || this.concurrency < 1) {
+      throw new RangeError(`Worker concurrency must be a positive integer, got ${String(options.concurrency)}`)
+    }
   }
 
   async start(): Promise<void> {
@@ -50,6 +55,10 @@ export class Worker {
     this.running = true
     this.shouldStop = false
     this.processedJobs = 0
+
+    if (this.concurrency > 1) {
+      return this.startConcurrent()
+    }
 
     try {
       this.events.workerStarted?.()
@@ -65,17 +74,64 @@ export class Worker {
         }
       }
     } finally {
-      this.currentJob = null
       this.running = false
       this.events.workerStopped?.()
     }
+  }
+
+  /**
+   * One loop pops and feeds up to `concurrency` jobs, so a driver is never asked
+   * to pop concurrently. A driver error stops popping, lets the other jobs
+   * settle, then rejects `start()` as the sequential loop does.
+   */
+  private async startConcurrent(): Promise<void> {
+    const inFlight = new Set<Promise<void>>()
+    let driverError: { error: unknown } | undefined
+    const settled = () => Promise.race(inFlight)
+
+    try {
+      this.events.workerStarted?.()
+      while (!this.shouldStop && !driverError) {
+        if (inFlight.size >= this.concurrency) {
+          await settled()
+          continue
+        }
+        if (this.maxJobs > 0 && this.processedJobs + inFlight.size >= this.maxJobs) {
+          if (inFlight.size === 0) break
+          await settled()
+          continue
+        }
+        const job = await this.getNextJob()
+        if (job) {
+          const run: Promise<void> = this.processJob(job).then(
+            () => { this.processedJobs++ },
+            (error: unknown) => { driverError ??= { error } },
+          ).finally(() => { inFlight.delete(run) })
+          inFlight.add(run)
+        } else if (inFlight.size > 0) {
+          // A running job may release itself for retry, so the queue is only
+          // empty once nothing is in flight.
+          await (this.stopWhenEmpty ? settled() : this.sleepUntilSettled(settled()))
+        } else {
+          if (this.stopWhenEmpty) break
+          await this.sleepMs(this.sleep)
+        }
+      }
+    } catch (error) {
+      driverError ??= { error }
+    } finally {
+      await Promise.allSettled(inFlight)
+      this.running = false
+      this.events.workerStopped?.()
+    }
+    if (driverError) throw driverError.error
   }
 
   async stop(): Promise<void> {
     this.shouldStop = true
 
     const startWait = Date.now()
-    while (this.running && this.currentJob && Date.now() - startWait < this.timeout) {
+    while (this.running && this.activeJobs > 0 && Date.now() - startWait < this.timeout) {
       await this.sleepMs(100)
     }
   }
@@ -99,14 +155,21 @@ export class Worker {
   }
 
   private async processJob(job: QueuedJob): Promise<void> {
-    this.currentJob = job
+    this.activeJobs++
+    try {
+      await this.runJob(job)
+    } finally {
+      this.activeJobs--
+    }
+  }
+
+  private async runJob(job: QueuedJob): Promise<void> {
     job.attempts++
 
     const JobClass = getJob(job.name)
     if (!JobClass) {
       console.error(`Job class not found: ${job.name}`)
       await this.driver.fail(job, new Error(`Job class not found: ${job.name}`))
-      this.currentJob = null
       return
     }
 
@@ -123,8 +186,6 @@ export class Worker {
         return
       }
       await this.handleFailedJob(job, error instanceof Error ? error : new Error(String(error)), JobClass)
-    } finally {
-      this.currentJob = null
     }
   }
 
@@ -230,6 +291,12 @@ export class Worker {
 
   private sleepMs(ms: number): Promise<void> {
     return new Promise((resolve) => setTimeout(resolve, ms))
+  }
+
+  private async sleepUntilSettled(settled: Promise<void>): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    await Promise.race([settled, new Promise<void>((resolve) => { timer = setTimeout(resolve, this.sleep) })])
+    clearTimeout(timer)
   }
 }
 

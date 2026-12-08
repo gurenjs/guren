@@ -3,6 +3,8 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'bun:test'
 import {
   collectFiles,
+  collectProjectFiles,
+  isBuildOutputPath,
   FileDiscoveryError,
   listModuleNames,
   classNameFromPath,
@@ -104,6 +106,33 @@ describe('collectFiles', () => {
   it('returns empty array for non-existent directory', async () => {
     const files = await collectFiles('/non/existent/path')
     expect(files).toHaveLength(0)
+  })
+})
+
+describe('collectProjectFiles', () => {
+  it('skips the root public/assets build output but walks the rest of public/ and nested public/assets', async () => {
+    const workspace = await createTempWorkspace('guren-cli-discovery-build-output-')
+
+    try {
+      for (const [path, source] of [
+        ['public/assets/app-1a2b3c.js', 'import"react";'],
+        ['public/sw.js', 'self.addEventListener("fetch", () => {})'],
+        ['app/public/assets/x.ts', 'export const x = 1'],
+        ['src/main.ts', 'export {}'],
+      ] as const) {
+        await mkdir(join(workspace.dir, path, '..'), { recursive: true })
+        await writeFile(join(workspace.dir, path), source, 'utf8')
+      }
+
+      const files = (await collectProjectFiles(workspace.dir)).map((file) => file.slice(workspace.dir.length + 1).split('\\').join('/')).sort()
+
+      expect(files).toEqual(['app/public/assets/x.ts', 'public/sw.js', 'src/main.ts'])
+      expect(isBuildOutputPath('public/assets/app-1a2b3c.js')).toBe(true)
+      expect(isBuildOutputPath('public/sw.js')).toBe(false)
+      expect(isBuildOutputPath('app/public/assets/x.ts')).toBe(false)
+    } finally {
+      await workspace.cleanup()
+    }
   })
 })
 

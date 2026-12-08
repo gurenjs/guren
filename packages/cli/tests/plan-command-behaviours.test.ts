@@ -246,9 +246,25 @@ describe('plan:behaviour-command and plan:command-expect', () => {
 })
 
 describe('plan:order-rows and plan:order-given', () => {
+  // The fixture's first behaviour answers 302, which carries no rows: these read a 200.
   const routed = (index: number, expect: Record<string, unknown>): PlanDraft =>
-    parse(document(4, (draft) => { Object.assign(draft.tasks[0].acceptance[index].expect, expect) }))
+    parse(document(4, (draft) => { Object.assign(draft.tasks[0].acceptance[index].expect, { status: 200 }, expect) }))
   const byId = [{ key: 'id', direction: 'asc' }]
+
+  test('should fail an order on a status that forbids a body, and warn beside a redirect, another 3xx or validation errors', () => {
+    const on = (index: number): Array<[string, string]> => findings(parse(document(4, (draft) => {
+      draft.tasks[0].acceptance[index].expect.order = { rows: { json: 'data' }, by: byId }
+    }))).map((entry) => [entry[1], entry[3]])
+    expect(on(0)).toEqual([['warn', 'Behaviour "AC-comments-1" expects an order and the status 302, whose response seldom carries rows; its test passes only if that body holds them.']])
+    expect(on(1)).toEqual([['warn', 'Behaviour "AC-comments-2" expects an order and validation errors (expect.errors); a validation failure answers { message, errors }, so its test passes only if the application renders rows beside them.']])
+    expect(on(2)).toEqual([['warn', 'Behaviour "AC-comments-3" expects an order and a redirect, whose response seldom carries rows; its test passes only if the redirect\'s body holds them.']])
+    expect(on(3)).toEqual([])
+    for (const status of [204, 205, 304]) {
+      expect(findings(routed(0, { status, order: { rows: { json: 'data' }, by: byId } })).map((entry) => [entry[1], entry[3]])).toEqual([
+        ['fail', `Behaviour "AC-comments-1" expects an order and the status ${status}, whose response has no body.`],
+      ])
+    }
+  })
 
   test('should pass a prop of the page a route behaviour expects, and a JSON path where it expects none', () => {
     expect(findings(routed(0, { inertia: 'view.posts.show', order: { rows: { prop: 'comments.data' }, by: byId } }))).toEqual([])

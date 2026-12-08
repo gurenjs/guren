@@ -8,7 +8,6 @@
  * way: a top-level `await` or `process.*` read would run for every importer.
  */
 import { consola } from 'consola'
-import { showUsage } from 'citty'
 import {
   makeCommands,
   makeAdrCommand,
@@ -39,6 +38,7 @@ import { graphCommand } from './commands/graph'
 import { depsExposureCommand, depsWhyCommand } from './commands/deps'
 import { changeEvidenceCommand, changeLaneCommand, changePolicyCommand, changeRecordsCommand, changeStatsCommand } from './commands/change'
 import { devCenterCommand, inboxCommand } from './commands/dev-center'
+import { showUsage } from './usage'
 import { factoryStatusCommand, releaseCheckCommand, releaseRecordCommand, sweepCommand } from './commands/factory'
 import { browserDoctorCommand, browserMapCommand, browserRecordCommand, browserServeCommand } from './commands/browser'
 import { runtimeErrorsCommand } from './commands/runtime-errors'
@@ -242,6 +242,11 @@ const queueWorkCommand = defineCommand({
       description: 'Maximum jobs to process (0 = unlimited)',
       default: '0',
     },
+    concurrency: {
+      type: 'string',
+      description: 'Jobs to run at once (order is not guaranteed above 1)',
+      default: '1',
+    },
   },
   async run({ args }) {
     await runQueueWorker({
@@ -251,6 +256,8 @@ const queueWorkCommand = defineCommand({
       sleep: parseInt(args.sleep ?? '1000', 10),
       timeout: parseInt(args.timeout ?? '60', 10),
       maxJobs: parseInt(args['max-jobs'] ?? '0', 10),
+      // Number(), not parseInt(): '2.5' must be refused, not read as 2.
+      concurrency: Number(args.concurrency ?? '1'),
     })
   },
 })

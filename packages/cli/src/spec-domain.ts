@@ -1,4 +1,5 @@
 import { discoverParsedModels, type DiscoveredModel, type ModelRelationship } from './model-parser'
+import type { ParseCache } from './parse-cache'
 import { specHeader, compareStrings, mermaidToken, type SpecArtifact } from './spec-artifact'
 
 const RELATIONSHIP_CARDINALITY: Record<ModelRelationship['type'], [string, string]> = {
@@ -26,8 +27,8 @@ function classLines(model: DiscoveredModel, indent: string): string[] {
  * Domain view: model classes grouped by module with relationship edges, deliberately
  * distinct from the DB-level ER view (`er.md`).
  */
-export async function generateDomainSpec(cwd: string): Promise<SpecArtifact> {
-  const models = (await discoverParsedModels(cwd)).sort(
+export async function generateDomainSpec(cwd: string, cache?: ParseCache): Promise<SpecArtifact> {
+  const models = (await discoverParsedModels(cwd, cache)).sort(
     (a, b) => compareStrings(a.info.className, b.info.className) || compareStrings(a.relPath, b.relPath),
   )
 

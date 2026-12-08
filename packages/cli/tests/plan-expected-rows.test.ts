@@ -98,21 +98,34 @@ describe('plan:rows-source', () => {
     ])
   })
 
-  test('should fail rows beside a redirect, which carries none', () => {
+  test('should warn on rows beside a redirect, which seldom carries any', () => {
     const plan = document(6, [], (draft) => {
       delete draft.tasks[0].acceptance[0].expect.rows
       draft.tasks[0].acceptance[2].expect.rows = [{ rows: { json: 'data' }, has: [value('id', '1')] }]
     })
-    expect(messages(plan)).toEqual(['Behaviour "AC-comments-3" expects rows and a redirect, and a redirect carries no rows.'])
+    expect(findings(plan)).toEqual([
+      ['plan:rows-source', 'warn', 'AC-comments-3', 'Behaviour "AC-comments-3" expects rows and a redirect, whose response seldom carries rows; its test passes only if the redirect\'s body holds them.'],
+    ])
   })
 
-  test('should fail rows beside a status whose response carries none', () => {
-    for (const status of [204, 302]) {
-      const plan = document(6, [LISTED], (draft) => {
-        draft.tasks[0].acceptance[0].expect.status = status
-      })
-      expect(messages(plan)).toEqual([`Behaviour "AC-comments-1" expects rows and the status ${status}, and a response with that status carries no rows.`])
+  test('should fail rows beside a status that forbids a body, and warn beside another 3xx', () => {
+    const at = (status: number): Array<[string, string]> => findings(document(6, [LISTED], (draft) => {
+      draft.tasks[0].acceptance[0].expect.status = status
+    })).map((entry) => [entry[1], entry[3]])
+    for (const status of [204, 205, 304]) {
+      expect(at(status)).toEqual([['fail', `Behaviour "AC-comments-1" expects rows and the status ${status}, whose response has no body.`]])
     }
+    expect(at(302)).toEqual([['warn', 'Behaviour "AC-comments-1" expects rows and the status 302, whose response seldom carries rows; its test passes only if that body holds them.']])
+  })
+
+  test('should warn on rows beside validation errors, which a custom renderer may answer with rows', () => {
+    const plan = document(6, [], (draft) => {
+      delete draft.tasks[0].acceptance[0].expect.rows
+      draft.tasks[0].acceptance[1].expect.rows = [{ rows: { json: 'data' }, has: [value('id', '1')] }]
+    })
+    expect(findings(plan)).toEqual([
+      ['plan:rows-source', 'warn', 'AC-comments-2', 'Behaviour "AC-comments-2" expects rows and validation errors (expect.errors); a validation failure answers { message, errors }, so its test passes only if the application renders rows beside them.'],
+    ])
   })
 
   test('should fail a name with an empty segment and a number too large to read, which assertRows() refuses', () => {
@@ -193,7 +206,8 @@ describe('plan:rows-missing and plan:rows-given', () => {
   test('should fail a missing with no database row beside it', () => {
     const plan = document(6, [], (draft) => {
       delete draft.tasks[0].acceptance[0].expect.rows
-      Object.assign(draft.tasks[0].acceptance[1].expect, { inertia: 'view.posts.show', rows: [HIDDEN] })
+      delete draft.tasks[0].acceptance[1].expect.errors
+      Object.assign(draft.tasks[0].acceptance[1].expect, { status: 200, inertia: 'view.posts.show', rows: [HIDDEN] })
     })
     expect(findings(plan)).toEqual([
       [
