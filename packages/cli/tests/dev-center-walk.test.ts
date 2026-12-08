@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 
 import { createDevCenterHandler } from '../src/dev-center'
 import { inboxFromPlans } from '../src/dev-center-inbox'
@@ -55,8 +55,8 @@ function fakeBuild(files: Record<string, string>, exitCode = 0): { exec: Capture
     if (command.includes('build') && exitCode === 0) {
       const outDir = command[command.indexOf('--outDir') + 1]!
       for (const [path, content] of Object.entries(files)) {
-        await mkdir(dirname(join(cwd, outDir, path)), { recursive: true })
-        await writeFile(join(cwd, outDir, path), content)
+        await mkdir(dirname(resolve(cwd, outDir, path)), { recursive: true })
+        await writeFile(resolve(cwd, outDir, path), content)
       }
     }
     return { exitCode: command.includes('build') ? exitCode : 0, stdout: command.includes('build') && exitCode !== 0 ? 'error TS2322: broken' : '', stderr: '' }

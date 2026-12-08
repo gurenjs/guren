@@ -203,7 +203,13 @@ export async function loadWalk(slug: string, parts: WalkParts, stopFollowing: { 
     const layout = el('div', 'walk-layout')
     const frame = el('iframe', 'walk-frame')
     frame.title = `Prototype of ${report.title}`
-    const open = (path: string): void => { frame.src = `${report.site}${path.replace(/^\/+/u, '')}` }
+    // Only a page of the build: a typed value never names another origin, path or scheme for the frame.
+    const open = (path: string): void => {
+      const site = new URL(report.site, location.origin)
+      const url = new URL(path.replace(/^\/+/u, ''), site)
+      if (url.origin !== location.origin || !url.pathname.startsWith(site.pathname)) return
+      frame.src = `${site.pathname}${url.pathname.slice(site.pathname.length)}${url.search}`
+    }
     const address = el('form', 'toolbar walk-address')
     const pathInput = el('input', 'g-input mono')
     pathInput.value = report.starts[0] ?? '/'
