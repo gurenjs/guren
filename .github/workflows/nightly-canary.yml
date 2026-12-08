@@ -299,8 +299,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          run_id=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=perf-baseline&per_page=50" \
-            --jq "[.artifacts[] | select(.expired == false and .workflow_run.head_branch == \"main\" and .workflow_run.id != $GITHUB_RUN_ID)][0].workflow_run.id // empty")
+          # The endpoint documents no order, so pick by created_at. One upload a
+          # night kept 90 days stays under one page of 100.
+          run_id=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=perf-baseline&per_page=100" \
+            --jq "[.artifacts[] | select(.expired == false and .workflow_run.head_branch == \"main\" and .workflow_run.id != $GITHUB_RUN_ID)] | sort_by(.created_at) | last | .workflow_run.id // empty")
           if [ -z "$run_id" ]; then
             echo "No previous baseline artifact; the comparison reports and passes."
             exit 0
