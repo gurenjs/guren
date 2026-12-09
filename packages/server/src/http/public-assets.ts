@@ -6,9 +6,10 @@ import { applyDocumentDisposition } from './static-documents'
 
 declare const Bun: any
 
-// Root files keep their names across deploys, unlike Vite's hashed output under
-// `/public/assets/`, so a replaced favicon or robots.txt must reach browsers.
-const DEFAULT_CACHE_CONTROL = 'public, max-age=3600'
+// For routes serving names that carry no content hash, unlike Vite's output under
+// `/public/assets/`: root files, the vendored Inertia client's entries, transpiled
+// sources. A replaced file must reach browsers after a deploy.
+export const DEFAULT_CACHE_CONTROL = 'public, max-age=3600'
 /**
  * The root-asset extensions served when `rootPublicAssets.extensions` is
  * omitted. Exported because the option *replaces* this list rather than

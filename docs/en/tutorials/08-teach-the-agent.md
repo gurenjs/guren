@@ -52,10 +52,10 @@ A record that belongs to a user carries the owner's id (`authorId` on posts, `us
 3. **The owner is set by the server**, never by the request: `Model.create(validated, { set: { userId: user.id } })` with `user` from `this.auth.userOrFail()`. The owner column is never in `fillable`, and `forceCreate`/`forceUpdate` never carry request data.
 4. **Every mutating action has two tests**: the owner succeeds, and another signed-in user gets `assertForbidden()`. A guest test (`assertRedirect('/login')`) covers the wall, not the door; write both.
 
-`guren audit` verifies authentication only and stays green when a policy call is missing. The tests in rule 4 are the only check that sees it. Write them before the action.
+`guren audit` warns when an action that changes a record never asks the policy, but the warning is advisory: the gate stays green, and the audit cannot tell whether the ability or the record is the right one. The tests in rule 4 are the check that fails. Write them before the action.
 ```
 
-The frontmatter is the mechanism. `paths` names the files this rule applies to, and it is the only key Claude Code reads from a rule; when the agent edits a controller, a policy, a route or a test, the rule is loaded into its context, and when it edits a page it is not. The body is written for a reader who will act on it: numbered, one obligation per item, the exact call to make, and the reason the last line gives, because an agent that knows *why* the audit cannot help is less likely to treat a green audit as permission. Claude Code's documentation lists how rules load under [path-specific rules](https://code.claude.com/docs/en/memory#path-specific-rules).
+The frontmatter is the mechanism. `paths` names the files this rule applies to, and it is the only key Claude Code reads from a rule; when the agent edits a controller, a policy, a route or a test, the rule is loaded into its context, and when it edits a page it is not. The body is written for a reader who will act on it: numbered, one obligation per item, the exact call to make, and the reason the last line gives, because an agent that knows *why* a green audit is not enough is less likely to treat it as permission. Claude Code's documentation lists how rules load under [path-specific rules](https://code.claude.com/docs/en/memory#path-specific-rules).
 
 ## 3. The skill
 
@@ -69,7 +69,7 @@ description: Add a resource that belongs to the user who created it (a blogroll 
 
 # Owned resource
 
-Follow these steps in order. Do not skip the tests; the audit cannot see a missing policy call.
+Follow these steps in order. Do not skip the tests; the audit only warns about a missing policy call, and the tests are what fail.
 
 1. Scaffold the resource, then its policy: `bunx guren add resource <Name> --fields "<fields>"` and `bunx guren make:policy <Name>`.
 2. Add the owner column to the table in `db/schema.ts`: `userId: integer('user_id').notNull().references(() => users.id)`. Then `bun run db:make create_<names>` and `bun run db:migrate`. Never `db:reset` to get there.

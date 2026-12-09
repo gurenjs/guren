@@ -87,10 +87,23 @@ export class TaggedCache implements TaggedCacheStore {
     return this.store.has(taggedKey)
   }
 
+  // The names leave the lists before the entry goes: a concurrent set() whose entry outlives this
+  // delete wrote it afterwards, so its listing is queued behind the removal and stays.
   async delete(key: string): Promise<boolean> {
     const taggedKey = await this.taggedKey(key)
     this.pending.forget(taggedKey)
+    for (const tag of this.tags) await this.unlistKey(`${this.tagSetPrefix}${tag}:keys`, taggedKey)
     return this.store.delete(taggedKey)
+  }
+
+  private unlistKey(listKey: string, taggedKey: string): Promise<void> {
+    return queueListWrite(this.store, listKey, async () => {
+      const keys = await this.store.get<string[]>(listKey)
+      if (!keys?.includes(taggedKey)) return
+      const rest = keys.filter((listed) => listed !== taggedKey)
+      if (rest.length > 0) await this.store.set(listKey, rest)
+      else await this.store.delete(listKey)
+    })
   }
 
   async clear(): Promise<void> {
@@ -178,13 +191,17 @@ export class TaggedCache implements TaggedCacheStore {
       const tagKey = `${this.tagSetPrefix}${tag}`
       const setKey = `${this.tagSetPrefix}${tag}:keys`
 
-      const keys = (await this.store.get<string[]>(setKey)) ?? []
-      for (const key of keys) {
-        await this.store.delete(key)
-      }
+      // One queued step, namespace last: a name listed meanwhile waits and outlives the list, and
+      // rotating first could list a write under the new namespace before the drain deleted it.
+      await queueListWrite(this.store, setKey, async () => {
+        const keys = (await this.store.get<string[]>(setKey)) ?? []
+        for (const key of keys) {
+          await this.store.delete(key)
+        }
 
-      await this.store.delete(tagKey)
-      await this.store.delete(setKey)
+        await this.store.delete(setKey)
+        await this.store.delete(tagKey)
+      })
     }
   }
 

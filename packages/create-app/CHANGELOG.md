@@ -1,5 +1,12 @@
 # create-guren-app
 
+## 1.22.7
+
+### Patch Changes
+
+- b207df4: The CI workflow in a new app now cancels a pull request's previous run when a new commit is pushed to it. Pushes to `main` still each run to completion.
+- de0077a: The lint config a new app ships (and `guren add lint` writes) ignores `public/assets/**`, where the Vite build writes its minified bundles, in place of `public/build/**`, which nothing writes. `guren gate` and the lint edit hook skip the same directory. An existing app can make the same edit in its `.oxlintrc.json`.
+
 ## 1.22.6
 
 ### Patch Changes
