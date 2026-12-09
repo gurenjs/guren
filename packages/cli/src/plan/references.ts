@@ -61,6 +61,7 @@ export type PlanReferenceField =
   | 'acceptance.command'
   | 'acceptance.inertia'
   | 'acceptance.sideEffects'
+  | 'acceptance.seed'
 
 interface PlanReferenceDefinition {
   field: PlanReferenceField
@@ -135,6 +136,7 @@ export const PLAN_REFERENCES: ReadonlyArray<PlanReferenceDefinition> = [
   definition('acceptance.command', 'acceptance', 'command', 'commands', 'The behaviour command', '振る舞いのコマンド'),
   definition('acceptance.inertia', 'acceptance', 'expect.inertia', 'views', 'The expected page', '期待するページ'),
   definition('acceptance.sideEffects', 'acceptance', 'expect.sideEffects[].element', 'sideEffects', 'The expected side effect', '期待する副作用'),
+  definition('acceptance.seed', 'acceptance', 'seed[].model', 'models', (site) => `The model of seeded row "${site.as}"`, (site) => `準備する行「${site.as}」のモデル`),
 ]
 
 const BY_OWNER = new Map<PlanElementSection, PlanReferenceDefinition[]>()

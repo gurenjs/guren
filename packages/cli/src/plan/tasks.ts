@@ -410,6 +410,8 @@ const REFERENCE_ORDERS_WORK: Record<PlanReferenceField, boolean> = {
   'acceptance.command': false,
   'acceptance.inertia': false,
   'acceptance.sideEffects': false,
+  // RFC 0048 §4 has a command behaviour wait for the models it seeds; that pass is M3's, not this table's.
+  'acceptance.seed': false,
   // Its direction depends on the side effect's kind; the ordering loop below gives it.
   'sideEffect.triggeredBy': true,
 }

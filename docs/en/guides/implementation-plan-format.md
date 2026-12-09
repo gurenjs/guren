@@ -6,7 +6,7 @@ This page describes the plan file itself: its sections, element ids and changes,
 
 | Field | Holds |
 |---|---|
-| `planVersion` | `6`; a plan with no `expect.rows` may keep `5`, one with no `screens` either may keep `4`, one with no behaviour `command`, `expect.exitCode` or `expect.order` either may keep `3`, one with no `triggeredBy`, `event` flow node or `expect.sideEffects` either may keep `2`, and one with no `providers`, `config`, `env` or `navigation` either may keep `1` |
+| `planVersion` | `7`; a plan with no behaviour `seed` may keep `6`, one with no `expect.rows` either may keep `5`, one with no `screens` either may keep `4`, one with no behaviour `command`, `expect.exitCode` or `expect.order` either may keep `3`, one with no `triggeredBy`, `event` flow node or `expect.sideEffects` either may keep `2`, and one with no `providers`, `config`, `env` or `navigation` either may keep `1` |
 | `title`, `summary`, `locale` | What the plan is about, and the language its prose is written in (`en`, `ja`), view labels excepted |
 | `scope` | `goals` and `nonGoals` |
 | `assumptions`, `questions` | What the plan decided without being told, and what it could not decide |
@@ -211,7 +211,7 @@ A command behaviour is `success` or `state`, and cannot be marked `alreadyHolds`
 
 `by` lists the keys in order, each with a `direction` of `asc` or `desc`; a later key breaks the ties of the ones before it. `"as": "number"` compares a printed number as a number. A key of `by` has to be one of the `fields`, and no key or field is named twice. On a route, the checks refuse an order beside a status whose response has no body (204, 205, 304). They warn about one beside `expect.redirect`, another 3xx status or `expect.errors`: such a response seldom carries rows, though a JSON redirect or a custom validation renderer can return some.
 
-The assertion fails on rows that could not have shown a wrong order, so the `given` decides whether the test can pass: insert the rows in another order than the expected one and, for every key after the first, include two rows equal on the keys before it. The checks warn about an order with an empty `given`.
+The assertion fails on rows that could not have shown a wrong order, so the `given` decides whether the test can pass: insert the rows in another order than the expected one and, for every key after the first, include two rows equal on the keys before it. The checks warn about an order with an empty `given`, or with a `seed` that leaves this untested ([Rows a behaviour seeds](#rows-a-behaviour-seeds)).
 
 A command a behaviour runs is generated in the task of that behaviour, in a `commands` step after the task's `tests` step. The test fails before the generator has run and passes once `handle()` is written, in the step where the task's behaviours are judged (its last `http` step, else its last step). The behaviours of one command therefore sit in one task, and the checks refuse a command that behaviours of two tasks run. Tasks that name the same model as their `entity` are one task. A command no behaviour runs stays in `task/foundation`.
 
@@ -252,11 +252,35 @@ An entry holds one row, as an `expect.database` entry does, so a behaviour that 
 - on printed lines, a name outside the `fields`, a value that is not a string, and a value holding the separator the line is split on;
 - a `missing` row that a `has` of the same source matches, which no response satisfies;
 - on a source that names a prop the view types with a resource (`"comments"`, not `"comments.data"`), a name whose first segment is no field of that resource;
-- a `missing` with no `expect.database` row stated with `has`, since a test whose row was never created passes it too.
+- a `missing` that matches no seeded row and has no `expect.database` row stated with `has`, since a test whose row was never created passes it too.
 
-A row is only left out when the test created it, so the checks warn about `expect.rows` with an empty `given`. They also warn about rows beside `expect.redirect`, another 3xx status or `expect.errors`, as they do for an order.
+A row is only left out when the test created it, so the checks warn about `expect.rows` with an empty `given` and no `seed`. They also warn about rows beside `expect.redirect`, another 3xx status or `expect.errors`, as they do for an order.
 
 `expect.rows` needs `planVersion` `6`, and a release that reads only versions 1 to 5 refuses it. `plan:revise` moves a plan to `6` when it adds one. `plan:scaffold` writes one `assertRows()` per entry on the planned request or the `console()` result, after `assertInertia()` or `assertExitCode()` and before `assertOrdered()`, with `has` and `missing` written as objects of the names and their values. `plan:verify` reads a test before it runs it: each entry needs an `assertRows()` whose literal equals it on the result of that request or command, chained on the call or on a `const` the call was bound to, and a test missing one fails the step before any test runs. A failed `assertRows()` reports its outcome (`violated`, `unexercised` or `unreadable`), the row it was given and the rows it read, and the step record keeps them.
+
+## Rows a behaviour seeds
+
+`seed` lists the rows a behaviour's test inserts before its request, in the order they are inserted. Each row names a model of the plan, sets its attributes by the names the plan's model gives its columns, and can set an attribute to a column of a row seeded before it. `given` stays for anything a row cannot say.
+
+```json
+"seed": [
+  { "as": "writer", "model": "model.user", "values": [{ "name": "name", "json": "\"Writer\"" }] },
+  {
+    "as": "later",
+    "model": "model.post",
+    "values": [{ "name": "title", "json": "\"Later\"" }, { "name": "publishedAt", "json": "\"2099-03-02T09:00:00.000Z\"" }],
+    "refs": [{ "name": "userId", "row": "writer" }]
+  }
+]
+```
+
+`as` names the row within the behaviour. `values` are written as `expect.database` writes a row, though by attribute (`publishedAt`) where `expect.database` names the SQL column (`published_at`). `refs` reads `column` of the earlier row named by `row`, `id` when no column is given. A model the plan does not otherwise change is listed with `"change": { "kind": "existing" }`. Write a time as a fixed instant, far in the future or the past where the rule only compares it with now, so the rows are the same on every run.
+
+The checks refuse two rows of one name, a reference to a row seeded after it or not at all, an attribute set twice in a row, a row of a module's model, and an attribute that neither the plan's model nor the application's table declares. They suggest the attribute when the name is a column's SQL name. An attribute the schema reader may not have seen (a spread column) is a warning, and so are tables that cannot be read. `plan:seed-required` warns about a column the row leaves out that the table declares `NOT NULL` with no default, other than a generated integer key; for a model the plan adds, the plan's own columns decide.
+
+A seed changes three other checks, each reading the rows of the listed model: on a prop, the model of the resource the prop is typed with (a prop with no resource names none); on printed lines or a JSON body, the model the task names as its `entity`. `plan:order-given` warns when those rows are seeded already in the expected order, when the ids they state put them in it (SQLite returns a table by id), when fewer than two are seeded, or when some key has no two rows that are equal on every key before it and differ on it; an `id` no row states is read as the order the rows are inserted in. A `missing` row of `expect.rows` that matches a seeded row of that model needs no `expect.database` row; a ref counts as the value its earlier row states, and a field of a printed line as the value's text. Neither `given` warning applies once the behaviour seeds a row of that model, and the rows warning does not apply to a prop with no resource once the behaviour seeds any row. Whatever the setup, `plan:order-storage` warns about an order whose first key is `id` ascending: SQLite returns such a table in id order, so a test of that order passes with the sort removed.
+
+`seed` needs `planVersion` `7`, and a release that reads only versions 1 to 6 refuses it. `plan:revise` moves a plan to `7` when it adds one. A seeded model is not reached by the behaviour, so seeding a model verifies nothing about it. Until the scaffold writes the inserts, it writes each seeded row as a `given()` call that throws.
 
 ## Questions
 

@@ -379,6 +379,23 @@ export const PlanExpectedRowsSchema = z.strictObject({
   missing: z.array(PlanJsonValueSchema).min(1).optional(),
 })
 
+/** A seeded row's name: the scaffold binds a `const` to it, so it is an identifier. */
+const SeedNameSchema = z
+  .string()
+  .regex(/^[A-Za-z_][A-Za-z0-9_]*$/)
+  .refine((name) => !(name in Object.prototype), { message: 'must not name an Object.prototype member' })
+
+/**
+ * A row the behaviour's test inserts before its request, in the listed order (RFC 0048 §1): a model of
+ * the plan, its attributes by the plan's column names, and attributes set to a column of an earlier row.
+ */
+export const PlanSeedRowSchema = z.strictObject({
+  as: SeedNameSchema,
+  model: IdSchema,
+  values: z.array(PlanJsonValueSchema).min(1).optional(),
+  refs: z.array(z.strictObject({ name: NonEmptySchema, row: SeedNameSchema, column: NonEmptySchema.optional() })).min(1).optional(),
+})
+
 export const ACCEPTANCE_KINDS = [
   'success',
   'validation',
@@ -398,6 +415,8 @@ export const AcceptanceSchema = z.strictObject({
   /** The `commands` element whose `make:command` call writes the console command this behaviour runs (RFC 0046 §3). */
   command: IdSchema.optional(),
   given: z.array(z.string()),
+  /** Absent, never empty: a behaviour that seeds nothing must hash as one without the field (RFC 0048 §1). */
+  seed: z.array(PlanSeedRowSchema).min(1).optional(),
   /**
    * The behaviour holds before the plan's work (a guest is already sent to sign in), so its test
    * guards it: `tests:fail` asks no failing run of it, and `tests` still needs it to pass. Absent,
@@ -555,6 +574,7 @@ export type PlanAcceptance = z.infer<typeof AcceptanceSchema>
 export type PlanOrder = z.infer<typeof PlanOrderSchema>
 export type PlanRowsSource = z.infer<typeof PlanRowsSourceSchema>
 export type PlanExpectedRows = z.infer<typeof PlanExpectedRowsSchema>
+export type PlanSeedRow = z.infer<typeof PlanSeedRowSchema>
 export type PlanQuestion = z.infer<typeof PlanQuestionSchema>
 export type PlanJsonValue = z.infer<typeof PlanJsonValueSchema>
 
