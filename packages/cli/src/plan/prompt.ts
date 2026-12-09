@@ -128,6 +128,7 @@ const IDS = `## Ids and changes
 - \`change.kind\` is \`existing\` (referenced, not touched), \`add\`, \`alter\` (changed in place), \`rename\` (\`from\` is the old name: a model's class, a column's property, a route's name) or \`drop\` (\`reason\` says why).
 - Reference existing code as \`existing\` elements rather than restating it. A model lists only the columns the plan touches or references.
 - \`dataMigration\` says what happens to existing rows: \`none\` with a \`reason\`, or \`backfill\` or \`manual\` with a \`description\`. A column of an existing model states one when its change is \`alter\`, \`rename\` or \`drop\`, and so does a model that is dropped or whose table is renamed (\`tableRenamedFrom\`). A model \`alter\` or a class \`rename\` needs none of its own.
+- A \`redirect\` response's \`to\` is the path it lands on (\`/posts\`) or the name of a \`GET\` route (\`posts.index\`).
 - A form field names a validator field rather than restating its rules. Elements in an application module carry \`module\`.
 - A side effect's \`triggeredBy\` lists the ids of what causes it, beside the prose \`trigger\`, which keeps the conditions an id cannot carry: for an event, the actions, jobs and listeners that emit it; for a listener, exactly the one event it handles; for a job, mail or notification, the actions, jobs and listeners that dispatch or send it. Leave it out when nothing in the plan causes it.`
 

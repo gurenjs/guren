@@ -198,7 +198,21 @@ function pageEntry(view: PlanView, writer: EntryWriter, dataTypes: ReadonlyMap<s
   return lookups.length === 0 ? call : `{\n${lookups.join('\n')}\n      return ${call}\n    }`
 }
 
+/** A `to` naming a route: each required parameter taken from the route answering, by label; an optional one left out. */
+function namedRedirectEntry(name: string, writer: EntryWriter, targets: readonly ManifestRoute[], element: string): string {
+  const target = targets.find((candidate) => candidate.method === 'GET' && candidate.name === name)
+  if (!target) return writer.stub(element, `redirect to ${name}`, `${name} names no GET route the run registers or .guren/routes.gen.ts lists`)
+  const values = pathParams(target.path).filter((param) => !param.optional).map((param) => ({ label: param.label, value: writer.param(param.label) }))
+  if (values.some((entry) => entry.value === undefined)) {
+    return writer.stub(element, `redirect to ${name}`, `${target.path} takes a parameter ${writer.route.path} does not always hold`)
+  }
+  writer.uses.add('redirect')
+  const params = values.length === 0 ? '' : `, { ${values.map((entry) => `${quoteObjectKey(entry.label)}: ${entry.value}`).join(', ')} }`
+  return `redirect(${quoteString(target.name)}${params})`
+}
+
 function redirectEntry(to: string, writer: EntryWriter, targets: readonly ManifestRoute[], element: string): string {
+  if (!to.startsWith('/')) return namedRedirectEntry(to, writer, targets, element)
   const { path, query } = splitQuery(to)
   const toSegments = segmentsOf(path)
   const valueOf = (segment: string): string | undefined => {

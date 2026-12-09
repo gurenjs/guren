@@ -230,6 +230,8 @@ export function validatePlan(plan: PlanDraft, app: PlanAppState): PlanCheckResul
   checkAcceptanceCoverage(plan, index, results)
   checkRedRuns(plan, app, results)
   checkApiOnlyViews(plan, app, results)
+  checkRedirectTargets(plan, app, results)
+  checkColumnDefaults(plan, results)
 
   return results
 }
@@ -285,6 +287,8 @@ const TITLES: Record<string, string> = {
   'plan:app-unjudged': 'Plan against the application',
   'plan:app-unreadable': 'Plan against the application',
   'plan:api-only-view': 'Plan against the application',
+  'plan:redirect-target': 'Plan responses',
+  'plan:column-default': 'Plan columns',
   'plan:inflection': 'Plan naming',
   'plan:route-authorization': 'Plan route authorization',
   'plan:route-body': 'Plan route validation',
@@ -331,6 +335,8 @@ const TITLES_JA: Record<string, string> = {
   'plan:app-unjudged': 'アプリケーションとの照合',
   'plan:app-unreadable': 'アプリケーションとの照合',
   'plan:api-only-view': 'アプリケーションとの照合',
+  'plan:redirect-target': 'プランのレスポンス',
+  'plan:column-default': 'プランの列',
   'plan:inflection': 'プランの命名',
   'plan:route-authorization': 'ルートの認可',
   'plan:route-body': 'ルートのバリデーション',
@@ -2298,5 +2304,56 @@ function checkApiOnlyViews(plan: PlanDraft, app: PlanAppState, results: PlanChec
         ja: { message: `このアプリケーションは API 専用のため、Inertia のページ「${view.page}」を描画できません。` },
       }),
     )
+  }
+}
+
+/**
+ * A redirect's `to` is a path (`/posts`) or the name of a `GET` route the plan declares or the application
+ * registers: the screens fixture and the tests read it as one or the other, and a name taken for a path sends
+ * every form to a page that does not exist.
+ */
+function checkRedirectTargets(plan: PlanDraft, app: PlanAppState, results: PlanCheckResult[]): void {
+  const planned = new Map(plan.routes.filter((route) => route.change.kind !== 'drop').map((route) => [route.name, route.method]))
+  for (const controller of plan.controllers) {
+    for (const action of controller.actions) {
+      const response = action.response
+      if (response?.kind !== 'redirect' || response.to.startsWith('/')) continue
+      const name = response.to
+      const method = planned.get(name) ?? (isUnreadable(app.routes) ? undefined : app.routes.find((route) => route.name === name)?.method)
+      if (method === 'GET') continue
+      if (method === undefined && isUnreadable(app.routes)) {
+        results.push(finding('plan:redirect-target', 'warn', `The routes could not be read (${app.routes.unreadable}), so the route "${name}" this action redirects to was not confirmed.`, {
+          elementId: action.id,
+          section: 'actions',
+          ja: { message: `ルートを読み取れなかったため (${app.routes.unreadable})、このアクションの転送先のルート「${name}」を確認できませんでした。` },
+        }))
+        continue
+      }
+      results.push(finding('plan:redirect-target', 'fail', method === undefined
+        ? `The redirect goes to "${name}", which is neither a path (it does not start with "/") nor a route the plan declares or the application registers.`
+        : `The redirect goes to "${name}", a ${method} route; a redirect lands on a GET route.`, {
+        elementId: action.id,
+        section: 'actions',
+        suggestion: 'Write the path the redirect lands on (/posts), or the name of a GET route.',
+        ja: { message: method === undefined
+          ? `転送先の「${name}」は、"/" で始まる経路でも、計画やアプリケーションにあるルートの名前でもありません。`
+          : `転送先の「${name}」は ${method} のルートです。転送は GET のルートに着地します。` },
+      }))
+    }
+  }
+}
+
+/** `now()` is how a date or datetime column defaults to the current time; a bare `now` is written as SQL and names a column. */
+function checkColumnDefaults(plan: PlanDraft, results: PlanCheckResult[]): void {
+  for (const model of plan.models) {
+    for (const column of model.columns) {
+      if ((column.type !== 'date' && column.type !== 'datetime') || column.default === undefined || !/^now$/i.test(column.default.trim())) continue
+      results.push(finding('plan:column-default', 'fail', `The default "${column.default}" is written into the schema as SQL, where it names a column; the current time is "now()".`, {
+        elementId: column.id,
+        section: 'columns',
+        suggestion: 'Write "default": "now()".',
+        ja: { message: `既定値「${column.default}」はそのまま SQL としてスキーマに書かれ、列の名前として読まれます。現在時刻は「now()」と書きます。` },
+      }))
+    }
   }
 }
