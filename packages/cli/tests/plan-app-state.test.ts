@@ -91,7 +91,7 @@ describe('loadPlanAppState', () => {
 
     const state = await loadPlanAppState(cwd)
 
-    expect(state.tables).toEqual([{ identifier: 'posts', tableName: 'posts', module: null, columns: ['id', 'title'], required: ['title'] }])
+    expect(state.tables).toEqual([{ identifier: 'posts', tableName: 'posts', module: null, columns: ['id', 'title'], required: ['title'], dialect: 'pg', literals: { id: 'number', title: 'string' } }])
   })
 
   test('should list as required only the columns an insert has no value for', async () => {
@@ -135,8 +135,8 @@ export const tags = pgTable('tags', {
     const state = await loadPlanAppState(cwd)
 
     expect(state.tables).toEqual([
-      { identifier: 'posts', tableName: 'posts', module: null, columns: ['id', 'title'], required: ['title'] },
-      { identifier: 'tags', tableName: 'tags', module: null, columns: ['tenantId', 'code', 'label'], required: ['tenantId', 'code'] },
+      { identifier: 'posts', tableName: 'posts', module: null, columns: ['id', 'title'], required: ['title'], dialect: 'pg', literals: { id: 'number' } },
+      { identifier: 'tags', tableName: 'tags', module: null, columns: ['tenantId', 'code', 'label'], required: ['tenantId', 'code'], dialect: 'pg', literals: { tenantId: 'number', code: 'number' }, nullable: ['label'] },
     ])
   })
 
@@ -156,6 +156,43 @@ export const items = sqliteTable('items', {
     expect(state.tables).toMatchObject([{ identifier: 'items', required: ['name'] }])
   })
 
+  test('should read the literal each column takes from its builder and mode, and none where either does not read', async () => {
+    await writeWorkspaceFiles(cwd, {
+      'db/schema.ts': `import { pgTable, bigint, boolean, date, integer, jsonb, numeric, text, timestamp, varchar } from 'drizzle-orm/pg-core'
+
+const opts = { mode: 'string' as const }
+
+export const events = pgTable('events', {
+  id: integer('id').primaryKey(),
+  at: timestamp('at').notNull(),
+  atText: timestamp('at_text', { mode: 'string' }),
+  day: date('day'),
+  dayDate: date('day_date', { mode: 'date' }),
+  price: numeric('price'),
+  big: bigint('big', { mode: 'bigint' }),
+  done: boolean('done'),
+  data: jsonb('data'),
+  hidden: timestamp('hidden', opts),
+  note: text('note'),
+  status: varchar('status', { enum: ['draft', 'published'] }),
+  kind: text('kind').$type<'a' | 'b'>(),
+  stamp: timestamp('stamp', { ['mode']: 'string' }),
+})
+`,
+    })
+
+    const state = await loadPlanAppState(cwd)
+
+    expect(state.tables).toMatchObject([{
+      identifier: 'events',
+      literals: { id: 'number', at: 'Date', atText: 'string', day: 'string', dayDate: 'Date', price: 'string', done: 'boolean', data: 'json', note: 'string' },
+    }])
+    expect(Object.keys((state.tables as Array<{ literals: object }>)[0]!.literals)).not.toContain('big')
+    expect(Object.keys((state.tables as Array<{ literals: object }>)[0]!.literals)).not.toContain('hidden')
+    // An enum, a $type<…>() or a computed option key may narrow the type a value is written as.
+    for (const name of ['status', 'kind', 'stamp']) expect(Object.keys((state.tables as Array<{ literals: object }>)[0]!.literals)).not.toContain(name)
+  })
+
   test("should tag a module's table with the module that declares it", async () => {
     await writeWorkspaceFiles(cwd, {
       'modules/billing/index.ts': 'export default {}\n',
@@ -164,7 +201,7 @@ export const items = sqliteTable('items', {
 
     const state = await loadPlanAppState(cwd)
 
-    expect(state.tables).toEqual([{ identifier: 'invoices', tableName: 'invoices', module: 'billing', columns: ['id', 'title'], required: ['title'] }])
+    expect(state.tables).toEqual([{ identifier: 'invoices', tableName: 'invoices', module: 'billing', columns: ['id', 'title'], required: ['title'], dialect: 'pg', literals: { id: 'number', title: 'string' } }])
   })
 
   test('should report tables as unreadable when a present schema yields none', async () => {

@@ -31,7 +31,7 @@ import { readModelGraph } from '../application-graph-models'
 import { readModelSources } from '../model-source-reading'
 import { readPageGraph } from '../application-graph-pages'
 import { readPageSources, type PageSourceReading } from '../page-source-reading'
-import { parseSchemaTables, schemaPathFor } from '../schema-parser'
+import { parseSchemaTables, schemaPathFor, type SchemaDialect } from '../schema-parser'
 import { isConfirmedApiOnlyApp } from '../app-surface'
 import { readRoutesFileGraph } from '../application-graph-routes'
 import { loadPlanAppDetail, type PlanAppDetail, type PlanAppValidatorExports } from './app-detail'
@@ -41,6 +41,8 @@ import { loadPlanImpactSources } from './impact-sources'
 import { ParseCache } from '../parse-cache'
 import { readSourceClassIdentities } from '../source-class-identities'
 import { isUnreadable, type PlanAppUnreadable } from './unreadable'
+import { schemaColumnLiteral, type SeedLiteral } from './seed-literals'
+import { readModelCreateOptions, type ModelCreateOptions } from './model-create-options'
 import { readEnvDeclarations } from '../env-declarations'
 import { readNavigationEntries } from '../navigation-file'
 import { readAppConsoleCommands, unnamedCommandReason, type AppConsoleCommands } from '../console-commands'
@@ -88,6 +90,12 @@ export interface PlanAppTable {
   required?: string[]
   /** Set when a column went unreported or its options were not read, so an absent name is unconfirmed. */
   opaqueColumns?: true
+  /** The factory's dialect. */
+  dialect?: SchemaDialect
+  /** The literal each column whose builder and mode read takes, by property name (`schemaColumnLiteral()`), which a seeded value is written as. */
+  literals?: Record<string, SeedLiteral>
+  /** Columns a value may leave null: no `NOT NULL`, not a key, written by a builder the file imports. */
+  nullable?: string[]
 }
 
 /** The table `name` means in one app root: a plan names a table by identifier or SQL name alike. */
@@ -158,6 +166,8 @@ export interface PlanAppState {
   consoleEntry: AppConsoleCommands['entry']
   routes: PlanAppRoute[] | PlanAppUnreadable
   tables: PlanAppTable[] | PlanAppUnreadable
+  /** Each root model's create options by class name (`readModelCreateOptions()`), which a seeded row's insert is written against. */
+  modelCreate?: Record<string, ModelCreateOptions>
   /**
    * From `isConfirmedApiOnlyApp()`, which answers positive evidence only: `false`
    * is "not established", never "this app renders pages".
@@ -189,7 +199,7 @@ export async function loadPlanAppState(
 
   // One cache keeps the shared graph readers and Impact scans on the same source readings.
   const cache = new ParseCache()
-  const [apiOnly, models, resources, policies, providers, config, env, navigation, pages, validators, routes, controllers, tables, consoleReading] = await Promise.all([
+  const [apiOnly, models, resources, policies, providers, config, env, navigation, pages, validators, routes, controllers, tables, consoleReading, modelCreate] = await Promise.all([
     isConfirmedApiOnlyApp(root).catch(() => false),
     modelSection(root, cache),
     classSection(root, discoverResourceFiles),
@@ -204,6 +214,7 @@ export async function loadPlanAppState(
     controllerSections(root, cache),
     tableSection(root, roots),
     discoverSectionFiles(root, (appRoot) => readAppConsoleCommands(appRoot, cache)),
+    readModelCreateOptions(root, cache).catch(() => undefined),
   ])
 
   const state: PlanAppState = {
@@ -232,6 +243,7 @@ export async function loadPlanAppState(
           authenticationRequired: route.capabilities?.authentication?.mode === 'required',
         })),
     tables,
+    ...(modelCreate === undefined ? {} : { modelCreate }),
     apiOnly,
   }
   const modelReading = options.impact || (options.detail && !isUnreadable(models)) ? readModelSources(root) : undefined
@@ -384,6 +396,13 @@ async function controllerSections(
   }
 }
 
+/** The tables section alone, as `loadPlanAppState()` reads it: what the tests scaffold reads a seed's required attributes from. */
+export async function readPlanTables(cwd: string): Promise<PlanAppState['tables']> {
+  const root = resolve(cwd)
+  const roots = await listAppRoots(root).catch((): AppRoot[] => [{ module: null, dir: root }])
+  return tableSection(root, roots)
+}
+
 /**
  * `parseSchemaTables()` reports a missing file and an unparsable one the same way,
  * so a root whose `db/schema.ts` is present and contributed no table reads as
@@ -412,11 +431,16 @@ async function tableSection(cwd: string, roots: ReadonlyArray<AppRoot>): Promise
       ...table.constraints.filter((constraint) => constraint.kind === 'primaryKey').flatMap((constraint) => constraint.columns),
     ])
     // SQLite's sole integer primary key is the rowid; elsewhere an integer key needs serial, identity or auto-increment, which insertValue marks.
-    const rowid = table.dialect === 'sqlite' && keys.size === 1 ? table.columns.find((column) => keys.has(column.name) && (column.type === 'integer' || column.type === 'int'))?.name : undefined
+    const rowid = table.dialect === 'sqlite' && keys.size === 1 ? table.columns.find((column) => keys.has(column.name) && ['integer', 'int'].includes(column.builder ?? column.type ?? ''))?.name : undefined
     const required = table.columns
       .filter((column) => (column.notNull || keys.has(column.name)) && column.default === undefined && column.runtimeDefault === undefined && !column.insertValue)
       .filter((column) => !column.opaqueBuilder && column.name !== rowid)
       .map((column) => column.name)
+    const nullable = table.columns.filter((column) => !column.notNull && !keys.has(column.name) && !column.opaqueBuilder).map((column) => column.name)
+    const literals = Object.fromEntries(table.columns.flatMap((column) => {
+      const literal = schemaColumnLiteral(table.dialect, column)
+      return literal === undefined ? [] : [[column.name, literal] as const]
+    }))
     return {
       identifier: table.identifier,
       tableName: table.tableName,
@@ -424,6 +448,9 @@ async function tableSection(cwd: string, roots: ReadonlyArray<AppRoot>): Promise
       columns: table.columns.map((column) => column.name),
       ...(required.length > 0 ? { required } : {}),
       ...(opaque ? { opaqueColumns: true as const } : {}),
+      dialect: table.dialect,
+      literals,
+      ...(nullable.length > 0 ? { nullable } : {}),
     }
   })
 }

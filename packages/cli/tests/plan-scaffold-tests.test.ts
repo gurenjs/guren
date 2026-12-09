@@ -308,7 +308,7 @@ describe('plan:scaffold on a tests step', () => {
       { element: 'AC-comments-3', detail: 'expect', reason: 'nothing written here fails against a route that does not exist yet, so assert what the behaviour changes' },
       { element: 'AC-comments-4', detail: 'status 404', reason: 'a route that does not exist yet answers 404 as well, so assert what tells the two apart' },
     ])
-    expect(output.file.contents).toContain('function unwritten(expectation: string): void {')
+    expect(output.file.contents).toContain('function unwritten(expectation: string): never {')
     expect(output.file.contents).toContain("    expect(await Comment.where({ body: 'x' }).first()).toBeNull()\n    unwritten('expect: nothing written here fails")
   })
 
@@ -436,6 +436,29 @@ describe('plan:scaffold on a tests step', () => {
   test('should write output that typechecks beside the files the scaffold step wrote', async () => {
     const { dir, report } = await scaffolded('typecheck')
     expect(report.created).toEqual([TEST_FILE])
+    const files = [TEST_FILE, 'src/app.ts', 'routes/web.ts', 'db/schema.ts', 'app/Models/Comment.ts', 'app/Models/Post.ts'].map((file) => join(dir, file))
+    const options = templateCompilerOptions({
+      '@/*': [join(dir, '*')],
+      '@guren/testing': [TESTING_TYPES],
+      zod: [WORKSPACE_ZOD],
+      'drizzle-orm': [WORKSPACE_DRIZZLE],
+      'drizzle-orm/*': [join(WORKSPACE_DRIZZLE, '*')],
+    })
+    expect(checkTypes(files, { ...options, types: ['bun-types', 'node'] })).toEqual([])
+  }, TSC_TIMEOUT)
+
+  test('should write seeded rows that typecheck: a reference, a time as a Date and an unwritten() value', async () => {
+    const document = guestIndexPlan() as Json & { planVersion: number; tasks: Array<{ acceptance: Json[] }> }
+    document.planVersion = 7
+    document.tasks[0]!.acceptance[0]!.seed = [
+      { as: 'post', model: 'model.post', values: [{ name: 'title', json: '"First"' }] },
+      { as: 'note', model: 'model.comment', values: [{ name: 'body', json: '"Hello"' }, { name: 'createdAt', json: '"2099-03-01T00:00:00.000Z"' }], refs: [{ name: 'postId', row: 'post' }] },
+    ]
+    const { dir, report } = await scaffolded('typecheck-seeded', { document: approvedAgainst(document) })
+    expect(report.created).toEqual([TEST_FILE])
+    const contents = await readFile(join(dir, TEST_FILE), 'utf8')
+    expect(contents).toContain("const post = await Post.forceCreate({ title: 'First', body: unwritten('seed post.body: the seed gives Post.body no value, and an insert needs one') })")
+    expect(contents).toContain("await Comment.forceCreate({ body: 'Hello', createdAt: new Date('2099-03-01T00:00:00.000Z'), postId: post.id })")
     const files = [TEST_FILE, 'src/app.ts', 'routes/web.ts', 'db/schema.ts', 'app/Models/Comment.ts', 'app/Models/Post.ts'].map((file) => join(dir, file))
     const options = templateCompilerOptions({
       '@/*': [join(dir, '*')],

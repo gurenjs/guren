@@ -41,6 +41,7 @@ import { appendTableToSchema, detectSchemaDialect, ensureNamedImports } from './
 import { refuseSharedPlanSlug } from './plan-check'
 import { readPlanFile } from './plan-render'
 import { exportedNames, readValidatorExports } from './plan/app-detail'
+import { readPlanTables } from './plan/app-state'
 import { requirePlanApproval, requirePlanWork, requireScreensTaskWhileProposed, type PlanProposedStanding } from './plan/approvals'
 import { writeFileAtomic } from './plan/beside'
 import { entityDocPath } from './plan/close-docs'
@@ -65,6 +66,8 @@ import {
 import { scaffoldRoutesFile } from './plan/scaffold-controller'
 import { emitPlanTests, planTestsFilePath, type PlanTestsOutput } from './plan/scaffold-tests'
 import type { Plan, PlanDraft, PlanEnv, PlanProvider } from './plan/schema'
+import { readModelCreateOptions } from './plan/model-create-options'
+import { seedModelFacts } from './plan/seed-attributes'
 import { planSlug, readPlanState } from './plan/state'
 import { composeScreensFixture, PROTOTYPE_UNWRITTEN_FILE, PROTOTYPE_UNWRITTEN_SOURCE, readRouteManifest, screensDataTypeFile, screensDataTypeName } from './plan/screens-fixture'
 import { derivePlanTasks, findPlanStep, listPlanSteps, planLaterRelationships, planScreensWrites, type PlanDerivedStep, type PlanDerivedTask, type PlanTaskDerivation } from './plan/tasks'
@@ -397,11 +400,13 @@ async function planScaffoldTests(
 
   const runsCommand = plan.tasks.some((intent) => intent.acceptance.some((behaviour) => behaviour.command !== undefined && step.acceptanceIds.includes(behaviour.id)))
   const consoleEntry = runsCommand ? await consoleKernelEntry(root) : undefined
+  const seeds = plan.tasks.some((intent) => intent.acceptance.some((behaviour) => behaviour.seed !== undefined && step.acceptanceIds.includes(behaviour.id)))
   const output = emitPlanTests(plan, derivation, task, step, { slug: planSlug(path), planFile: basename(path) }, {
     entry: entry ?? 'src/app.ts',
     modelFiles: await rootModelFiles(root, new ParseCache()),
     sideEffectFiles: await rootSideEffectFiles(root),
     ...(consoleEntry === undefined ? {} : { consoleEntry }),
+    ...(seeds ? { seedModels: seedModelFacts(plan, await readPlanTables(root), await readModelCreateOptions(root, new ParseCache())) } : {}),
   })
   refusals.push(...output.refusals)
   if (await pathExists(resolve(root, output.file.path))) refusals.push(`${output.file.path} already exists.`)
