@@ -42,6 +42,7 @@ import { envEntryProblem } from '../plugin-manifest'
 import { policyProviderName } from './scaffold-http'
 import { planMayPassNow, routeAnswersBefore } from './scaffold-tests'
 import { modelCreateOptions, seedAttributes, seedModelFacts } from './seed-attributes'
+import { actorRow } from './seed-rows'
 import { derivePlanTasks, modelNamed, planCommandTasks, type PlanTaskDerivation } from './tasks'
 import {
   findDuplicatePlanIds,
@@ -312,6 +313,8 @@ const TITLES: Record<string, string> = {
   'plan:seed-row': 'Plan seeded rows',
   'plan:seed-values': 'Plan seeded rows',
   'plan:seed-required': 'Plan seeded rows',
+  'plan:seed-actor': 'Plan seeded rows',
+  'plan:seed-model-unwaited': 'Plan seeded rows',
 }
 
 /** {@link TITLES} in Japanese, plus the keys that have no English title and print as the key itself. */
@@ -358,6 +361,8 @@ const TITLES_JA: Record<string, string> = {
   'plan:seed-row': '準備する行',
   'plan:seed-values': '準備する行',
   'plan:seed-required': '準備する行',
+  'plan:seed-actor': '準備する行',
+  'plan:seed-model-unwaited': '準備する行',
 }
 
 /** `result` with its Japanese replaced; `undefined` drops it, so the page falls back to the English. */
@@ -709,7 +714,16 @@ function checkCommandBehaviours(plan: PlanDraft, app: PlanAppState, results: Pla
   }
 
   // Advisory: a command that reads no model is a fair plan, and the derivation cannot tell.
-  for (const note of planCommandTasks(plan).size === 0 ? [] : derivePlanTasks(plan, { apiOnly: app.apiOnly }).notes) {
+  const seedsOnRoute = plan.tasks.some((task) => task.acceptance.some((behaviour) => behaviour.route !== undefined && behaviour.seed !== undefined))
+  for (const note of planCommandTasks(plan).size === 0 && !seedsOnRoute ? [] : derivePlanTasks(plan, { apiOnly: app.apiOnly }).notes) {
+    if (note.kind === 'seed-model-unwaited') {
+      const [taskId, behaviourId, ...modelIds] = note.ids
+      const models = modelIds.map((id) => `「${id}」`).join('、')
+      const unwaited = (note.unwaited ?? []).map((id) => `"${id}"`).join('、')
+      const message = `タスク "${taskId}" の振る舞い「${behaviourId}」は ${models} の行を準備しますが、このタスクはそのモデルを変更する ${unwaited} を待たないため、表が準備する値を受け取れる前にテストが走ることがあります。振る舞いは、その変更より後のタスクに書いてください。`
+      results.push(finding('plan:seed-model-unwaited', 'warn', note.message, { elementId: behaviourId, section: 'acceptance', ja: { message } }))
+      continue
+    }
     if (note.kind !== 'command-reads-unstated' && note.kind !== 'command-model-unwaited') continue
     const [taskId, ...commandIds] = note.ids
     const commands = commandIds.map((id) => `「${id}」`).join('、')
@@ -1215,7 +1229,7 @@ function checkSeeds(plan: PlanDraft, app: PlanAppState, results: PlanCheckResult
   const models = new Map(plan.models.map((model) => [model.id, model]))
   for (const behaviour of plan.tasks.flatMap((task) => task.acceptance)) {
     if (behaviour.seed === undefined) continue
-    const report = (code: 'plan:seed-model' | 'plan:seed-row' | 'plan:seed-values' | 'plan:seed-required', status: 'fail' | 'warn', message: string, ja: string, suggestion?: [string, string]): void => {
+    const report = (code: 'plan:seed-model' | 'plan:seed-row' | 'plan:seed-values' | 'plan:seed-required' | 'plan:seed-actor', status: 'fail' | 'warn', message: string, ja: string, suggestion?: [string, string]): void => {
       results.push(finding(code, status, `Behaviour "${behaviour.id}" ${message}`, {
         elementId: behaviour.id,
         section: 'acceptance',
@@ -1251,6 +1265,18 @@ function checkSeeds(plan: PlanDraft, app: PlanAppState, results: PlanCheckResult
         continue
       }
       checkSeedAttributes(row, model, attributes, app, report)
+    }
+    const signsIn = actorRow(behaviour)
+    const actorModel = signsIn === undefined ? undefined : models.get(signsIn.model)
+    if (signsIn !== undefined && actorModel !== undefined && app.authModels !== undefined && !app.authModels.includes(actorModel.name)) {
+      const providers = app.authModels.join(', ')
+      report(
+        'plan:seed-actor',
+        'warn',
+        `signs in as the row "${signsIn.as}" of ${actorModel.name}, and the application signs in through ${providers}, so its test signs in as a row the user provider does not read.`,
+        `は ${actorModel.name} の行「${signsIn.as}」としてサインインしますが、アプリのサインインは ${providers} を読むため、テストはユーザーのプロバイダが読まない行でサインインします。`,
+        [`Seed the actor as a row of ${providers}.`, `actor には ${providers} の行を準備してください。`],
+      )
     }
   }
 }

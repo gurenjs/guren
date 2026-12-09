@@ -16,6 +16,7 @@ import { listPlanReferences, type PlanReference, type PlanReferenceField } from 
 import { planRelationshipKeys } from './relationship-keys'
 import { listPlanElements, type PlanChange, type PlanDraft, type PlanElementSection, type PlanModel, type PlanSideEffect } from './schema'
 import { screensWritesWith, type PlanScreensWrites } from './screens-writes'
+import { seededModels } from './seed-rows'
 
 export type PlanStepKind = 'commands' | 'scaffold' | 'tests' | 'data' | 'http' | 'pages'
 
@@ -91,6 +92,7 @@ export type PlanTaskNoteKind =
   | 'action-route-split'
   | 'command-reads-unstated'
   | 'command-model-unwaited'
+  | 'seed-model-unwaited'
   | 'dependency-cycle'
   | 'hint-unreadable'
   | 'hint-contradiction'
@@ -100,7 +102,7 @@ export interface PlanTaskNote {
   message: string
   /** Plan ids, derived task ids, or for a hint its text. */
   ids: string[]
-  /** On a note about a command's task: the derived tasks it does not wait for. */
+  /** On a note about a command's or a seeded behaviour's task: the derived tasks it does not wait for. */
   unwaited?: string[]
 }
 
@@ -410,7 +412,7 @@ const REFERENCE_ORDERS_WORK: Record<PlanReferenceField, boolean> = {
   'acceptance.command': false,
   'acceptance.inertia': false,
   'acceptance.sideEffects': false,
-  // RFC 0048 §4 has a command behaviour wait for the models it seeds; that pass is M3's, not this table's.
+  // Only a command behaviour waits for the models it seeds (RFC 0048 §4), which the pass after the route waits gives.
   'acceptance.seed': false,
   // Its direction depends on the side effect's kind; the ordering loop below gives it.
   'sideEffect.triggeredBy': true,
@@ -870,6 +872,15 @@ export function derivePlanTasks(plan: PlanDraft, options: DerivePlanTasksOptions
     }
   }
 
+  // A seed is the one place a plan says what a command reads (RFC 0048 §4). A route behaviour adds no wait: its task follows its route's.
+  const editsModel = (modelId: string): boolean => hasWork.has(modelId) || (modelById.get(modelId)?.columns.some((column) => hasWork.has(column.id)) ?? false)
+  for (const intent of plan.tasks) {
+    for (const behaviour of intent.acceptance) {
+      if (behaviour.command === undefined) continue
+      for (const modelId of seededModels(behaviour)) if (editsModel(modelId)) depend(intentTask.get(intent.id), owner.get(modelId))
+    }
+  }
+
   // An intent naming a model is the plan's one way to say what its command reads, so the task waits for that model's edit wherever it landed.
   for (const taskId of new Set(placements.values())) {
     const task = drafts.get(taskId)
@@ -887,7 +898,8 @@ export function derivePlanTasks(plan: PlanDraft, options: DerivePlanTasksOptions
   }
 
   breakCycles(tasks, notes)
-  commandWaits(tasks, foundation, placements, owner, notes)
+  commandWaits(tasks, foundation, placements, owner, seededCommands(plan), notes)
+  seedWaits(plan, tasks, intentTask, owner, editsModel, notes)
   const ordered = order(tasks, hintEdges(plan, tasks, intentTask, notes))
   const position = new Map(ordered.map((task, index) => [task.id, index]))
   const documentOrder = new Map(listPlanElements(plan).map((ref, index) => [ref.id, index]))
@@ -919,32 +931,29 @@ function commandWaits(
   foundation: TaskDraft,
   placements: ReadonlyMap<string, string>,
   owner: ReadonlyMap<string, TaskDraft>,
+  seeded: ReadonlySet<string>,
   notes: PlanTaskNote[],
 ): void {
   const byId = new Map(tasks.map((task) => [task.id, task]))
   const quoted = (ids: readonly string[]): string => ids.map((id) => `"${id}"`).join(', ')
   for (const task of tasks) {
-    const commands = [...placements].filter(([, taskId]) => taskId === task.id).map(([commandId]) => commandId)
-    if (commands.length === 0) continue
-    const waited = new Set<string>()
-    const visit = (id: string): void => {
-      if (waited.has(id)) return
-      waited.add(id)
-      for (const on of byId.get(id)?.dependsOn ?? []) visit(on)
-    }
-    visit(task.id)
+    const placed = [...placements].filter(([, taskId]) => taskId === task.id).map(([commandId]) => commandId)
+    if (placed.length === 0) continue
+    const waited = waitedFor(byId, task.id)
     if (task.title.kind === 'entity') {
       const edits = owner.get(task.title.model)
       if (!edits || !byId.has(edits.id) || waited.has(edits.id)) continue
       notes.push({
         kind: 'command-model-unwaited',
-        message: `"${task.id}" runs ${quoted(commands)} and names the model "${task.title.model}", which "${edits.id}" edits, but the two tasks depend on each other and "${task.id}" comes first in the plan, so it does not wait for that edit. State the behaviours of the command in a task that does not come before the edit.`,
-        ids: [task.id, ...commands],
+        message: `"${task.id}" runs ${quoted(placed)} and names the model "${task.title.model}", which "${edits.id}" edits, but the two tasks depend on each other and "${task.id}" comes first in the plan, so it does not wait for that edit. State the behaviours of the command in a task that does not come before the edit.`,
+        ids: [task.id, ...placed],
         unwaited: [edits.id],
       })
       continue
     }
-    if (task.title.kind !== 'story') continue
+    // A command every behaviour of which seeds its rows has said what it reads, and waits for those models' edits.
+    const commands = placed.filter((id) => !seeded.has(id))
+    if (task.title.kind !== 'story' || commands.length === 0) continue
     const others = tasks.filter((other) => other !== foundation && other.elements.length > 0 && !waited.has(other.id)).map((other) => other.id)
     if (others.length === 0) continue
     notes.push({
@@ -953,6 +962,66 @@ function commandWaits(
       ids: [task.id, ...commands],
       unwaited: others,
     })
+  }
+}
+
+/** Every task `from` waits for, itself included, through `dependsOn`. */
+function waitedFor(byId: ReadonlyMap<string, TaskDraft>, from: string): Set<string> {
+  const waited = new Set<string>()
+  const visit = (id: string): void => {
+    if (waited.has(id)) return
+    waited.add(id)
+    for (const on of byId.get(id)?.dependsOn ?? []) visit(on)
+  }
+  visit(from)
+  return waited
+}
+
+/** The commands whose every behaviour seeds rows, so that the plan says what they read (RFC 0048 §4). */
+function seededCommands(plan: Pick<PlanDraft, 'tasks'>): Set<string> {
+  const unseeded = new Set<string>()
+  const seeded = new Set<string>()
+  for (const behaviour of plan.tasks.flatMap((task) => task.acceptance)) {
+    if (behaviour.command === undefined) continue
+    ;(behaviour.seed === undefined ? unseeded : seeded).add(behaviour.command)
+  }
+  return new Set([...seeded].filter((id) => !unseeded.has(id)))
+}
+
+/**
+ * A route behaviour whose task does not wait for the task editing a model it seeds (RFC 0048 §4, Open
+ * Question 5): its test may run before that table has what the seed sets. Advisory, and no wait is added,
+ * since more waits widen the room for cycles.
+ */
+function seedWaits(
+  plan: Pick<PlanDraft, 'tasks'>,
+  tasks: readonly TaskDraft[],
+  intentTask: ReadonlyMap<string, TaskDraft>,
+  owner: ReadonlyMap<string, TaskDraft>,
+  editsModel: (modelId: string) => boolean,
+  notes: PlanTaskNote[],
+): void {
+  const byId = new Map(tasks.map((task) => [task.id, task]))
+  const quoted = (ids: readonly string[]): string => ids.map((id) => `"${id}"`).join(', ')
+  for (const intent of plan.tasks) {
+    const task = intentTask.get(intent.id)
+    if (task === undefined || !byId.has(task.id)) continue
+    const waited = waitedFor(byId, task.id)
+    for (const behaviour of intent.acceptance) {
+      if (behaviour.route === undefined || behaviour.command !== undefined) continue
+      const models = seededModels(behaviour).filter((modelId) => {
+        const edits = owner.get(modelId)
+        return editsModel(modelId) && edits !== undefined && byId.has(edits.id) && !waited.has(edits.id)
+      })
+      if (models.length === 0) continue
+      const unwaited = [...new Set(models.map((modelId) => (owner.get(modelId) as TaskDraft).id))]
+      notes.push({
+        kind: 'seed-model-unwaited',
+        message: `"${task.id}" states "${behaviour.id}", which seeds rows of ${quoted(models)}, and does not wait for ${quoted(unwaited)}, which edits ${models.length === 1 ? 'that model' : 'those models'}, so its test may run before the table has what the seed sets. State the behaviour in a task that comes after that edit.`,
+        ids: [task.id, behaviour.id, ...models],
+        unwaited,
+      })
+    }
   }
 }
 

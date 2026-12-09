@@ -46,6 +46,8 @@ import { readModelCreateOptions, type ModelCreateOptions } from './model-create-
 import { readEnvDeclarations } from '../env-declarations'
 import { readNavigationEntries } from '../navigation-file'
 import { readAppConsoleCommands, unnamedCommandReason, type AppConsoleCommands } from '../console-commands'
+import { CHECK_INTROSPECT_TIMEOUT_MS, introspectApp } from '../introspect'
+import { readManifestSection } from '../manifest-section'
 
 const CONTROLLERS_DIR = 'app/Http/Controllers'
 
@@ -169,6 +171,11 @@ export interface PlanAppState {
   /** Each root model's create options by class name (`readModelCreateOptions()`), which a seeded row's insert is written against. */
   modelCreate?: Record<string, ModelCreateOptions>
   /**
+   * The models the application signs in with, from the introspected manifest's user providers, read
+   * only under `{ auth: true }`. Absent when it did not read, a provider is custom, or none is registered.
+   */
+  authModels?: string[]
+  /**
    * From `isConfirmedApiOnlyApp()`, which answers positive evidence only: `false`
    * is "not established", never "this app renders pages".
    */
@@ -191,7 +198,7 @@ export async function loadPlanAppState(
    * `detail` also imports `db/schema.ts` (RFC 0030 §6), which `plan:render` has no reason to
    * run; `impact` adds the static readers Impact needs and imports nothing.
    */
-  options: { routesFile?: string; detail?: boolean; impact?: boolean } = {},
+  options: { routesFile?: string; detail?: boolean; impact?: boolean; auth?: boolean } = {},
 ): Promise<PlanAppState> {
   const root = resolve(cwd)
   // An unreadable `modules/` still leaves the project root to probe; the sections report the directory.
@@ -199,7 +206,7 @@ export async function loadPlanAppState(
 
   // One cache keeps the shared graph readers and Impact scans on the same source readings.
   const cache = new ParseCache()
-  const [apiOnly, models, resources, policies, providers, config, env, navigation, pages, validators, routes, controllers, tables, consoleReading, modelCreate] = await Promise.all([
+  const [apiOnly, models, resources, policies, providers, config, env, navigation, pages, validators, routes, controllers, tables, consoleReading, modelCreate, authModels] = await Promise.all([
     isConfirmedApiOnlyApp(root).catch(() => false),
     modelSection(root, cache),
     classSection(root, discoverResourceFiles),
@@ -215,6 +222,7 @@ export async function loadPlanAppState(
     tableSection(root, roots),
     discoverSectionFiles(root, (appRoot) => readAppConsoleCommands(appRoot, cache)),
     readModelCreateOptions(root, cache).catch(() => undefined),
+    options.auth ? readAuthModels(root) : undefined,
   ])
 
   const state: PlanAppState = {
@@ -244,6 +252,7 @@ export async function loadPlanAppState(
         })),
     tables,
     ...(modelCreate === undefined ? {} : { modelCreate }),
+    ...(authModels === undefined ? {} : { authModels }),
     apiOnly,
   }
   const modelReading = options.impact || (options.detail && !isUnreadable(models)) ? readModelSources(root) : undefined
@@ -453,4 +462,15 @@ async function tableSection(cwd: string, roots: ReadonlyArray<AppRoot>): Promise
       ...(nullable.length > 0 ? { nullable } : {}),
     }
   })
+}
+
+/** The user providers' models, only when every registered provider is a model provider (RFC 0048 Open Question 4). */
+async function readAuthModels(root: string): Promise<string[] | undefined> {
+  const introspection = await introspectApp(root, { timeoutMs: CHECK_INTROSPECT_TIMEOUT_MS }).catch(() => undefined)
+  if (introspection?.status !== 'ok') return undefined
+  const section = readManifestSection(introspection.manifest, 'auth')
+  if (section.status !== 'described') return undefined
+  const providers = Object.values(section.value?.providers ?? {})
+  if (providers.length === 0 || providers.some((provider) => provider.kind !== 'model' || provider.model === undefined)) return undefined
+  return [...new Set(providers.map((provider) => provider.model as string))]
 }
