@@ -46,7 +46,21 @@ export async function auditBlueprintTemplates(root: string): Promise<void> {
       contents.includes('guren gate --deps'),
       `templates/${template}/.github/workflows/ci.yml is missing from the create-guren-app tarball (or lost its gate step).`,
     )
+    // The gate's tests boot the app, which reads APP_KEY; a scaffolded repository commits no .env.
+    assert(
+      setsAppKeyBefore(contents, 'guren gate --deps'),
+      `templates/${template}/.github/workflows/ci.yml must write APP_KEY to $GITHUB_ENV in a step before the gate.`,
+    )
   }
+}
+
+/** Whether a step of the workflow's one job writes APP_KEY to $GITHUB_ENV before the step whose `run` holds `before`. */
+export function setsAppKeyBefore(workflow: string, before: string): boolean {
+  const doc = Bun.YAML.parse(workflow) as { jobs?: Record<string, { steps?: Array<{ run?: string }> }> }
+  const steps = Object.values(doc.jobs ?? {}).flatMap((job) => job.steps ?? [])
+  const key = steps.findIndex((step) => /^\s*echo "APP_KEY=base64:\$\(openssl rand -base64 32\)" >> "\$GITHUB_ENV"\s*$/m.test(step.run ?? ''))
+  const gate = steps.findIndex((step) => (step.run ?? '').includes(before))
+  return key !== -1 && gate !== -1 && key < gate
 }
 
 /**

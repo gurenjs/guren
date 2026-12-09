@@ -230,6 +230,8 @@ export function validatePlan(plan: PlanDraft, app: PlanAppState): PlanCheckResul
   checkAcceptanceCoverage(plan, index, results)
   checkRedRuns(plan, app, results)
   checkApiOnlyViews(plan, app, results)
+  checkRedirectTargets(plan, app, results)
+  checkColumnDefaults(plan, results)
 
   return results
 }
@@ -285,6 +287,8 @@ const TITLES: Record<string, string> = {
   'plan:app-unjudged': 'Plan against the application',
   'plan:app-unreadable': 'Plan against the application',
   'plan:api-only-view': 'Plan against the application',
+  'plan:redirect-target': 'Plan responses',
+  'plan:column-default': 'Plan columns',
   'plan:inflection': 'Plan naming',
   'plan:route-authorization': 'Plan route authorization',
   'plan:route-body': 'Plan route validation',
@@ -331,6 +335,8 @@ const TITLES_JA: Record<string, string> = {
   'plan:app-unjudged': 'アプリケーションとの照合',
   'plan:app-unreadable': 'アプリケーションとの照合',
   'plan:api-only-view': 'アプリケーションとの照合',
+  'plan:redirect-target': 'プランのレスポンス',
+  'plan:column-default': 'プランの列',
   'plan:inflection': 'プランの命名',
   'plan:route-authorization': 'ルートの認可',
   'plan:route-body': 'ルートのバリデーション',
@@ -2263,5 +2269,73 @@ function checkApiOnlyViews(plan: PlanDraft, app: PlanAppState, results: PlanChec
         ja: { message: `このアプリケーションは API 専用のため、Inertia のページ「${view.page}」を描画できません。` },
       }),
     )
+  }
+}
+
+/**
+ * A redirect's `to` is a path (`/posts`), an absolute URL, or the name of a `GET` route the plan keeps or the
+ * application registers: the screens fixture and the tests read it as one or the other, and a name taken for a
+ * path sends every form to a page that does not exist. An action the plan drops is not judged.
+ */
+function checkRedirectTargets(plan: PlanDraft, app: PlanAppState, results: PlanCheckResult[]): void {
+  for (const controller of plan.controllers) {
+    if (controller.change.kind === 'drop') continue
+    for (const action of controller.actions) {
+      const response = action.response
+      if (action.change.kind === 'drop' || response?.kind !== 'redirect') continue
+      const name = response.to
+      if (name.startsWith('/') || /^https?:\/\//i.test(name)) continue
+      const fail = (message: string, ja: string): void => {
+        results.push(finding('plan:redirect-target', 'fail', message, {
+          elementId: action.id,
+          section: 'actions',
+          suggestion: 'Write the path the redirect lands on (/posts), or the name of a GET route.',
+          ja: { message: ja },
+        }))
+      }
+      const claims = plan.routes.filter((route) => route.name === name || (route.change.kind === 'rename' && route.change.from === name))
+      const removed = claims.find((route) => (route.change.kind === 'drop' && route.name === name) || (route.change.kind === 'rename' && route.change.from === name && route.name !== name))
+      if (removed) {
+        fail(
+          `The redirect goes to "${name}", which the plan ${removed.change.kind === 'drop' ? 'drops' : `renames to "${removed.name}"`} (${removed.id}).`,
+          `転送先の「${name}」は、プランで${removed.change.kind === 'drop' ? '削除されます' : `「${removed.name}」に改名されます`} (${removed.id})。`,
+        )
+        continue
+      }
+      const method = claims.find((route) => route.name === name)?.method ?? (isUnreadable(app.routes) ? undefined : app.routes.find((route) => route.name === name)?.method)
+      if (method === 'GET') continue
+      const unconfirmed = isUnreadable(app.routes) ? app.routes.unreadable : app.routesSkipped?.join('; ')
+      if (method === undefined && unconfirmed !== undefined) {
+        results.push(finding('plan:redirect-target', 'warn', `Not every route could be read (${unconfirmed}), so the route "${name}" this action redirects to was not confirmed.`, {
+          elementId: action.id,
+          section: 'actions',
+          ja: { message: `ルートをすべては読み取れなかったため (${unconfirmed})、このアクションの転送先のルート「${name}」を確認できませんでした。` },
+        }))
+        continue
+      }
+      if (method === undefined) {
+        fail(
+          `The redirect goes to "${name}", which is neither a path (it does not start with "/") nor a route the plan declares or the application registers.`,
+          `転送先の「${name}」は、"/" で始まる経路でも、計画やアプリケーションにあるルートの名前でもありません。`,
+        )
+      } else {
+        fail(`The redirect goes to "${name}", a ${method} route; a redirect lands on a GET route.`, `転送先の「${name}」は ${method} のルートです。転送は GET のルートに着地します。`)
+      }
+    }
+  }
+}
+
+/** `now()` is how a date or datetime column defaults to the current time; a bare `now` is written as SQL and names a column. */
+function checkColumnDefaults(plan: PlanDraft, results: PlanCheckResult[]): void {
+  for (const model of plan.models) {
+    for (const column of model.columns) {
+      if ((column.type !== 'date' && column.type !== 'datetime') || column.default === undefined || !/^now$/i.test(column.default.trim())) continue
+      results.push(finding('plan:column-default', 'fail', `The default "${column.default}" is written into the schema as SQL, where it names a column; the current time is "now()".`, {
+        elementId: column.id,
+        section: 'columns',
+        suggestion: 'Write "default": "now()".',
+        ja: { message: `既定値「${column.default}」はそのまま SQL としてスキーマに書かれ、列の名前として読まれます。現在時刻は「now()」と書きます。` },
+      }))
+    }
   }
 }

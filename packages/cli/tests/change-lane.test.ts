@@ -252,6 +252,16 @@ describe('judgeChangeLane', () => {
     expect(report.unjudged).toEqual([])
   })
 
+  test('should read the README, changelog and licence at the root as documentation, and REVIEW.md as a gate input', async () => {
+    const docs = await laneAfter({ 'README.md': '# app, again\n', 'CHANGELOG.md': '## 1.0.0\n', LICENSE: 'MIT\n' })
+    const review = await laneAfter({ 'REVIEW.md': '# Review\n' })
+
+    expect(docs.floor).toBe('low')
+    expect(docs.facts).toEqual([expect.objectContaining({ code: 'ambient', target: 'documentation', files: ['CHANGELOG.md', 'LICENSE', 'README.md'] })])
+    expect(docs.unjudged).toEqual([])
+    expect(factAt(review, 'gate-input')?.files).toEqual(['REVIEW.md'])
+  })
+
   test('should report an empty change as low with no fact', async () => {
     const { repo, base } = await createRepo()
     const report = await laneOf(repo, base, base)
