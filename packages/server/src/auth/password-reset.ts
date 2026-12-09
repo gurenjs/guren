@@ -39,11 +39,38 @@ export interface PasswordResetTokenStore {
 export class MemoryPasswordResetStore implements PasswordResetTokenStore {
   private tokens = new Map<string, { email: string; expiresAt: Date }>()
 
+  /** Least time between two passes over the map; a pass is O(entries). */
+  private static readonly SWEEP_INTERVAL_MS = 60_000
+
+  private sweptAt: number
+
+  constructor(private readonly now: () => number = () => Date.now()) {
+    this.sweptAt = now()
+  }
+
+  /** Entries held, expired ones not yet swept included. */
+  protected get entryCount(): number {
+    return this.tokens.size
+  }
+
+  // Swept from store() and replace() rather than a timer: a timer outlives a
+  // hot reload and can hold the process open, and only those two add entries.
+  // The predicate is find()'s, so a swept token is one find() already refuses.
+  private sweepIfDue(now: number): void {
+    if (now - this.sweptAt < MemoryPasswordResetStore.SWEEP_INTERVAL_MS) return
+    this.sweptAt = now
+    for (const [id, record] of this.tokens) {
+      if (record.expiresAt.getTime() < now) this.tokens.delete(id)
+    }
+  }
+
   async store(tokenId: string, email: string, expiresAt: Date): Promise<void> {
+    this.sweepIfDue(this.now())
     this.tokens.set(tokenId, { email, expiresAt })
   }
 
   async replace(tokenId: string, email: string, expiresAt: Date): Promise<void> {
+    this.sweepIfDue(this.now())
     const normalizedEmail = email.toLowerCase()
     for (const [id, record] of this.tokens) {
       if (record.email.toLowerCase() === normalizedEmail) this.tokens.delete(id)
@@ -61,7 +88,7 @@ export class MemoryPasswordResetStore implements PasswordResetTokenStore {
   async find(tokenId: string): Promise<{ email: string; expiresAt: Date } | null> {
     const record = this.tokens.get(tokenId)
     if (!record) return null
-    if (record.expiresAt < new Date()) {
+    if (record.expiresAt.getTime() < this.now()) {
       this.tokens.delete(tokenId)
       return null
     }

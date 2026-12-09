@@ -27,7 +27,7 @@ describe('registerRootPublicAssets', () => {
 
     expect(response.status).toBe(200)
     expect(await response.text()).toContain('public readme')
-    expect(response.headers.get('Cache-Control')).toContain('max-age')
+    expect(response.headers.get('Cache-Control')).toBe('public, max-age=3600')
     expect(response.headers.get('Content-Type')).toContain('text/plain')
   })
 
@@ -202,5 +202,39 @@ describe('DEFAULT_ROOT_PUBLIC_ASSET_EXTENSIONS', () => {
     const script = await app.fetch(new Request('http://example.com/script.js'))
     expect(script.status).toBe(200)
     expect(script.headers.get('Content-Type')).toContain('text/javascript')
+  })
+})
+
+// Root files keep their names across deploys, so a year-long `immutable` cache
+// would keep a replaced favicon or robots.txt from ever reaching a browser.
+describe('registerRootPublicAssets Cache-Control', () => {
+  const fixture = useAssetFixture('guren-public-assets-cache-')
+
+  beforeEach(async () => {
+    await fixture.write('public/favicon.ico', 'icon bytes')
+    await fixture.write('public/robots.txt', 'User-agent: *\n')
+  })
+
+  it.each(['/favicon.ico', '/robots.txt'])('revalidates %s after an hour by default', async (path) => {
+    const app = new Application()
+    registerRootPublicAssets(app, fixture.path('public'))
+
+    const response = await app.fetch(new Request(`http://example.com${path}`))
+
+    expect(response.status).toBe(200)
+    expect(response.headers.get('Cache-Control')).toBe('public, max-age=3600')
+    expect(response.headers.get('Cache-Control')).not.toContain('immutable')
+  })
+
+  it('sends the cacheControlHeader option in place of the default', async () => {
+    const app = new Application()
+    registerRootPublicAssets(app, fixture.path('public'), {
+      cacheControlHeader: 'public, max-age=31536000, immutable',
+    })
+
+    const response = await app.fetch(new Request('http://example.com/favicon.ico'))
+
+    expect(response.status).toBe(200)
+    expect(response.headers.get('Cache-Control')).toBe('public, max-age=31536000, immutable')
   })
 })

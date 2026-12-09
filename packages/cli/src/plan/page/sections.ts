@@ -1,6 +1,6 @@
 /** One renderer per plan section. Each reads the plan's own fields, typed by the schema. */
 
-import type { PlanAcceptance, PlanColumn, PlanFlow, PlanModel, PlanOrder, PlanRoute } from '../schema'
+import type { PlanAcceptance, PlanColumn, PlanFlow, PlanModel, PlanOrder, PlanRoute, PlanSeedRow } from '../schema'
 import { card, entityOf, group, kv, linkLine } from './card'
 import { columnFlags } from './diagram'
 import { el, idMap, link, list, span } from './dom'
@@ -413,6 +413,14 @@ function orderKey(entry: PlanOrder['by'][number]): string {
   return t(ORDER_KEY_WORDS[entry.direction][entry.as === 'number' ? 1 : 0], { key: entry.key })
 }
 
+/** A seeded row as the sentence names it: its name, its model, and what it sets, an earlier row's column included. */
+function seedRow(row: PlanSeedRow): HTMLElement {
+  const values = [jsonValues(row.values ?? []), ...(row.refs ?? []).map((ref) => `${ref.name} = ${ref.row}.${ref.column ?? 'id'}`)].filter((text) => text !== '')
+  return values.length > 0
+    ? tel('span', null, 'acceptance.seedRow', { row: row.as, model: link(row.model), values: values.join(', ') })
+    : tel('span', null, 'acceptance.seedRowBare', { row: row.as, model: link(row.model) })
+}
+
 function renderAcceptance(acceptance: PlanAcceptance): HTMLDivElement {
   const body = el('div')
   const gwt = el('div', 'given-when-then')
@@ -420,7 +428,8 @@ function renderAcceptance(acceptance: PlanAcceptance): HTMLDivElement {
   gwt.appendChild(tel('div', 'label', 'acceptance.given'))
   const given = el('div')
   if (acceptance.given.length) given.appendChild(list(acceptance.given))
-  else given.appendChild(tel('span', 'note', 'acceptance.givenNothing'))
+  if (acceptance.seed) given.appendChild(list(acceptance.seed, seedRow))
+  if (!acceptance.given.length && !acceptance.seed) given.appendChild(tel('span', 'note', 'acceptance.givenNothing'))
   gwt.appendChild(given)
 
   gwt.appendChild(tel('div', 'label', 'acceptance.when'))

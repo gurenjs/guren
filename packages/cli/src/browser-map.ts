@@ -12,6 +12,7 @@ import { escapeMarkdownTableCell } from './docs-links'
 import { readMarkedLines, spliceMarkedBlock, type MarkerSyntax } from './marker-blocks'
 import { routeTarget } from './plan/app-targets'
 import type { Plan, PlanAcceptance, PlanView } from './plan/schema'
+import { behaviourSetup } from './plan/seed-rows'
 import { compareStrings } from './spec-artifact'
 import { isParameterless, slugifyProse } from './utils'
 
@@ -319,7 +320,8 @@ function acceptanceLines(entry: BrowserMapAcceptance): string[] {
   const { acceptance, route } = entry
   const { expect } = acceptance
   const lines = [`**${acceptance.id}** (${acceptance.kind}): ${acceptance.description}`, `- Actor: ${acceptance.actor}`]
-  if (acceptance.given.length > 0) lines.push(`- Given: ${acceptance.given.join('; ')}`)
+  const setup = behaviourSetup(acceptance)
+  if (setup.length > 0) lines.push(`- Given: ${setup.join('; ')}`)
   const target = `${code(route.name)} (${route.method} ${route.path})`
   const input = jsonValues(acceptance.input)
   lines.push(route.method === 'GET' ? `- Request ${target}${input ? ` with ${input}` : ''}` : `- Submit to ${target}${input ? ` with ${input}` : ''}`)

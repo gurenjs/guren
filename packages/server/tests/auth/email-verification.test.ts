@@ -526,3 +526,105 @@ describe('expiry is decided by the signed token, not the store record', () => {
     expect(store.size).toBe(0)
   })
 })
+
+describe('MemoryEmailVerificationStore sweep of abandoned tokens', () => {
+  const SEED = 4_000_000_000_000
+  const SWEEP_INTERVAL_MS = 60_000
+  const CLAIM_GRACE_MS = 60_000
+
+  const record = (tokenId: string, email: string, expiresAt: number): EmailVerificationToken => ({
+    email,
+    tokenId,
+    expiresAt: new Date(expiresAt),
+    createdAt: new Date(SEED),
+  })
+
+  it('removes a token expired past the grace on a store() after the interval', async () => {
+    let clock = SEED
+    const store = new MemoryEmailVerificationStore(() => clock)
+
+    await store.store(record('abandoned', 'alice@example.com', SEED + 5_000))
+    clock = SEED + 5_000 + CLAIM_GRACE_MS
+    await store.store(record('fresh', 'bob@example.com', clock + 3_600_000))
+
+    expect(store.size).toBe(1)
+    expect(await store.findByTokenId('abandoned')).toBeNull()
+  })
+
+  it('sweeps from replace() too and keeps a live token', async () => {
+    let clock = SEED
+    const store = new MemoryEmailVerificationStore(() => clock)
+
+    await store.replace(record('live', 'alice@example.com', SEED + 3_600_000))
+    await store.replace(record('abandoned', 'carol@example.com', SEED + 5_000))
+    clock = SEED + 5_000 + CLAIM_GRACE_MS
+    await store.replace(record('fresh', 'bob@example.com', clock + 3_600_000))
+
+    expect(store.size).toBe(2)
+    expect((await store.findByTokenId('live'))?.email).toBe('alice@example.com')
+  })
+
+  it('keeps a token whose expiry passed less than the grace ago', async () => {
+    let clock = SEED
+    const store = new MemoryEmailVerificationStore(() => clock)
+
+    await store.store(record('recent', 'alice@example.com', SEED + 5_000))
+    clock = SEED + SWEEP_INTERVAL_MS
+    await store.store(record('fresh', 'bob@example.com', clock + 3_600_000))
+
+    expect(store.size).toBe(2)
+  })
+
+  it('does not walk the map before the interval has passed', async () => {
+    let clock = SEED
+    const store = new MemoryEmailVerificationStore(() => clock)
+
+    await store.store(record('abandoned', 'alice@example.com', SEED - CLAIM_GRACE_MS))
+    clock = SEED + SWEEP_INTERVAL_MS - 1
+    await store.store(record('fresh', 'bob@example.com', clock + 3_600_000))
+
+    expect(store.size).toBe(2)
+  })
+})
+
+describe('email verification results across a sweep', () => {
+  const SWEEP_INTERVAL_MS = 60_000
+
+  let offset: number
+  let store: MemoryEmailVerificationStore
+
+  beforeEach(() => {
+    offset = 0
+    store = new MemoryEmailVerificationStore(() => Date.now() + offset)
+  })
+
+  it('verifies a live token and refuses an expired or unknown one once the sweep removed the expired record', async () => {
+    const live = await createEmailVerificationToken('live@example.com', store)
+    const expired = await createEmailVerificationToken('gone@example.com', store, { expiresIn: -2_000 })
+    offset = SWEEP_INTERVAL_MS
+    await createEmailVerificationToken('other@example.com', store)
+
+    expect(store.size).toBe(2)
+    expect(await verifyEmailToken(live.token, store)).toBe('live@example.com')
+    expect(await verifyEmailToken(expired.token, store)).toBeNull()
+    expect(await verifyEmailToken('not-a-token', store)).toBeNull()
+
+    const markVerified = vi.fn().mockResolvedValue('done')
+    expect(await completeEmailVerification(expired.token, store, markVerified)).toBeNull()
+    expect(await completeEmailVerification('not-a-token', store, markVerified)).toBeNull()
+    expect(await completeEmailVerification(live.token, store, markVerified)).toBe('done')
+    expect(markVerified).toHaveBeenCalledTimes(1)
+  })
+
+  // The signed claim can outlive the record's expiresAt by up to a second, so
+  // a sweep keyed on expiresAt alone would refuse a token the signer accepts.
+  it('keeps the record of a token whose signed claim still verifies', async () => {
+    const live = await createEmailVerificationToken('live@example.com', store, {
+      expiresIn: SWEEP_INTERVAL_MS + 500,
+    })
+    offset = live.expiresAt.getTime() - Date.now() + 1
+    await createEmailVerificationToken('other@example.com', store)
+
+    expect(await verifyEmailToken(live.token, store)).toBe('live@example.com')
+  })
+})

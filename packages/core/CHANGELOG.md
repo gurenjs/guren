@@ -14,6 +14,7 @@
 
 - bc67174: The Vite plugin writes `.br` and `.gz` copies of the larger client build files, and an app served by Bun sends them to browsers that accept the encoding (`guren({ precompress: false })` turns this off; the deploy plugins leave the copies out of their uploads). Production pages also list `<link rel="modulepreload">` for the client entry's chunks and the current page's chunk, and the manifest the deploy builds bake in keeps the chunk imports those links need.
 - 5852ff3: The `database` session store writes a session with one `INSERT … ON CONFLICT (id) DO UPDATE` on Postgres and SQLite/D1, instead of a read followed by an insert or update, so a request that changes its session costs one database round trip fewer. MySQL, and tables whose `id` is not declared with `.primaryKey()` on the column, keep the previous two-statement write.
+- Updated dependencies
 - Updated dependencies [81728db]
 - Updated dependencies [d689940]
 - Updated dependencies [988043c]
@@ -21,6 +22,7 @@
 - Updated dependencies [795b07f]
 - Updated dependencies [23f248c]
 - Updated dependencies [8187ec3]
+- Updated dependencies
 - Updated dependencies [d814e51]
 - Updated dependencies [dd22f7a]
 - Updated dependencies [7d463f1]
@@ -28,18 +30,21 @@
 - Updated dependencies [e13e23a]
 - Updated dependencies [8e80b29]
 - Updated dependencies [990d62d]
+- Updated dependencies
 - Updated dependencies [db855b9]
 - Updated dependencies [bc67174]
 - Updated dependencies [ff5e957]
 - Updated dependencies [bd98ed4]
+- Updated dependencies
 - Updated dependencies [e49d879]
 - Updated dependencies [1e9a562]
 - Updated dependencies [d27ebc2]
 - Updated dependencies [a4e9014]
 - Updated dependencies [de0077a]
+- Updated dependencies
 - Updated dependencies [1e08797]
-  - @guren/cli@2.44.0
   - @guren/server@2.43.0
+  - @guren/cli@2.44.0
   - @guren/orm@2.18.0
 
 ## 1.30.0

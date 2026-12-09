@@ -52,7 +52,29 @@ export interface SessionInlineCodec {
 export class MemorySessionStore implements SessionStore {
   private readonly store = new Map<string, { data: SessionData; expiresAt: number }>()
 
-  constructor(private readonly now: () => number = () => Date.now()) {}
+  /** Least time between two passes over the map; a pass is O(entries). */
+  private static readonly SWEEP_INTERVAL_MS = 60_000
+
+  private sweptAt: number
+
+  constructor(private readonly now: () => number = () => Date.now()) {
+    this.sweptAt = now()
+  }
+
+  /** Entries held, expired ones not yet swept included. */
+  protected get entryCount(): number {
+    return this.store.size
+  }
+
+  // Swept from write() and touch() rather than a timer: a timer outlives a hot
+  // reload and can hold the process open, and only write() adds entries.
+  private sweepIfDue(now: number): void {
+    if (now - this.sweptAt < MemorySessionStore.SWEEP_INTERVAL_MS) return
+    this.sweptAt = now
+    for (const [id, entry] of this.store) {
+      if (entry.expiresAt <= now) this.store.delete(id)
+    }
+  }
 
   async read(id: string): Promise<SessionData | undefined> {
     const entry = this.store.get(id)
@@ -69,8 +91,9 @@ export class MemorySessionStore implements SessionStore {
   }
 
   async write(id: string, data: SessionData, ttlSeconds: number): Promise<void> {
-    const expiresAt = this.now() + ttlSeconds * 1000
-    this.store.set(id, { data: { ...data }, expiresAt })
+    const now = this.now()
+    this.sweepIfDue(now)
+    this.store.set(id, { data: { ...data }, expiresAt: now + ttlSeconds * 1000 })
   }
 
   async destroy(id: string): Promise<void> {
@@ -78,11 +101,13 @@ export class MemorySessionStore implements SessionStore {
   }
 
   async touch(id: string, ttlSeconds: number): Promise<void> {
+    const now = this.now()
+    this.sweepIfDue(now)
     const entry = this.store.get(id)
-    if (!entry || entry.expiresAt <= this.now()) {
+    if (!entry || entry.expiresAt <= now) {
       return
     }
-    entry.expiresAt = this.now() + ttlSeconds * 1000
+    entry.expiresAt = now + ttlSeconds * 1000
   }
 }
 

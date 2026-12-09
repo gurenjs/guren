@@ -214,7 +214,7 @@ describe('plan:rows-missing and plan:rows-given', () => {
         'plan:rows-missing',
         'fail',
         'AC-comments-2',
-        'Behaviour "AC-comments-2" expects rows to be left out and states no database row with has, so its test passes whether or not that row was ever created.',
+        'Behaviour "AC-comments-2" expects rows to be left out and neither seeds them nor states a database row with has, so its test passes whether or not that row was ever created.',
       ],
     ])
   })
