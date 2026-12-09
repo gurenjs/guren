@@ -244,6 +244,8 @@ class TestsEmitter {
   /** Side-effect classes a test asserts on, by name, with the file each is imported from. */
   readonly classes = new Map<string, string>()
   private readonly taken: ReadonlySet<string>
+  /** The side effect classes the file may import, which a seeded row or a path parameter must not shadow. */
+  private readonly sideEffectNames: ReadonlySet<string>
   private readonly holding: ReadonlySet<string>
   private usesGiven = false
   private usesUnwritten = false
@@ -262,7 +264,8 @@ class TestsEmitter {
     /** Whether the task writing these tests generates the command, after its `tests` step (RFC 0046 §3). */
     private readonly generatesHere: (command: string) => boolean,
   ) {
-    this.taken = new Set([...FILE_NAMES, ...GLOBAL_NAMES, ...plan.models.map((model) => model.name), ...plan.sideEffects.map((effect) => effect.name)])
+    this.taken = new Set([...FILE_NAMES, ...GLOBAL_NAMES, ...plan.models.map((model) => model.name)])
+    this.sideEffectNames = new Set(plan.sideEffects.map((effect) => effect.name))
     this.holding = alreadyHoldingIds(plan)
   }
 
@@ -315,7 +318,7 @@ class TestsEmitter {
 
   /** A variable for a seeded row: its `as` where that is free, else the first free `<as>Row`, `<as>Row2`, … */
   private seedVariable(as: string, used: ReadonlyMap<string, SeededRow>): string {
-    const free = (name: string): boolean => isBindingName(name) && !this.taken.has(name) && ![...used.values()].some((row) => row.variable === name)
+    const free = (name: string): boolean => isBindingName(name) && !this.taken.has(name) && !this.sideEffectNames.has(name) && ![...used.values()].some((row) => row.variable === name)
     if (free(as)) return as
     for (let n = 1; ; n += 1) {
       const name = `${as}Row${n === 1 ? '' : n}`
@@ -538,7 +541,7 @@ class TestsEmitter {
     const seededActor = behaviour.actor === 'guest' ? undefined : rows.get(behaviour.actor)?.variable
     const user = seededActor ?? (behaviour.actor !== 'guest' && this.needsUser(behaviour, route) ? 'actor' : '')
     if (user === 'actor' && seededActor === undefined) lines.push(this.given(`the actor: ${behaviour.actor}`, { name: 'actor', type: 'object' }))
-    const path = new RequestPath(new Set([...this.taken, ...[...rows.values()].map((row) => row.variable)]))
+    const path = new RequestPath(new Set([...this.taken, ...this.sideEffectNames, ...[...rows.values()].map((row) => row.variable)]))
     const safe = route.method === 'GET'
     const url = path.request(route.path, safe ? queryString(behaviour.input) : '')
     for (const param of path.params) lines.push(this.given(`the :${param.label} parameter`, { name: param.variable, type: 'number | string' }))
