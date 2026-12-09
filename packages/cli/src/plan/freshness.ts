@@ -3,7 +3,8 @@
  * judge by name, of what the scanners read for that name, and the comparison of it with
  * the application today. Pure. A section that cannot be read is never hashed as if it
  * were empty, so it is never `fresh`. The stamp is inside `baseline`, and so inside
- * `planHash()`: changing what is hashed renames every approved plan.
+ * `planHash()`: changing what is hashed renames every approved plan. A revision of a proposed
+ * plan stamps the elements it adds or renames in `stamps`, which is read ahead of the baseline.
  */
 
 import { createHash } from 'node:crypto'
@@ -286,12 +287,17 @@ export function stampContextHash(plan: PlanDraft, app: PlanAppState): PlanContex
  * plan's own work leaves there. Anything else is someone else's change. A name the plan
  * adds that another commit declares first in the same root reads as the plan's own add.
  */
-export function judgeFreshness(plan: PlanDraft & { baseline: { contextHash: Record<string, string> } }, app: PlanAppState): PlanFreshness {
+export function judgeFreshness(
+  plan: PlanDraft & { baseline: { contextHash: Record<string, string> }; stamps?: Record<string, string> },
+  app: PlanAppState,
+): PlanFreshness {
   const stamped = plan.baseline.contextHash
+  const revised = plan.stamps ?? {}
   const elements: PlanElementFreshness[] = elementContexts(plan, app).map(({ id, section, change, now }) => {
     const base = { id, section, change }
     if ('unreadable' in now) return { ...base, verdict: 'unjudged', reason: now.unreadable }
-    const before = Object.hasOwn(stamped, id) ? stamped[id] : undefined
+    // A revision's stamp names the element as it is now; the baseline's may name it as the parent did.
+    const before = Object.hasOwn(revised, id) ? revised[id] : Object.hasOwn(stamped, id) ? stamped[id] : undefined
     if (before === undefined) {
       return { ...base, verdict: 'unstamped', reason: 'No context was stamped for it: a revision named it after approval, or its section could not be read then.' }
     }
@@ -318,4 +324,55 @@ export function judgeFreshness(plan: PlanDraft & { baseline: { contextHash: Reco
   const summary = Object.fromEntries(PLAN_FRESHNESS_VERDICTS.map((verdict) => [verdict, 0])) as Record<PlanFreshnessVerdict, number>
   for (const element of elements) summary[element.verdict] += 1
   return { elements, summary }
+}
+
+/** What each element is judged by against the application, so a revision that renames or moves one is told apart. */
+/** Per element, whether any of its targets brings a name in (a model's table rename is its table target's), and all of them as one signature. */
+function targetSignatures(plan: PlanDraft): Map<string, { names: boolean; signature: string }> {
+  const byId = new Map<string, { names: boolean; targets: unknown[] }>()
+  for (const { id, ...target } of listPlanAppTargets(plan)) {
+    const entry = byId.get(id) ?? { names: false, targets: [] }
+    entry.names ||= target.kind === 'add' || target.kind === 'rename'
+    entry.targets.push(target)
+    byId.set(id, entry)
+  }
+  return new Map([...byId].map(([id, { names, targets }]) => [id, { names, signature: canonicalJson(targets) }]))
+}
+
+/** The elements of `result` a revision of a proposed `parent` stamps: added or renamed, and named otherwise than in the parent. */
+export function revisionStampsNeeded(parent: PlanDraft, result: PlanDraft): string[] {
+  const before = targetSignatures(parent)
+  return [...targetSignatures(result)].filter(([id, { names, signature }]) => names && before.get(id)?.signature !== signature).map(([id]) => id)
+}
+
+export interface RevisionStamps {
+  stamps: Record<string, string>
+  /** Elements that needed a stamp and could not take one: built already, or a section that did not read. */
+  refused: Array<{ id: string; reason: string }>
+}
+
+/**
+ * The stamps a revision leaves (RFC 0040 §5). A parent's stamp is kept while the element is named as
+ * the parent named it. With `app`, the revision of a proposed plan, each element {@link revisionStampsNeeded}
+ * names is stamped, and only while the application reads as the plan starts it: a stamp taken after the
+ * element was built would settle the collision it is.
+ */
+export function takeRevisionStamps(parent: PlanDraft, parentStamps: Record<string, string>, result: PlanDraft, app?: PlanAppState): RevisionStamps {
+  const before = targetSignatures(parent)
+  const after = targetSignatures(result)
+  const stamps: Record<string, string> = {}
+  for (const [id, hash] of Object.entries(parentStamps)) {
+    const signature = after.get(id)?.signature
+    if (signature !== undefined && signature === before.get(id)?.signature) stamps[id] = hash
+  }
+  const refused: RevisionStamps['refused'] = []
+  if (app === undefined) return { stamps, refused }
+  const needed = new Set(revisionStampsNeeded(parent, result))
+  for (const { id, now } of elementContexts(result, app)) {
+    if (!needed.has(id)) continue
+    if ('unreadable' in now) refused.push({ id, reason: `${now.unreadable}, so it cannot be told whether it was built yet` })
+    else if (now.hash !== now.start) refused.push({ id, reason: 'the application does not read as the plan starts it (an added name absent, a renamed one under its old name): it was built, or something else holds the name' })
+    else stamps[id] = now.hash
+  }
+  return { stamps, refused }
 }
