@@ -153,7 +153,7 @@ The plan's hash identifies it: a SHA-256 of the plan with its baseline. Approval
  ERROR  docs/plans/comments/plan.json is not approved at its current hash dc9a6ce3ad173e23290f743293fa0e3495c932b3b2cdf07c0cda8c9b063a5465, so no step of it is handed out: it was edited after approval, or never approved, and what it says now may not be what anyone agreed to. Run guren plan:approve docs/plans/comments/plan.json once the plan says what you mean to build.
 ```
 
-`plan:status` and `plan:render` keep working, since they are how you read the change before approving it. A draft, which has no baseline and so no hash, is still accepted by `plan:next` and `plan:verify`; `plan:scaffold` refuses one, since it writes code from what someone approved. A draft with approvals recorded beside it is refused like an unapproved plan: deleting `baseline` from an approved plan does not take it out of the gate.
+`plan:status` and `plan:render` keep working, since they are how you read the change before approving it. A draft, which has no baseline and so no hash, is still accepted by `plan:next` and `plan:verify`, unless it builds its screens first and so waits to be proposed; `plan:scaffold` refuses one, since it writes code from what someone approved. A draft with approvals recorded beside it is refused like an unapproved plan: deleting `baseline` from an approved plan does not take it out of the gate.
 
 Approve the plan before implementing it: for every `alter`, approval records what each planned property reads, and a property that already matched then proves nothing ([Readings of an `alter`](./implementation-plan-verification.md#readings-of-an-alter)). How validators are hashed, and approving an edited plan again mid-implementation, are in [Approval in detail](./implementation-plan-verification.md#approval-in-detail).
 
@@ -165,7 +165,7 @@ Where a second person reviews every change, the plan can be approved by merging 
 bunx guren plan:approve docs/plans/comments/plan.json --propose
 ```
 
-`--propose` runs every check and refusal `plan:approve` runs and stamps the baseline the same way, then writes `proposal.json` beside the plan in place of `approvals.json`: the hash, the readings of each `alter` and the elements accepted without a behaviour, which approval would have recorded. Commit the plan and the proposal and open the pull request. Until it merges, the plan is `proposed`, and the gated commands refuse it with a message naming the next command.
+`--propose` runs every check and refusal `plan:approve` runs and stamps the baseline the same way, then writes `proposal.json` beside the plan in place of `approvals.json`: the hash, the readings of each `alter` and the elements accepted without a behaviour, which approval would have recorded. Commit the plan and the proposal and open the pull request. Until it merges, the plan is `proposed`, and the gated commands refuse it with a message naming the next command. A plan with `"screens": "first"` is the exception: its screens task is worked from the proposal, unless it waits for a foundation task, whose work runs in production, so the reviewer can walk the screens before approving ([Screens first](./implementation-plan-format.md#screens-first)).
 
 After the merge, run this in an up-to-date checkout:
 

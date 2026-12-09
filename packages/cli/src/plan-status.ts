@@ -24,7 +24,8 @@ export const PLAN_STATUS_REPORT_VERSION = 1
 /** What `--json` prints. */
 export interface PlanStatusReport extends PlanStatus<PlanElementState> {
   reportVersion: typeof PLAN_STATUS_REPORT_VERSION
-  plan: { file: string; title: string; hash: string | null }
+  /** `screensFirst` is set for a plan with `"screens": "first"`, whose screens task is worked under a proposal. */
+  plan: { file: string; title: string; hash: string | null; screensFirst?: true }
   /**
    * What `plan:verify` recorded under the application root, laid over the elements
    * (RFC 0030 §6). Absent when the command was given no application root to read it from.
@@ -67,7 +68,12 @@ export async function planStatusFile(planPath: string, options: PlanStatusFileOp
   const status = judgePlan(plan, app, approvedReadings(approval), derivation)
   const head = {
     reportVersion: PLAN_STATUS_REPORT_VERSION,
-    plan: { file: basename(path), title: plan.title, hash: approval?.hash ?? (hasBaseline(plan) ? planHash(plan) : null) },
+    plan: {
+      file: basename(path),
+      title: plan.title,
+      hash: approval?.hash ?? (hasBaseline(plan) ? planHash(plan) : null),
+      ...(plan.screens === 'first' ? { screensFirst: true as const } : {}),
+    },
   } satisfies Pick<PlanStatusReport, 'reportVersion' | 'plan'>
   const judged = { ...(hasBaseline(plan) ? { freshness: judgeFreshness(plan, app) } : {}), ...(approval ? { approval } : {}) }
   if (options.appRoot === undefined) return { ...head, ...status, ...judged }
@@ -147,17 +153,17 @@ export function formatPlanStatus(report: PlanStatusReport): string {
   }
   if (verification && report.summary.states.waived > 0) lines.push('', `Waivers read from ${verification.decisionsFile}`)
   if (report.freshness) lines.push('', ...freshnessLines(report.freshness))
-  if (report.approval) lines.push('', approvalLine(report.approval))
+  if (report.approval) lines.push('', approvalLine(report.approval, report.plan.screensFirst === true))
   return lines.join('\n')
 }
 
-function approvalLine(standing: PlanApprovalStanding): string {
+function approvalLine(standing: PlanApprovalStanding, screensFirst: boolean): string {
   const refusing = `${PLAN_APPROVAL_GATED_COMMANDS.join(', ')} refuse the plan`
   switch (standing.state) {
     case 'approved':
       return `Approved at this hash ${standing.approval.approvedAt}${standing.approval.approvedBy ? ` by ${standing.approval.approvedBy}` : ''}${standing.approval.merged ? ` in pull request #${standing.approval.merged.pull} of ${standing.approval.merged.repository}, merged as ${standing.approval.merged.mergeCommit.slice(0, 12)}` : ''}`
     case 'proposed':
-      return `Proposed at this hash ${standing.proposal.proposedAt}, not approved: ${refusing} until its pull request is merged with an approving review by someone other than its author and guren plan:approve --from-merge reads it.`
+      return `Proposed at this hash ${standing.proposal.proposedAt}, not approved: ${screensFirst ? `plan:next, plan:scaffold and plan:verify work its screens task alone unless it waits for a foundation task, and plan:waive and plan:close refuse the plan,` : refusing} until its pull request is merged with an approving review by someone other than its author and guren plan:approve --from-merge reads it.`
     case 'unapproved':
       return `Not approved at this hash: ${refusing} until guren plan:approve records an approval of it.`
     case 'baseline-removed':

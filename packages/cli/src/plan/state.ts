@@ -132,6 +132,11 @@ export const PlanStepRecordSchema = z.object({
    * the only reach to one a record carries: a record written before the check lifts none.
    */
   assertedSideEffects: z.array(z.string()).optional(),
+  /**
+   * Under a proposal, a screens step's run that found work beyond the screens (RFC 0040 §5): an added element of another
+   * task built, or a route the screens create taken off its fixture. Each fails the step until it is undone or approved.
+   */
+  beyondScreens: z.array(z.string()).optional(),
 })
 
 const PlanStallSchema = z.object({

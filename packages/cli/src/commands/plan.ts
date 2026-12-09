@@ -172,7 +172,7 @@ export const planVerifyCommand = defineCommand({
   meta: {
     name: 'plan:verify',
     description:
-      "Run a plan step's verify commands and tests against the application and record the result under .guren/plans/ (RFC 0030). Executes: bun test boots the app and db:migrate opens the database. Refuses, before running anything, a plan with a baseline whose current hash no approval names (run plan:approve). Exits non-zero only when the plan cannot be read or is refused, or with --ci when a step did not verify.",
+      "Run a plan step's verify commands and tests against the application and record the result under .guren/plans/ (RFC 0030). Executes: bun test boots the app and db:migrate opens the database. Refuses, before running anything, a plan with a baseline whose current hash no approval names (run plan:approve) (but the screens task of a proposed plan with screens first, unless it waits for a foundation task). Exits non-zero only when the plan cannot be read or is refused, or with --ci when a step did not verify.",
   },
   args: {
     plan: {
@@ -183,7 +183,7 @@ export const planVerifyCommand = defineCommand({
     },
     step: {
       type: 'string',
-      description: 'One derived step id, as plan:next names it or a whole-plan plan:verify reports it. Every step, in task order, when absent.',
+      description: 'One derived step id, as plan:next names it or a whole-plan plan:verify reports it. Every step, in task order, when absent (the screens task alone under a proposal).',
       valueHint: 'task/entity/model.comment/http',
     },
     app: {
@@ -227,7 +227,7 @@ export const planNextCommand = defineCommand({
   meta: {
     name: 'plan:next',
     description:
-      'Print the next step of a plan to implement (RFC 0030 §7) with what it covers: its elements, behaviours and verify commands, never the whole plan. Marks the step under .guren/plans/ so the harness Stop hook verifies it on every stop. Spawns no command; for an approved plan it reads the app (importing the routes file) and skips the steps whose context went stale since approval, naming what changed. Refuses a plan with a baseline whose current hash no approval names (run plan:approve), and a working tree with uncommitted changes unless they are the marked step\'s own.',
+      'Print the next step of a plan to implement (RFC 0030 §7) with what it covers: its elements, behaviours and verify commands, never the whole plan. Marks the step under .guren/plans/ so the harness Stop hook verifies it on every stop. Spawns no command; for an approved plan it reads the app (importing the routes file) and skips the steps whose context went stale since approval, naming what changed. Refuses a plan with a baseline whose current hash no approval names (run plan:approve) (but the screens task of a proposed plan with screens first, unless it waits for a foundation task), and a working tree with uncommitted changes unless they are the marked step\'s own.',
   },
   args: {
     plan: {

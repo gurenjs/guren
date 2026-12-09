@@ -21,7 +21,7 @@ import { readPlanFile } from './plan-render'
 import { planScaffoldEntriesWork, planScaffoldTargets, planScreensPromotion, type PlanScaffoldTargets, type PlanScreensPromotion } from './plan-scaffold'
 import { planStatusFile } from './plan-status'
 import { loadPlanAppState, type PlanAppState } from './plan/app-state'
-import { approvedAcceptance, requirePlanApproval, type PlanApprovedStanding } from './plan/approvals'
+import { approvedAcceptance, requirePlanWork, workedWhileProposed, type PlanApprovedStanding } from './plan/approvals'
 import { planBesideExclusions } from './plan/beside'
 import { describeCloseBlockers, formatCloseBlocker, type CloseBlocker } from './plan/close-remedy'
 import { PLAN_COMMAND_FORM, refusedPlanCommands } from './plan/command-allowlist'
@@ -34,7 +34,7 @@ import { ensurePlanStateIgnored, PLAN_STATE_DIR, planDigest, planSlug, planState
 import { planScaffoldCommandLine, planScaffoldCoverage, planScaffoldEntriesCommandLine, planScaffoldMountCommandLine, planScaffoldMounts, emitScreensScaffold } from './plan/scaffold'
 import { closesPlan } from './plan/status'
 import { readPlanConsoleCommand } from './plan/console-command'
-import { derivePlanTasks, describePlanTask, listPlanSteps, planCommandPlacements, planLaterRelationships, planScreensWrites, type PlanDerivedStep, type PlanLaterRelationship, type PlanDerivedTask, type PlanTaskDerivation, type PlanTaskTitle } from './plan/tasks'
+import { derivePlanTasks, describePlanTask, listPlanSteps, SCREENS_TASK_ID, planCommandPlacements, planLaterRelationships, planScreensWrites, type PlanDerivedStep, type PlanLaterRelationship, type PlanDerivedTask, type PlanTaskDerivation, type PlanTaskTitle } from './plan/tasks'
 import { validatePlan, type PlanCheckResult } from './plan/validate'
 import { hashFiles, readPlanWaivers, recordDrift, recordStillHolds, type PlanWaiversRead } from './plan/verification'
 import { readStepStart } from './plan/work'
@@ -174,6 +174,11 @@ export interface PlanNextReport {
   unverified?: CloseBlocker[]
   /** Set when every step is verified and the application could not be read to list `unverified`. */
   unverifiedUnreadable?: string
+  /**
+   * A proposed screens-first plan's steps outside its screens task, in task order, which wait for the approval
+   * (RFC 0040 §5); a step of the screens task waiting on one of them is in `waiting`.
+   */
+  awaitingApproval?: string[]
 }
 
 export interface PlanNextFileOptions {
@@ -293,7 +298,9 @@ function refuseDisallowedCommands(path: string, plan: PlanDraft): void {
 export async function planNextFile(planPath: string, options: PlanNextFileOptions): Promise<PlanNextReport> {
   const { path, plan } = await readPlanFile(planPath, options.cwd)
   // Before the tree is read or a step marked: an unapproved plan hands out no work, whatever else is wrong.
-  const approval = await requirePlanApproval(path, plan, 'no step of it is handed out')
+  const standing = await requirePlanWork(path, plan, 'no step of it is handed out')
+  const approval = standing?.state === 'approved' ? standing : undefined
+  const proposed = standing?.state === 'proposed'
   // A draft passes the gate above without §2 having run, and an approval may predate the allowlist.
   refuseDisallowedCommands(path, plan)
   const root = options.appRoot
@@ -322,8 +329,11 @@ export async function planNextFile(planPath: string, options: PlanNextFileOption
   const onCommandsAlone: string[] = []
   const held: PlanNextHeldStep[] = []
   const waiting: PlanNextReport['waiting'] = []
+  const awaitingApproval: string[] = []
   // A held step holds the rest of its task and every task waiting for it: a step depends on the ones before it.
   const heldBy = new Map<string, Set<string>>()
+  // The tasks a held step of a task they depend on holds, as against a step held earlier in their own task.
+  const behindDependency = new Set<string>()
   let next: { task: PlanDerivedTask; step: PlanDerivedStep } | undefined
   for (const entry of listPlanSteps(derivation)) {
     const { task, step } = entry
@@ -331,11 +341,19 @@ export async function planNextFile(planPath: string, options: PlanNextFileOption
     if (!behind) {
       behind = new Set(task.dependsOn.flatMap((id) => [...(heldBy.get(id) ?? [])]))
       heldBy.set(task.id, behind)
+      if (behind.size > 0) behindDependency.add(task.id)
     }
     const record = records[step.id]
     if (record && recordStillHolds(record, digest, hashes, log.waived)) {
       verified.push(step.id)
       if (Object.keys(record.fingerprint.files).length === 0) onCommandsAlone.push(step.id)
+      continue
+    }
+    // Under a proposal the foundation's work, which the screens task waits for, runs in production and so waits too,
+    // and so does a screens task depending on it whose foundation steps stand from an earlier approval.
+    if (proposed && (task.id !== SCREENS_TASK_ID || (!workedWhileProposed(standing, task) && !behindDependency.has(task.id)))) {
+      awaitingApproval.push(step.id)
+      behind.add(step.id)
       continue
     }
     const stale = judged.contexts.get(step.id)?.stale ?? []
@@ -364,7 +382,7 @@ export async function planNextFile(planPath: string, options: PlanNextFileOption
 
   const head = {
     reportVersion: PLAN_NEXT_REPORT_VERSION,
-    plan: { file: basename(path), title: plan.title, hash: approval?.hash ?? null },
+    plan: { file: basename(path), title: plan.title, hash: standing?.hash ?? null },
     devCenter: planPagePath(slug),
     verified,
     onCommandsAlone,
@@ -374,12 +392,13 @@ export async function planNextFile(planPath: string, options: PlanNextFileOption
     decisionsFile: toPosixRelative(root, planDecisionsPath(path)),
     ...(log.unreadable ? { decisionsUnreadable: log.unreadable } : {}),
     ...(judged.unreadable ? { freshnessUnreadable: judged.unreadable } : {}),
+    ...(proposed ? { awaitingApproval } : {}),
   } satisfies Omit<PlanNextReport, 'step'>
   if (next === undefined) {
     // A stall sticks until a plan:next returns its step (§7); only a mark with nothing to report goes.
     const reported = [...held, ...waiting].some((step) => step.stalled !== undefined)
     if (previous && !reported) await writePlanActiveStep(root, slug, undefined)
-    if (held.length > 0 || waiting.length > 0) return { ...head, step: null }
+    if (held.length > 0 || waiting.length > 0 || proposed) return { ...head, step: null }
     return { ...head, step: null, ...(await unverifiedElements(path, plan, derivation, root, { ...options, planArgument: planPath }, log, approval)) }
   }
   const { task, step } = next
@@ -440,7 +459,8 @@ export async function planNextFile(planPath: string, options: PlanNextFileOption
   // Named only while something is missing: a provider a command wrote, or a key it declared, is left to plan:status.
   const entries = approval ? await entriesOf(root, plan, step, planPath) : undefined
   // As the entries' command, named for an approved plan only: a draft's entry may yet fail the plan's checks.
-  const navigation = approval ? await navigationOf(root, plan, step, log.waived) : undefined
+  // A proposal passed the same checks, and its screens task completes the entries with no `can` (RFC 0040 §5).
+  const navigation = approval || proposed ? await navigationOf(root, plan, step, log.waived) : undefined
 
   return {
     ...head,
@@ -634,6 +654,21 @@ function describeExpectation(behaviour: PlanAcceptance): string {
   return parts.join('; ')
 }
 
+/** A proposed screens-first plan with no screens step to return (RFC 0040 §5): the screens are done, or wait on the foundation. */
+function proposedLines(report: PlanNextReport, planArgument: string): string[] {
+  const approve = `Merging its pull request with an approving review approves it; then run bunx guren plan:approve ${planArgument} --from-merge.`
+  const foundation = [...new Set(report.waiting.flatMap((entry) => entry.on))]
+  const screens = (id: string): boolean => id.startsWith(`${SCREENS_TASK_ID}/`)
+  const first = foundation.length > 0
+    ? `The plan is proposed, and its screens task waits for ${foundation.join(', ')}: the foundation's work runs in production, so it waits for the approval, and the screens with it.`
+    : (report.awaitingApproval ?? []).some(screens)
+      ? 'The plan is proposed, and its screens task depends on the foundation, whose work runs in production, so it waits for the approval, and the screens with it.'
+      : report.verified.some(screens)
+        ? 'The screens task is verified. The plan is proposed, so the rest of it waits for the approval: walk the screens in the Dev Center and revise the plan from what the walk finds.'
+        : 'The plan is proposed and adds no screens, so all of it waits for the approval.'
+  return [first, approve, `Waiting for the approval: ${(report.awaitingApproval ?? []).join(', ')}`]
+}
+
 function heldLines(report: PlanNextReport, planArgument: string): string[] {
   if (report.held.length === 0) return []
   const lines = ['', 'Held, since what they depend on changed after the plan was approved:']
@@ -698,6 +733,8 @@ export function formatPlanNext(report: PlanNextReport, planArgument: string): st
   const step = report.step
   if (step === null && report.held.length > 0) {
     lines.push('No step can be returned: every step left is held, or waits on one that is. A person decides how the plan meets the application now.')
+  } else if (step === null && report.awaitingApproval) {
+    lines.push(...proposedLines(report, planArgument))
   } else if (step === null) {
     const open = report.unverified ?? []
     if (report.unverifiedUnreadable) {

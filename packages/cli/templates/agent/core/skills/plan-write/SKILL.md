@@ -124,7 +124,9 @@ When the plan goes up as a pull request, the merge is the approval instead:
 
 1. Run `bunx guren plan:approve docs/plans/<slug>/plan.json --propose` and
    commit the plan with its `proposal.json`. It writes no approval, and every
-   `plan:*` command that builds refuses the plan while it is proposed.
+   `plan:*` command that builds refuses the plan while it is proposed, except
+   for the screens task of a plan with `"screens": "first"`, which is built
+   under the proposal so the person walks the screens before approving.
 2. The person approves the pull request (someone other than its author) and
    merges it.
 3. After the merge, run `bunx guren plan:approve docs/plans/<slug>/plan.json

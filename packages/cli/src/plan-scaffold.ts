@@ -41,7 +41,7 @@ import { appendTableToSchema, detectSchemaDialect, ensureNamedImports } from './
 import { refuseSharedPlanSlug } from './plan-check'
 import { readPlanFile } from './plan-render'
 import { exportedNames, readValidatorExports } from './plan/app-detail'
-import { requirePlanApproval } from './plan/approvals'
+import { requirePlanApproval, requirePlanWork, requireScreensTaskWhileProposed, type PlanProposedStanding } from './plan/approvals'
 import { writeFileAtomic } from './plan/beside'
 import { entityDocPath } from './plan/close-docs'
 import { EXPECTABLE_SIDE_EFFECTS } from './plan/expected-side-effects'
@@ -147,13 +147,24 @@ function refuseMount(lines: string[]): never {
 }
 
 async function approvedPlan(planPath: string, options: PlanScaffoldFileOptions, outcome: Outcome): Promise<{ path: string; plan: Plan; hash: string }> {
+  const { path, plan, hash } = await workedPlan(planPath, options, outcome, requirePlanApproval)
+  return { path, plan, hash }
+}
+
+/** As {@link approvedPlan}, and a proposed screens-first plan too, whose steps outside the screens task the caller refuses (RFC 0040 §5). */
+async function workedPlan(
+  planPath: string,
+  options: PlanScaffoldFileOptions,
+  outcome: Outcome,
+  gate: (path: string, plan: Plan | PlanDraft, consequence: string) => Promise<{ state: 'approved' | 'proposed'; hash: string } | undefined> = requirePlanWork,
+): Promise<{ path: string; plan: Plan; hash: string; proposed?: PlanProposedStanding }> {
   const { path, plan } = await readPlanFile(planPath, options.cwd)
-  const approval = await requirePlanApproval(path, plan, outcome.approval)
+  const approval = await gate(path, plan, outcome.approval)
   if (!approval) {
     refuse([`${basename(path)} is a draft: plan:scaffold writes code from an approved plan only. Run guren plan:approve ${planPath} first.`], outcome)
   }
   await refuseSharedPlanSlug(options.appRoot, path, outcome.approval)
-  return { path, plan: plan as Plan, hash: approval.hash }
+  return { path, plan: plan as Plan, hash: approval.hash, ...(approval.state === 'proposed' ? { proposed: approval as PlanProposedStanding } : {}) }
 }
 
 /** Derivation gives an API-only application no scaffold step, and so nothing to mount. */
@@ -251,11 +262,12 @@ export async function planScaffoldTargets(root: string, path: string, plan: Plan
 }
 
 export async function planScaffoldFile(planPath: string, options: PlanScaffoldFileOptions): Promise<PlanScaffoldReport> {
-  const { path, plan, hash } = await approvedPlan(planPath, options, SCAFFOLD)
+  const { path, plan, hash, proposed } = await workedPlan(planPath, options, SCAFFOLD)
   const root = options.appRoot
 
   const derivation = derivePlanTasks(plan)
   const found = findPlanStep(derivation, options.step)
+  if (found) requireScreensTaskWhileProposed(path, proposed, found.task, found.step.id, SCAFFOLD.approval)
   if (found?.step.kind === 'tests') {
     await requireMark(root, path, planPath, found.step.id, SCAFFOLD)
     return planScaffoldTests({ root, path, plan, hash }, derivation, found)

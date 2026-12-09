@@ -16,10 +16,10 @@ import { readPlanFile } from './plan-render'
 import { formatPlanStepRecord, planVerifyFile, type PlanVerifyReport } from './plan-verify'
 import { loadPlanAppState } from './plan/app-state'
 import { alreadyHoldingIds } from './plan/acceptance-status'
-import { describeUnapproved, readPlanApprovalStanding } from './plan/approvals'
+import { describeUnapproved, readPlanApprovalStanding, workedWhileProposed } from './plan/approvals'
 import { describeDependency, type PlanStepContextElement } from './plan/step-context'
 import { listPlanStates, planDigest, planSlug, writePlanActiveStep, type PlanActiveStep, type PlanStepRecord } from './plan/state'
-import { derivePlanTasks, findPlanStep, type PlanTaskDerivation } from './plan/tasks'
+import { derivePlanTasks, findPlanStep, SCREENS_TASK_ID, type PlanTaskDerivation } from './plan/tasks'
 import { changedFiles, hashFiles, readPlanWaivers, recordedRedRuns, recordStillHolds, sha256 } from './plan/verification'
 import { acceptanceKey } from './plan/verify'
 
@@ -57,6 +57,7 @@ export function recordSignature(record: PlanStepRecord): string {
         ...(rows ? { rows: { outcome: rows.outcome, expected: rows.expected, at: rows.at } } : {}),
       })),
       incomplete: record.incomplete,
+      beyondScreens: record.beyondScreens,
       files: record.fingerprint.files,
     }),
   )
@@ -166,18 +167,21 @@ async function verifyActiveStep(appRoot: string, slug: string, records: Readonly
     notice === undefined ? verdict : { ...verdict, message: verdict.message ? `${notice}\n${verdict.message}` : notice }
 
   // A stall rather than a block: no continuation approves a plan. plan:next drops it once one does.
+  // Under a screens-first plan's proposal its screens task is worked, so a step of it is verified as usual (RFC 0040 §5).
   const approval = await readPlanApprovalStanding(planPath, plan)
-  if (approval && approval.state !== 'approved') {
+  const derivation = derivePlanTasks(plan, { apiOnly: await isConfirmedApiOnlyApp(appRoot).catch(() => false) })
+  const markedTask = findPlanStep(derivation, active.step)?.task
+  const screensWork = approval?.state === 'proposed' && plan.screens === 'first' && markedTask !== undefined && workedWhileProposed(approval, markedTask)
+  if (approval && approval.state !== 'approved' && !screensWork) {
     const reason = describeUnapproved(active.plan, approval, 'the step is not verified against it')
     const at = (deps.now ?? (() => new Date()))().toISOString()
     await writePlanActiveStep(appRoot, slug, { ...active, stalled: { at, reason, cause: 'approval' } })
     return withNotice({
       block: false,
-      message: `${heading}: giving up, ${reason}\nThe step is recorded as stalled; \`bunx guren plan:next ${active.plan}\` returns it once an approval names the plan's hash.`,
+      message: `${heading}: giving up, ${reason}\nThe step is recorded as stalled; \`bunx guren plan:next ${active.plan}\` returns it once an approval names the plan's hash${plan.screens === 'first' && markedTask?.id === SCREENS_TASK_ID ? ', or, for this screens step, a proposal does' : ''}.`,
     })
   }
   const digest = planDigest(plan)
-  const derivation = derivePlanTasks(plan, { apiOnly: await isConfirmedApiOnlyApp(appRoot).catch(() => false) })
   const step = findPlanStep(derivation, active.step)?.step
   if (!step) {
     await writePlanActiveStep(appRoot, slug, undefined)
@@ -231,7 +235,7 @@ async function verifyActiveStep(appRoot: string, slug: string, records: Readonly
     await writePlanActiveStep(appRoot, slug, { ...active, lastSignature: judgement.signature, stalled: { at, reason: judgement.reason, output } })
     return withNotice({
       block: false,
-      message: `${heading}: giving up, ${judgement.reason}.\n${output}\nThe step is recorded as stalled. Fix the environment, edit the plan (and approve it), or waive an element with \`bunx guren plan:waive ${active.plan} <element-id> --reason "<why>"\`; \`bunx guren plan:next ${active.plan}\` then returns it again.`,
+      message: `${heading}: giving up, ${judgement.reason}.\n${output}\nThe step is recorded as stalled. ${screensWork ? 'Fix the environment, or revise the plan and propose it again (a proposed plan takes no waiver)' : `Fix the environment, edit the plan (and approve it), or waive an element with \`bunx guren plan:waive ${active.plan} <element-id> --reason "<why>"\``}; \`bunx guren plan:next ${active.plan}\` then returns it again.`,
     })
   }
   const continuations = active.continuations + 1
