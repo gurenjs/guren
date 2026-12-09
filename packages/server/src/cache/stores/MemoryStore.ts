@@ -188,6 +188,39 @@ export class MemoryStore implements CacheStore {
     return Math.max(0, Math.ceil((item.expiresAt - this.now()) / 1000))
   }
 
+  private members(key: string): string[] {
+    const item = this.cache.get(key)
+    if (!item || this.isExpired(item) || !Array.isArray(item.value)) return []
+    return item.value.filter((member): member is string => typeof member === 'string')
+  }
+
+  async addToSet(key: string, member: string): Promise<void> {
+    const members = this.members(key)
+    if (members.includes(member)) return
+    this.evictIfNeeded(key)
+    this.cache.set(key, { value: [...members, member], expiresAt: null })
+  }
+
+  async removeFromSet(key: string, member: string): Promise<void> {
+    const rest = this.members(key).filter((listed) => listed !== member)
+    if (rest.length > 0) this.cache.set(key, { value: rest, expiresAt: null })
+    else this.cache.delete(key)
+  }
+
+  async drainSet(key: string): Promise<string[]> {
+    const members = this.members(key)
+    this.cache.delete(key)
+    return members
+  }
+
+  async deleteMatching(matches: (key: string) => boolean): Promise<number> {
+    let deleted = 0
+    for (const key of this.cache.keys()) {
+      if (matches(key) && this.cache.delete(key)) deleted++
+    }
+    return deleted
+  }
+
   size(): number {
     return this.cache.size
   }
