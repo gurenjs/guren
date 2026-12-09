@@ -41,7 +41,7 @@ import { isRawEnvKey } from '@guren/server'
 import { envEntryProblem } from '../plugin-manifest'
 import { policyProviderName } from './scaffold-http'
 import { planMayPassNow, routeAnswersBefore } from './scaffold-tests'
-import { seedAttributes, seedModelFacts } from './seed-attributes'
+import { modelCreateOptions, seedAttributes, seedModelFacts } from './seed-attributes'
 import { derivePlanTasks, modelNamed, planCommandTasks, type PlanTaskDerivation } from './tasks'
 import {
   findDuplicatePlanIds,
@@ -1234,7 +1234,7 @@ function checkSeeds(plan: PlanDraft, app: PlanAppState, results: PlanCheckResult
         }
         const targetModel = models.get(target.model)
         const column = ref.column ?? 'id'
-        const attributes = targetModel === undefined || targetModel.module !== undefined ? undefined : seedAttributes(targetModel, app.tables)
+        const attributes = targetModel === undefined || targetModel.module !== undefined ? undefined : seedAttributes(targetModel, app.tables, modelCreateOptions(targetModel, app.modelCreate))
         if (attributes !== undefined && 'known' in attributes && !attributes.known.has(column)) {
           report('plan:seed-values', attributes.opaque ? 'warn' : 'fail', `sets "${ref.name}" of the row "${row.as}" from "${column}" of the row "${ref.row}", and ${targetModel!.name} has no such attribute${attributes.opaque ? ' the schema reader could see' : ''}.`, `の行「${row.as}」は「${ref.name}」を行「${ref.row}」の「${column}」から取りますが、${targetModel!.name} にその属性${attributes.opaque ? 'はスキーマの読み取りで見つかり' : 'があり'}ません。`)
         }
@@ -1262,7 +1262,7 @@ function checkSeedAttributes(
   app: PlanAppState,
   report: (code: 'plan:seed-values' | 'plan:seed-required', status: 'fail' | 'warn', message: string, ja: string, suggestion?: [string, string]) => void,
 ): void {
-  const read = seedAttributes(model, app.tables)
+  const read = seedAttributes(model, app.tables, modelCreateOptions(model, app.modelCreate))
   if ('unreadable' in read) {
     report('plan:seed-values', 'warn', `seeds the row "${row.as}" of ${model.name}, and the application's tables could not be read to check its attributes: ${read.unreadable}`, `の行「${row.as}」は ${model.name} の行ですが、アプリの表を読めず、属性を確かめられませんでした: ${read.unreadable}`)
     return

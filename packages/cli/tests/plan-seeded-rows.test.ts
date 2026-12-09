@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 
 import { listPlanReferences } from '../src/plan/references'
 import { emitPlanTests, planMayPassNow, type PlanTestsApp } from '../src/plan/scaffold-tests'
-import { seedModelFacts, type SeedModelFacts } from '../src/plan/seed-attributes'
+import { seedAttributes, seedModelFacts, type SeedModelFacts } from '../src/plan/seed-attributes'
 import { PlanDraftSchema, type PlanDraft } from '../src/plan/schema'
 import { derivePlanTasks, listPlanSteps } from '../src/plan/tasks'
 import { validatePlan } from '../src/plan/validate'
@@ -444,6 +444,9 @@ describe('the tests skeleton of a seeded behaviour', () => {
     expect(facts['model.post']).toEqual({ required: ['title', 'password'], literals: { id: 'number', title: 'string' }, nullable: [], returnsRow: false })
     expect(seedModelFacts(plan, tables, { Post: { unreadable: "Post's base may require fields of its own" } })['model.post']).toBeUndefined()
     expect(seedModelFacts(plan, tables, undefined)['model.post']).toBeUndefined()
+    // plan:seed-values and plan:seed-required read the same reshaping: the virtual field is known, the column the model fills is not required.
+    const read = seedAttributes(plan.models.find((model) => model.id === 'model.post')!, tables, { optional: ['passwordHash'], require: ['password'] })
+    expect('known' in read && [read.known.has('password'), read.required]).toEqual([true, ['title', 'password']])
   })
 
   test('should list a seeded behaviour on a route that answers already as one that may pass now, unless an insert is left unwritten', () => {

@@ -8,6 +8,7 @@
 import { isAutoIncrementPrimaryKey } from '../schema-columns'
 import { findTable, isUnreadable, type PlanAppState, type PlanAppTable } from './app-state'
 import type { SchemaDialect } from '../schema-parser'
+import type { ModelCreateOptions } from './model-create-options'
 import type { PlanColumn, PlanDraft, PlanModel } from './schema'
 import { planColumnLiteral, type SeedLiteral } from './seed-literals'
 
@@ -17,7 +18,25 @@ export type SeedAttributes =
   | { unreadable: string }
   | { missing: string }
 
-export function seedAttributes(model: PlanModel, tables: PlanAppState['tables']): SeedAttributes {
+/** An existing model's readable create options, by its class name before or after a rename; none for an added model, which the scaffold writes without them. */
+export function modelCreateOptions(model: PlanModel, create: PlanAppState['modelCreate']): ModelCreateOptions | undefined {
+  if (model.change.kind === 'add') return { optional: [], require: [] }
+  return (model.change.kind === 'rename' ? create?.[model.change.from] : undefined) ?? create?.[model.name]
+}
+
+/** `options` reshapes what an insert needs and may set (`optionalOnCreate`, `requireOnCreate`); without it the table alone decides. */
+export function seedAttributes(model: PlanModel, tables: PlanAppState['tables'], options?: ModelCreateOptions): SeedAttributes {
+  const reshaped = options === undefined || 'unreadable' in options ? undefined : options
+  const read = tableAttributes(model, tables)
+  if (!('required' in read) || reshaped === undefined) return read
+  return {
+    ...read,
+    known: new Set([...read.known, ...reshaped.require]),
+    required: [...new Set([...read.required.filter((name) => !reshaped.optional.includes(name)), ...reshaped.require])],
+  }
+}
+
+function tableAttributes(model: PlanModel, tables: PlanAppState['tables']): SeedAttributes {
   const planned = model.columns.filter((column) => column.change.kind !== 'drop')
   const needs = (column: PlanColumn, keys: number): boolean => !column.nullable && column.default === undefined && !isAutoIncrementPrimaryKey(column, keys)
   const dialect = isUnreadable(tables) ? undefined : tables.find((table) => table.module === null)?.dialect
@@ -100,13 +119,10 @@ export function seedModelFacts(plan: PlanDraft, tables: PlanAppState['tables'], 
   const facts: Record<string, SeedModelFacts> = {}
   for (const model of plan.models) {
     if (!seeded.has(model.id) || model.module !== undefined) continue
-    const read = seedAttributes(model, tables)
-    if (!('required' in read)) continue
-    // The scaffold writes an added model with no create options; the model file an existing one has may carry them.
-    const options = model.change.kind === 'add' ? { optional: [], require: [] } : create?.[model.change.kind === 'rename' ? model.change.from : model.name]
+    const options = modelCreateOptions(model, create)
     if (options === undefined || 'unreadable' in options) continue
-    const required = [...new Set([...read.required.filter((name) => !options.optional.includes(name)), ...options.require])]
-    facts[model.id] = { required, literals: read.literals, nullable: read.nullable, returnsRow: read.dialect !== undefined && read.dialect !== 'mysql' }
+    const read = seedAttributes(model, tables, options)
+    if ('required' in read) facts[model.id] = { required: read.required, literals: read.literals, nullable: read.nullable, returnsRow: read.dialect !== undefined && read.dialect !== 'mysql' }
   }
   return facts
 }
