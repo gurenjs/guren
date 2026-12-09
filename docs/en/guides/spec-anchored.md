@@ -58,10 +58,10 @@ exists so you don't have to trust anyone not to:
 bunx guren check --spec    # regenerates in memory, non-zero exit on drift
 ```
 
-`events.md` was added within this major. In an app that already commits
-`docs/spec/`, its absence is an advisory warning until you run
-`spec:generate` once, so upgrading turns no gate red; a committed
-`events.md` that is out of date fails like any other view.
+In an app that commits `docs/spec/` from before `events.md` existed, its
+absence is an advisory warning until you run `spec:generate` once, so
+upgrading turns no gate red; a committed `events.md` that is out of date
+fails like any other view.
 
 ## Derived: entity context
 
@@ -176,10 +176,10 @@ closing stay in the terminal. The records live in the git-ignored
 `.guren/plans/`, so the progress is your checkout's.
 
 A directory the viewer cannot list, such as a `docs/plans` your user has
-no permission to read, is named with its error above the plan list. A
-plans directory means plans are missing from the list, and a directory
-under `docs/` stops the document scan, so no document appears in the
-graph until the permissions are fixed. `guren_get_plans` reports the same plan
+no permission to read, is named with its error above the plan list. When
+it is a plans directory, the plans inside it are missing from the list;
+when it is a directory under `docs/`, the document scan stops, so no
+document appears in the graph until the permissions are fixed. `guren_get_plans` reports the same plan
 directories.
 
 The page reloads the bundle every few seconds. When a reload fails, a
@@ -210,8 +210,8 @@ What the guard checks is the connection, not the caller: anything that
 terminates the connection locally and forwards to the dev server (a
 reverse proxy, a container port publish, a tunnel like ngrok) presents a
 loopback peer, so the traffic behind it is accepted whenever the forwarder
-also passes a loopback `Host` through, as a port publish does and a tunnel
-rewriting `Host` does. Do not put a tunnel
+also hands on a loopback `Host`: a container port publish does, and so
+does a tunnel that rewrites `Host` to `localhost`. Do not put a tunnel
 in front of a dev server running with `GUREN_MCP=1`; the MCP endpoint can
 write files into your project.
 

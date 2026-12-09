@@ -106,7 +106,12 @@ A handler receives `{ params, query, body, state, shared }` plus the five ways t
 
 `flash(key, value)` sets a flash message on the next page. `body` is the raw body the form sent, not the schema's parsed output, in both runtimes; call the schema yourself if you want coercion.
 
-**Where the two runtimes differ.** The server builds the same context from a real request, and it is narrower in four places, each because the server behaves as it would for a controller: a `FormData` body arrives in the browser as a plain object with repeated keys as arrays (`tags[]` inputs and multi-file fields survive), while the server keeps the first value of a repeated key, as `validateBody()` does; `errors()` takes no error bag on the server, because `ValidationException` has none; `notFoundPage` is a 200 in the browser and a 404 on the server; and `flash()` on the server writes to the session, so it does nothing in an app with no session middleware.
+**Where the two runtimes differ.** The server builds the same context from a real request, and it is narrower in four places, each because the server behaves as it would for a controller:
+
+- A `FormData` body arrives in the browser as a plain object with repeated keys as arrays (`tags[]` inputs and multi-file fields survive). The server keeps the first value of a repeated key, as `validateBody()` does.
+- `errors()` takes no error bag on the server, because `ValidationException` has none.
+- `notFoundPage` is a 200 in the browser and a 404 on the server.
+- `flash()` on the server writes to the session, so it does nothing in an app with no session middleware.
 
 `bunx guren make:feature Post --fields "title:string,body:text,published:boolean" --prototype` writes all of this for you: the page components, the validator, a `resources/js/types/Post.ts` exporting `PostData`, and seven entries appended to the fixture (index, create, show, edit, store, update, destroy). No model, migration, Resource or controller is written. It prints the route registrations to add, with `prototype` in place of a controller.
 
@@ -123,7 +128,7 @@ That is Vite alone, with no Bun server running. Every `text/html` request gets t
 **What does not work.** The browser runtime intercepts Inertia visits and nothing else:
 
 - A plain `<a href>`, a native `<form>` submit, `window.location` and a direct `fetch()` never reach the fixture. On a static host they hit the SPA fallback (a full reload that starts from the URL, losing `persist: false` state) or a 404. Use `<Link>`, `useForm()` and `router.visit()`.
-- Deferred props, `mergeProps`, `once` props, `encryptHistory` and the asset-version handshake are not reproduced. Guren's own server emits none of them today.
+- Deferred props, `mergeProps`, `once` props, `encryptHistory` and the asset-version handshake are not reproduced. The server does support deferred props and asset versioning ([Inertia Protocol Support](./inertia.md)), so a page that relies on them behaves differently in the prototype.
 - No middleware runs in the browser. An `auth`-guarded route is reachable as a guest unless the handler checks `shared.auth.user` itself.
 - Prefetch and `cacheFor` run GET handlers ahead of a click, so keep GET handlers free of side effects.
 
@@ -207,7 +212,11 @@ Three rules apply at boot, each a hard error naming the route:
 prototype: { load: () => import('../resources/js/prototype/index.js'), inProduction: 'skip' },
 ```
 
-A production boot then never loads the fixture. Each `prototype` route stays registered where it is and answers 404, as a path nothing registers would, before its own middleware and contract run. A route registered after it (`/posts/:id` after `/posts/new`) therefore never takes its requests. The boot logs the routes it leaves dark, a navigation entry that links to one is hidden, and `bunx guren doctor` reports them as a warning rather than a blocker once the introspected app shows the option. `GUREN_PROTOTYPE_ROUTES=1` still serves the fixture, and outside production nothing changes. A test can turn the fixture off for its own requests with `TestApp.fromApp(app, { prototypeFixtures: false })` ([Testing](./testing.md#turning-the-prototype-fixture-off)). The Deploy workflow `guren add review` writes runs [`release:check`](./change-review.md#releasecheck) before deploying: it holds the deploy while a production boot would refuse these routes, and the release record lists the ones left dark, so a forgotten promotion shows there.
+A production boot then never loads the fixture. Each `prototype` route stays registered where it is and answers 404, as a path nothing registers would, before its own middleware and contract run. A route registered after it (`/posts/:id` after `/posts/new`) therefore never takes its requests.
+
+The boot logs the routes it leaves dark, a navigation entry that links to one is hidden, and `bunx guren doctor` reports them as a warning rather than a blocker once the introspected app shows the option. `GUREN_PROTOTYPE_ROUTES=1` still serves the fixture, and outside production nothing changes. A test can turn the fixture off for its own requests with `TestApp.fromApp(app, { prototypeFixtures: false })` ([Testing](./testing.md#turning-the-prototype-fixture-off)).
+
+The Deploy workflow `guren add review` writes runs [`release:check`](./change-review.md#releasecheck) before deploying. It holds the deploy while a production boot would refuse these routes, and the release record lists the ones left dark, so a forgotten promotion shows there.
 
 `bunx guren context` lists the routes still on their fixture as the **prototype backlog**, so an agent asked to implement the next screen reads the list instead of diffing controllers against routes.
 

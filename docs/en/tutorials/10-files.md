@@ -24,7 +24,14 @@ One command installs it:
 bunx guren add attachments
 ```
 
-Read what it did, because you will be maintaining it. It installed the storage layer first (`config/storage.ts`, listed in `config: [...]`, and `app/Services/FileStorage.ts`, two disks: `local` rooted at `./storage/app` and `public` rooted at `./public/storage`, both added to `.gitignore` since they hold files nothing should commit). Then it added an `attachments` table to `db/schema.ts`, wrote `config/attachments.ts` and `app/Providers/AttachmentsProvider.ts`, registered the provider in `src/app.ts`, mounted the delivery route by calling `registerAttachmentRoutes` at the top of your route registrar, and registered an `attachments:prune` console command. The table needs its migration:
+Read what it did, because you will be maintaining it:
+
+- The storage layer: `config/storage.ts` (listed in `config: [...]`) and `app/Services/FileStorage.ts`, with two disks, `local` rooted at `./storage/app` and `public` rooted at `./public/storage`. Both roots are in `.gitignore`, since they hold files nothing should commit.
+- An `attachments` table in `db/schema.ts`, `config/attachments.ts`, and `app/Providers/AttachmentsProvider.ts`, registered in `src/app.ts`.
+- The delivery route, mounted by a `registerAttachmentRoutes` call at the top of your route registrar.
+- An `attachments:prune` console command.
+
+The table needs its migration:
 
 ```bash run
 bun run db:make create_attachments
@@ -249,7 +256,14 @@ describe('post attachments', () => {
 })
 ```
 
-Four things worth reading in this file. The upload is a `FormData` with a `File` in it, and `TestApp` sends it as multipart when it sees one; a JSON body could not carry a file. The URL is asserted to be signed, not merely present, because an unsigned URL would mean the disk is public. The second test uploads plain text under the name `cover.png` and asserts two things: the answer is 422 with a message on `cover`, and no post was saved. A refused upload that still leaves a post behind gets a second post when the author fixes the file and submits again. And the last test checks the disk itself, through the object key the attachment row records: deleting a post must not leave its files behind, and no database assertion can tell you that. The suite runs with `NODE_ENV=test`, and the scaffolded `config/storage.ts` then roots the `local` disk at `./storage/app/testing`. That is why `disk()` asks the disk instead of building a path, and why test uploads never mix with the files your development database points at.
+Four things worth reading in this file:
+
+1. The upload is a `FormData` with a `File` in it, and `TestApp` sends it as multipart when it sees one; a JSON body could not carry a file.
+2. The URL is asserted to be signed, not merely present, because an unsigned URL would mean the disk is public.
+3. The second test uploads plain text under the name `cover.png` and asserts two things: the answer is 422 with a message on `cover`, and no post was saved. A refused upload that still leaves a post behind gets a second post when the author fixes the file and submits again.
+4. The last test checks the disk itself, through the object key the attachment row records: deleting a post must not leave its files behind, and no database assertion can tell you that.
+
+The suite runs with `NODE_ENV=test`, and the scaffolded `config/storage.ts` then roots the `local` disk at `./storage/app/testing`. That is why `disk()` asks the disk instead of building a path, and why test uploads never mix with the files your development database points at.
 
 ```bash run expect-fail
 bun test
@@ -754,7 +768,7 @@ bunx guren check
 
 Among the lines, four are new and all pass: the model declares attachments and `configureAttachments()` is present; the config binds a table the schema exports; delivery is enabled and `registerAttachmentRoutes()` is mounted; and the disk `local` is rooted outside `public/`. Each of these is a mistake `check` was built to catch because it fails late and quietly at runtime. The last one is a hard failure with a long message: a disk rooted inside `public/` makes every upload fetchable by URL with no signature and no expiry, whatever the delivery route is configured to do, because nothing has to go through the route to reach the file. That is the difference between the file being on the server and the file being on the web.
 
-This chapter's harness lever is that check. The `PostToolUse` hook runs it after every edit to a model or a config file, so an agent that "simplified" the disk to `public` would hear about it before its next step, in the same words.
+This chapter's harness lever is that check. The `PostToolUse` hook runs it after an edit to a model, but `config/` is not among the paths it watches. An agent that "simplified" the disk to `public` in its config would hear about it when it tries to end its turn: the `Stop` hook runs the gate, and the gate's check stage fails in the same words.
 
 ```bash run
 bunx guren gate
@@ -1504,7 +1518,7 @@ git commit -m "feat: add a gallery to posts"
 - **The image URL 404s in the browser.** The signed URL expired (five minutes by default); reload the page for a fresh one. If a freshly rendered page also 404s, `registerAttachmentRoutes` is not mounted.
 - **Uploading from the edit form does nothing.** `form.put()` with a file needs method spoofing, which the framework does not do. Use a `POST` route for the file, as `posts.cover` does.
 - **"The file must be an image."** `image: 'require'` checks the bytes, not the extension. A renamed text file is refused; a real PNG with a `.jpg` name is accepted.
-- **`storage/app/attachments` holds files no row points at.** Either `destroy` deleted a post without calling `purgeAttachments` first (the attachments table has no foreign key to purge for you, and `bun run console attachments:prune` finds the leftovers), or tests wrote to the development disk. A `StorageProvider` scaffolded before the `local` disk had its `NODE_ENV === 'test'` branch sends every test upload to `./storage/app`. Give its `root` the same branch, then run `bun run console attachments:prune --objects` once: it deletes the prefixes no row references, except any created in the last hour. Test uploads stay in `./storage/app/testing` between runs, as the test database keeps its last rows. `NODE_ENV=test bun run console attachments:prune --objects` removes the older ones; it keeps the files the last run's rows still reference and anything from the last hour, so right after `bun test` it reports nothing.
+- **`storage/app/attachments` holds files no row points at.** `destroy` deleted a post without calling `purgeAttachments` first. The attachments table has no foreign key to purge for you; `bun run console attachments:prune` finds the leftovers. Test uploads are not the cause: they go to `./storage/app/testing`, and `NODE_ENV=test bun run console attachments:prune --objects` clears the old ones there.
 
 ## Exercises
 

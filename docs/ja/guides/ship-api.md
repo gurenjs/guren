@@ -126,7 +126,7 @@ export class TaskController extends Controller {
 
 ## 6. ルートを登録する
 
-`routes/web.ts`（API 専用プロジェクトでは `routes/api.ts`）を開き、ルートを追加します。
+`routes/api.ts` を開き、`registerApiRoutes` にタスクのルートを追加します。API 専用プロジェクトでは、このファイルの registrar を `createApp()` に渡しています。雛形にあるウェルカムのルートは `/api/v1` のグループの下にありますが、ここで追加するルートは `/api/tasks` を使い、後の `curl` コマンドもこのパスを呼び出します。
 
 ```typescript
 import { Router } from '@guren/core'
@@ -147,19 +147,7 @@ export function registerApiRoutes(router: Router): void {
 bun run codegen
 ```
 
-API 専用アプリでは、ここで `.guren/pages.gen.ts` は生成されません。このマニフェストは `@guren/inertia-client` を import しますが、API 専用アプリにはそのパッケージが入っていないからです。一方で `tsconfig.json` は `.guren/` 配下をすべて型検査するので、もし生成すると `bun run typecheck` が 1 行目で失敗します。
-
-生成するかどうかは codegen が実行のたびに判断し、雛形を生成するコマンドは関与しません。`resources/js/pages` にページコンポーネントが現れた場合は、手でコピーしたものでもチェックアウトで入ってきたものでも、codegen はマニフェストを書かずに理由を出力します。
-
-```
-[warn] 1 page component under resources/js/pages, but this app has no
-@guren/inertia-client dependency and no routes/web.ts, so codegen writes no
-.guren/pages.gen.ts
-```
-
-`guren check` と `guren doctor` も同じ状態を報告します。アプリがこの構成になる前に生成された `.guren/pages.gen.ts` がディスクに残っていると、警告はより強くなります。`tsc` を失敗させるのはこの残ったファイルなので、原因のページコンポーネントを削除した後も報告は続き、この状態では `guren check --ci` が失敗します（使われていないページコンポーネントがあるだけなら、CI は失敗しません）。
-
-codegen はこのファイルを削除しません。本当に必要なファイルを消してしまうと、型エラーが原因のわからない不具合に変わってしまうからです。不要なら手で削除してください。Inertia のページを描画するアプリにしたい場合は、`@guren/inertia-client` の依存と `routes/web.ts` を追加します。
+API 専用アプリでは `.guren/pages.gen.ts` は生成されません。このファイルが import する `@guren/inertia-client` が、API 専用アプリには入っていないからです。この構成になる前に生成したファイルが残っていると `bun run typecheck` と `guren check --ci` が失敗するので、削除してください。Inertia のページを描画するアプリにしたい場合は、代わりに `@guren/inertia-client` の依存と `routes/web.ts` を追加します。
 
 ## 8. エンドポイントをテストする
 

@@ -69,7 +69,7 @@ export function registerWebRoutes(router: Router): void {
 
 もう一度テストを実行すると、今度は別の理由で失敗します。`AboutController` の import が解決できず、アプリが起動しないためです。これは `guren check` でも見つかる種類の問題ですが、今回はテストが先に見つけました。
 
-`bun run dev` を動かしているターミナルにも同じエラーが出ています。`routes/web.ts` を保存したことでリロードが走ったものの、コントローラーを import できなかったので、サーバーはそれまでのルートのまま動き続けています。
+`bun run dev` を動かしているターミナルにも、リロードで同じエラーが出ています。サーバーはそれまでのルートのまま動き続けます。
 
 ## 3. まずは素の Response を返すコントローラー
 

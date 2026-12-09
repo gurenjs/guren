@@ -144,9 +144,37 @@ class ProxyJob extends BaseJob {
 
 ## ジョブのディスパッチ
 
+ジョブはアプリケーションのどこからでもディスパッチできます。`Job.dispatch()` は、`config/queue.ts` がバインドしたキューマネージャーを使います（このファイルは[直接セットアップ](#直接セットアップ)で説明します）。
+
+```ts
+import { SendWelcomeEmailJob } from '@/app/Jobs/SendWelcomeEmailJob'
+
+// 即座にディスパッチ
+await SendWelcomeEmailJob.dispatch({
+  userId: '123',
+  email: 'user@example.com',
+})
+
+// 遅延付きでディスパッチ（5分後）
+await SendWelcomeEmailJob.dispatchAfter(5 * 60 * 1000, {
+  userId: '123',
+  email: 'user@example.com',
+})
+
+// オプション付きでディスパッチ
+await SendWelcomeEmailJob.dispatch(
+  { userId: '123', email: 'user@example.com' },
+  {
+    queue: 'high-priority',
+    maxAttempts: 10,
+    delay: 30000, // 30秒
+  }
+)
+```
+
 ### ファサードを使用（推奨）
 
-`queue` としてバインドされているのは、`config/queue.ts` で設定した `QueueManager` です。`Job.dispatch()` はマネージャーのデフォルトドライバをコンテナから自分で解決するので、マネージャーをバインドしてドライバを登録しておけば、ディスパッチの準備はそれだけで済みます。ワーカーに渡したりキューの中身を調べたりするためにドライバが必要なときは、マネージャーを解決してドライバを取り出します。
+`queue` のバインディングはこの `QueueManager` です。ワーカーを動かすときやキューの中身を調べるときなど、ドライバそのものが必要な場合はマネージャーを取り出します。
 
 ```ts
 // Resolve the queue manager from the container
@@ -162,7 +190,7 @@ await Queue.dispatch(SendWelcomeEmailJob, { userId: 1 })
 
 ### 直接セットアップ
 
-`Job.dispatch()` はコンテナを通してマネージャーを見つけます。マネージャーを `queue` としてバインドしているのは `config/queue.ts` です。`bunx guren add queue` を実行すると、この定義が書き出され、`config/env.ts` に `QUEUE_CONNECTION` が宣言され、定義が `createApp({ config })` に追加されます。
+`bunx guren add queue` を実行すると、マネージャーを `queue` としてバインドする `config/queue.ts` が書き出され、`config/env.ts` に `QUEUE_CONNECTION` が宣言され、定義が `createApp({ config })` に追加されます。
 
 ```ts
 // config/queue.ts
@@ -227,34 +255,6 @@ const app = createApp({
 
 どこにもバインドされていないマネージャーは、`Job.dispatch()` からは見つけられません。その場合は `await queue.dispatch(SendWelcomeEmailJob, payload)` のように、マネージャーを通して明示的にディスパッチしてください。`setQueueDriver()` でそのマネージャーのドライバを固定する方法もまだ使えますが、2.23.0 で非推奨になっており、3.0.0 で削除されます。
 
-準備ができたら、アプリケーションのどこからでもジョブをディスパッチできます。
-
-```ts
-import { SendWelcomeEmailJob } from '@/app/Jobs/SendWelcomeEmailJob'
-
-// 即座にディスパッチ
-await SendWelcomeEmailJob.dispatch({
-  userId: '123',
-  email: 'user@example.com',
-})
-
-// 遅延付きでディスパッチ（5分後）
-await SendWelcomeEmailJob.dispatchAfter(5 * 60 * 1000, {
-  userId: '123',
-  email: 'user@example.com',
-})
-
-// オプション付きでディスパッチ
-await SendWelcomeEmailJob.dispatch(
-  { userId: '123', email: 'user@example.com' },
-  {
-    queue: 'high-priority',
-    maxAttempts: 10,
-    delay: 30000, // 30秒
-  }
-)
-```
-
 ## ワーカーの実行
 
 ### CLIを使用
@@ -306,11 +306,11 @@ async handle(payload: { url: string }) {
 }
 ```
 
-ワーカーは、`handle()` が終わるのを待ってから、再試行するか失敗と確定するかを決めます。シグナルを無視する処理は、タイムアウトを過ぎても実行を続けます。その処理がそのまま正常に終わった場合、ジョブは再試行されず、完了として扱われます。JavaScript ではプロセス内で動いている処理を外から強制的に止められないので、止まらなくなったワーカーはプロセスの監視ツールで終了させてください。`stop()` は停止を要求し、ワーカーのタイムアウト時間まで待ちます。`start()` は、実行中の処理がすべて終わるまで完了しません。
+ワーカーは、`handle()` が終わるのを待ってから、再試行するか失敗と確定するかを決めます。シグナルを無視する処理は、タイムアウトを過ぎても実行を続けます。その処理がそのまま正常に終わった場合、ジョブは再試行されず、完了として扱われます。JavaScript ではプロセス内で動いている処理を外から強制的に止められないので、止まらなくなったワーカーはプロセスの監視ツールで終了させてください。`stop()` は停止を要求し、ワーカーのタイムアウト時間まで待ちます。`start()` は、実行中の処理がすべて終わるまで完了しません。ドライバの例外で `start()` が失敗したときは、監視側でバックオフを入れて再起動して構いません。
 
-Redis の予約は、キャンセル中も含め、処理の実行中はずっと更新されます。ドライバーのエラーで更新に失敗した場合は、次のハートビートでもう一度更新を試みます。予約が別のワーカーに移っていた場合はシグナルを中断し、処理が終わったあとも完了の通知や返却は行わずに `jobFailed` で報告して、次のジョブに進みます。そのジョブは、予約の期限が切れたあとで改めて取り出されます。古いワーカーは、別のワーカーに移った予約を削除したり、返却したり、失敗として確定したりはできません。Redis 上の状態の変化はアトミックに行われます。Redis は単一のインスタンスで使うか、Redis Cluster を使う場合はプレフィックスに共通のハッシュタグを含め、すべてのキューのキーを同じスロットに置いてください。
+Redis と SQS のドライバは、ハンドラーの実行中ずっとジョブの予約を更新します。予約が別のワーカーに移ると、シグナルが中断され、ジョブはドライバの予約期限が切れたあとで改めて取り出されます。`SqsDriver` には、キューの属性と同じ `visibilityTimeout`（秒）を渡して、更新の間隔を合わせてください。Redis Cluster を使う場合は、プレフィックスに共通のハッシュタグを含め、すべてのキューのキーを同じスロットに置きます。期限付きの予約を使う独自のドライバでは、同じことをするために `heartbeatInterval` と `extendReservation(job)` を実装します。
 
-配信は「少なくとも一度」の保証です。外部に書き込んだあと、完了を通知する前にプロセスが落ちることがあるので、決済やメール送信などの外部への書き込みには冪等性キーを使ってください。`SqsDriver` は `ChangeMessageVisibility` で予約を更新します。更新をキューの属性と合わせるため、オプションに同じ `visibilityTimeout`(秒)を渡してください。期限付きの予約を使う独自のドライバーでは、`heartbeatInterval` と `extendReservation(job)` を実装するか、キャンセル処理まで含めた実行時間より長い予約期限を設定してください。ドライバーの例外で `start()` が失敗した場合も、実行中の状態は解除されます。監視側でバックオフを入れて再起動して構いません。
+配信は「少なくとも一度」の保証です。外部に書き込んだあと、完了を通知する前にプロセスが落ちることがあるので、決済やメール送信などの外部への書き込みには冪等性キーを使ってください。
 
 ### コードによるワーカー
 
@@ -469,33 +469,68 @@ bunx guren queue:flush
 await driver.deleteFailedJob(jobId)
 ```
 
+## コンテナとの統合
+
+`config/queue.ts` はキューマネージャーをシングルトンとしてバインドします。コンテナから取り出せます。
+
+```ts
+// Access via app.container or this.container in providers
+
+const queue = container.make('queue') // QueueManager
+const driver = queue.driver()
+```
+
+### `container.fake()` を使ったテスト
+
+テストではキューマネージャーを差し替えて、本物のディスパッチを止められます。
+
+```ts
+// Access via app.container or this.container in providers
+import { QueueManager, MemoryDriver } from '@guren/core'
+
+test('jobs are dispatched', async () => {
+  const fakeQueue = new QueueManager({
+    default: 'memory',
+    drivers: { memory: () => new MemoryDriver() },
+  })
+
+  using _ = container.fake('queue', fakeQueue)
+
+  // All code resolving 'queue' from the container (including the facade)
+  // now uses fakeQueue
+})
+```
+
 ## テスト
 
-テストでは Memory ドライバを使い、ジョブを同期的に処理します。
+リクエストがジョブを積むかを確かめるなら、`TestApp` の `http.fakeQueue()` が、実行せずにすべての push を記録します。[サービスのフェイク](./testing.md#サービスのフェイク)を参照してください。
+
+ジョブそのものをテストするときは、Memory ドライバに積んでテストの中で処理します。このマネージャーはどこにもバインドされていないので、`SendWelcomeEmailJob.dispatch()` ではなく、マネージャーを通して明示的にディスパッチします。
 
 ```ts
 import { describe, test, expect, beforeEach } from 'bun:test'
-import { MemoryDriver, createQueueManager, registerJob, processJob, clearJobRegistry } from '@guren/core'
+import { MemoryDriver, QueueManager, createQueueManager, registerJob, processJob, clearJobRegistry } from '@guren/core'
 import { SendWelcomeEmailJob } from '@/app/Jobs/SendWelcomeEmailJob'
 
 describe('SendWelcomeEmailJob', () => {
+  let queue: QueueManager
   let driver: MemoryDriver
 
   beforeEach(() => {
-    const queue = createQueueManager({
+    queue = createQueueManager({
       default: 'memory',
       drivers: {
         memory: () => new MemoryDriver(),
       },
     })
-    driver = queue.driver()
+    driver = queue.driver() as MemoryDriver
     clearJobRegistry()
     registerJob(SendWelcomeEmailJob)
   })
 
   test('ジョブが正常に処理される', async () => {
-    // ジョブをディスパッチ
-    await SendWelcomeEmailJob.dispatch({
+    // バインドされていないマネージャーを通してディスパッチ
+    await queue.dispatch(SendWelcomeEmailJob, {
       userId: '123',
       email: 'test@example.com',
     })

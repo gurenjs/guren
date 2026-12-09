@@ -13,7 +13,7 @@ bunx guren add resource posts --fields "title:string,body:text,published:boolean
 まず全体の流れです。`GET /posts` は次の順にレイヤーを通り、最後にブラウザーへ HTML が返ります。
 
 ```mermaid
-flowchart TD
+flowchart LR
   Browser["ブラウザー<br/>GET /posts"]
   Route["1. ルート<br/>routes/web.ts"]
   Controller["2. コントローラー<br/>PostController.index()"]
@@ -50,7 +50,7 @@ export function registerWebRoutes(router: Router): void {
 
 ## 2. コントローラー
 
-リクエストを処理するのは `app/Http/Controllers/PostController.ts` です。
+`app/Http/Controllers/PostController.ts` がリクエストを処理します。
 
 ```ts
 import { Controller } from '@guren/core'

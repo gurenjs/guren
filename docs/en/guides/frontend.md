@@ -10,7 +10,7 @@ Guren delivers a single-page application experience by combining Inertia.js with
 - `resources/css/app.css`: Tailwind (or your chosen CSS) entry point.
 
 ## Page Components
-Page filenames map to the page definitions auto-generated in `.guren/pages.gen.ts`. Props are defined as `interface Props` in each page component and extracted by codegen:
+Page filenames map to the page definitions auto-generated in `.guren/pages.gen.ts`. Each page declares its props as `interface Props`, which codegen copies into the page's definition:
 
 ```ts
 // Controller
@@ -22,11 +22,11 @@ return this.inertia(pages.posts.Index, {
 
 ```tsx
 // resources/js/pages/posts/Index.tsx
-import type { PageProps } from '@guren/inertia-client/contracts'
+import type { PaginatedPageProps } from '@guren/core'
 import { Head, Link } from '@inertiajs/react'
-import { pages } from '@/.guren/pages.gen'
+import type { PostResourceData } from '@/app/Http/Resources/PostResource'
 
-type Props = PageProps<typeof pages.posts.Index>
+interface Props extends PaginatedPageProps<PostResourceData> {}
 
 export default function Index({ data, pagination }: Props) {
   return (
@@ -49,7 +49,7 @@ export default function Index({ data, pagination }: Props) {
 }
 ```
 
-Use TypeScript to annotate props so you benefit from compile-time safety.
+`this.inertia(pages.posts.Index, …)` then fails to compile when the controller's props drift from `Props` (see [Type Safety](#type-safety)). To use the same type elsewhere, in a child component for example, read it back from the definition with `PageProps<typeof pages.posts.Index>` from `@guren/inertia-client/contracts`.
 
 ## Layouts and Shared UI
 Wrap pages with layout components to keep navigation and shared UI consistent:
@@ -123,13 +123,10 @@ See [`add ui`](./cli.md#add-ui) for re-running, `--diff` and `--force`.
 The Dev Center's [Components page](./application-diagnostics.md#components) renders each copy in every variant and state, and shows which copies differ from their template.
 
 ## Forms and Navigation
-Inertia provides helpers for client-side navigation and form submissions:
+- `<Link href="/posts/new">Create Post</Link>` navigates without a full reload.
+- `useRouteForm()` (above), or Inertia's own `useForm()`, holds the form state and submits it.
 
-- `<Link href="/posts/new">Create Post</Link>` for navigation without a full reload.
-- `const form = useForm({ title: '', body: '' })` to manage form state.
-- `form.post('/posts')` to submit data.
-
-Handle validation errors by returning them from the controller and reading `form.errors` on the client.
+When validation fails, the controller does not return the errors: the framework redirects back and the form reads them from `form.errors` (see [Validation](./validation.md#automatic-handling-on-inertia-requests)).
 
 ## Partial Reloads
 A visit back to the page a user is already on does not have to refetch every prop. The client names the props it wants with the `only` or `except` visit options, and the server sends only those:
@@ -280,7 +277,7 @@ autoConfigureInertiaAssets(app, {
 
 Files a browser would render as a *document* (`.html`, `.htm`, `.svg`, `.xhtml`, `.xml`) are served with `Content-Disposition: attachment` and `X-Content-Type-Options: nosniff`, so navigating straight to one downloads it instead of running its script on your origin. Images, scripts, stylesheets and fonts are unaffected: an `<img src="/logo.svg">`, a CSS `url()` and a `<link rel="icon">` all still load, because the disposition only decides navigate-versus-download. An `<iframe>` or `<object>` embed *is* a navigation, so a document embedded that way stops rendering. For a public directory holding nothing user-supplied, `rootPublicAssets: { inlineDocuments: true }` and `inlineDocuments: true` turn this off per route family; otherwise serve the page from a controller.
 
-The same policy follows your app onto the deploy targets whose platform serves `public/` before the app runs: the Cloudflare, Vercel and Lambda plugins declare it to the platform at build time, so a file that downloads locally downloads in production. Those declarations are keyed on file extension rather than on the content type the framework computes, and `inlineDocuments` does not reach them: the plugins read a built directory, not your route configuration. An app that turned the policy off deliberately can undo it at the platform: delete the rules from the generated `.cloudflare/assets/_headers`, the `handle: "hit"` route from `.vercel/output/config.json`, or the CloudFront function association from the CDK stack. Repeat that after each build, since the build regenerates those files.
+The Cloudflare, Vercel and Lambda plugins declare the same policy to the platform at build time, keyed on file extension, and `inlineDocuments` does not reach those declarations. Your deploy target's guide ([Deployment](./deployment.md), [Cloudflare](./cloudflare.md)) names the file each build writes them to; a rule you remove there comes back with the next build, so remove it after every build.
 
 ## Server-Side Rendering
 Each application ships with a default `resources/js/ssr.tsx` entry that calls `renderInertiaServer()` from `@guren/inertia-client`. When you bootstrap the app with `autoConfigureInertiaAssets(app, { importMeta })`, Guren will:
@@ -414,8 +411,6 @@ If your project predates these defaults, set the script yourself. `NODE_ENV=deve
 "dev:server": "NODE_ENV=development bun --hot bin/serve.ts"
 ```
 
-Keep `@guren/cli` current when you do. Older versions rewrote the generated files under `.guren/` on every codegen run even when the output was unchanged, and since your controllers import those files, the rewrite triggers another reload — an endless loop.
+Keep `@guren/cli` current when you do: an older one rewrites `.guren/` on every codegen run, which reloads the server in a loop.
 
 If you need to customize this workflow, import `startViteDevServer()` from `@guren/core/runtime` and manage the Vite instance yourself.
-
-By structuring your pages and components with these patterns, you get a smooth SPA experience with minimal boilerplate, powered entirely by React and Inertia.

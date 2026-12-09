@@ -16,7 +16,7 @@ The scaffold writes `config/database.ts` for the driver you picked with `create-
 | Aurora Serverless (AWS Data API) | none: write it by hand | `createAwsDataApiDatabase` |
 | Cloudflare D1 | none: see the [Cloudflare guide](./cloudflare.md#database-d1) | D1's own factory |
 
-Each factory reads its connection settings from `config/env.ts` through a resolver; [Configuration](./configuration.md#the-database-connection) explains the resolver's `context` argument.
+Each factory reads its connection settings from `config/env.ts` through a resolver; [Configuration](./configuration.md#the-database-connection) explains the resolver's `context` argument. The scaffolded file also sets `destructiveMigrations: 'refuse'`, which the examples below leave out; [Destructive migrations](#destructive-migrations) explains it.
 
 ### SQLite
 
@@ -50,7 +50,7 @@ export default defineDatabaseConfig(database, {
 
 With `seedOnBoot` true, the app runs the seeders at boot once the migrations folder holds migrations. Scaffolds turn it on only under `NODE_ENV=development` (which `bun run dev` sets) and `NODE_ENV=test` (which `bun test` sets). Any other value, an unset `NODE_ENV` included, skips it, so a server started without `NODE_ENV` never creates the seeders' demo accounts; run `bunx guren db:seed` explicitly there. Tests use a separate file; see [Testing](./testing.md#test-database-isolation).
 
-Apps scaffolded earlier pass `seedOnBoot: process.env.NODE_ENV !== 'production'`, which also seeds when `NODE_ENV` is unset. `bunx guren doctor` warns about it and says what to edit; nothing rewrites the file for you. Replace the comparison with `(process.env.NODE_ENV === 'development' || process.env.NODE_ENV === 'test')`, keeping the rest of the expression, and run `bin/serve.ts` under `NODE_ENV=development` in the script `bun run dev` starts it with (`"dev:server": "NODE_ENV=development bun --hot bin/serve.ts"`), or `bun run dev` stops seeding.
+An older app may pass `seedOnBoot: process.env.NODE_ENV !== 'production'`, which also seeds when `NODE_ENV` is unset. `bunx guren doctor` warns about it and gives the edit to make by hand.
 
 > [!TIP]
 > Use SQLite for development and testing, then switch to PostgreSQL for production. Your models and queries work unchanged.
@@ -373,11 +373,10 @@ export default defineSeeder(async ({ db }: AppSeederContext) => {
 ```
 
 `SeederContext` without a type argument means PostgreSQL, so on MySQL or SQLite
-it rejects the app's own schema. `AppSeederContext` is exported by
-`config/database.ts` in apps scaffolded from this release onwards; an older app
-imports its dialect's alias from `@guren/core` directly instead, one of
+it rejects the app's own schema. If your `config/database.ts` does not export
+`AppSeederContext`, import your dialect's alias from `@guren/core` directly:
 `PostgresSeederContext`, `MySqlSeederContext`, `SqliteSeederContext`, or
-`AwsDataApiSeederContext`:
+`AwsDataApiSeederContext`.
 
 ```ts
 import { defineSeeder, type MySqlSeederContext } from '@guren/core'
@@ -386,6 +385,7 @@ import { defineSeeder, type MySqlSeederContext } from '@guren/core'
 > [!NOTE]
 > D1 has no seeder context: its `seedDatabase()` does not run seeders. Seed a D1
 > database with `wrangler d1 execute <database> --file <seed.sql>` instead.
+
 ## Next Steps
 
 - [Models](./models.md): define a model on a table, then query, create and update its rows

@@ -5,11 +5,14 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { htmlToText } from '../../app/Services/search-sections.js'
 import { INTERACTIVE_DIAGRAMS } from '../../config/interactive-diagrams.js'
+import { AGENT_TOOL_CALL } from '../../resources/js/components/diagrams/agent-tool-call.js'
 import { COURSE_LOOP } from '../../resources/js/components/diagrams/course-loop.js'
 import { CSRF_EXCHANGE } from '../../resources/js/components/diagrams/csrf-exchange.js'
 import { MIDDLEWARE_STEPS, ORDERS } from '../../resources/js/components/diagrams/middleware-order-steps.js'
 import { PLAN_LIFECYCLE_STAGES } from '../../resources/js/components/diagrams/plan-lifecycle-stages.js'
 import { QUEUE_LIFECYCLE } from '../../resources/js/components/diagrams/queue-lifecycle.js'
+import { REQUEST_LIFECYCLE } from '../../resources/js/components/diagrams/request-lifecycle.js'
+import { SIGN_IN } from '../../resources/js/components/diagrams/sign-in.js'
 import { INTERACTIVE_DIAGRAM_LOADERS } from '../../resources/js/components/diagrams/registry.js'
 
 vi.mock('shiki', () => ({ codeToHtml: vi.fn(async () => '<pre>code</pre>') }))
@@ -104,6 +107,9 @@ describe.each([
   ['csrf-exchange', CSRF_EXCHANGE, 'guides', 'csrf'],
   ['queue-lifecycle', QUEUE_LIFECYCLE, 'guides', 'queue'],
   ['course-loop', COURSE_LOOP, 'agent-course', '00-overview'],
+  ['request-lifecycle', REQUEST_LIFECYCLE, 'guides', 'architecture'],
+  ['sign-in', SIGN_IN, 'guides', 'authentication'],
+  ['agent-tool-call', AGENT_TOOL_CALL, 'guides', 'agent-interface'],
 ] as const)('the %s sequence', (name, diagram, category, slug) => {
   it.each(['en', 'ja'] as const)('sits once on the %s page, over a fallback naming every step, with links that resolve', async (locale) => {
     const html = await renderMarkdownToHtml(readFileSync(docsFile(locale, category, slug), 'utf8'), { locale, category })

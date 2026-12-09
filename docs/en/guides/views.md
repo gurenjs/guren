@@ -31,8 +31,6 @@ export default class BlogController extends Controller {
 
 `this.inertia()` is the right choice for interactive, stateful UI: forms, dashboards, anything that navigates client-side. But on an initial document request, Inertia embeds the full page props as a JSON script in `<head>`, and when server-side rendering is enabled the same content is *additionally* rendered as HTML in `<body>`. A large prop — an article body, most obviously — ships twice.
 
-Measured while migrating a real blog off Inertia for its public pages: the same article weighed 443 KB as an Inertia SSR document and 144 KB as plain server-rendered HTML. On guren.dev, the duplicated payload survived compression well enough to be 33.7% of the gzipped response on a docs page.
-
 | Use `this.inertia()` | Use `this.view()` |
 |---|---|
 | Interactive UI: forms, dashboards, admin panels | Public, read-mostly content: blog posts, docs, marketing pages |
@@ -94,7 +92,7 @@ A Layout is a plain component with an `<html>` root that each page wraps itself 
 
 **The Layout's own `<head>` carries only what pages never restate**: charset, viewport, the stylesheet link, site-wide tags like an RSS discovery link. Per-page metadata (`<title>`, descriptions, canonical URLs) belongs to the page component. This is not just tidiness: metadata rendered by pages is *appended* to `<head>`, never replaced. Deduplication skips the Layout's literal children, and browsers use the **first** `<title>` they see. A hard-coded default `<title>` in the Layout silently shadows every page's title.
 
-**Pass page metadata through a Layout `head` slot, not the body.** Tags rendered anywhere in the tree (`<title>`, `<meta>`, `<link>`) are hoisted into `<head>` natively, so a deeply nested component can still contribute metadata. But hoisting rescans the document per hoisted tag, which is quadratic in tag count: a 15-tag SEO block rendered in the body costs about a millisecond per render and grows with page size. The `head` slot in the Layout above renders the same tags directly into `<head>` at flat cost. Hoisting stays as the safety net for tags emitted deep in the tree; the slot is the fast path.
+**Pass page metadata through a Layout `head` slot, not the body.** Tags rendered anywhere in the tree (`<title>`, `<meta>`, `<link>`) are hoisted into `<head>`, so a deeply nested component can still contribute metadata. Hoisting gets slower the more tags a page hoists, though, while the `head` slot in the Layout above renders them straight into `<head>`. Use the slot, and keep hoisting as the safety net for tags emitted deep in the tree.
 
 `<script type="application/ld+json">` and `<style>` are *not* hoisted, so they render where you put them.
 

@@ -49,7 +49,7 @@ bunx guren add queue
 bunx guren add mail
 ```
 
-3 つのコマンドはそれぞれ、その種類のサンプルと、それを動かす仕組みを書き出し、`src/app.ts` に登録しました。ファイルを開くと、providers の配列が 1 行に書き直され、末尾に 3 つ増えているのが分かります。events 用のフレームワークのプロバイダーとアプリのプロバイダー、queue 用の `JobsProvider` です。キューとメールのマネージャーは providers には入らず、`config: [...]` の `queue` と `mail` にあります。配列を 1 行にまとめたのはコマンドのパッチ処理で、どの `add` コマンドも実行後はこの形になります。
+3 つのコマンドはそれぞれ、その種類のサンプルと、それを動かす仕組みを書き出し、`src/app.ts` に登録しました。ファイルを開くと、providers の配列が 1 行に書き直され、末尾に 3 つ増えているのが分かります。events 用のフレームワークのプロバイダーとアプリのプロバイダー、queue 用の `JobsProvider` です。キューとメールのマネージャーは providers には入らず、`config: [...]` の `queue` と `mail` にあります。どの `add` コマンドも、実行後は配列をこの 1 行の形にします。
 
 次のファイルには目を通しておいてください。うち 2 つは、このあと編集します。
 
@@ -261,9 +261,7 @@ export default class EventProvider extends ServiceProvider {
 }
 ```
 
-`listen()` はクラスを受け取り、設定をクラス自身から読み取ります。`event` は購読するイベント、`priority` は同じイベントのリスナー間での順番で、値が大きいほうが先に実行されます。クラスに `shouldHandle()` を定義しておけば、`handle` の前にイベントを見送れます。
-
-`shouldQueue = true` にすると、リスナーは直接呼ばれず、`queue` で指定したキューに渡されます。ただし `sync` のキューはその場で実行するので、リクエストの外で動くのは、本物のキューをワーカーが処理するときだけです。インスタンスはイベントのたびに作り直されるため、あるコメントのときに持った状態が次のコメントに持ち越されることはありません。
+`listen()` はクラスを受け取り、設定をクラス自身から読み取ります。`event` は購読するイベントです。ほかに、順番を決める `priority`、イベントを見送るための `shouldHandle()`、`queue` で指定したキューで実行させる `shouldQueue = true` もクラスに書けます。インスタンスはイベントのたびに作り直されるため、あるコメントのときに持った状態が次のコメントに持ち越されることはありません。
 
 `SendCommentMailListener` は `shouldQueue` を `false` のままにして、代わりにジョブをディスパッチします。キューに載せたリスナーの場合、ワーカーに送られるのはイベントです。ジョブなら自分で決めたペイロードを送れて、ジョブ独自の `maxAttempts` も持てます。3 つ目のテストがフェイクのキューで探しているのも、このジョブです。
 
@@ -393,7 +391,7 @@ paths:
 5. **Test the seam, not the plumbing.** A fake goes inside a real manager, and the manager is bound with `app.container.fake(key, manager)`. For mail, register a `fakeMail()` transport on a `MailManager` and bind it as `mail`. For the queue, give `createQueueManager()` a driver factory that returns `fakeQueue().getDriver()` and bind it as `queue` with `using`, so the app's own manager comes back when the test ends. Neither fake is a manager, so binding one directly throws. Do not use `setQueueDriver()`: it is deprecated and removed in 3.0.0.
 ```
 
-`PostToolUse` hook は編集のたびに `guren check --arch` を実行しますが、この 5 項目のどれについても check は何も言いません。ここでは、このルールがチェックの代わりになります。
+`PostToolUse` hook は `routes/`、`app/Http/`、`app/Models/`、ページ、`db/schema.ts` を編集したあとに `guren check` を実行しますが、この 5 項目を調べるチェックはありません。`app/Jobs/` と `app/Providers/` を編集しても、そもそも check は実行されません。ここでは、このルールがチェックの代わりになります。
 
 ```bash run
 git add -A

@@ -6,7 +6,8 @@
 |---------|----------|--------|
 | Bun     | 1.4.x    | Supported (CI-tested, primary) |
 | Bun     | 1.3.x    | Best-effort (not tested in CI) |
-| Node.js | 22.x     | Lambda only (via `createLambdaHandler`) |
+| Node.js | 22.x     | Deployment only: AWS Lambda, AWS Amplify and Vercel builds |
+| Cloudflare Workers | | Deployment only, through the Cloudflare plugin |
 
 ## Database
 
@@ -21,7 +22,7 @@
 
 | Library | Versions | Status |
 |---------|----------|--------|
-| Zod     | 4.x (zod 4 API) | Supported. Schemas written with the zod v3 API (`zod@3` or the `zod/v3` subpath) are refused with a warning by codegen, OpenAPI generation, and `guren context` — see [Validation](./validation.md) |
+| Zod     | 4.x (zod 4 API) | Supported. Schemas written with the zod v3 API (`zod@3` or the `zod/v3` subpath) are refused with a warning by codegen, OpenAPI generation, and `guren context`. See [Validation](./validation.md) |
 
 ## Optional Services
 
@@ -33,7 +34,7 @@
 
 | Mode | Status |
 |------|--------|
-| SSR  | Supported (default for blog example) |
+| SSR  | Supported (the `create-guren-app` default) |
 | SPA  | Supported |
 
 ## CI Coverage

@@ -49,7 +49,7 @@ bun run dev
 ![ブラウザに表示されるウェルカムページ。「Welcome to My Blog!」の見出しと、Routing & Controllers、Eloquent-style ORM、Inertia + React、Auth & Sessions、Queue & Mail、Zero-config SQLite の 6 枚のカードが並んでいる](../../images/welcome-page.png)
 
 > [!TIP]
-> 開発サーバーはフロントエンドのアセット用に Vite も自動で起動するので、React のページを変更するとすぐに反映されます。サーバー自体も `bun --hot` で動いているため、コントローラー、ルート、モデルといったバックエンドの変更も再起動なしで反映されます。Vite を自分で起動したい場合は `GUREN_DEV_VITE=0` を、5173 以外のポートで起動したい場合は `GUREN_VITE_PORT` を、スクリプトから実行するときにバナーを出したくない場合は `GUREN_DEV_BANNER=0` を設定してください。
+> 開発サーバーはフロントエンドのアセット用に Vite も自動で起動するので、React のページを変更するとすぐに反映されます。サーバー自体も `bun --hot` で動いているため、コントローラー、ルート、モデルといったバックエンドの変更も再起動なしで反映されます。Vite を自分で起動するなら `GUREN_DEV_VITE=0` を、5173 以外のポートで起動するなら `GUREN_VITE_PORT` を設定します。スクリプトから実行するときは、`GUREN_DEV_BANNER=0` でバナーを消せます。
 
 ### 4. プロジェクトの知識グラフを見る
 
@@ -63,7 +63,13 @@ bun run dev
 
 ### 最初の機能を追加する
 
-アプリが動いたら、次は何か作ってみましょう。次に進むなら **[Guren チュートリアル](../tutorials/00-overview.md)** がおすすめです。今作ったアプリを全 14 章かけてブログに育てていくコースで、各章の作業の一部をコーディングエージェントに任せます。
+アプリが動いたら、次は何か作ってみましょう。次に進むなら **[Guren チュートリアル](../tutorials/00-overview.md)** がおすすめです。新しいアプリでブログを全 14 章かけて作っていくコースで、各章の作業の一部をコーディングエージェントに任せます。
+
+チュートリアルの前にレイヤーのつながりを見ておきたい場合は、このアプリにリソースを 1 つ生成してから、10 分で読める [ファーストステップ](./first-steps.md) に進んでください。
+
+```bash
+bunx guren add resource posts --fields "title:string,body:text,published:boolean"
+```
 
 ## Part B: フルセットアップ
 
@@ -94,7 +100,8 @@ bun run db:up
 - `APP_URL`: Inertia に伝えるベース URL（デフォルトは `http://localhost:3333`）。
 - `DATABASE_URL`: 接続文字列。SQLite ではファイルパスを、Postgres と MySQL では URL を指定します。
 - `PORT`: 開発サーバーの HTTP ポート（デフォルトは `3333`）。
-- `CACHE_STORE`、`QUEUE_CONNECTION`、`MAIL_MAILER`: それぞれ `guren add cache`、`guren add queue`、`guren add mail` を実行すると追加され、同時に生成される `config/cache.ts`、`config/queue.ts`、`config/mail.ts` から読まれます。値には、そのファイルで宣言しているストアの名前を指定します。宣言にない名前を `CACHE_STORE`、`QUEUE_CONNECTION`、`MAIL_MAILER` に入れると、起動に失敗します。`SESSION_DRIVER` は、`guren add auth`(または `guren add session`)で `config/session.ts` が書き出されてから使われるようになります。それまでは、セッションはプロセスのメモリ上に置かれます。
+- `CACHE_STORE`、`QUEUE_CONNECTION`、`MAIL_MAILER`: それぞれ `guren add cache`、`guren add queue`、`guren add mail` を実行すると追加され、同時に生成される `config/cache.ts`、`config/queue.ts`、`config/mail.ts` から読まれます。値にはそのファイルで宣言しているストアの名前を指定し、宣言にない名前を入れると起動に失敗します。
+- `SESSION_DRIVER`: `guren add auth`(または `guren add session`)で `config/session.ts` が書き出されると、そこから読まれるようになります。それまでは、セッションはプロセスのメモリ上に置かれます。
 
 > [!CAUTION]
 > `.env` はバージョン管理に含めないでください。認証情報をうっかりコミットしてしまった場合は、データベースユーザーの認証情報をローテーションし、ファイルに書かれていた API キーをすべて再発行してください。
@@ -108,7 +115,7 @@ bunx guren add auth
 bunx guren add resource posts --fields "title:string,body:text,published:boolean"
 ```
 
-`add auth` を実行すると、ユーザー登録、ログイン、ログアウトとセッションミドルウェアが組み込まれます。`add resource` は、指定したフィールドをもとにモデル、マイグレーション、コントローラー、バリデーター、リソース、Inertia ページを生成します。キュー、メール、イベント、ストレージなど、ほかのジェネレーターは `bunx guren add --help` で確認できます。
+`add auth` を実行すると、ユーザー登録、ログイン、ログアウトとセッションミドルウェアが組み込まれます。`add resource` は、指定したフィールドをもとにモデル、マイグレーション、コントローラー、バリデーター、リソース、Inertia ページを生成します。キュー、メール、イベント、ストレージなど、ほかのジェネレーターは `bunx guren add --help` で確認できます。ファーストステップのために posts をすでに生成していれば、2 つ目のコマンドは飛ばしてください。
 
 ### 型付きマニフェストを生成する
 
@@ -149,8 +156,8 @@ bun run preview
 
 ## 次のステップ
 
+- **[ファーストステップ](./first-steps.md)**（任意、`bunx guren add resource posts` のあとで）: 1 つのリクエストがフレームワークの中をどう流れるかを 10 分で追いかけます。
 - **[Guren チュートリアル](../tutorials/00-overview.md)**: はじめて使う人におすすめのハンズオンコースです。ユーザー、認可、リレーションシップ、アップロード、メール、エージェント向けのツールまで扱います。
-- **[ファーストステップ](./first-steps.md)**: 1 つのリクエストがフレームワークの中をどう流れるかを 10 分で追いかけます。
 
 そのあとは、次の順にガイドを読み進めてください。
 

@@ -45,7 +45,19 @@ Country.hasManyThrough('posts', Post, User, 'countryId', 'authorId')
 | `hasManyThrough(name, Related, Through, firstKey, secondKey)` | Records reached through an intermediate model |
 | `morphMany(name, Related, morphName, localKey)` / `morphTo(name, morphName)` | Polymorphic relations, below |
 
-For `belongsToMany`, `pivotTable` is the Drizzle table object exported from `@/db/schema`, not the table's name. `foreignPivotKey` and `relatedPivotKey` are both columns *on the pivot*, referencing this model and the related one; `parentKey` and `relatedKey` are the local keys they point at, and both default to `'id'`.
+```mermaid
+flowchart LR
+  Users["users<br/>id"]
+  Posts["posts<br/>id, authorId"]
+  Pivot["post_tags (pivot)<br/>postId, tagId"]
+  Tags["tags<br/>id"]
+
+  Posts -->|"authorId<br/>hasMany / belongsTo"| Users
+  Pivot -->|"postId<br/>foreignPivotKey"| Posts
+  Pivot -->|"tagId<br/>relatedPivotKey"| Tags
+```
+
+Each arrow runs from a foreign key to the key it references, and the key arguments name its two ends. `hasMany` and `belongsTo` read the same arrow from opposite ends. For `belongsToMany`, `pivotTable` is the Drizzle table object exported from `@/db/schema`, not the table's name, and `parentKey` and `relatedKey` (the keys the pivot's arrows land on) default to `'id'`.
 
 ## Polymorphic Relationships
 
@@ -173,12 +185,8 @@ await User.newQuery()
 > loader cannot match rows back to their parent and the relation loads empty.
 
 > [!NOTE]
-> Relations are loaded in batches rather than one query per parent, so `limit()`
-> inside a constraint caps the whole result set, not each parent's share. A
-> constraint carrying `limit()`, `offset()` or `orderBy()` is answered by one
-> query over every key at once; without one, the keys are split into batches the
-> driver's parameter limit admits. For `belongsToMany` and `hasManyThrough` the
-> keys split that way are the related rows', not the parents'. For `morphTo`, the
+> Relations load in batches, not one query per parent, so `limit()` inside a
+> constraint caps the whole result, not each parent's share. For `morphTo`, the
 > callback runs once per morph target, so it may only reference columns every
 > target shares.
 
@@ -216,7 +224,7 @@ loaded[0].posts[0].comments // CommentRecord[] — typed end to end
 > [!NOTE]
 > Only the head segment (`posts` above) is checked against `relationTypes`: anything after the first dot is an unvalidated string, so a typo'd or malformed tail (`'posts.'`, `'posts..comments'`, `'posts.typo'`) still compiles. At runtime, an unknown tail relation throws, but only once the loader actually has a loaded row to recurse into. If every record's head relation loads zero rows, the tail is never inspected and the call quietly no-ops instead of throwing. Nesting through a `morphTo` relation always throws at runtime regardless. That constraint isn't enforced at the type level either.
 
-`BelongsToRecord<T>` is always `T | null` — the loader cannot know the row
+`BelongsToRecord<T>` is always `T | null`, because the loader cannot know the row
 exists. When the foreign key is `NOT NULL` and the parent is guaranteed,
 declare the relation with `BelongsToRequiredRecord<T>` instead. Using the
 `declare` modifier skips the runtime placeholder value:

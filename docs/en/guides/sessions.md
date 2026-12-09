@@ -43,7 +43,14 @@ app.use('*', createSessionMiddleware())
 
 ## Selecting a store with `SessionManager`
 
-`bunx guren add session` writes the `sessions` table and its migration, `config/session.ts` (declaring the `database` and `cookie` stores), the `SESSION_DRIVER` key (declared in `config/env.ts` with a `database` default, and added to `.env` and `.env.example`), and the `sessions:prune` command, and lists the definition in `createApp({ config })`. The `redis` store below is the one addition you make by hand: importing `@guren/core/redis` pulls ioredis into every bundle, so the scaffold leaves it out until you want it. `guren add auth` runs it for you, so a scaffolded app is database-backed from the start. The rest of this section is what it produces, for an app wiring it by hand.
+`bunx guren add session` writes:
+
+- the `sessions` table and its migration
+- `config/session.ts`, declaring the `database` and `cookie` stores
+- the `SESSION_DRIVER` key (declared in `config/env.ts` with a `database` default, and added to `.env` and `.env.example`)
+- the `sessions:prune` command
+
+It also lists the definition in `createApp({ config })`. `guren add auth` runs this command for you, so a scaffolded app is database-backed from the start; the rest of this section describes what it produces, for an app wiring it by hand. The `redis` store in the example below is the one part you add yourself: importing `@guren/core/redis` pulls ioredis into every bundle, so the scaffold leaves it out until you want it.
 
 As with [`--oauth`](./oauth.md#oauth-login-buttons), an app without `config/env.ts`, or with a provider already binding `session`, gets `config/session.ts` as a plain `SessionConfig` and an `app/Providers/SessionProvider.ts` that binds it instead.
 
@@ -85,7 +92,7 @@ const app = createApp({
 })
 ```
 
-`defineSessionConfig()` builds its manager with `createSessionManager()`, which is `new SessionManager()` plus the `database` driver. Only `@guren/core` can supply that driver: the store wraps your table in an ORM model, and the HTTP layer underneath does not depend on the ORM. Use it whenever a `database` store is declared; `registerDatabaseSessionDriver(manager)` adds the driver to a manager you built some other way.
+`defineSessionConfig()` builds its manager with `createSessionManager()`, which is `new SessionManager()` plus the `database` driver. Use it whenever a `database` store is declared; `registerDatabaseSessionDriver(manager)` adds the driver to a manager you built some other way.
 
 ### The `cookie` store
 

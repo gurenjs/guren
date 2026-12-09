@@ -87,6 +87,8 @@ flowchart LR
 - **Approval** is a commit by the person accountable for the design, never by the agent. It lands before the build starts, so the build is checked against what was agreed.
 - **PR 2** is the build: one commit per step, which is how chapter 4 kept each review small. Its last commit closes the plan.
 
+Approval can also be the merge itself: `plan:approve --propose` writes a proposal in place of the approval, and `plan:approve --from-merge` records the approving review once that pull request merges. With the Change workflow that `guren add review` writes, a pull request carrying an unapproved plan is held for a person to review. [Change Review](../guides/change-review.md) covers both.
+
 ## 4. Commit
 
 ```bash run

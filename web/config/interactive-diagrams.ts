@@ -9,6 +9,9 @@ export const INTERACTIVE_DIAGRAMS = [
   'csrf-exchange',
   'queue-lifecycle',
   'course-loop',
+  'request-lifecycle',
+  'sign-in',
+  'agent-tool-call',
 ] as const
 
 export type InteractiveDiagramName = (typeof INTERACTIVE_DIAGRAMS)[number]

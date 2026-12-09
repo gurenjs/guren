@@ -62,11 +62,13 @@ The callback signs in the user linked to that provider ID. Otherwise:
 - If the provider reports the address as unverified (Google's `email_verified`, Discord's `verified`), it refuses to create an account, since an unverified address would let an account claim one it does not own. Existing links are unaffected if a provider's status changes later.
 - Otherwise it creates a **passwordless** account and signs the user in. Nothing is hashed at signup, and the scaffolded `users.passwordHash` column is nullable.
 
-`--oauth` without `--verify` scaffolds the profile email **read-only**: `ProfileUpdateSchema` omits the field and `ProfileController.update()` never reads one, so neither the form nor a hand-crafted request can move an account off the address its provider vouched for. With `--verify` the field stays editable, because a replacement address resets `emailVerifiedAt` and has to be confirmed through a link sent to it. Note that in every mode an address is only *claimed*, never reserved: registration accepts any well-formed email and `users.email` is unique, so an account already holding an address blocks its real owner's first OAuth sign-in. Add your own ownership checks if that matters for your app.
+`--oauth` without `--verify` scaffolds the profile email **read-only**: `ProfileUpdateSchema` omits the field and `ProfileController.update()` never reads one. Neither the form nor a hand-crafted request can then move an account off the address its provider vouched for. With `--verify` the field stays editable, because a new address resets `emailVerifiedAt` and has to be confirmed through a link sent to it.
+
+In every mode an address is only *claimed*, never reserved. Registration accepts any well-formed email and `users.email` is unique, so an account already holding an address blocks its real owner's first OAuth sign-in. Add your own ownership checks if that matters for your app.
 
 The OAuth state that ties the callback to its authorize redirect is kept in the database. `--oauth` adds an `oauth_states` table to `db/schema.ts`, covered by the same migration as `users` and `sessions`, and `config/oauth.ts` passes `DatabaseOAuthStateStore` as its `stateStore`. `--install` lists the definition in `createApp({ config })`. The redirect and the callback can then reach different processes, which on Workers, Lambda and Vercel is the normal case (see [State Storage](#state-storage)). An app with no `db/schema.ts` gets the definition without a `stateStore`, so state stays in process memory.
 
-The definition is what the command writes once `config/env.ts` exists and no provider binds `oauth`. Otherwise it writes `app/Providers/OAuthProvider.ts` with the same registrations (plus `CoreOAuthServiceProvider` when there is no `db/schema.ts`) and wires that provider instead. Apps that configure OAuth in a service provider keep working; see [Apps with service providers](./configuration.md#apps-with-service-providers).
+The command writes that definition when `config/env.ts` exists and no provider binds `oauth`. Otherwise it writes `app/Providers/OAuthProvider.ts` with the same registrations, plus `CoreOAuthServiceProvider` when there is no `db/schema.ts`, and wires that provider instead. Apps that configure OAuth in a service provider keep working; see [Apps with service providers](./configuration.md#apps-with-service-providers).
 
 ### OAuth as the only sign-in method
 
@@ -277,10 +279,9 @@ callback instead of quietly accepting a transferable state. Send the `state` tha
 `authorize()` returns, including when you supplied one of your own.
 
 > [!WARNING]
-> `authorize()` without `session` or `bindTo` still works, so apps written
-> against the earlier API keep running, and it logs a warning once per process.
-> Those apps remain open to the attack above until they adopt it. `make:auth`
-> and the `oauth` blueprint generate the bound version.
+> `authorize()` without `session` or `bindTo` still works, but it logs a warning
+> once per process and leaves the flow open to the attack above. `make:auth` and
+> the `oauth` blueprint generate the bound version.
 
 ## Redirect After Login
 
@@ -419,8 +420,7 @@ The `binding` column holds the hashed browser binding from
 [Binding State to the Browser](#binding-state-to-the-browser). Without it the
 store cannot persist a binding, so every bound state comes back unbound and
 `handleCallback` rejects it with "Invalid or expired OAuth state" (a warning on
-the console names the store as the cause). Add the column before binding flows
-via `session` or `bindTo`.
+the console names the store as the cause).
 
 A state row is removed when its callback arrives, so a sign-in abandoned before that keeps its row. Schedule `oauth-states:prune`, the console command `guren add oauth` registers, to sweep the expired ones; it calls `OAuthManager.pruneExpiredStates()` on the store behind your `oauth` binding. Redis remains available for apps that already run it, and expires its own keys. Declare `REDIS_URL` in `config/env.ts`:
 

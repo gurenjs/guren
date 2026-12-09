@@ -1,6 +1,6 @@
 # Broadcasting Guide
 
-Guren provides a broadcasting system for real-time event broadcasting to connected clients. This is useful for building features like live notifications, chat applications, and real-time dashboards.
+Broadcasting pushes events from the server to connected browsers as they happen, over Server-Sent Events or WebSockets. Use it for live notifications, chat and dashboards that update without a reload.
 
 ## Core Concepts
 
@@ -20,13 +20,15 @@ Guren provides a broadcasting system for real-time event broadcasting to connect
 
 ### Setup
 
+`bunx guren add broadcasting` registers `BroadcastServiceProvider` and writes `app/Providers/BroadcastProvider.ts`, which binds a manager with the memory driver as `broadcast` and registers two sample channels: a public `orders` channel and a private `users.{id}.feed` channel. To build a manager by hand:
+
 ```ts
-import { BroadcastManager } from '@guren/core'
+import { BroadcastManager, MemoryBroadcastDriver } from '@guren/core'
 
 const broadcast = new BroadcastManager({
   default: 'memory',
   drivers: {
-    memory: () => new MemoryDriver(),
+    memory: () => new MemoryBroadcastDriver(),
   },
 })
 
@@ -38,7 +40,7 @@ await broadcast.broadcast('notifications', 'NewMessage', {
 
 ### Container Integration
 
-The broadcasting subsystem is registered as a singleton via a `ServiceProvider`. You can resolve it from the container:
+The manager is bound as a singleton under `broadcast` (by the scaffolded `BroadcastProvider`). You can resolve it from the container:
 
 ```ts
 // Access via app.container or this.container in providers
@@ -271,7 +273,7 @@ router.get('/socket', socketHandler, createWebSocketOriginGuard())
 
 ### Typed channel codegen
 
-`guren codegen` now generates `.guren/channels.gen.ts` from your server-side broadcast usage.
+`guren codegen` generates `.guren/channels.gen.ts` from your server-side broadcast usage.
 
 ```ts
 // app/Providers/BroadcastProvider.ts
@@ -304,7 +306,11 @@ const off = feed.on('NewPost', (payload) => {
 
 This gives you typed channel/event names and inferred payload shapes in the frontend.
 
-Each `useChannel(name)` call opens its own `EventSource` on `endpoint?channels=name` (default endpoint `/broadcasting/events`; an endpoint that already has a query string gets `&channels=`). The channel argument is what the server subscribes, not just a type. The stream is authorized and subscribed up front exactly like the `?channels=` example below, so a private or presence channel works through the same call when the SSE route resolves the user with `getUser`. A channel the server refuses is left out of the `connected` event's `channels` list and delivers nothing. One stream per channel is deliberate: events are dispatched by event name, so keeping each channel on its own stream is what lets `feed.on('NewPost', …)` mean "`NewPost` on `announcements`". `channelStreamUrl(endpoint, channel)` is exported for building that URL by hand.
+Each `useChannel(name)` call opens its own `EventSource` on `endpoint?channels=name` (default endpoint `/broadcasting/events`; an endpoint that already has a query string gets `&channels=`). The channel argument is what the server subscribes, not just a type.
+
+The stream is authorized and subscribed up front, like the `?channels=` example below, so a private or presence channel works through the same call when the SSE route resolves the user with `getUser`. A channel the server refuses is left out of the `connected` event's `channels` list and delivers nothing.
+
+Events are dispatched by event name, so each channel gets its own stream: that is what lets `feed.on('NewPost', …)` mean "`NewPost` on `announcements`". To build the URL by hand, use `channelStreamUrl(endpoint, channel)`.
 
 ### End-to-end typed realtime flow
 
@@ -400,7 +406,7 @@ if (await subscribeToPrivateChannel('private-orders.123')) {
 For production and multi-server support:
 
 ```ts
-import { BroadcastManager, RedisDriver } from '@guren/core'
+import { BroadcastManager, MemoryBroadcastDriver, RedisBroadcastDriver } from '@guren/core'
 import { createRedisClient } from '@guren/core'
 
 const redis = createRedisClient({ url: process.env.REDIS_URL })
@@ -408,8 +414,8 @@ const redis = createRedisClient({ url: process.env.REDIS_URL })
 const broadcast = new BroadcastManager({
   default: 'redis',
   drivers: {
-    redis: () => new RedisDriver(redis),
-    memory: () => new MemoryDriver(), // Fallback for testing
+    redis: () => new RedisBroadcastDriver(redis),
+    memory: () => new MemoryBroadcastDriver(), // Fallback for testing
   },
 })
 ```
@@ -420,8 +426,8 @@ const broadcast = new BroadcastManager({
 const broadcast = new BroadcastManager({
   default: 'redis',
   drivers: {
-    redis: () => new RedisDriver(redis),
-    memory: () => new MemoryDriver(),
+    redis: () => new RedisBroadcastDriver(redis),
+    memory: () => new MemoryBroadcastDriver(),
   },
 })
 
@@ -488,7 +494,7 @@ The manager carries the sender inside the payload, under `__inertia.socketId` an
 Track who's in a presence channel:
 
 ```ts
-import { PresenceChannel } from '@guren/core'
+import type { PresenceBroadcastDriver } from '@guren/core'
 
 const channel = broadcast.toPresence('chat.general')
 
@@ -509,18 +515,20 @@ await channel.broadcast('MemberLeft', {
 
 ## Testing
 
+To check that a request broadcasts, `http.fakeBroadcasts()` on a `TestApp` records every publish; see [Faking Services](./testing.md#faking-services). The sections below test against a manager directly.
+
 ### Using `container.fake()`
 
 Swap the broadcast manager in tests:
 
 ```ts
 // Access via app.container or this.container in providers
-import { BroadcastManager, MemoryDriver } from '@guren/core'
+import { BroadcastManager, MemoryBroadcastDriver } from '@guren/core'
 
 test('broadcasts order update', async () => {
   const fakeBroadcast = new BroadcastManager({
     default: 'memory',
-    drivers: { memory: () => new MemoryDriver() },
+    drivers: { memory: () => new MemoryBroadcastDriver() },
   })
 
   using _ = container.fake('broadcast', fakeBroadcast)
@@ -533,7 +541,7 @@ test('broadcasts order update', async () => {
 
 ```ts
 import { describe, test, expect, beforeEach, mock } from 'bun:test'
-import { BroadcastManager, MemoryDriver } from '@guren/core'
+import { BroadcastManager, MemoryBroadcastDriver } from '@guren/core'
 
 describe('Broadcasting', () => {
   let broadcast: BroadcastManager
@@ -542,7 +550,7 @@ describe('Broadcasting', () => {
     broadcast = new BroadcastManager({
       default: 'memory',
       drivers: {
-        memory: () => new MemoryDriver(),
+        memory: () => new MemoryBroadcastDriver(),
       },
     })
   })

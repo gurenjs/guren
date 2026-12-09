@@ -30,20 +30,26 @@ Because page props, route params, and request bodies are all typed contracts, an
 
 The result: less context to load, fewer degrees of freedom to get wrong, and mechanical verification of what was produced. That loop (discover, generate, verify) is what makes agent-driven development on Guren dependable rather than hopeful.
 
-**And the specification keeps itself honest.** Guren treats project knowledge by one principle: *derived where possible, declared where not, checked always*. ER diagrams, the domain model, and the screen inventory are generated from code (`bunx guren spec:generate`) and drift-gated in CI; decisions that code can't express live as ADRs whose frontmatter links them to the models they govern, validated on every change; and `bunx guren context Invoice` hands anyone, human or agent, everything the project knows about one entity, including the documents linked to it, with the checker vouching that the links are intact and the derived views current. See [Spec-Anchored Development](./spec-anchored.md) for the full loop.
+**And the specification keeps itself honest.** Guren treats project knowledge by one principle: *derived where possible, declared where not, checked always*. ER diagrams, the domain model, and the screen inventory are generated from code (`bunx guren spec:generate`) and drift-gated in CI. Decisions that code can't express live as ADRs, whose frontmatter links them to the models they govern and is validated on every change. `bunx guren context Invoice` hands anyone, human or agent, everything the project knows about one entity, including the documents linked to it, and the checker vouches that the links are intact and the derived views current. See [Spec-Anchored Development](./spec-anchored.md) for the full loop.
 
-**And it is measured, not aspirational.** [Agents on Guren](https://github.com/gurenjs/agents-on-guren) runs 20 bug, security and feature tasks with hidden acceptance tests across three models, with and without the harness the scaffold ships: 360 runs, each one's patch, logs and verdict published. On Sonnet 5 the harness passed 60 of 60 runs against 58 of 60 bare, at 28% fewer turns and 25% lower cost. Opus 5 went 60 of 60 either way, at 26% fewer turns and 12% lower cost. On Haiku 4.5 the pass rate itself moved, 51 of 60 to 54, at 6% higher cost. Agents that had the harness ran `guren check` in 119 of their 180 runs; bare, 15. The report carries the reversals too, and the corpus surfaced a `paginate()` eager-loading bug in the ORM, since filed.
+**And it is measured, not aspirational.** [Agents on Guren](https://github.com/gurenjs/agents-on-guren) runs 20 bug, security and feature tasks with hidden acceptance tests across three models, with and without the harness the scaffold ships: 360 runs, each one's patch, logs and verdict published. With the harness:
+
+- **Sonnet 5** passed 60 of 60 runs against 58 of 60 bare, with 28% fewer turns and 25% lower cost.
+- **Opus 5** passed 60 of 60 either way, with 26% fewer turns and 12% lower cost.
+- **Haiku 4.5** went from 51 of 60 to 54, at 6% higher cost.
+
+Agents that had the harness ran `guren check` in 119 of their 180 runs; bare, in 15. The report lists where the harness did worse too, and the runs found a `paginate()` eager-loading bug in the ORM.
 
 ## Compared with Hono
 
-Guren's HTTP layer *is* Hono. Every request goes through Hono's router, so you stay in the same performance class — Guren adds a thin MVC layer on top, not a new server.
+Guren's HTTP layer *is* Hono. Every request goes through Hono's router, so you stay in the same performance class. Guren adds a thin MVC layer on top, not a new server.
 
 What Hono deliberately leaves out, Guren ships:
 
 | You need | With plain Hono | With Guren |
 |----------|-----------------|------------|
 | Database access | Pick an ORM, wire it up yourself | `Model.where().orderBy().get()` on Drizzle, out of the box |
-| Validation | Call your schema library per handler | `this.validateBody(schema)` — 422 responses handled for you |
+| Validation | Call your schema library per handler | `this.validateBody(schema)`, with 422 responses handled for you |
 | Authentication | Assemble sessions, hashing, middleware | `bunx guren add auth` scaffolds the whole flow |
 | Frontend | Separate SPA + hand-rolled API layer | Inertia-powered React pages with typed props |
 | Background jobs, mail, events, cache | Choose and integrate libraries | Built-in subsystems, opt-in via providers |
@@ -74,7 +80,7 @@ Typing effort is nearly identical (both scaffold well, at roughly 570 versus 600
 
 ## Compared with Laravel and Rails
 
-If you come from Laravel or Rails, Guren will feel like home: controllers, models, middleware, policies, resources, jobs, and `make:*` generators all behave the way you expect. What changes is the language boundary — there isn't one:
+If you come from Laravel or Rails, Guren will feel like home: controllers, models, middleware, policies, resources, jobs, and `make:*` generators all behave the way you expect. What changes is the language boundary, because there isn't one:
 
 - **One language end to end.** No PHP-to-JavaScript context switch between backend and frontend. Your validation schemas, models, and page props are all TypeScript.
 - **Types cross the wire.** Laravel's DX with static guarantees: the compiler checks that the props a controller sends match what the React page declares.
@@ -91,6 +97,7 @@ No framework is the right answer everywhere. Reach for something else when:
 ## Next Steps
 
 - [Quickstart](./getting-started.md): scaffold a project and see it running in about five minutes.
-- [First Steps](./first-steps.md): trace one request through every layer in ten minutes.
+- [First Steps](./first-steps.md) (optional): trace one request through every layer in ten minutes.
+- [The Guren Tutorial](../tutorials/00-overview.md): build a blog chapter by chapter, handing one slice of each to a coding agent.
 - [Architecture](./architecture.md): how routing, controllers, models, and Inertia fit together.
 - [CLI Reference](./cli.md): every command, including the inspection commands agents rely on.

@@ -49,7 +49,7 @@ bunx guren add queue
 bunx guren add mail
 ```
 
-Each one wrote a sample of its kind plus what runs it, and registered that in `src/app.ts`. Open it: the providers array has been rewritten onto a single line with three new entries at the end: a framework provider and an app provider for events, and `JobsProvider` for the queue. The queue and mail managers are the `queue` and `mail` entries in `config: [...]` instead. That collapsing is the patcher's doing, not yours, and it is the shape every `add` command leaves behind.
+Each one wrote a sample of its kind plus what runs it, and registered that in `src/app.ts`. Open it: the providers array has been rewritten onto a single line with three new entries at the end: a framework provider and an app provider for events, and `JobsProvider` for the queue. The queue and mail managers are the `queue` and `mail` entries in `config: [...]` instead. Every `add` command leaves the array in that one-line shape.
 
 These are worth reading, because two of them are files you are about to edit:
 
@@ -261,7 +261,7 @@ export default class EventProvider extends ServiceProvider {
 }
 ```
 
-`listen()` takes the class and reads its configuration from the class itself. `event` names what it subscribes to. `priority` orders it among the listeners for that event, highest first. `shouldHandle()`, when the class defines one, can skip an event before `handle` runs. `shouldQueue = true` hands the listener to the queue named by `queue` instead of calling it directly; under `sync` that queue still runs it inline, so it leaves the request only once a worker drains a real queue. A new instance is built for every event, so a listener cannot carry state from one comment to the next.
+`listen()` takes the class and reads its configuration from the class itself. `event` names what it subscribes to; a class may also set `priority`, define `shouldHandle()` to skip an event, or set `shouldQueue = true` to run on the queue named by `queue`. A new instance is built for every event, so a listener cannot carry state from one comment to the next.
 
 `SendCommentMailListener` leaves `shouldQueue` at `false` and dispatches a job instead. A queued listener sends the event to the worker; a job sends a payload you chose, with its own `maxAttempts`, and the job is what the third test looks for on the fake queue.
 
@@ -391,7 +391,7 @@ paths:
 5. **Test the seam, not the plumbing.** A fake goes inside a real manager, and the manager is bound with `app.container.fake(key, manager)`. For mail, register a `fakeMail()` transport on a `MailManager` and bind it as `mail`. For the queue, give `createQueueManager()` a driver factory that returns `fakeQueue().getDriver()` and bind it as `queue` with `using`, so the app's own manager comes back when the test ends. Neither fake is a manager, so binding one directly throws. Do not use `setQueueDriver()`: it is deprecated and removed in 3.0.0.
 ```
 
-The `PostToolUse` hook runs `guren check --arch` after every edit, and check will keep quiet about all five of these. The rule is the check.
+The `PostToolUse` hook runs `guren check` after an edit under `routes/`, `app/Http/`, `app/Models/`, the pages or `db/schema.ts`, and none of its checks looks at these five. An edit under `app/Jobs/` or `app/Providers/` does not run check at all. The rule is the check.
 
 ```bash run
 git add -A

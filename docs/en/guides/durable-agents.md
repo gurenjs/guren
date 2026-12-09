@@ -221,7 +221,7 @@ const result = await this.tools.call('tickets.close', { id })
 |---|---|
 | `result.ok` | the call **dispatched** — `result.outcome` carries what the application answered |
 | `result.pending` | an `approval: 'required'` tool parked the call; `result.requestId` identifies the request |
-| `result.denied` | a gate refused before any HTTP happened; `result.reason` is `'auth'`, `'scope'`, `'approval'` or `'rate-limit'` |
+| `result.denied` | a gate refused before any HTTP happened; `result.reason` is `'auth'`, `'scope'`, `'approval'`, `'rate-limit'` or `'confirmation'` |
 | `result.failed` | the dispatch itself threw |
 
 **`ok` is not success.** It says the request reached your application; the application's own verdict is `result.outcome.isError`, with the HTTP status in `result.outcome.status`. A 403 from a policy and a 422 from a schema both arrive as `ok`. The other three discriminants are declared as absent on each variant, so `if (result.pending) return` narrows without a type guard.

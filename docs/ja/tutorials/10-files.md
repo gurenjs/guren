@@ -772,7 +772,7 @@ bunx guren check
 
 最後の 1 つは、違反すると長いメッセージ付きの失敗になります。保存先が `public/` の中にあるディスクでは、ファイルに届くのに配信ルートを通る必要がありません。そのため配信ルートをどう設定していても、アップロードされたファイルはすべて署名も期限も無い URL で取得できてしまいます。ファイルがサーバー上にあるだけなのか、ウェブに公開されているのかは、ここで分かれます。
 
-このチェックはハーネスからも実行されます。`PostToolUse` hook がモデルや config ファイルを編集するたびに実行するので、エージェントがディスクを `public` に「単純化」してしまっても、次の作業に移る前に同じ文言で指摘を受けます。
+このチェックはハーネスからも実行されます。`PostToolUse` hook はモデルの編集のあとに実行しますが、`config/` は監視するパスに入っていません。エージェントが config でディスクを `public` に「単純化」してしまった場合は、ターンを終えようとした時点で指摘を受けます。`Stop` hook が gate を実行し、その check の段階が同じ文言で失敗するからです。
 
 ```bash run
 bunx guren gate
@@ -1524,7 +1524,7 @@ git commit -m "feat: add a gallery to posts"
 - **ブラウザで画像の URL が 404 になる。** 署名付き URL の期限(既定では 5 分)が切れています。ページを再読み込みすれば新しい URL が発行されます。新しくレンダリングしたページでも 404 になるなら、`registerAttachmentRoutes` がマウントされていません。
 - **編集フォームからアップロードしても何も起きない。** ファイル付きの `form.put()` にはメソッドの偽装が必要ですが、フレームワークはそれを行いません。`posts.cover` と同じように、ファイルは `POST` のルートで送ってください。
 - **「The file must be an image.」** `image: 'require'` は拡張子でなく中身のバイト列を見ます。名前だけ変えたテキストファイルは拒否され、`.jpg` という名前の本物の PNG は受け付けられます。
-- **`storage/app/attachments` に、どの行からも参照されないファイルが残る。** 原因は 2 つ考えられます。1 つは、`destroy` が `purgeAttachments` を呼ばずに投稿を削除した場合です。attachments テーブルには代わりに purge してくれる外部キーが無いので、`bun run console attachments:prune` で残ったファイルを見つけてください。もう 1 つは、テストが開発用のディスクに書き込んだ場合です。`local` ディスクに `NODE_ENV === 'test'` の分岐が入る前に雛形で作られた `StorageProvider` では、テストのアップロードがすべて `./storage/app` に入ります。その `root` に同じ分岐を加えてから、`bun run console attachments:prune --objects` を一度実行してください。どの行からも参照されないプレフィックスが削除されます。ただし直近 1 時間以内に作られたものは残ります。テストのアップロードは、テスト用データベースに最後の行が残るのと同じように、実行をまたいで `./storage/app/testing` に残ります。古いものは `NODE_ENV=test bun run console attachments:prune --objects` で削除できます。直前の実行の行が参照するファイルと直近 1 時間以内のものは残すので、`bun test` の直後に実行しても何も報告されません。
+- **`storage/app/attachments` に、どの行からも参照されないファイルが残る。** `destroy` が `purgeAttachments` を呼ばずに投稿を削除しています。attachments テーブルには代わりに purge してくれる外部キーが無いので、`bun run console attachments:prune` で残ったファイルを見つけてください。テストのアップロードは原因になりません。テストでは `./storage/app/testing` に書き込まれ、そこに溜まった古いファイルは `NODE_ENV=test bun run console attachments:prune --objects` で削除できます。
 
 ## 演習
 

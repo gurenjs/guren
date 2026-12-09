@@ -62,6 +62,7 @@ import {
   type PlanRowsSource,
   type PlanSeedRow,
   type PlanSideEffect,
+  planStamps,
 } from './schema'
 
 /** A finding as one language says it. */
@@ -175,7 +176,8 @@ const UNSTAMPED_VALIDATOR_NOTE: Bilingual = {
 function unstampedValidatorsAtEnd(plan: Plan, atEnd: ReadonlySet<string>): string[] {
   const stamped = plan.baseline.contextHash
   if (plan.validators.length === 0 || plan.validators.some((validator) => Object.hasOwn(stamped, validator.id))) return []
-  return plan.validators.filter((validator) => atEnd.has(validator.id)).map((validator) => validator.id)
+  // A revision's stamp settles its element by freshness alone (RFC 0040 §5).
+  return plan.validators.filter((validator) => atEnd.has(validator.id) && !Object.hasOwn(planStamps(plan), validator.id)).map((validator) => validator.id)
 }
 
 const UNSTAMPED_COMMAND_NOTE: Bilingual = {
@@ -197,7 +199,7 @@ function unstampedAtEnd(plan: Plan, app: PlanAppState): Map<string, Bilingual> {
     const holders = declared.filter((entry) => entry.name === target.current)
     return holders.length === 1 && holders[0]!.file === target.file
   }
-  const commands = consoleCommandTargets(plan).filter((target) => !Object.hasOwn(plan.baseline.contextHash, target.id) && ownAlone(target))
+  const commands = consoleCommandTargets(plan).filter((target) => !Object.hasOwn(plan.baseline.contextHash, target.id) && !Object.hasOwn(planStamps(plan), target.id) && ownAlone(target))
   return new Map<string, Bilingual>([
     ...unstampedValidatorsAtEnd(plan, atEnd).map((id) => [id, UNSTAMPED_VALIDATOR_NOTE] as const),
     ...commands.map((target) => [target.id, UNSTAMPED_COMMAND_NOTE] as const),

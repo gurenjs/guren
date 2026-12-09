@@ -1,6 +1,21 @@
 # Live Props
 
-live prop は、ブロードキャストされたイベントでデータの変更が伝わると、自分で読み込み直す prop です。コントローラーでイベントを指定しておくと、サーバーはそのイベントのチャンネルを描画するページに書き込み、ブラウザはアプリのブロードキャスト用ソケットでそのチャンネルを購読します。イベントが届くと Inertia が partial reload でその prop だけを取り直すので、ほかのユーザーの変更が、再読み込みもポーリングもなしに画面へ反映されます。
+live prop は、ブロードキャストされたイベントでデータの変更が伝わると、自分で読み込み直す prop です。ほかのユーザーの変更が、再読み込みもポーリングもなしに画面へ反映されます。コントローラーではイベントを指定するだけで、あとは次のように進みます。
+
+```mermaid
+sequenceDiagram
+  participant A as ブラウザ A
+  participant App as アプリ
+  participant Socket as ブロードキャストのソケット
+  participant B as ブラウザ B
+  App-->>A: イベントのチャンネルを書いたページ
+  A->>Socket: チャンネルを購読
+  B->>App: 注文を保存
+  App->>Socket: broadcastEvent(OrderUpdated)
+  Socket-->>A: OrderUpdated
+  A->>App: order を partial reload
+  App-->>A: 新しい order prop
+```
 
 Inertia 3.11 の live props を Guren の[ブロードキャスティング](./broadcasting.md)の上で動かす仕組みなので、Laravel Echo や Pusher、別のソケットサーバーは要りません。`@inertiajs/react` 3.11 以降が必要です。
 

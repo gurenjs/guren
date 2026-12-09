@@ -1,6 +1,6 @@
 # プラグイン作成ガイド
 
-このガイドでは、Guren プラグインを作り、テストして公開するまでの手順を説明します。
+このガイドでは、小さなアナリティクスのプラグインを作り、テストして公開するまでを順に進めます。
 
 ## プラグインとは？
 
@@ -75,12 +75,12 @@ export const analyticsPlugin = definePlugin<AnalyticsConfig>({
   },
 
   boot(container) {
-    // 全プロバイダーの登録後にフレームワークイベントをサブスクライブ
+    // 全プロバイダーの登録後に実行し、ホストのアプリが発行するイベントを購読する
     if (container.has('events')) {
       const events = container.make('events')
       const analytics = container.make<AnalyticsClient>('analytics')
-      events.on('request.completed', (data: Record<string, unknown>) => {
-        analytics.track('page_view', data)
+      events.on('OrderPlaced', (event) => {
+        analytics.track('order_placed', { ...event })
       })
     }
   },
@@ -107,7 +107,6 @@ export type { AnalyticsConfig } from './plugin'
 {
   "gurenPlugin": {
     "compatibility": ">=1.0.0",
-    "provider": "AnalyticsServiceProvider",
     "env": [
       { "key": "ANALYTICS_API_KEY", "comment": "Analytics service API key", "secret": true },
       { "key": "ANALYTICS_BATCH_SIZE", "type": "number", "default": 50 }
@@ -118,6 +117,8 @@ export type { AnalyticsConfig } from './plugin'
   }
 }
 ```
+
+このプラグインは `definePlugin()` のファクトリなので、マニフェストに `provider` を書きません。`ServiceProvider` のクラスを export するプラグインは、そのクラス名をここに書きます。
 
 | フィールド | 用途 |
 |-----------|------|
@@ -277,7 +278,8 @@ bunx guren plugin @guren/plugin-vercel
 
 `plugin` コマンドは、依存がまだインストールされていなければ `bun add` でインストールし（`--no-install` で省略できます）、プラグインが宣言している Guren との互換性を検証します（`--ignore-compatibility` を付けると、互換性を無視して登録できます）。そのうえでプロバイダーの import を追加して `createApp({ providers })` に登録し、マニフェストの `env`（[envエントリ](#envエントリ)を参照）と `publishes` のエントリを適用します。公開済みのファイルを上書きしたいときは `--force` を付けます。
 
-> **注意:** 自動登録に対応しているのは、クラスベースで export したプロバイダーと、設定の要らない公式のファクトリプラグイン(`@guren/plugin-vercel`・`@guren/plugin-cloudflare`・`@guren/plugin-lambda`・`@guren/plugin-amplify`。`providers: [vercelPlugin()]` の形の呼び出しで登録されます)です。サードパーティの `definePlugin()` プラグインは設定を渡してファクトリを呼ぶ必要があるので、下の例のように `createApp({ providers })` へ手動で登録してください。
+> [!NOTE]
+> クラスベースで export したプロバイダーと、設定の要らない公式のファクトリプラグイン(`@guren/plugin-vercel`・`@guren/plugin-cloudflare`・`@guren/plugin-lambda`・`@guren/plugin-amplify`)は、自動で登録されます。公式のプラグインは `providers: [vercelPlugin()]` の形の呼び出しで登録されます。サードパーティの `definePlugin()` プラグインは設定を渡してファクトリを呼ぶ必要があるので、下の例のように `createApp({ providers })` へ手動で登録してください。
 
 設定を受け取る公式のファクトリプラグインも同様で、`@guren/plugin-agents` がこれにあたります。`agentsPlugin(agents)` は `config/agents.ts` の永続エージェントレジストリを引数に取るので、`guren plugin` が行うのはインストールと互換性レンジの検証までです。登録は自分で書いてください([永続エージェント](./durable-agents.md)を参照)。
 

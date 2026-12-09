@@ -31,7 +31,7 @@ On the deployment host:
 bun install --production
 ```
 
-This installs only the dependencies required at runtime. If your environment builds assets during deployment, you can omit `--production` to keep dev tooling available.
+This installs only the runtime dependencies. `bun run build` in the next step needs Vite, which is a dev dependency, so either build somewhere every dependency is installed (a CI job, or the builder stage of the [container example](#container-deployment-example)) and ship the output, or run plain `bun install` on a host that builds.
 
 ## 3. Build Frontend Assets
 
@@ -39,7 +39,7 @@ This installs only the dependencies required at runtime. If your environment bui
 NODE_ENV=production bun run build
 ```
 
-The scaffolded build script runs both `bunx vite build` and `bunx vite build --ssr`, producing the client manifest at `public/assets/.vite/manifest.json` and the SSR manifest at `public/assets/.vite/ssr-manifest.json`. At runtime `src/main.ts` calls `autoConfigureInertiaAssets`, which reads those files and wires the `GUREN_INERTIA_*` environment variables automatically.
+The scaffolded build script runs `bunx vite build`, which writes the client bundle and its manifest under `public/assets/`. An SSR app (the scaffolder's default mode) also runs `bunx vite build --ssr`, which writes the server bundle to `.guren/ssr/`. At runtime `src/main.ts` calls `autoConfigureInertiaAssets`, which reads those manifests and sets the `GUREN_INERTIA_*` environment variables.
 
 The client build also writes `.br` and `.gz` copies beside the larger files in `public/assets/`. Ship them with the rest of `public/`: the app serves them to browsers that accept the encoding, so a server with no CDN in front still sends compressed scripts and stylesheets. See [Compressed assets](./frontend.md#compressed-assets) to turn them off.
 
@@ -67,11 +67,6 @@ It is `NODE_ENV=production bun bin/serve.ts`. HSTS, the `Secure` session cookie,
 
 For reliability, wrap this command with a process manager (e.g. `systemd`, `pm2`, `supervisord`, or your hosting provider’s run command). Example `systemd` unit:
 
-- The startup banner only renders in non-production environments by default; a production start prints one `[guren] Listening on http://<host>:<port>` line with the bound address instead. If you want to show it (or disable it explicitly) set `GUREN_DEV_BANNER=1` or `GUREN_DEV_BANNER=0`.
-- The framework skips launching the Vite dev server when `NODE_ENV=production`. If you’re running a custom dev workflow in production-like environments, toggle it with `GUREN_DEV_VITE=1` (on) or `GUREN_DEV_VITE=0` (off).
-- Outside production, a busy port makes the server try the next one so `bun run dev` keeps working. Set `GUREN_STRICT_PORT=1` to bind the requested port or fail with `EADDRINUSE` instead. Use it anywhere a run has to know it reached the app it started (smoke scripts, E2E runners, CI), because walking to another port otherwise lets the run pass against whatever was already listening.
-- The HTTP server's own teardown is already wired: `listen()` closes the socket on `SIGINT`, `SIGTERM`, and process exit, which is what a process manager or container runtime sends to stop the service. Anything else your app runs still needs its own shutdown handler: a scheduler, a queue worker, or a store holding timers, as [Scheduling](./scheduling.md), [Queue](./queue.md), and [Rate Limiting](./rate-limiting.md) show. Call [`app.stop()`](./architecture.md#stopping-the-server) when application code, rather than the process ending, decides when the server stops.
-
 ```ini
 [Unit]
 Description=Guren Application
@@ -88,6 +83,13 @@ WantedBy=multi-user.target
 ```
 
 Reload systemd, enable the service, and start it with `sudo systemctl enable --now my-app`.
+
+A few more things change how the server starts and stops:
+
+- The startup banner only renders in non-production environments by default; a production start prints one `[guren] Listening on http://<host>:<port>` line with the bound address instead. If you want to show it (or disable it explicitly) set `GUREN_DEV_BANNER=1` or `GUREN_DEV_BANNER=0`.
+- The framework skips launching the Vite dev server when `NODE_ENV=production`. If you’re running a custom dev workflow in production-like environments, toggle it with `GUREN_DEV_VITE=1` (on) or `GUREN_DEV_VITE=0` (off).
+- Outside production, a busy port makes the server try the next one so `bun run dev` keeps working. Set `GUREN_STRICT_PORT=1` to bind the requested port or fail with `EADDRINUSE` instead. Use it anywhere a run has to know it reached the app it started (smoke scripts, E2E runners, CI), because walking to another port otherwise lets the run pass against whatever was already listening.
+- The HTTP server's own teardown is already wired: `listen()` closes the socket on `SIGINT`, `SIGTERM`, and process exit, which is what a process manager or container runtime sends to stop the service. Anything else your app runs still needs its own shutdown handler: a scheduler, a queue worker, or a store holding timers, as [Scheduling](./scheduling.md), [Queue](./queue.md), and [Rate Limiting](./rate-limiting.md) show. Call [`app.stop()`](./architecture.md#stopping-the-server) when application code, rather than the process ending, decides when the server stops.
 
 ## Container Deployment Example
 
@@ -106,17 +108,14 @@ docker build -t my-app .
 docker run --env-file .env.prod -p 3333:3333 my-app
 ```
 
-The container image bakes in both the client and SSR bundles so the server can stream pre-rendered HTML immediately.
-
-Mount your configuration or secrets as needed for your hosting environment.
+For an SSR app the image includes both the client and the server bundle, so the server returns rendered HTML from the first request. Mount your configuration or secrets as needed for your hosting environment.
 
 ## AWS Lambda (Serverless)
 
-Guren runs on AWS Lambda's Node.js runtime — ideal for variable traffic or minimal infrastructure management. The official plugin handles bundling and ships a CDK construct for the infrastructure:
+Guren runs on AWS Lambda's Node.js runtime, which suits variable traffic and apps that should need little infrastructure management. The official plugin handles bundling and ships a CDK construct for the infrastructure:
 
 ```bash
 bunx guren plugin @guren/plugin-lambda
-bun add @guren/plugin-lambda
 ```
 
 The CLI scaffolds `src/lambda.ts` (whose exports become your Lambda handlers) and registers a `lambda:build` command:
@@ -133,7 +132,6 @@ SSR apps can deploy to Vercel using the official plugin. The plugin assembles a 
 
 ```bash
 bunx guren plugin @guren/plugin-vercel
-bun add @guren/plugin-vercel
 ```
 
 The CLI scaffolds `src/vercel.ts`, `scripts/vercel-build.ts`, and `vercel.json` for you. Build and deploy:
@@ -143,7 +141,7 @@ bun run vercel:build
 vercel deploy --prebuilt
 ```
 
-Before writing any output, `vercel:build` runs the deploy-runtime checks `guren doctor` reports and warns, without failing, on an in-memory session or OAuth store, a [Bun-only password hasher](/docs/guides/authentication#password-hasher), or filesystem provider discovery — each works locally and breaks across function invocations.
+Before writing any output, `vercel:build` runs the deploy-runtime checks `guren doctor` reports and warns, without failing, on an in-memory session or OAuth store, a [Bun-only password hasher](./authentication.md#password-hasher), or filesystem provider discovery. Each works locally and breaks across function invocations.
 
 > [!NOTE]
 > The plugin targets SSR apps only. It reads Vite manifests to inject the correct `GUREN_INERTIA_*` environment variables into the serverless function. API-only apps should use Docker or Lambda instead.
@@ -156,7 +154,6 @@ Apps can run on Cloudflare Workers with D1 as the database, via the official plu
 
 ```bash
 bunx guren plugin @guren/plugin-cloudflare
-bun add @guren/plugin-cloudflare
 ```
 
 ```bash
@@ -172,7 +169,6 @@ Apps can run on AWS Amplify hosting, which serves them on Node.js 24 behind a CD
 
 ```bash
 bunx guren plugin @guren/plugin-amplify
-bun add @guren/plugin-amplify
 ```
 
 ```bash
@@ -194,7 +190,5 @@ Amplify answers HTTP only, so WebSockets, queue workers and schedules stay elsew
   bunx guren browser:doctor --url https://app.example.com --landmarks-only
   ```
 
-  For each feature it sends a GET to the first page-rendering route with no path parameter, and compares the Inertia component in the HTML response with the page the application graph says that route renders. It is an HTTP check, not a browser: a page whose server-side rendering failed can still answer 200 with the right component. A redirect on a route whose middleware requires a signed-in user is reported as needing a user and not compared, and a feature whose every route takes a parameter is skipped. A deployed app has no runtime-error collector, so `--landmarks-only` counts no server errors and the report says so. The map is read from the checkout as it registers there, so a route the deployed environment alone registers is not checked. It exits 0 only on `pass`: the feature map is complete, no landmark fails or needs a user, and at least one passes.
+  For each feature it requests the first page route with no path parameter and compares the Inertia component in the response with the page the application graph expects. It is an HTTP check, not a browser, so a page whose server-side rendering failed can still pass, and it counts no server errors on a deployed app. It exits 0 only on `pass`.
 - Keep a record of each release with the Deploy workflow `guren add review` writes, which runs this check after the deploy once `GUREN_RELEASE_URL` is set and records it with the commit, the pull requests and the migrations the release contains ([`release:record`](./change-review.md#releaserecord)). Before the deploy it runs [`release:check`](./change-review.md#releasecheck), which holds the deploy while routes on the prototype fixture would make the production boot refuse to start.
-
-Following this checklist ensures each release is reproducible, migrates the database safely, and keeps your application responsive in production.

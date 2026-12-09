@@ -26,11 +26,15 @@ export class UserResource extends Resource<User> {
 
 ```typescript
 import { Controller } from '@guren/core'
+import { z } from 'zod'
 import { UserResource } from '../Resources/UserResource'
 
+const UserIdParamSchema = z.object({ id: z.coerce.number().int().positive() })
+
 export default class UserController extends Controller {
-  async show(id: number) {
-    const user = await User.find(id)
+  async show() {
+    const { id } = this.validateParams(UserIdParamSchema)
+    const user = await User.findOrFail(id)
 
     return this.json({
       data: new UserResource(user).toJSON(),

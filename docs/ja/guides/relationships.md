@@ -57,7 +57,19 @@ Country.hasManyThrough('posts', Post, User, 'countryId', 'authorId')
 | `hasManyThrough(name, Related, Through, firstKey, secondKey)` | 中間のモデルを経由してたどるレコード |
 | `morphMany(name, Related, morphName, localKey)` / `morphTo(name, morphName)` | ポリモーフィックリレーション（次の節） |
 
-`belongsToMany` の `pivotTable` には、テーブル名の文字列ではなく、`@/db/schema` から export した Drizzle のテーブルオブジェクトを渡します。`foreignPivotKey` と `relatedPivotKey` はどちらも*ピボット側*の列で、それぞれこのモデルと関連モデルを参照します。`parentKey` と `relatedKey` はその参照先のローカルキーで、既定値はどちらも `'id'` です。
+```mermaid
+flowchart LR
+  Users["users<br/>id"]
+  Posts["posts<br/>id, authorId"]
+  Pivot["post_tags（ピボット）<br/>postId, tagId"]
+  Tags["tags<br/>id"]
+
+  Posts -->|"authorId<br/>hasMany / belongsTo"| Users
+  Pivot -->|"postId<br/>foreignPivotKey"| Posts
+  Pivot -->|"tagId<br/>relatedPivotKey"| Tags
+```
+
+矢印は外部キーから、それが参照するキーへ向かいます。キーの引数は、この矢印の両端の列を指定するものです。`hasMany` と `belongsTo` は、同じ矢印を反対側から見ています。`belongsToMany` の `pivotTable` には、テーブル名の文字列ではなく、`@/db/schema` から export した Drizzle のテーブルオブジェクトを渡します。`parentKey` と `relatedKey` はピボットの矢印が指す先のキーで、既定値はどちらも `'id'` です。
 
 ## ポリモーフィックリレーション
 
@@ -184,13 +196,10 @@ await User.newQuery()
 > が親レコードと突き合わせられず、リレーションが空になります。
 
 > [!NOTE]
-> リレーションは親レコードごとに読み込むのではなく、まとめて読み込みます。その
-> ため、コールバックの中の `limit()` は、親ごとではなく結果全体に効きます。
-> `limit()`・`offset()`・`orderBy()` を含むコールバックでは、キーを分けずに 1 本の
-> クエリで読み込みます。含まない場合は、ドライバーのパラメータ数の上限に収まるよう
-> にキーを分けて読み込みます。`belongsToMany` と `hasManyThrough` で分けられるのは、
-> 親のキーではなく関連先のキーです。`morphTo` ではコールバックが対象の型ごとに
-> 実行されるので、参照できるのはすべての対象に共通する列だけです。
+> リレーションは親レコードごとではなく、まとめて読み込みます。そのため、
+> コールバックの中の `limit()` は、親ごとではなく結果全体に効きます。`morphTo`
+> ではコールバックが対象の型ごとに実行されるので、参照できるのはすべての対象に
+> 共通する列だけです。
 
 `belongsToMany` と `hasManyThrough` では、コールバックは**関連先モデル**のクエリに条件を加えます。取得する行を決めるピボットテーブルや中間テーブルの検索には効かないので、関連先モデル自身の列で絞り込んでください。
 

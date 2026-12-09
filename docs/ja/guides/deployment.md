@@ -31,7 +31,7 @@ NODE_ENV=production
 bun install --production
 ```
 
-デプロイの途中でアセットをビルドする環境では開発用の依存も要ることがあるので、その場合は `--production` を外してください。
+これで入るのは実行時の依存だけです。次の手順の `bun run build` は開発用の依存である Vite を使うので、すべての依存を入れた場所（CI のジョブや、[コンテナでのデプロイ例](#コンテナでのデプロイ例)のビルダー段階）でビルドして成果物を運ぶか、ビルドもするホストでは `--production` を付けずに `bun install` を実行してください。
 
 ## 3. フロントエンドアセットをビルド
 
@@ -39,7 +39,7 @@ bun install --production
 NODE_ENV=production bun run build
 ```
 
-雛形のビルドスクリプトは `bunx vite build` と `bunx vite build --ssr` を実行し、`public/assets/.vite/manifest.json` と `public/assets/.vite/ssr-manifest.json` を書き出します。実行時には `src/main.ts` の `autoConfigureInertiaAssets` がこの 2 つを読み、`GUREN_INERTIA_*` を自動で設定します。
+雛形のビルドスクリプトは `bunx vite build` を実行し、クライアントのバンドルとそのマニフェストを `public/assets/` に書き出します。SSR のアプリ（スキャフォールドの既定のモード）では `bunx vite build --ssr` も実行し、サーバー用のバンドルを `.guren/ssr/` に書き出します。実行時には `src/main.ts` の `autoConfigureInertiaAssets` がこれらのマニフェストを読み、`GUREN_INERTIA_*` を自動で設定します。
 
 クライアントのビルドは、`public/assets/` の大きめのファイルの隣に `.br` と `.gz` のコピーも書き出します。`public/` のほかのファイルと一緒にサーバーへ置いてください。アプリがこれを対応するブラウザに返すので、前段に CDN がないサーバーでもスクリプトとスタイルシートを圧縮して送れます。止める方法は[圧縮済みのアセット](./frontend.md#圧縮済みのアセット)を見てください。
 
@@ -65,12 +65,7 @@ bun run start
 
 中身は `NODE_ENV=production bun bin/serve.ts` です。HSTS、セッション Cookie の `Secure` 属性、エラー詳細の非表示、`APP_URL` によるホストの許可リストは、どれも `NODE_ENV=production` のときだけ有効になります。そのため、ホスティング側で `bun bin/serve.ts` を直接起動する場合は、この変数を自分で設定してください。`APP_URL` が localhost 以外のホストを指しているのに `NODE_ENV` が `production` でなければ、`bin/serve.ts` が起動時に警告を出します。
 
-安定して動かすには、このコマンドをプロセスマネージャー（`systemd`, `pm2`, `supervisord` など）やホスティングの起動コマンドから呼び出してください。後ろに `systemd` ユニットの例を載せています。
-
-- 起動時のバナーは、本番では既定で表示されません。代わりに、バインドしたアドレスを示す `[guren] Listening on http://<host>:<port>` の 1 行を出力します。バナーを表示するには `GUREN_DEV_BANNER=1`、明示的に消すには `GUREN_DEV_BANNER=0` を設定します。
-- `NODE_ENV=production` のときは Vite の dev サーバーを起動しません。本番に近い環境で独自の開発フローを回すときは、`GUREN_DEV_VITE=1`（起動）と `GUREN_DEV_VITE=0`（起動しない）で切り替えてください。
-- 本番以外では、ポートが使用中だと次のポートで起動します。`bun run dev` をそのまま使い続けられるようにするためです。`GUREN_STRICT_PORT=1` を設定すると、指定したポートにバインドできないときは `EADDRINUSE` で失敗するようになります。smoke スクリプトや E2E ランナー、CI のように、自分が起動したアプリに接続できたことを確かめたい場面では必ず設定してください。別のポートに移ってしまうと、もともと待ち受けていた別のサーバーを相手にテストが通ってしまいます。
-- HTTP サーバー自体の後始末は最初から組み込まれています。`listen()` は `SIGINT` と `SIGTERM` を受けたときとプロセスの終了時にソケットを閉じます。プロセスマネージャーやコンテナランタイムがサービスを止めるときに送るのも、このシグナルです。一方、スケジューラーやキューワーカー、タイマーを持つストアなど、アプリが動かしているほかのものには、それぞれ停止処理が要ります。書き方は[スケジューリング](./scheduling.md)、[キュー](./queue.md)、[レート制限](./rate-limiting.md) の各ガイドにあります。プロセスの終了ではなくアプリケーションのコードがサーバーを止める時点を決める場合は、[`app.stop()`](./architecture.md#サーバーの停止) を呼んでください。
+安定して動かすには、このコマンドをプロセスマネージャー（`systemd`, `pm2`, `supervisord` など）やホスティングの起動コマンドから呼び出してください。`systemd` のユニットなら次のようになります。
 
 ```ini
 [Unit]
@@ -89,6 +84,13 @@ WantedBy=multi-user.target
 
 systemd を再読み込みしてから、`sudo systemctl enable --now my-app` でサービスを有効にして起動します。
 
+サーバーの起動と停止には、ほかにも次の挙動があります。
+
+- 起動時のバナーは、本番では既定で表示されません。代わりに、バインドしたアドレスを示す `[guren] Listening on http://<host>:<port>` の 1 行を出力します。バナーを表示するには `GUREN_DEV_BANNER=1`、明示的に消すには `GUREN_DEV_BANNER=0` を設定します。
+- `NODE_ENV=production` のときは Vite の dev サーバーを起動しません。本番に近い環境で独自の開発フローを回すときは、`GUREN_DEV_VITE=1`（起動）と `GUREN_DEV_VITE=0`（起動しない）で切り替えてください。
+- 本番以外では、ポートが使用中だと次のポートで起動します。`bun run dev` をそのまま使い続けられるようにするためです。`GUREN_STRICT_PORT=1` を設定すると、指定したポートにバインドできないときは `EADDRINUSE` で失敗するようになります。smoke スクリプトや E2E ランナー、CI のように、自分が起動したアプリに接続できたことを確かめたい場面では必ず設定してください。別のポートに移ってしまうと、もともと待ち受けていた別のサーバーを相手にテストが通ってしまいます。
+- HTTP サーバー自体の後始末は最初から組み込まれています。`listen()` は `SIGINT` と `SIGTERM` を受けたときとプロセスの終了時にソケットを閉じます。プロセスマネージャーやコンテナランタイムがサービスを止めるときに送るのも、このシグナルです。一方、スケジューラーやキューワーカー、タイマーを持つストアなど、アプリが動かしているほかのものには、それぞれ停止処理が要ります。書き方は[スケジューリング](./scheduling.md)、[キュー](./queue.md)、[レート制限](./rate-limiting.md) の各ガイドにあります。プロセスの終了ではなくアプリケーションのコードがサーバーを止める時点を決める場合は、[`app.stop()`](./architecture.md#サーバーの停止) を呼んでください。
+
 ## コンテナでのデプロイ例
 
 Dockerfile は CLI で生成できます。
@@ -106,7 +108,7 @@ docker build -t my-app .
 docker run --env-file .env.prod -p 3333:3333 my-app
 ```
 
-イメージにはクライアント用と SSR 用の両方のバンドルが入っているので、サーバーは最初のリクエストから SSR 済みの HTML をストリームで返せます。設定ファイルやシークレットは、ホスティング環境に合わせてマウントしてください。
+SSR のアプリでは、イメージにクライアント用とサーバー用の両方のバンドルが入るので、サーバーは最初のリクエストから描画済みの HTML を返せます。設定ファイルやシークレットは、ホスティング環境に合わせてマウントしてください。
 
 ## AWS Lambda（サーバーレス）
 
@@ -114,7 +116,6 @@ Guren は AWS Lambda の Node.js ランタイムでも動きます。トラフ�
 
 ```bash
 bunx guren plugin @guren/plugin-lambda
-bun add @guren/plugin-lambda
 ```
 
 CLI は `src/lambda.ts` を生成し、`lambda:build` コマンドを登録します。`src/lambda.ts` の export がそのまま Lambda のハンドラーになります。
@@ -135,7 +136,6 @@ SSR アプリは、公式プラグインを使って Vercel にデプロイで�
 
 ```bash
 bunx guren plugin @guren/plugin-vercel
-bun add @guren/plugin-vercel
 ```
 
 `src/vercel.ts`、`scripts/vercel-build.ts`、`vercel.json` は CLI が生成します。ビルドとデプロイは次のとおりです。
@@ -160,7 +160,6 @@ vercel deploy --prebuilt
 
 ```bash
 bunx guren plugin @guren/plugin-cloudflare
-bun add @guren/plugin-cloudflare
 ```
 
 ```bash
@@ -176,7 +175,6 @@ Workers にはファイルシステムがなく、リクエストの間でメモ
 
 ```bash
 bunx guren plugin @guren/plugin-amplify
-bun add @guren/plugin-amplify
 ```
 
 ```bash
@@ -187,6 +185,7 @@ aws amplifygen3 deploy --prebuilt -e production
 Amplify が受け付けるのは HTTP だけなので、WebSocket、キューのワーカー、スケジュールは別の場所で動かします。データベースは PostgreSQL か MySQL です。クライアントのアドレスは `X-Forwarded-For` で届き、`TRUST_PROXY_HOPS=4` を設定するとログインのスロットルがそこから読みます。`amplify.jsonc`、環境変数、共有する状態、プラットフォームの制限は、**[AWS Amplify デプロイガイド](./amplify.md)**で説明しています。
 
 ## デプロイ後の作業
+- SLO、インシデント対応、バックアップとリストアの訓練の方針は[本番運用ランブック](./operations.md)に従う
 - HTTPS を設定する（Nginx や Caddy などのリバースプロキシ、またはクラウドの機能を使う）
 - ログとモニタリングを整える（Bun は stdout と stderr に出力するので、集約先へ送る）
 - PostgreSQL の自動バックアップを定期実行にする
@@ -197,7 +196,5 @@ Amplify が受け付けるのは HTTP だけなので、WebSocket、キューの
   bunx guren browser:doctor --url https://app.example.com --landmarks-only
   ```
 
-  機能ごとに、ページを描画するルートのうちパスパラメーターのない最初のルートへ GET を送り、HTML の応答に含まれる Inertia のコンポーネントを、アプリのグラフ上でそのルートが描画するページと比べます。ブラウザは使わない HTTP の確認なので、サーバーサイドレンダリングに失敗したページでも、正しいコンポーネントで 200 を返していれば通ります。ミドルウェアがサインインを求めるルートでリダイレクトされた場合は、比べずにユーザーが要ると報告し、どのルートもパラメーターを取る機能は飛ばします。デプロイしたアプリには実行時エラーの収集がないので、`--landmarks-only` はサーバーエラーを数えず、そのことをレポートにも書きます。ブラウザマップはチェックアウトで登録されるルートから作るので、デプロイ先の環境でだけ登録されるルートは確かめられません。終了コードは結果が `pass` のときだけ 0 になります。`pass` の条件は、ブラウザマップが完全で、失敗したランドマークもユーザーが要るランドマークもなく、1 つ以上が通ることです。
+  機能ごとに、パスパラメーターのない最初のページのルートへリクエストを送り、応答に含まれる Inertia のコンポーネントがアプリのグラフの期待するページと一致するかを比べます。ブラウザを使わない HTTP の確認なので、サーバーサイドレンダリングに失敗したページでも通ることがあり、デプロイしたアプリではサーバーエラーも数えません。終了コードは結果が `pass` のときだけ 0 になります。
 - リリースごとの記録は、`guren add review` が書く Deploy ワークフローで残せます。このワークフローは、`GUREN_RELEASE_URL` を設定していればデプロイのあとでこの確認を実行し、リリースに含まれるコミット、プルリクエスト、マイグレーションと一緒に記録します([`release:record`](./change-review.md#releaserecord))。デプロイの前には [`release:check`](./change-review.md#releasecheck) を実行し、prototype の fixture に残ったルートで本番の起動が拒否されるなら、デプロイを止めます。
-
-このチェックリストに沿えば、リリースを毎回同じ手順で再現でき、データベースも安全にマイグレーションしながら、本番のアプリを応答できる状態に保てます。

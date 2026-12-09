@@ -52,7 +52,9 @@ Revise docs/plans/meetups/plan.json from my review with the plan-write skill. Th
 Also add a behaviour for each acceptance warning on the page: unauthenticated for meetups.create and meetups.update, forbidden for meetups.edit, validation for meetups.update. Add a success behaviour for the organizer opening meetups.edit. Keep the meetups.store warning, since any signed-in user may organize a meetup.
 ```
 
-The `plan-write` skill reads your comments and answers from the saved file, edits a copy of the plan outside the repository, then runs `bunx guren plan:revise` with the copy. Without `--feedback`, `plan:revise` applies the review the Dev Center saved and says so: `Applied the review saved in .guren/plans/meetups.feedback.json.` It refuses the copy if it still holds a question you answered, and it records each change with its reason in `docs/plans/meetups/revisions/0001.json`.
+The `plan-write` skill reads your comments and answers from the saved file and edits a copy of the plan outside the repository. It then runs `bunx guren plan:revise` with that copy.
+
+Without `--feedback`, `plan:revise` applies the review the Dev Center saved and prints `Applied the review saved in .guren/plans/meetups.feedback.json.` It refuses a copy that still holds a question you answered. Each change it accepts is recorded with its reason in `docs/plans/meetups/revisions/0001.json`.
 
 **Without an agent:** pass the changes as operations, each with its reason. If you reviewed in the Dev Center, this command applies that review too and prints the same `Applied the review saved in …` line.
 

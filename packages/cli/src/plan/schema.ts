@@ -540,7 +540,13 @@ export const PlanBaselineSchema = z.strictObject({
   contextHash: z.record(z.string(), z.string()),
 })
 
-export const PlanSchema = z.strictObject({ ...draftShape, baseline: PlanBaselineSchema }).superRefine(refinePlan)
+/**
+ * Context stamps a revision of a proposed plan took for the elements it added or renamed (RFC 0040 §5),
+ * beside the baseline it carries unchanged; `judgeFreshness()` reads one ahead of the baseline's entry.
+ */
+export const PlanStampsSchema = z.record(z.string(), z.string())
+
+export const PlanSchema = z.strictObject({ ...draftShape, baseline: PlanBaselineSchema, stamps: PlanStampsSchema.optional() }).superRefine(refinePlan)
 
 export type PlanDraft = z.infer<typeof PlanDraftSchema>
 export type Plan = z.infer<typeof PlanSchema>
@@ -687,6 +693,11 @@ export function hasBaseline(document: unknown): document is Plan {
 /** A document carrying a `baseline` is held to `PlanSchema`, so a malformed baseline is reported rather than dropped. */
 export function planSchemaFor(document: unknown): typeof PlanSchema | typeof PlanDraftSchema {
   return hasBaseline(document) ? PlanSchema : PlanDraftSchema
+}
+
+/** A draft's, and a plan's with none, are `{}`. */
+export function planStamps(plan: PlanDraft | Plan): Record<string, string> {
+  return hasBaseline(plan) ? (plan.stamps ?? {}) : {}
 }
 
 /** A draft's is `null`, which canonicalizes where `undefined` would throw. */

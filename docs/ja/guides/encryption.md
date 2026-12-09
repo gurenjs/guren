@@ -1,6 +1,6 @@
 # 暗号化とハッシュ
 
-Guren には、データを暗号化するユーティリティと、パスワードを安全にハッシュ化するユーティリティが入っています。
+このページでは、アプリのキーによるデータの暗号化と、パスワードのハッシュ化を説明します。
 
 ## APP_KEY
 
@@ -39,7 +39,18 @@ APP_PREVIOUS_KEYS=base64:<古いキー>
 
 ### セットアップ
 
-32 バイトのキーを渡して Encrypter を作ります。
+ふつうはアプリのキーで暗号化します。`EncryptionServiceProvider` を `createApp({ providers })` に加え（`createApp()` は自動では登録しません）、`encrypt()` と `decrypt()` を呼びます。どちらも `APP_KEY` から導出したキーを使い、復号に失敗すると `APP_PREVIOUS_KEYS` のキーでも試します。
+
+```typescript
+import { encrypt, decrypt } from '@guren/core'
+
+const payload = encrypt({ userId: 1 })
+const data = decrypt<{ userId: number }>(payload)
+```
+
+コントローラー、ジョブ、コマンドの中では、`this.make('encrypter')` で同じ `Encrypter` を取り出せます。
+
+自分で用意したキーで暗号化したい場合は、32 バイトのキーを渡して `Encrypter` を作ります。`generateKey()` が返すのは新しいランダムなキーで、`APP_KEY` ではありません。
 
 ```typescript
 import { Encrypter, generateKey } from '@guren/core'
@@ -92,7 +103,7 @@ const key = generateKey()
 const currentKey = encrypter.getKey()
 ```
 
-暗号化キーは環境変数に入れ、安全に管理してください。
+`encrypt()` は環境変数の `APP_KEY` を読みます。`APP_KEY` も自分で用意したキーも、バージョン管理には入れないでください。
 
 ```bash
 # .env
@@ -127,7 +138,8 @@ Bun は `node:crypto` を実装しているので、`NodeHasher` もどちらの
 
 アプリケーションではハッシャーを直接構築せず、`createApp({ auth: { hasher } })` で 1 回だけ選びます（[認証](./authentication.md#パスワードハッシャー)を参照）。
 
-> `Argon2Hasher` は 2.23.0 まで `ScryptHasher` という名前でした。実際に書き込む形式は scrypt ではないため、名前を変えています。旧名も同じクラスを指しますが、非推奨です。
+> [!NOTE]
+> `ScryptHasher` は `Argon2Hasher` の非推奨の別名です。
 
 2 つの形式には互換性がありません。`$scrypt$` のハッシュはどの環境でも検証できますが、Argon2id のハッシュは `Bun.password` がある環境でしか検証できません。そのため `Hash` は scrypt で書き込み、もう一方の形式のハッシュを見つけると `needsRehash()` で知らせます。
 
