@@ -119,10 +119,11 @@ describe('guren add review', () => {
 
   test('should give the evidence step a key made for the run, since the tests boot the app and .env is not committed', () => {
     const workflow = reviewFileEntries().find((entry) => entry.path === '.github/workflows/change.yml')!.contents
-    const key = workflow.indexOf('run: echo "APP_KEY=base64:$(openssl rand -base64 32)" >> "$GITHUB_ENV"')
+    const steps = (Bun.YAML.parse(workflow) as { jobs: Record<string, { steps: Array<{ name?: string; run?: string }> }> }).jobs.change!.steps
+    const key = steps.findIndex((step) => step.run?.trim() === 'echo "APP_KEY=base64:$(openssl rand -base64 32)" >> "$GITHUB_ENV"')
 
-    expect(key).toBeGreaterThan(0)
-    expect(key).toBeLessThan(workflow.indexOf('- name: Change evidence'))
+    expect(key).toBeGreaterThan(-1)
+    expect(key).toBeLessThan(steps.findIndex((step) => step.name === 'Change evidence'))
   })
 
   test('should check out the head with its history, and keep the summary and the record past a failed gate', async () => {
