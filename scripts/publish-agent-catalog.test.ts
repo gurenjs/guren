@@ -17,6 +17,12 @@ import { repoRoot } from './workspace-packages.ts'
 
 const script = join(repoRoot, 'scripts', 'publish-agent-catalog.ts')
 
+/**
+ * For a case that publishes more than once: each publish is a child bun that renders
+ * and audits the whole catalog, seconds apiece, against bun:test's 5 s default.
+ */
+const SEVERAL_PUBLISHES_MS = 30_000
+
 /** Sorted as `git ls-files` lists the paths it is compared with. */
 const renderedPaths = async () => (await renderCatalog()).map((f) => f.path).sort()
 
@@ -73,7 +79,6 @@ function git(cwd: string, ...args: string[]): string {
   return proc.stdout.toString().trim()
 }
 
-let bare: string
 let scratch: string
 /**
  * The global git configuration the *child* runs see: `HERMETIC` cannot reach
@@ -84,7 +89,10 @@ let scratch: string
  */
 let childGitConfig: string
 
-/** A bare repo with one placeholder commit on main, like the real one had. */
+/**
+ * A bare repo with one placeholder commit on main, like the real one had. One per
+ * case: a remote two cases share makes each depend on which ran before it.
+ */
 async function seedRemote(name: string): Promise<string> {
   const remote = join(scratch, name)
   git(scratch, 'init', '--quiet', '--bare', '--initial-branch=main', remote)
@@ -98,14 +106,32 @@ async function seedRemote(name: string): Promise<string> {
   return remote
 }
 
+/** A seeded remote the checkout's own version is already published to. */
+async function publishedRemote(name: string): Promise<string> {
+  const remote = await seedRemote(name)
+  const first = run(remote)
+  if (first.code !== 0) throw new Error(`Could not publish to ${name} to set the case up:\n${first.out}`)
+  return remote
+}
+
+/**
+ * `GUREN_CATALOG_VERSION_OVERRIDE` as this process was started with it, put back in
+ * `afterAll`. Unset while the file runs: the child publishes inherit it, and
+ * `renderCatalog()` and `diffPublished()` read it in this process, so a case that
+ * passes none would otherwise be about a version the checkout does not have.
+ */
+let ambientVersionOverride: string | undefined
+
 beforeAll(async () => {
+  ambientVersionOverride = process.env.GUREN_CATALOG_VERSION_OVERRIDE
+  delete process.env.GUREN_CATALOG_VERSION_OVERRIDE
   scratch = await mkdtemp(join(tmpdir(), 'guren-publish-test-'))
   childGitConfig = join(scratch, 'child-gitconfig')
   await Bun.write(childGitConfig, '[commit]\n\tgpgsign = false\n')
-  bare = await seedRemote('agent-skills.git')
 })
 
 afterAll(async () => {
+  if (ambientVersionOverride !== undefined) process.env.GUREN_CATALOG_VERSION_OVERRIDE = ambientVersionOverride
   await rm(scratch, { recursive: true, force: true })
 })
 
@@ -137,28 +163,30 @@ describe('isPublishRepo', () => {
 })
 
 describe('publish-agent-catalog', () => {
-  it('refuses to publish when claude plugin validate could not run', () => {
+  it('refuses to publish when claude plugin validate could not run', async () => {
     // A PATH with no `claude` on it. Publish is the last gate before users, so an
     // unavailable validator refuses rather than warns; only --skip-validate (which
     // every other test here passes) overrides that.
-    const result = spawnPublish(bare, { PATH: '/usr/bin:/bin' }, ['--yes'])
+    const remote = await seedRemote('unvalidated.git')
+    const result = spawnPublish(remote, { PATH: '/usr/bin:/bin' }, ['--yes'])
     expect(result.code).toBe(1)
     expect(result.out).toContain('claude plugin validate could not run')
     expect(result.out).toContain('--skip-validate')
     // it refused before cloning: the remote is still just the seed commit
     const check = join(scratch, 'check-refused')
-    git(scratch, 'clone', '--quiet', bare, check)
+    git(scratch, 'clone', '--quiet', remote, check)
     expect(git(check, 'rev-list', '--count', 'main')).toBe('1')
   })
 
   it('first publish replaces the tracked tree and pushes a fast-forward commit', async () => {
-    const result = run(bare)
+    const remote = await seedRemote('first.git')
+    const result = run(remote)
     expect(result.code).toBe(0)
     expect(result.out).toContain('Publishing @guren/cli')
     expect(result.out).toContain('Published:')
 
     const check = join(scratch, 'check1')
-    git(scratch, 'clone', '--quiet', bare, check)
+    git(scratch, 'clone', '--quiet', remote, check)
     const files = git(check, 'ls-files').split('\n').sort()
     expect(files).toContain('plugins/guren/plugin.json')
     expect(files).toContain('plugins/guren/skills/guren-new-app/SKILL.md')
@@ -168,15 +196,20 @@ describe('publish-agent-catalog', () => {
     // history is linear: seed + publish, no force
     expect(git(check, 'rev-list', '--count', 'main')).toBe('2')
     expect(git(check, 'log', '-1', '--format=%s')).toMatch(/^Publish @guren\/cli \d/u)
+    // the checkout's version, whatever override this process was started with
+    const manifest = JSON.parse(await Bun.file(join(check, 'plugins/guren/plugin.json')).text())
+    const cli = JSON.parse(await Bun.file(join(repoRoot, 'packages/cli/package.json')).text())
+    expect(manifest.version).toBe(cli.version)
   })
 
   it('the drift check is green right after a publish and reports drift against a stale remote', async () => {
-    // right after the first publish above, published == rendered
-    const fresh = await diffPublished(bare)
+    // right after a publish, published == rendered
+    const remote = await publishedRemote('drift-check.git')
+    const fresh = await diffPublished(remote)
     expect(fresh.code).toBe(0)
     // and against a remote that only has the seed, every file is missing
     const stale = join(scratch, 'stale.git')
-    git(scratch, 'clone', '--quiet', '--bare', bare, stale)
+    git(scratch, 'clone', '--quiet', '--bare', remote, stale)
     git(stale, 'update-ref', 'refs/heads/main', 'main~1')
     const drift = await diffPublished(stale)
     expect(drift.code).toBe(1)
@@ -185,18 +218,19 @@ describe('publish-agent-catalog', () => {
     // an unreachable remote is neither pass nor fail
     const gone = await diffPublished(join(scratch, 'does-not-exist.git'))
     expect(gone.code).toBe(2)
-  })
+  }, SEVERAL_PUBLISHES_MS)
 
   it('a second, higher version publishes over the populated tree without nesting directories', async () => {
     // `cp -R plugins clone/plugins` nests into clone/plugins/plugins/ once the
     // destination exists, which it does on every publish after the first
-    const result = run(bare, { GUREN_CATALOG_VERSION_OVERRIDE: '99.0.0' })
+    const remote = await publishedRemote('second-version.git')
+    const result = run(remote, { GUREN_CATALOG_VERSION_OVERRIDE: '99.0.0' })
     expect(result.code).toBe(0)
     expect(result.out).toContain('Publishing @guren/cli 99.0.0')
     expect(result.out).toContain('Published:')
 
     const check = join(scratch, 'check-v2')
-    git(scratch, 'clone', '--quiet', bare, check)
+    git(scratch, 'clone', '--quiet', remote, check)
     const files = git(check, 'ls-files').split('\n').sort()
     expect(files.filter((f) => f.startsWith('plugins/plugins/'))).toEqual([])
     expect(files.filter((f) => f.startsWith('.claude-plugin/.claude-plugin/'))).toEqual([])
@@ -206,60 +240,80 @@ describe('publish-agent-catalog', () => {
     // exactly the rendered set, nothing extra
     expect(files).toEqual(await renderedPaths())
     expect(git(check, 'rev-list', '--count', 'main')).toBe('3')
+  }, SEVERAL_PUBLISHES_MS)
 
-    // and publish the real version back on top so later tests see it
-    const back = run(bare)
-    expect(back.code).toBe(0)
-  })
+  it('publishes a file at a path the published tree holds as a directory', async () => {
+    // Removing the tracked files leaves `LICENSE/third-party/` behind as empty
+    // directories, and writing the rendered `LICENSE` onto one fails with EISDIR
+    const remote = await publishedRemote('dir-to-file.git')
+    const edit = join(scratch, 'dir-to-file-edit')
+    git(scratch, 'clone', '--quiet', remote, edit)
+    git(edit, 'rm', '--quiet', 'LICENSE')
+    await Bun.write(join(edit, 'LICENSE', 'third-party', 'NOTICE.txt'), 'a directory where the catalog renders a file\n')
+    git(edit, 'add', '-A')
+    git(edit, 'commit', '--quiet', '-m', 'LICENSE becomes a directory')
+    git(edit, 'push', '--quiet', 'origin', 'main')
+
+    const result = run(remote)
+    expect(result.out).not.toContain('EISDIR')
+    expect(result.code).toBe(0)
+    // not the no-op path: the hand edit reached the remote and was replaced
+    expect(result.out).toContain('Published:')
+
+    const check = join(scratch, 'check-dir-to-file')
+    git(scratch, 'clone', '--quiet', remote, check)
+    const files = git(check, 'ls-files').split('\n').sort()
+    expect(files).toEqual(await renderedPaths())
+    expect(await Bun.file(join(check, 'LICENSE')).text()).toBe(await Bun.file(join(repoRoot, 'LICENSE')).text())
+  }, SEVERAL_PUBLISHES_MS)
 
   it('same version, different content republishes (a LICENSE or wording change), with a warning', async () => {
     // simulate a drifted publish: overwrite one published file, keep the version
+    const remote = await publishedRemote('same-version-drift.git')
     const drift = join(scratch, 'drift')
-    git(scratch, 'clone', '--quiet', bare, drift)
+    git(scratch, 'clone', '--quiet', remote, drift)
     await Bun.write(join(drift, 'README.md'), 'someone hand-edited this\n')
     git(drift, 'commit', '--quiet', '-am', 'hand edit')
     git(drift, 'push', '--quiet', 'origin', 'main')
 
     // byte-only drift, the same-version case the drift job exists for: every
     // path is present and one file's contents differ
-    const byteDrift = await diffPublished(bare)
+    const byteDrift = await diffPublished(remote)
     expect(byteDrift.code).toBe(1)
     expect(byteDrift.report).toContain('differs: README.md')
     expect(byteDrift.report).not.toContain('missing in published')
 
-    const result = run(bare)
+    const result = run(remote)
     expect(result.code).toBe(0)
     expect(result.out).toContain('already published but the tree differs; republishing')
     expect(result.out).toContain('Published:')
     const check = join(scratch, 'check-drift')
-    git(scratch, 'clone', '--quiet', bare, check)
+    git(scratch, 'clone', '--quiet', remote, check)
     expect(await Bun.file(join(check, 'README.md')).text()).not.toContain('hand-edited')
-  })
+  }, SEVERAL_PUBLISHES_MS)
 
-  it('a re-run on the same version is a no-op success, not a failure', () => {
-    const result = run(bare)
+  it('a re-run on the same version is a no-op success, not a failure', async () => {
+    const remote = await publishedRemote('rerun.git')
+    const check = join(scratch, 'check2')
+    git(scratch, 'clone', '--quiet', remote, check)
+    const before = git(check, 'rev-list', '--count', 'main')
+    expect(before).toBe('2')
+
+    const result = run(remote)
     expect(result.code).toBe(0)
     expect(result.out).toContain('byte-identical to what is published; nothing to do')
     expect(result.out).not.toContain('Published:')
-    const check = join(scratch, 'check2')
-    git(scratch, 'clone', '--quiet', bare, check)
-    const before = git(check, 'rev-list', '--count', 'main')
-    run(bare)
     const check2 = join(scratch, 'check2b')
-    git(scratch, 'clone', '--quiet', bare, check2)
+    git(scratch, 'clone', '--quiet', remote, check2)
     expect(git(check2, 'rev-list', '--count', 'main')).toBe(before)
-  })
+  }, SEVERAL_PUBLISHES_MS)
 
   it('--dry-run against a stale remote shows the diff and pushes nothing', async () => {
-    // rewind the remote all the way to the seed commit so there is a full
-    // publish's worth of diff to show
-    const rewind = join(scratch, 'rewind')
-    git(scratch, 'clone', '--quiet', bare, rewind)
-    const seedSha = git(rewind, 'rev-list', '--max-parents=0', 'main')
-    git(rewind, 'reset', '--quiet', '--hard', seedSha)
-    git(rewind, 'push', '--quiet', '--force', 'origin', 'main')
+    // a remote holding only the seed commit, so there is a full publish's worth
+    // of diff to show
+    const remote = await seedRemote('dry-run.git')
 
-    const result = run(bare, {}, '--dry-run')
+    const result = run(remote, {}, '--dry-run')
     expect(result.code).toBe(0)
     expect(result.out).toContain('--dry-run: not committing or pushing.')
     expect(result.out).toMatch(/\d+ files? changed/u)
@@ -268,7 +322,7 @@ describe('publish-agent-catalog', () => {
     // text of a same-version wording change actually says
     expect(result.out).toMatch(/^\+.*guren/mu)
     const check = join(scratch, 'check3')
-    git(scratch, 'clone', '--quiet', bare, check)
+    git(scratch, 'clone', '--quiet', remote, check)
     expect(git(check, 'rev-list', '--count', 'main')).toBe('1')
   })
 
