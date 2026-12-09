@@ -10,8 +10,7 @@
 
 import { MODELS_DIR, SIDE_EFFECT_DIRS } from '../discovery'
 import { collectionSlug } from '../inflect'
-import { COLUMN_RECORD_TYPES, quoteString } from '../schema-columns'
-import type { SchemaDialect } from '../schema-parser'
+import { quoteString } from '../schema-columns'
 import { escapeTemplateLiteral, importSpecifier, isBindingName, PATH_PARAM_PATTERN, quoteObjectKey } from '../utils'
 import { alreadyHoldingIds, bracketedTokens, isAcceptanceId, SKELETON_BOOT_FAILED } from './acceptance-status'
 import { rowsArgument } from './behaviour-requests'
@@ -20,6 +19,8 @@ import { EXPECTABLE_SIDE_EFFECTS, fakedKinds, fakedUpstream } from './expected-s
 import type { PlanScaffoldFile } from './scaffold'
 import type { PlanScaffoldUnwritten } from './scaffold-http'
 import type { PlanAcceptance, PlanColumn, PlanDraft, PlanModel, PlanRoute, PlanSeedRow, PlanSideEffect } from './schema'
+import type { SeedModelFacts } from './seed-attributes'
+import type { SeedLiteral } from './seed-literals'
 import { seedRowText } from './seed-rows'
 import { planCommandPlacements, type PlanDerivedStep, type PlanDerivedTask, type PlanTaskDerivation } from './tasks'
 
@@ -32,10 +33,8 @@ export interface PlanTestsApp {
   sideEffectFiles?: Readonly<Record<string, string>>
   /** The app-relative file exporting the console kernel by the name `kernel` (`src/console.ts`), when there is one. */
   consoleEntry?: string
-  /** The attributes an insert of each seeded model needs, by model id (`seedRequiredColumns()`); a model absent here needs none the scaffold knows of. */
-  seedRequired?: Readonly<Record<string, readonly string[]>>
-  /** The root schema's dialect, which decides whether a `date` column reads back as a `Date` (RFC 0048 §3). */
-  dialect?: SchemaDialect
+  /** What a seeded row of each root model is written from, by model id (`seedModelFacts()`); a row of a model absent here is a `given()` call. */
+  seedModels?: Readonly<Record<string, SeedModelFacts>>
 }
 
 export interface PlanTestsOutput {
@@ -315,11 +314,11 @@ class TestsEmitter {
     }
   }
 
-  /** A seeded value as the literal its column reads back as: a `Date` for a time the model types as one, the JSON literal otherwise. */
-  private seedLiteral(model: PlanModel, name: string, value: unknown): string {
-    const column = model.columns.find((candidate) => candidate.name === name)
-    const record = column === undefined ? undefined : COLUMN_RECORD_TYPES[this.app.dialect ?? 'pg'][column.type]
-    return record === 'Date' && typeof value === 'string' ? `new Date(${quoteString(value)})` : literal(value)
+  /** A seeded value as the literal its attribute takes, a `Date` from a time's text; `undefined` when the value is no such literal or the type did not read. */
+  private seedLiteral(kind: SeedLiteral | undefined, value: unknown): string | undefined {
+    if (value === null || kind === 'json') return literal(value)
+    if (kind === 'Date') return typeof value === 'string' && !Number.isNaN(Date.parse(value)) ? `new Date(${quoteString(value)})` : undefined
+    return kind !== undefined && typeof value === kind ? literal(value) : undefined
   }
 
   /**
@@ -343,21 +342,27 @@ class TestsEmitter {
     const model = this.plan.models.find((candidate) => candidate.id === row.model)
     if (model === undefined || model.module !== undefined || FILE_NAMES.has(model.name)) return undefined
     const file = this.app.modelFiles[model.name]
-    if (file === undefined || (row.refs ?? []).some((ref) => !variables.has(ref.row))) return undefined
+    const facts = this.app.seedModels?.[model.id]
+    if (file === undefined || facts === undefined || (row.refs ?? []).some((ref) => !variables.has(ref.row))) return undefined
     this.models.set(model.name, file)
-    const entries = [
-      ...(row.values ?? []).map((value) => `${quoteObjectKey(value.name)}: ${this.seedLiteral(model, value.name, parseJson(value.json))}`),
-      ...(row.refs ?? []).map((ref) => `${quoteObjectKey(ref.name)}: ${variables.get(ref.row)}${memberAccess(ref.column ?? 'id')}`),
-    ]
-    const set = new Set([...(row.values ?? []).map((value) => value.name), ...(row.refs ?? []).map((ref) => ref.name)])
-    for (const name of this.app.seedRequired?.[model.id] ?? []) {
-      if (set.has(name)) continue
+    const entries: string[] = []
+    const leave = (name: string, reason: string): void => {
       const detail = `seed ${row.as}.${name}`
-      const reason = `the seed gives ${model.name}.${name} no value, and an insert needs one`
       this.unwritten.push({ element: behaviour.id, detail, reason })
       this.usesUnwritten = true
       this.placeholder = true
       entries.push(`${quoteObjectKey(name)}: unwritten(${quoteString(prose(`${detail}: ${reason}`))})`)
+    }
+    for (const value of row.values ?? []) {
+      const kind = facts.literals[value.name]
+      const written = this.seedLiteral(kind, parseJson(value.json))
+      if (written !== undefined) entries.push(`${quoteObjectKey(value.name)}: ${written}`)
+      else leave(value.name, kind === undefined ? `the type ${model.name}.${value.name} reads back as did not read, so ${value.json} is not written` : `${value.json} is no literal of the ${kind} ${model.name}.${value.name} reads back as`)
+    }
+    for (const ref of row.refs ?? []) entries.push(`${quoteObjectKey(ref.name)}: ${variables.get(ref.row)}${memberAccess(ref.column ?? 'id')}`)
+    const set = new Set([...(row.values ?? []).map((value) => value.name), ...(row.refs ?? []).map((ref) => ref.name)])
+    for (const name of facts.required) {
+      if (!set.has(name)) leave(name, `the seed gives ${model.name}.${name} no value, and an insert needs one`)
     }
     return `${model.name}.forceCreate(${entries.length === 0 ? '{}' : `{ ${entries.join(', ')} }`})`
   }
@@ -694,7 +699,7 @@ export function planMayPassNow(
   plan: PlanDraft,
   derivation: PlanTaskDerivation,
   rootModels: Iterable<string>,
-  seedRequired?: PlanTestsApp['seedRequired'],
+  seedModels?: PlanTestsApp['seedModels'],
 ): PlanMayPassNow[] {
   const present = new Set(rootModels)
   const models = plan.models.filter((model) => !model.module)
@@ -717,7 +722,7 @@ export function planMayPassNow(
         const [kind, name] = entry.split(':') as [PlanSideEffect['kind'], string]
         return [entry, `${SIDE_EFFECT_DIRS[kind]}/${name}.ts`]
       }))
-      const { emitter } = writeTests(plan, derivation, task, step, planTestsFilePath('plan', task), { entry: 'src/app.ts', modelFiles, sideEffectFiles, consoleEntry: 'src/console.ts', ...(seedRequired ? { seedRequired } : {}) })
+      const { emitter } = writeTests(plan, derivation, task, step, planTestsFilePath('plan', task), { entry: 'src/app.ts', modelFiles, sideEffectFiles, consoleEntry: 'src/console.ts', ...(seedModels ? { seedModels } : {}) })
       found.push(...emitter.mayPassNow.map(({ id, because }) => ({ id, step: step.id, because })))
     }
     for (const model of models.filter((candidate) => owned(task, candidate.id))) {

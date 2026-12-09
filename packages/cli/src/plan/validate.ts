@@ -41,7 +41,7 @@ import { isRawEnvKey } from '@guren/server'
 import { envEntryProblem } from '../plugin-manifest'
 import { policyProviderName } from './scaffold-http'
 import { planMayPassNow, routeAnswersBefore } from './scaffold-tests'
-import { seedAttributes, seedRequiredColumns } from './seed-attributes'
+import { seedAttributes, seedModelFacts } from './seed-attributes'
 import { derivePlanTasks, modelNamed, planCommandTasks, type PlanTaskDerivation } from './tasks'
 import {
   findDuplicatePlanIds,
@@ -2169,7 +2169,7 @@ function checkRedRuns(plan: PlanDraft, app: PlanAppState, results: PlanCheckResu
   const routes = new Map(plan.routes.map((route) => [route.id, route]))
   const actions = new Map(plan.controllers.flatMap((controller) => controller.actions.map((action) => [action.id, action] as const)))
 
-  for (const { id, step, because } of planMayPassNow(plan, derivation, rootModels, seedRequiredColumns(plan, app.tables))) {
+  for (const { id, step, because } of planMayPassNow(plan, derivation, rootModels, seedModelFacts(plan, app.tables))) {
     const name = routes.get(because.route)?.name ?? because.route
     const exists = because.kind === 'exists'
     const answers = exists ? `"${name}" exists already (${because.change})` : `${because.task} mounts "${name}" before this behaviour's tests step`

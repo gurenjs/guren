@@ -447,6 +447,29 @@ describe('plan:scaffold on a tests step', () => {
     expect(checkTypes(files, { ...options, types: ['bun-types', 'node'] })).toEqual([])
   }, TSC_TIMEOUT)
 
+  test('should write seeded rows that typecheck: a reference, a time as a Date and an unwritten() value', async () => {
+    const document = guestIndexPlan() as Json & { planVersion: number; tasks: Array<{ acceptance: Json[] }> }
+    document.planVersion = 7
+    document.tasks[0]!.acceptance[0]!.seed = [
+      { as: 'post', model: 'model.post', values: [{ name: 'title', json: '"First"' }] },
+      { as: 'note', model: 'model.comment', values: [{ name: 'body', json: '"Hello"' }, { name: 'createdAt', json: '"2099-03-01T00:00:00.000Z"' }], refs: [{ name: 'postId', row: 'post' }] },
+    ]
+    const { dir, report } = await scaffolded('typecheck-seeded', { document: approvedAgainst(document) })
+    expect(report.created).toEqual([TEST_FILE])
+    const contents = await readFile(join(dir, TEST_FILE), 'utf8')
+    expect(contents).toContain("const post = await Post.forceCreate({ title: 'First', body: unwritten('seed post.body: the seed gives Post.body no value, and an insert needs one') })")
+    expect(contents).toContain("const note = await Comment.forceCreate({ body: 'Hello', createdAt: new Date('2099-03-01T00:00:00.000Z'), postId: post.id })")
+    const files = [TEST_FILE, 'src/app.ts', 'routes/web.ts', 'db/schema.ts', 'app/Models/Comment.ts', 'app/Models/Post.ts'].map((file) => join(dir, file))
+    const options = templateCompilerOptions({
+      '@/*': [join(dir, '*')],
+      '@guren/testing': [TESTING_TYPES],
+      zod: [WORKSPACE_ZOD],
+      'drizzle-orm': [WORKSPACE_DRIZZLE],
+      'drizzle-orm/*': [join(WORKSPACE_DRIZZLE, '*')],
+    })
+    expect(checkTypes(files, { ...options, types: ['bun-types', 'node'] })).toEqual([])
+  }, TSC_TIMEOUT)
+
   describe('through plan:verify on the scaffolded, unmounted application', () => {
     test('should verify the tests step: every case runs and fails, none skipped', async () => {
       const { dir, plan, report } = await scaffolded('verify')

@@ -31,7 +31,7 @@ import { readModelGraph } from '../application-graph-models'
 import { readModelSources } from '../model-source-reading'
 import { readPageGraph } from '../application-graph-pages'
 import { readPageSources, type PageSourceReading } from '../page-source-reading'
-import { parseSchemaTables, schemaPathFor } from '../schema-parser'
+import { parseSchemaTables, schemaPathFor, type SchemaDialect } from '../schema-parser'
 import { isConfirmedApiOnlyApp } from '../app-surface'
 import { readRoutesFileGraph } from '../application-graph-routes'
 import { loadPlanAppDetail, type PlanAppDetail, type PlanAppValidatorExports } from './app-detail'
@@ -41,6 +41,7 @@ import { loadPlanImpactSources } from './impact-sources'
 import { ParseCache } from '../parse-cache'
 import { readSourceClassIdentities } from '../source-class-identities'
 import { isUnreadable, type PlanAppUnreadable } from './unreadable'
+import { schemaColumnLiteral, type SeedLiteral } from './seed-literals'
 import { readEnvDeclarations } from '../env-declarations'
 import { readNavigationEntries } from '../navigation-file'
 import { readAppConsoleCommands, unnamedCommandReason, type AppConsoleCommands } from '../console-commands'
@@ -88,6 +89,10 @@ export interface PlanAppTable {
   required?: string[]
   /** Set when a column went unreported or its options were not read, so an absent name is unconfirmed. */
   opaqueColumns?: true
+  /** The factory's dialect. */
+  dialect?: SchemaDialect
+  /** The literal each column whose builder and mode read takes, by property name (`schemaColumnLiteral()`), which a seeded value is written as. */
+  literals?: Record<string, SeedLiteral>
 }
 
 /** The table `name` means in one app root: a plan names a table by identifier or SQL name alike. */
@@ -419,11 +424,15 @@ async function tableSection(cwd: string, roots: ReadonlyArray<AppRoot>): Promise
       ...table.constraints.filter((constraint) => constraint.kind === 'primaryKey').flatMap((constraint) => constraint.columns),
     ])
     // SQLite's sole integer primary key is the rowid; elsewhere an integer key needs serial, identity or auto-increment, which insertValue marks.
-    const rowid = table.dialect === 'sqlite' && keys.size === 1 ? table.columns.find((column) => keys.has(column.name) && (column.type === 'integer' || column.type === 'int'))?.name : undefined
+    const rowid = table.dialect === 'sqlite' && keys.size === 1 ? table.columns.find((column) => keys.has(column.name) && ['integer', 'int'].includes(column.builder ?? column.type ?? ''))?.name : undefined
     const required = table.columns
       .filter((column) => (column.notNull || keys.has(column.name)) && column.default === undefined && column.runtimeDefault === undefined && !column.insertValue)
       .filter((column) => !column.opaqueBuilder && column.name !== rowid)
       .map((column) => column.name)
+    const literals = Object.fromEntries(table.columns.flatMap((column) => {
+      const literal = schemaColumnLiteral(table.dialect, column)
+      return literal === undefined ? [] : [[column.name, literal] as const]
+    }))
     return {
       identifier: table.identifier,
       tableName: table.tableName,
@@ -431,6 +440,8 @@ async function tableSection(cwd: string, roots: ReadonlyArray<AppRoot>): Promise
       columns: table.columns.map((column) => column.name),
       ...(required.length > 0 ? { required } : {}),
       ...(opaque ? { opaqueColumns: true as const } : {}),
+      dialect: table.dialect,
+      literals,
     }
   })
 }

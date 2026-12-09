@@ -350,11 +350,15 @@ describe('plan:rows-missing with a seed', () => {
 
 describe('the tests skeleton of a seeded behaviour', () => {
   const MODEL_FILES = { Comment: 'app/Models/Comment.ts', Post: 'app/Models/Post.ts' }
+  const FACTS = {
+    'model.post': { required: [], literals: { title: 'string' } },
+    'model.comment': { required: [], literals: { body: 'string', createdAt: 'Date' } },
+  } as const
   const skeleton = (input: Record<string, unknown>, app: Partial<PlanTestsApp> = {}, id = 'AC-comments-1') => {
     const plan = parse(input)
     const derivation = derivePlanTasks(plan)
     const found = listPlanSteps(derivation).find(({ step }) => step.kind === 'tests' && step.acceptanceIds.includes(id))!
-    return emitPlanTests(plan, derivation, found.task, found.step, { slug: 'comments', planFile: 'comments.plan.json' }, { entry: 'src/app.ts', modelFiles: MODEL_FILES, ...app })
+    return emitPlanTests(plan, derivation, found.task, found.step, { slug: 'comments', planFile: 'comments.plan.json' }, { entry: 'src/app.ts', modelFiles: MODEL_FILES, seedModels: FACTS, ...app })
   }
 
   test('should insert each seeded row through its model in the listed order, a reference read from the earlier row', () => {
@@ -375,7 +379,7 @@ describe('the tests skeleton of a seeded behaviour', () => {
   })
 
   test('should leave an attribute the insert needs and the seed leaves out to an unwritten() value', () => {
-    const output = skeleton(document(7), { seedRequired: { 'model.post': ['title', 'slug'] } })
+    const output = skeleton(document(7), { seedModels: { ...FACTS, 'model.post': { required: ['title', 'slug'], literals: { title: 'string' } } } })
     expect(output.file.contents).toContain("const post = await Post.forceCreate({ title: 'First', slug: unwritten('seed post.slug: the seed gives Post.slug no value, and an insert needs one') })")
     expect(output.file.contents).toContain('function unwritten(expectation: string): never {')
     expect(output.unwritten).toEqual([{ element: 'AC-comments-1', detail: 'seed post.slug', reason: 'the seed gives Post.slug no value, and an insert needs one' }])
@@ -387,6 +391,19 @@ describe('the tests skeleton of a seeded behaviour', () => {
     expect(signedIn).toContain('await client(note)')
     expect(signedIn).not.toContain('the actor:')
     expect(skeleton(document(7)).file.contents).toContain("const actor = given<object>('the actor: user')")
+  })
+
+  test('should leave a value whose type did not read, or that is no literal of it, to an unwritten() value', () => {
+    const post = { ...POST, values: [value('title', '42'), value('subtitle', '"x"')] }
+    const output = skeleton(document(7, [post]))
+    expect(output.file.contents).toContain("const post = await Post.forceCreate({ title: unwritten('seed post.title: 42 is no literal of the string Post.title reads back as'), subtitle: unwritten('seed post.subtitle: the type Post.subtitle reads back as did not read, so \"x\" is not written') })")
+    expect(output.unwritten.map((entry) => entry.detail)).toEqual(['seed post.title', 'seed post.subtitle'])
+  })
+
+  test('should give a row of a model whose attributes did not read to a given() call', () => {
+    const contents = skeleton(document(7), { seedModels: { 'model.comment': FACTS['model.comment'] } }).file.contents
+    expect(contents).toContain("const post = given<Record<string, never>>('the model.post row \"post\" with title = \"First\"')")
+    expect(contents).toContain("const note = await Comment.forceCreate({ body: 'Hello', postId: post.id })")
   })
 
   test('should give a row whose model the root lacks to a given() call, and rename a row named as the file names a variable', () => {
@@ -403,7 +420,8 @@ describe('the tests skeleton of a seeded behaviour', () => {
     })
     const plan = parse(input)
     const derivation = derivePlanTasks(plan)
-    expect(planMayPassNow(plan, derivation, ['Post', 'Comment']).map((entry) => entry.id)).toContain('AC-comments-1')
-    expect(planMayPassNow(plan, derivation, ['Post', 'Comment'], { 'model.post': ['slug'] }).map((entry) => entry.id)).not.toContain('AC-comments-1')
+    expect(planMayPassNow(plan, derivation, ['Post', 'Comment'], FACTS).map((entry) => entry.id)).toContain('AC-comments-1')
+    const slug = { ...FACTS, 'model.post': { required: ['slug'], literals: { title: 'string' } } } as const
+    expect(planMayPassNow(plan, derivation, ['Post', 'Comment'], slug).map((entry) => entry.id)).not.toContain('AC-comments-1')
   })
 })
