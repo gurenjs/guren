@@ -1,6 +1,6 @@
 # Rate Limiting Guide
 
-Guren provides a flexible rate limiting system to protect your application from abuse. It supports multiple storage backends, custom key generators, and both fixed and sliding window algorithms.
+Rate limiting caps how many requests one client can make in a time window, so nobody can flood a login form or an API. The middleware supports several storage backends, custom keys, and fixed or sliding windows.
 
 ## Core Concepts
 
@@ -91,7 +91,17 @@ interface RateLimitOptions {
 
 ### Deployments Behind a Proxy
 
-When your app always sits behind a reverse proxy or CDN (Cloudflare, ALB, Nginx), enable `trustProxy` for per-client limiting without writing a custom `keyGenerator`. A proxy appends the address it received the request from to `X-Forwarded-For` and passes on whatever the client already put there, so only the entries at the right end are trustworthy:
+When your app always sits behind a reverse proxy or CDN (Cloudflare, ALB, Nginx), enable `trustProxy` for per-client limiting without writing a custom `keyGenerator`. Each proxy appends to `X-Forwarded-For` the address it received the request from, so only the right end of the header is trustworthy:
+
+```mermaid
+flowchart LR
+  Client["Client<br/>may send its own<br/>X-Forwarded-For"]
+  P1["Proxy 1<br/>appends the<br/>client's IP"]
+  P2["Proxy 2<br/>appends proxy 1's IP"]
+  App["App with hops: 2<br/>reads the 2nd entry<br/>from the right"]
+
+  Client --> P1 --> P2 --> App
+```
 
 ```ts
 // One proxy (ALB, Nginx with proxy_add_x_forwarded_for): the last X-Forwarded-For entry
@@ -104,9 +114,10 @@ createRateLimitMiddleware({ limit: 100, trustProxy: { hops: 2 } })
 createRateLimitMiddleware({ limit: 100, trustProxy: { header: 'cf-connecting-ip' } })
 ```
 
-`trustProxy: true` is `{ hops: 1 }`. It does not read `CF-Connecting-IP`, `True-Client-IP` or `X-Real-IP`, since an ALB or Nginx forwards those as the client sent them; name one with `{ header }` only when your proxy sets it on every request. A port on the value is dropped, since an ALB that preserves the client port appends `ip:port`. When the header is missing or `X-Forwarded-For` has fewer entries than `hops`, the limiter keys on the socket address Bun reports, or on one bucket per route where there is none.
+`trustProxy: true` is `{ hops: 1 }`. The login throttle that `make:auth` generates takes the same number from the `TRUST_PROXY_HOPS` environment variable (see [Throttling](./authentication.md#throttling)). `trustProxy` does not read `CF-Connecting-IP`, `True-Client-IP` or `X-Real-IP`, since an ALB or Nginx forwards those as the client sent them; name one with `{ header }` only when your proxy sets it on every request. A port on the value is dropped, since an ALB that preserves the client port appends `ip:port`. When the header is missing or `X-Forwarded-For` has fewer entries than `hops`, the limiter keys on the socket address Bun reports, or on one bucket per route where there is none.
 
-> **Warning:** Enable `trustProxy` only when every request passes through all of your proxies. On direct deployments clients can send these headers themselves to bypass per-client limits, which is why it defaults to `false`. With `{ hops: 2 }` or `{ header }`, also make sure the load balancer accepts traffic only from the proxy in front of it (for Cloudflare, only Cloudflare's addresses): a request sent straight to the load balancer puts a value the client chose where the limiter reads.
+> [!WARNING]
+> Enable `trustProxy` only when every request passes through all of your proxies. On direct deployments clients can send these headers themselves to bypass per-client limits, which is why it defaults to `false`. With `{ hops: 2 }` or `{ header }`, also make sure the load balancer accepts traffic only from the proxy in front of it (for Cloudflare, only Cloudflare's addresses): a request sent straight to the load balancer puts a value the client chose where the limiter reads.
 
 ### Full Configuration Example
 

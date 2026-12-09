@@ -36,6 +36,7 @@ async store() {
 
 ## Setup
 
+> [!TIP]
 > `bunx guren add attachments` performs this whole section for you: it adds
 > the table to `db/schema.ts` for your dialect, writes
 > `config/attachments.ts`, wires an `AttachmentsProvider`, registers the
@@ -135,9 +136,13 @@ import { attachments } from '@/db/schema'
 export const { Attachment, engine: attachmentEngine } = configureAttachments({
   table: attachments,
   storage: (container) => container.make('storage'),
-  disk: 'media',            // default disk for new attachments
+  disk: 'local',                                 // default disk for new attachments
+  disks: { local: 'private', public: 'public' }, // per-disk visibility
+  delivery: {},                                  // serve private disks through the signed route
 })
 ```
+
+New uploads go to `local`, a disk rooted at `./storage/app` that nothing serves statically, and reach browsers only through the [signed delivery route](#the-signed-delivery-route-recommended).
 
 The returned `Attachment` is a ready-made model bound to the table with
 `morphTo('attachable', 'attachable')` pre-declared, useful for morph relations
@@ -164,14 +169,8 @@ first `attach()`. `bindTo()` hands the app's container to the engine: the
 signed delivery route serves from the engine of the app that received the
 request, and the `storage` factory above receives that same container.
 
-A process that serves one app never notices the difference: without a binding,
-both the route and the storage factory fall back to the app that configured
-attachments last. A process that serves two does.
-
-The unit is the `configureAttachments()` call, not the `Application`. Two apps
-built from the same config module share one engine, so the last `bindTo()`
-wins its storage container; give each app its own config module to keep them
-apart.
+If one process serves two apps, give each its own config module: two apps
+built from the same module share one engine, and the last `bindTo()` wins.
 
 Additional options:
 
@@ -479,27 +478,26 @@ export function registerWebRoutes(router: Router): void {
 }
 ```
 
-`attachmentUrl()` on a private disk now returns a **path-relative signed
-URL** (`/attachments/{id}/{filename}?expires=…&signature=…`), HMAC-signed
-with a key derived for attachment delivery only, expiring after
-`urlExpiresIn` (override per URL with `{ expiresIn }`; force a download
-with `{ disposition: 'attachment' }`, guaranteed on proxy responses,
-while a redirecting disk depends on its backend honouring the presigned
-response overrides, which R2 does not: see the
-[Cloudflare guide](./cloudflare.md#attachments-on-workers)). The route
-verifies the signature
-(any failure is a uniform 404), resolves the variant at serve time (a
-declared-but-not-ready variant serves the original, and the same URL
-starts serving the variant once generation completes), and then either:
+```mermaid
+flowchart LR
+  Url["attachmentUrl()<br/>private disk"]
+  Signed["signed URL<br/>expires + signature"]
+  Verify["route verifies<br/>the signature"]
+  NotFound["404"]
+  Presign{"driver can<br/>presign?"}
+  Redirect["302 to a short-lived<br/>presigned URL"]
+  Proxy["proxy the bytes with<br/>hardened headers"]
 
-- **redirects** (302) to a short-lived presigned URL on disks whose driver
-  declares `capabilities.presignedGet` (S3, R2 with `presign`): the
-  bucket serves the bytes, zero app bandwidth; or
-- **proxies** the bytes with hardened headers (inline allowlist, `nosniff`,
-  `Content-Security-Policy: sandbox`, `Referrer-Policy: no-referrer`,
-  ETag/304) on everything else — which is what finally makes **private on
-  the local disk actually private**, and lets **private R2 disks work on
-  the binding alone, no `presign` credentials**.
+  Url --> Signed --> Verify
+  Verify -- "any failure" --> NotFound
+  Verify --> Presign
+  Presign -- "yes: S3, R2 with presign" --> Redirect
+  Presign -- "no" --> Proxy
+```
+
+On a private disk, `attachmentUrl()` returns a **path-relative signed URL** (`/attachments/{id}/{filename}?expires=…&signature=…`), HMAC-signed with a key used only for attachment delivery and expiring after `urlExpiresIn`. Override the lifetime per URL with `{ expiresIn }`, or force a download with `{ disposition: 'attachment' }`. A proxied response always honours it; a redirect depends on the backend honouring the presigned response overrides, which R2 does not (see the [Cloudflare guide](./cloudflare.md#attachments-on-workers)).
+
+The route resolves the variant when it serves: a declared variant that is not ready yet serves the original, and the same URL serves the variant once it exists. On a redirect the bucket serves the bytes, so the app spends no bandwidth. The proxy's headers are an inline allowlist, `nosniff`, `Content-Security-Policy: sandbox`, `Referrer-Policy: no-referrer` and ETag/304; they make **private on the local disk actually private**, and let **a private R2 disk work on its binding alone, with no `presign` credentials**.
 
 Per-disk override via the `disks` object form:
 `{ docs: { visibility: 'private', serve: 'proxy' } }`. The modes are `'auto'`
@@ -510,10 +508,7 @@ on a disk whose driver cannot presign.
 
 **One delivery prefix per process.** The mounted route takes its `prefix` and
 `routeName` from the last `configureAttachments()` call to run in the process,
-not from the app whose registrar mounts it. Two `Application`s in one process
-that configure different prefixes both mount under the same one, decided by
-module load order. One app per process, the normal deployment, is unaffected,
-as are two apps that share a prefix.
+so two apps in one process cannot use different prefixes.
 
 Two things the route does not do: it is a capability URL, not per-request
 authorization (anyone holding an unexpired URL can read the bytes, so wrap

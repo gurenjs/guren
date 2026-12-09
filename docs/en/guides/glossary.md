@@ -14,7 +14,7 @@ Short definitions for common terms in the Guren docs.
 - **MVC**: Model, View, Controller separation.
 - **Route**: A path + HTTP method mapping to a controller or handler.
 - **Controller**: Class that handles requests and returns responses.
-- **Model**: Class tied to a database table via `static table`.
+- **Model**: Class built from a Drizzle table with `defineModel(table)`.
 - **View**: React page in `resources/js/pages/`.
 - **Middleware**: Code that runs before or after a request.
 - **Provider**: Boot-time registration for services and configuration.
@@ -62,5 +62,6 @@ Short definitions for common terms in the Guren docs.
 - **advisory**: a result that is shown but never fails `--ci` or `guren gate`.
 
 ## Start here
-- [First Steps](./first-steps.md)
 - [Getting Started](./getting-started.md)
+- [First Steps](./first-steps.md)
+- [The Guren Tutorial](../tutorials/00-overview.md)

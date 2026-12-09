@@ -207,7 +207,29 @@ Held, since what they depend on changed after the plan was approved:
       fail  The route name "meetups.show" was not found in this application, …
 ```
 
-第 3 章で説明した基準点 (baseline) の仕組みが、ここで働いています。Guren は承認時に、要素ごとにアプリ側の状態のハッシュを取っています。いま取り直すと、`route.meetups.show` のハッシュは承認時の状態とも、計画どおりに実装した後の状態とも一致しません。そのため、この要素に依存するステップは **保留** になり、そのステップを待つステップもすべて止まります。
+第 3 章で説明した基準点 (baseline) の仕組みが、ここで働いています。Guren は承認時に要素ごとにアプリ側の状態のハッシュを取っていて、`plan:next` はそれを取り直して比べます。
+
+```mermaid
+flowchart LR
+  Hash["要素のいまの<br/>ハッシュを取る"]
+  Stamp{"承認時の<br/>記録と一致?"}
+  End{"計画どおりの<br/>完成形と一致?"}
+  Fresh["問題なし:<br/>ステップを進められる"]
+  Held["保留: そのステップと<br/>待っているステップ"]
+  Revert["変更を<br/>戻す"]
+  Revise["計画を改訂して<br/>承認し直す"]
+  Reverify["完了済みの<br/>ステップを再検証"]
+
+  Hash --> Stamp
+  Stamp -- はい --> Fresh
+  Stamp -- いいえ --> End
+  End -- はい --> Fresh
+  End -- いいえ --> Held
+  Held --> Revert --> Fresh
+  Held --> Revise --> Reverify
+```
+
+`route.meetups.show` のハッシュはどちらとも一致しないので、このステップは **保留** になります。
 
 エージェントにも同じ出力が届きます。ただし、どちらの直し方を選ぶかは設計上の判断なので、`plan-implement` スキルはエージェントに、自分で直さずに作業を止めて報告するよう指示しています。
 

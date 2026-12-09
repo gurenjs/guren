@@ -672,7 +672,7 @@ export default class PostController extends Controller {
 }
 ```
 
-`Comment.where('postId', post.id).with('author').orderBy('id', 'asc').get()` is the query-builder form: filter, then load a relation on the results, then order. It is one query for the comments and one for their authors, whatever the count. Compare it with `Post.findWithOrFail(id, 'comments')`, which the second test uses: that loads the same comments through the `hasMany`, and is the right call when you want the post first and its children as a property; the builder form is the right call when the children are the thing you are listing and you want to say how.
+`Comment.where('postId', post.id).with('author').orderBy('id', 'asc').get()` is the query-builder form: filter, then load a relation on the results, then order. It is one query for the comments and one for their authors, whatever the count. Compare it with `Post.findWithOrFail(id, 'comments')`, which the second test uses and which loads the same comments through the `hasMany`. Use `findWithOrFail` when you want the post first and its children as a property. Use the builder form when the children are the thing you are listing and you want to say how.
 
 Two routes, both signed-in only:
 

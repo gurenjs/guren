@@ -75,11 +75,10 @@ export class AppErrorServiceProvider extends ErrorServiceProvider {
 
 ## HTTP 例外
 
-`HTTPException` を投げると、任意の HTTP ステータスコードでレスポンスを返せます。
+特定のステータスで応答したいときは、[組み込み例外クラス](#組み込み例外クラス)のどれかを投げるか、`abort()` を呼びます。Hono の `HTTPException` はステータスを ExceptionHandler が読まないフィールドに持つので、500 として扱われます。
 
 ```ts
-import { HTTPException } from 'hono/http-exception'
-import { Router } from '@guren/core'
+import { abort, Router } from '@guren/core'
 
 const router = new Router()
 
@@ -87,36 +86,26 @@ router.get('/posts/:id', async (ctx) => {
   const post = await Post.find(ctx.req.param('id'))
 
   if (!post) {
-    throw new HTTPException(404, { message: '投稿が見つかりません' })
+    abort(404, '投稿が見つかりません')
   }
 
   return ctx.json({ post })
 })
 ```
 
-よく使う HTTP 例外を並べておきます。
+`abortIf()` と `abortUnless()` は、最初の引数に条件を取ります。
 
 ```ts
+import { abort, abortIf, abortUnless } from '@guren/core'
+
 // 400 Bad Request
-throw new HTTPException(400, { message: '無効なリクエストデータ' })
-
-// 401 Unauthorized
-throw new HTTPException(401, { message: '認証が必要です' })
-
-// 403 Forbidden
-throw new HTTPException(403, { message: 'アクセスが拒否されました' })
-
-// 404 Not Found
-throw new HTTPException(404, { message: 'リソースが見つかりません' })
-
-// 422 Unprocessable Entity
-throw new HTTPException(422, { message: 'バリデーションに失敗しました' })
+abort(400, '無効なリクエストデータ')
 
 // 429 Too Many Requests
-throw new HTTPException(429, { message: 'レート制限を超えました' })
+abortIf(attempts > 5, 429, 'レート制限を超えました')
 
-// 500 Internal Server Error
-throw new HTTPException(500, { message: 'サーバーエラー' })
+// 403 Forbidden
+abortUnless(user.isAdmin, 403, 'アクセスが拒否されました')
 ```
 
 ## Not Found ハンドラー
@@ -270,7 +259,7 @@ import { pages } from '@/.guren/pages.gen'
 async show(): Promise<Response> {
   const post = await Post.find(Number(this.request.param('id')))
   if (!post) {
-    throw new HTTPException(404, { message: '投稿が見つかりません' })
+    throw new NotFoundHttpException('投稿が見つかりません')
   }
   return this.inertia(pages.posts.Show, { post: new PostResource(post).toJSON() })
 }
@@ -318,7 +307,7 @@ throw new AuthorizationException('この投稿を編集する権限がありま�
 
 `ExceptionHandler` は、`HttpException` のサブクラスに限らず、数値の `statusCode` プロパティを持つエラーならどれでも処理できます。たとえば `@guren/core` が export している `ModelNotFoundException` は `statusCode: 404` を持っているので、設定を足さなくても 404 のレスポンスになります。`statusCode >= 500` のエラーは、本番環境ではメッセージを伏せて "Internal Server Error" に置き換えます。
 
-デバッグ情報を出していないときは、フレームワークがレコードから組み立てた 404 のメッセージを `Not Found` に置き換えます。対象は、`findOrFail()` とルートモデルバインディングが投げるメッセージ（`Post not found for id=42`）、`NotFoundHttpException.forModel()` などの `for*()` が作るメッセージ、メッセージなしで投げた 404 です。`denyAsNotFound()` と `abort(404)` の既定のメッセージも同じ `Not Found` です。そのため既定のままなら、Policy が隠したレコードと存在しないレコードは同じ応答になり、どの id が存在するかを外から推測できません。`abort(404, 'That invitation has expired')`、`denyAsNotFound('…')`、`new NotFoundHttpException('…', 'Invitation', id)` のように自分で書いたメッセージはそのまま返すので、レコードの詳細は入れないでください。置き換えの対象になるのはフレームワーク自身が作った例外だけで、自分の例外に `resourceType` や `modelName` のフィールドがあっても置き換えられません。置き換えるのは本文の一番上の `message` だけで、それが例外自身のメッセージである場合に限ります。例外の `toResponse()` が組み立てる本文の形は変わらず、`toResponse()` が自分で書いたメッセージもそのまま残ります。例外そのものは書き換えないので、レポーターやログでは元のメッセージを読めます。
+デバッグ情報を出していないときは、フレームワークがレコードから組み立てた 404 のメッセージ（`findOrFail()` やルートモデルバインディングが投げる `Post not found for id=42`）を `Not Found` に置き換えます。`denyAsNotFound()` と `abort(404)` の既定のメッセージも同じ `Not Found` なので、Policy が隠したレコードと存在しないレコードは同じ応答になります。`abort(404, 'That invitation has expired')` のように自分で書いたメッセージはそのまま返すので、レコードの詳細は入れないでください。例外そのものは書き換えないので、レポーターやログでは元のメッセージを読めます。違いの一覧は[開発環境 vs 本番環境](#開発環境-vs-本番環境)にまとめてあります。
 
 ## 非同期エラーバウンダリ
 
@@ -367,7 +356,7 @@ ExceptionHandler は、環境に応じてすでに返すものを変えている
 - Inertia の遷移、XHR、JSON を求めるリクエストには、例外の名前とスタックトレースを加えた JSON の本文を返します。
 - ブラウザからのリクエストが 4xx で終わったときは、メッセージ入りの通常のエラーページを返します。4xx は呼び出し側の誤りなので、スタックトレースを見ても役に立ちません。
 
-本番環境ではこれらの詳細を省き、`HttpException` 以外の 5xx のメッセージを `Internal Server Error` に置き換え、ブラウザには汎用のエラーページを返します。フレームワークがレコードから組み立てた 404 のメッセージは `Not Found` になるので、既定のままなら存在しないレコードと Policy が隠したレコードを見分けられません。それ以外の `HttpException` は、自分でメッセージを書いた 404 も含めて本番環境でもメッセージをそのまま返すので、内部の詳細を入れないでください。
+本番環境ではこれらの詳細を省き、`HttpException` 以外の 5xx のメッセージを `Internal Server Error` に置き換え、ブラウザには汎用のエラーページを返します。[上で説明した](#duck-typed-statuscode) 404 の置き換えを除けば、`HttpException` は本番環境でもメッセージをそのまま返すので、内部の詳細を入れないでください。
 
 詳細を出すかどうかを別の基準で決めたいときは、プロバイダーの `register()` で自分のハンドラーを `exception.handler` に登録します。フレームワークは自分のレンダラーを `boot()` で追加するので、それらも登録したハンドラーに付きます。
 
@@ -391,7 +380,7 @@ export class ExceptionServiceProvider extends ServiceProvider {
 
 デバッグページにはリクエストヘッダーが一覧で載りますが、`Cookie`、`Authorization`、`Proxy-Authorization`、`X-XSRF-TOKEN`、`X-CSRF-Token` の値は `[redacted]` に置き換わります。スタックトレースやファイルパス、ほかのヘッダーはそのまま表示されるので、他の人がアクセスできるサーバーでは詳細を出さない設定にしてください。
 
-`debugErrorMiddleware()` は非推奨になり、3.0.0 で削除されます。このミドルウェアの `catch` にはエラーが届かず([エラーミドルウェア](#エラーミドルウェア)を参照)、同じページを ExceptionHandler が表示するようになったので、ミドルウェアから外してください。`bunx guren upgrade --check-only` を実行すると、これを import しているファイルが一覧で出ます。
+`debugErrorMiddleware()` は非推奨です。このミドルウェアの `catch` にはエラーが届かず([エラーミドルウェア](#エラーミドルウェア)を参照)、同じページを ExceptionHandler が表示するので、ミドルウェアから外してください。
 
 ## ベストプラクティス
 
@@ -401,3 +390,4 @@ export class ExceptionServiceProvider extends ServiceProvider {
 4. **機密データを見せない。** 本番環境では、スタックトレースや内部の詳細を隠します。
 5. **わかりやすいメッセージを返す。** 技術的なエラーは、平易な言葉に言い換えます。
 6. **エラーを監視する。** 本番環境では、エラー追跡サービスを使います。
+7. **組み込みの例外を使う。** `NotFoundHttpException` や `AuthorizationException` などの組み込みの例外か、`abort()` を使います。Hono の `HTTPException` は 500 として扱われます。

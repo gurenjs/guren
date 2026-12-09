@@ -29,7 +29,7 @@ sequenceDiagram
 
 ## セットアップ
 
-CSRF 保護を有効にするには、アプリケーションにミドルウェアを追加します。
+`createApp()` に `auth` オプションを渡しているアプリ（`bunx guren make:auth --install` が追加します）では、セッションと CSRF のミドルウェアがすでに動いています。オプションは `auth.csrfOptions` で渡し、無効にするには `auth.autoCsrf: false` を指定します。`auth` オプションがない場合は、ミドルウェアを自分で追加します。
 
 ```ts
 // src/app.ts
@@ -108,7 +108,7 @@ fetch('/api/posts', {
 })
 ```
 
-Axios（したがって Inertia.js も）はこの処理を自動で行います。上のコードが必要になるのは、素の `fetch` を使う場合だけです。
+Inertia のクライアントはこの処理を自動で行います（[Inertia.js との統合](#inertiajs-との統合)を参照）。上のコードが必要になるのは、素の `fetch` やほかの HTTP クライアントを使う場合だけです。
 
 ミドルウェアは、次の 3 か所を上から順に見てトークンを探します。
 
@@ -201,18 +201,11 @@ await session.regenerate()
 
 ## Inertia.js との統合
 
-Inertia.js を使う場合、CSRF は Cookie を通じて自動で処理されます。Axios や fetch の設定で credentials を送るようにしておいてください。
-
-```ts
-// resources/js/app.tsx
-axios.defaults.withCredentials = true
-```
-
-Inertia は `XSRF-TOKEN` Cookie を自動で読み取り、リクエストに付けて送ります。
+Inertia はトークンを自動で送ります。Inertia のクライアントは `XSRF-TOKEN` Cookie を読み取り、同じオリジンへのリクエストすべてに `X-XSRF-TOKEN` ヘッダーとして付けるので、設定は要りません。
 
 ### ネイティブフォームではなく Inertia 経由で送信する
 
-ただし、自動で処理されるのは Inertia が Axios で送るリクエストに限られます。ネイティブの `<form method="post">` は通常のブラウザー遷移として送信されるので、`X-XSRF-TOKEN` ヘッダーが付きません。フォーム自体に `_token` の hidden フィールドがなければ、Guren は 419 の「Page Expired」ページを返して拒否します。
+ただし、自動で処理されるのは Inertia 自身が送るリクエストに限られます。ネイティブの `<form method="post">` は通常のブラウザー遷移として送信されるので、`X-XSRF-TOKEN` ヘッダーが付きません。フォーム自体に `_token` の hidden フィールドがなければ、Guren は 419 の「Page Expired」ページを返して拒否します。
 
 Inertia のページでは `useForm()` を使ってください。
 

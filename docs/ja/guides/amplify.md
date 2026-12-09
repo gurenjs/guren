@@ -27,10 +27,9 @@ Amplify はデプロイごとに HTTP サーバーを 1 つ動かし、アクセ
 
 ```bash
 bunx guren plugin @guren/plugin-amplify
-bun add @guren/plugin-amplify
 ```
 
-プラグインを入れると、`createApp()` に `amplifyPlugin()` が登録され、`.gitignore` に `.amplify` が加わり、`src/amplify.ts` が生成されて、`amplify:build` コマンドが使えるようになります。生成されるエントリは、アプリを 1 回だけ起動して、Amplify が割り当てたポートで配信します。
+このコマンドを実行すると、パッケージがインストールされ、`createApp()` に `amplifyPlugin()` が登録され、`.gitignore` に `.amplify` が加わり、`src/amplify.ts` が生成されて、`amplify:build` コマンドが使えるようになります。生成されるエントリは、アプリを 1 回だけ起動して、Amplify が割り当てたポートで配信します。
 
 ```ts
 import app from './app.js'
@@ -126,10 +125,17 @@ Amplify では `GUREN_ALLOW_UNVERIFIED_PEER` を設定しないでください�
 
 ## ホストと HTTPS
 
-`config/http.ts` の本番のホスト認可は `APP_URL` のホスト名だけを受け付け、それ以外の `Host` には 403 を返します（`/health` は対象外です）。環境には、追加したカスタムドメインでもアクセスできます。また、デプロイごとに専用の URL（`https://<deployment-id>--<app>.amplify.app`、`aws amplifygen3 deployment get` で確認できます）が作られます。CDN はクライアントが送った `X-Forwarded-Host` を実際に届いたホスト名に置き換えるので、一覧にないホスト名には 403 が返ります。デプロイごとの URL はデプロイのたびに変わるので一覧には加えず、アプリで受け付けるカスタムドメインを明示してください。
+`config/http.ts` の本番のホスト認可は `APP_URL` のホスト名だけを受け付け、それ以外の `Host` には 403 を返します（`/health` は対象外です）。Amplify の環境は、ほかのホスト名でも応答します。
+
+- 追加したカスタムドメイン
+- デプロイごとの URL（`https://<deployment-id>--<app>.amplify.app`、`aws amplifygen3 deployment get` で確認できます）。デプロイのたびに変わります
+
+CDN はクライアントが送った `X-Forwarded-Host` を実際に届いたホスト名に置き換えるので、一覧にないホスト名には 403 が返ります。デプロイごとの URL は一覧に加えず、アプリで受け付けるカスタムドメインを `config/http.ts` の本番の分岐に加えてください。
 
 ```ts
-: { allowedHosts: [`${new URL(env.APP_URL).hostname}:*`, 'www.example.com:*'], exclude }
+    : env.APP_URL
+      ? { allowedHosts: [`${new URL(env.APP_URL).hostname}:*`, 'www.example.com:*'], exclude }
+      : false,
 ```
 
 `*.amplify.app` のようなワイルドカードは使わないでください。ほかの Amplify アプリまですべて受け付けてしまいます。OAuth のプロバイダには、環境ごとにリダイレクト URI を 1 つずつ登録します。

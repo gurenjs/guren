@@ -719,9 +719,14 @@ Use the dedicated bootstrapper when starting from scratch:
 bunx create-guren-app my-app
 ```
 
-The CLI copies the default template, updates metadata, and prompts for a rendering mode. Choose **SSR** (default) to keep server-side rendering enabled via `autoConfigureInertiaAssets`, or pick **SPA** to disable SSR. Skip the prompt with `--mode ssr` or `--mode spa`, and overwrite a non-empty directory with `--force`.
+The CLI copies the template, updates metadata, and asks a few questions. Each has a flag that answers it:
 
-It also asks which coding agents to install the [agent harness](./agent-harness.md#choosing-agents) for. Answer with `--agents codex,cursor`, or skip the harness with `--agents none`.
+- `--mode ssr` (default) keeps server-side rendering enabled via `autoConfigureInertiaAssets`; `--mode spa` disables it.
+- `--db sqlite` (default), `--db postgres` or `--db mysql` picks the database driver.
+- `--agents codex,cursor` picks the coding agents to install the [agent harness](./agent-harness.md#choosing-agents) for; `--agents none` skips the harness.
+- `--git` initializes a git repository with an initial commit. It is asked only in an empty directory outside another repository.
+
+`--blueprint api`, `blog` or `worker` starts from another starter than `default` (an API-only app, a blog with sign-in, or queues and scheduling preconfigured). `--auth` adds authentication, and `--force` overwrites a non-empty directory.
 
 ## Troubleshooting
 - `command not found: bunx`: Your Bun version may be outdated. Install the supported Bun 1.4.5 baseline.

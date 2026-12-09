@@ -678,9 +678,14 @@ bunx guren queue:work --concurrency 10
 bunx create-guren-app my-app --mode ssr
 ```
 
-CLI はデフォルトのテンプレートをコピーし、メタデータを書き換えます。`--mode ssr`(デフォルト)なら SSR が有効になり、`--mode spa` なら無効になります。空でないディレクトリに生成するときは `--force` を付けます。
+CLI はテンプレートをコピーしてメタデータを書き換え、いくつか質問します。どの質問にも、答えの代わりになるフラグがあります。
 
-雛形を作るときには、[エージェントハーネス](./agent-harness.md#エージェントを選ぶ)を入れるエージェントを選ぶよう求められます。`--agents codex,cursor` のように指定するか、`--agents none` でハーネスを入れずに済ませられます。
+- `--mode ssr`(デフォルト)なら `autoConfigureInertiaAssets` で SSR が有効になり、`--mode spa` なら無効になります。
+- `--db sqlite`(デフォルト)、`--db postgres`、`--db mysql` でデータベースのドライバーを選びます。
+- `--agents codex,cursor` のように、[エージェントハーネス](./agent-harness.md#エージェントを選ぶ)を入れるエージェントを選びます。`--agents none` ならハーネスを入れません。
+- `--git` を付けると git リポジトリを作り、最初のコミットをします。この質問は、別のリポジトリの外にある空のディレクトリでだけ聞かれます。
+
+`--blueprint api`、`blog`、`worker` を付けると、`default` 以外のスターター(API 専用のアプリ、サインイン付きのブログ、キューとスケジュールを設定済みのアプリ)から始めます。`--auth` で認証を加え、空でないディレクトリに生成するときは `--force` を付けます。
 
 ## トラブルシューティング
 - `command not found: bunx`: Bun が古いのかもしれません。サポートの基準になっている Bun 1.4.5 をインストールしてください。

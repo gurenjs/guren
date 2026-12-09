@@ -4,25 +4,31 @@ The [CLI Reference](./cli.md#inspection-audit-commands) lists `check`, `audit`, 
 
 ## The audit's policy rule
 
-The policy rule of `audit` only ever warns. Once the app keeps a policy
-for a model (`app/Policies/<Model>Policy.ts`, what `make:policy` writes,
-paired within one app root), every controller action on a non-safe method
-whose body names that model gets a `policy:<METHOD> <path>` finding. A
-model the action only loads is left out: every reference is
+The policy rule of `audit` only ever warns, and only in an app that keeps a
+policy for a model (`app/Policies/<Model>Policy.ts`, what `make:policy`
+writes, paired within one app root). Every controller action on a non-safe
+method whose body names that model then gets a `policy:<METHOD> <path>`
+finding. A model the action only loads is left out: every reference is
 `const post = await Post.findOrFail(id)` (or `find`) and the record is read
 only as `post.field`, like the post a comment belongs to. Any other use, a
-method called on the record or the record passed on, keeps it judged. So
-does a GET route to an action named `edit`, which shows a record's edit form (one
-whose only literal check is a read ability such as `view` warns too). It
-passes when the action calls `this.authorize()` or `this.can()`, consults
-the gate, references the policy class, or sits behind
-`authorize()`/`authorizeResource()` middleware. It warns, naming the action,
-the policy and the fix, when nothing the scan can see consults the policy,
-and it warns rather than passes when the controller source is not among
-those the audit reads. A helper the action calls is not followed, so put
-`// guren-audit-ignore` in a comment above an action whose check lives
+method called on the record or the record passed on, keeps it judged. A GET
+route to an action named `edit`, which shows a record's edit form, is judged
+too (one whose only literal check is a read ability such as `view` warns).
+
+The action passes when it:
+
+- calls `this.authorize()` or `this.can()`
+- consults the gate
+- references the policy class
+- sits behind `authorize()`/`authorizeResource()` middleware
+
+It warns, naming the action, the policy and the fix, when nothing the scan can
+see consults the policy, and when the controller source is not among those the
+audit reads. A helper the action calls is not followed.
+
+Put `// guren-audit-ignore` in a comment above an action whose check lives
 elsewhere: the finding is then reported as ignored, with that comment as its
-reason. An app with no policy gets no such finding.
+reason.
 
 A related model rule, `owner-fillable:<Model>`, warns when a model lists in
 `fillable` a column that references the users table (the table of a model
@@ -389,17 +395,11 @@ you named. From the manifest:
   skips could register the name (a `createApp({ boot })` callback, or a provider
   whose `introspect()` hook replaced its `register()`), the message names it.
 - A controller is found by its file and export. Two modules may each declare a
-  `ReportController`, and each route is judged against its own class. When a
-  route's class matches no export of the controller files (a class declared in
-  the routes file, say), an exported class of the same name is not used, and
-  neither is any same-named class while the routes file or the entry declares
-  the name: the route is reported as not analyzable. Otherwise a same-named
-  class a controller file declares without exporting it, or one in a file that
-  failed to import during introspection, is read by name.
-  `controller-name-collision:*` is reported only when such a name fallback
-  meets two files declaring the name, or the class was found through a
-  re-export. The body checks (`validateBody()`, `userOrFail()`) still read the
-  action's source.
+  `ReportController`, and each route is judged against its own class. A route
+  whose class the audit cannot place (one declared in the routes file, say) is
+  reported as not analyzable, and `controller-name-collision:*` is reported
+  when a lookup by name meets two files declaring the name. The body checks
+  (`validateBody()`, `userOrFail()`) still read the action's source.
 
 `guren check` uses the same lookup for its agent-route rules. Raw SQL, secrets,
 mass assignment and CSRF exemptions are judged from source either way.
@@ -438,19 +438,13 @@ alone, it still fails, since the option is not read there.
 plugin runs codegen on every edit, and the default codegen is the reference
 `guren check`, `doctor` and `guren gate` work from. With `--introspect` the app decides
 which routes exist and in which order, and each route is rendered from the
-routes file's Zod. An app whose routes all come from the routes file and its
-modules gets the same files byte for byte, unless two routes share a name and
-`createApp({ modules })` lists the modules in another order than their
-directories sort. A route only the app registers is added without schema types,
-with a warning naming it, and an agent tool on it comes from the manifest; when
-two routes claim one tool name, the one the running app registers first wins,
-as at runtime. The output lasts until the next codegen without the flag, the
-Vite watcher's included. In an app whose agent tools all come from a provider,
-`check` and `doctor` report the `.guren/agents.gen.ts` it wrote as stale, and
-the `guren codegen` they name removes it. When the routes file derives tools of
-its own, they only ask whether the file exists, so the extra tools pass unseen. When the app cannot be introspected, or `--routes` names a
-file other than the one `check` finds as the entry, codegen writes from the
-routes file and says why:
+routes file's Zod. A route only the app registers is added without schema
+types, with a warning naming it. The output lasts until the next codegen
+without the flag, the Vite watcher's included, and `check` and `doctor` may
+report a `.guren/agents.gen.ts` it wrote as stale, which the plain
+`guren codegen` they name clears. When the app cannot be
+introspected, or `--routes` names a file other than the one `check` finds as
+the entry, codegen writes from the routes file and says why:
 
 ```bash
 bunx guren codegen --introspect

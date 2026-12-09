@@ -41,6 +41,7 @@ Available contract fields:
 | `resource` | Resource class response hint — types the API client without a schema |
 | `bind` | [Route model binding](./routing.md#route-model-binding) map — `{ id: Post }` (primary key) or `{ slug: [Post, 'slug'] }` (another column) |
 | `middlewares` | Array of middleware handlers |
+| `agent` | Exposes the named route as an MCP tool (see [Agent Tools](#agent-tools)) |
 
 > [!NOTE]
 > Repeated query keys reach the `query` schema as arrays (`?tag=a&tag=b` → `{ tag: ['a', 'b'] }`), while a key that appears once stays a string. See [Array-Style Query Parameters](./validation.md#array-style-query-parameters).

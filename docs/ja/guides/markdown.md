@@ -6,8 +6,9 @@
 
 ```bash
 bunx guren plugin @guren/plugin-markdown
-bun add @guren/plugin-markdown
 ```
+
+このコマンドがパッケージをインストールし、互換性を確かめます。レンダラーは必要な場所で呼び出すライブラリなので、登録するプロバイダーはありません。
 
 ## レンダリング
 
@@ -37,8 +38,8 @@ createMarkdownRenderer({
 
 markdownの記法だけでも、`href`や`src`に`javascript:`や`data:`のURLを入れられます。そのため、生のHTMLをエスケープするだけでは足りません。デフォルトの`sanitize: true`では、レンダリングしたHTMLを返す前に`sanitize-html`の許可リスト（allowlist）に通します。
 
-- 許可するのは構造を表すタグだけです。`<script>`のような生のHTMLは、黙って消さずにエスケープします。許可されているタグは生のHTMLで書いても残りますが、属性は許可されたものだけになります
-- `href`と`src`に使えるのは`http`、`https`、`mailto`だけで、プロトコル相対URL（`//host/path`）は拒否します
+- 構造を表すタグだけを許可します。`<script>`のような生のHTMLは、黙って消さずにエスケープします。許可されているタグは生のHTMLで書いても残りますが、属性は許可されたものだけになります
+- `href`と`src`には`http`、`https`、`mailto`しか使えず、プロトコル相対URL（`//host/path`）は拒否します
 - インラインのstyleは、shikiが出力する宣言（色と`--shiki-dark`カスタムプロパティ）だけを許可します。そのため、ハイライトしたコードはサニタイズ後もそのまま残ります
 - 見出しの`id`とアラートのマークアップは、値が完全に一致する場合に限って許可します
 - `class`の値は、レンダラと`createShikiHighlight`が出力するものだけを残します。対象はアラートのクラス、コードフェンスに付くmarkedの`language-*`、shikiの`shiki`、`shiki-themes`、同梱テーマの名前、`line`です。生のHTMLで書いた`fixed inset-0`のような、それ以外のクラスは取り除きます

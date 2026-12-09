@@ -65,7 +65,7 @@ export function registerWebRoutes(router: Router): void {
 
 Two things are new. `[AboutController, 'index']` names a class and a method rather than a function: Guren instantiates the controller per request, so the method can read the request through `this`. And `.name('about')` gives the route a name. URLs change; names are what pages link to.
 
-Run the test again and it fails differently: the import of `AboutController` cannot be resolved, so the app cannot boot. That is `guren check`'s job too, but the test found it first. The terminal running `bun run dev` shows the same error: saving `routes/web.ts` triggered a reload, the reload could not import the controller, and the server kept the routes it had.
+Run the test again and it fails differently: the import of `AboutController` cannot be resolved, so the app cannot boot. That is `guren check`'s job too, but the test found it first. The terminal running `bun run dev` shows the same error from its reload, and the server keeps the routes it had.
 
 ## 3. The controller, plain response first
 

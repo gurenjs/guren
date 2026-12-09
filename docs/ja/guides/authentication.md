@@ -63,6 +63,25 @@ bunx guren make:auth
 
 ## 生成される機能
 
+生成されるサインインは、このページで説明する部品を次の順に通ります。
+
+<!-- interactive: sign-in -->
+
+```mermaid
+flowchart LR
+  Show["GET /login<br/>ゲスト専用"]
+  Post["POST /login"]
+  Mw["CSRF、throttleLogin、<br/>LoginSchema"]
+  Attempt["auth.attempt()<br/>検索して照合"]
+  Login["login()<br/>セッション ID を付け替え"]
+  Dash["/dashboard へ<br/>リダイレクト"]
+  Next["以降のリクエストは<br/>セッションを読む"]
+  Fail["パスワード違い:<br/>フォームに戻る"]
+
+  Show --> Post --> Mw --> Attempt --> Login --> Dash --> Next
+  Attempt --> Fail
+```
+
 ### スロットリング
 
 `POST /login`、`POST /register`、`POST /forgot-password` には、生成される `app/Http/Middleware/AuthThrottle.ts` のスロットルがかかります。回数はクライアントの IP アドレスと送信されたメールアドレスの組ごとに数え、ログインと新規登録は 1 分に 5 回、リセットの申請は 15 分に 3 回までです。
@@ -142,8 +161,9 @@ export default class AuthProvider extends ServiceProvider {
 
 React 側でも型を付けるには、`InertiaSharedProps` を拡張してください（詳しくは[コントローラーガイド](./controllers.md)を参照）。
 
-> `shareInertiaProps` は、先に登録されたリゾルバーの props にマージします。
-> そのため、auth・i18n・flash など複数の場所から共有 props を追加しても、互いを壊しません。
+> [!NOTE]
+> `shareInertiaProps` は、先に登録された props にマージします。そのため、
+> auth・i18n・flash がそれぞれ共有 props を追加しても、互いを壊しません。
 >
 > ```ts
 > shareInertiaProps((ctx) => ({ i18n: { locale: detectLocale(ctx) } }), this.container)
@@ -151,9 +171,8 @@ React 側でも型を付けるには、`InertiaSharedProps` を拡張してく�
 >
 > `this.container` を渡すと、その props は 1 つのアプリケーションの中だけで使われます。
 > 渡さない場合はプロセス全体で共有され、同時に起動した別のアプリケーションにも漏れます。
->
-> `setInertiaSharedProps` はマージせず、プロセス全体のリゾルバーを置き換えます。
-> 呼んだ時点で登録済みのものはすべて捨てられるので、意図的にまるごと差し替えたいときだけ使ってください。
+> `setInertiaSharedProps` はマージせずにプロセス全体のリゾルバーを置き換えるので、
+> 登録済みのものをまるごと差し替えたいときだけ使ってください。
 
 ルートの保護は、ルートミドルウェアを使えば簡単です。
 
@@ -204,7 +223,7 @@ export class User extends defineModel(users, {
 
 `make:auth` は、この `hidden` の設定を含むユーザーモデルを最初から生成します。このオプションと、引き続き使える `static hidden = [...]` の書き方については、[フィールドの非表示](./models.md#フィールドの非表示)を参照してください。
 
-資格情報の検証は、内部で生のデータベースレコードに対して行われるので、ログインや remember me の動作には影響しません。サニタイズによって変わるのは、`auth.user()` がアプリケーションのコードに渡す内容だけです。
+資格情報の検証は、内部で生のデータベースレコードに対して行われるので、ログインや remember me の動作には影響しません。サニタイズは、`auth.user()` がアプリケーションのコードに渡す内容だけを変えます。
 
 独自のユーザープロバイダーでも、`UserProvider` インターフェースの省略可能なメソッド `sanitize(user)` を実装すれば、同じサニタイズを使えます。`SessionGuard` は、ユーザーをキャッシュして返す前にこのメソッドを呼びます。
 
@@ -235,17 +254,37 @@ user.passwordHash // ❌ コンパイルエラー — ランタイムで除去�
 type SafeUser = Sanitized<UserRecord, 'twoFactorSecret' | 'credentialDigest'>
 ```
 
-実行時に取り除かれるのは、「プロバイダーに設定したカラム」と「モデルの `hidden` フィールド」です。静的な型からはこの設定を参照できないので、`Sanitized<T>` が反映するのは慣例的な名前だけで、それ以外は 2 つ目の型引数で指定してもらう形になっています。`hidden` に入れ忘れた機密性の高いカラムは `guren audit` が警告するので、実行時の正しさはそちらで確かめられます。
+実行時には、プロバイダーに設定したカラムと、モデルの `hidden` フィールドが取り除かれます。静的な型からはこの設定を参照できないので、`Sanitized<T>` は慣例的な名前だけを反映します。それ以外の名前は 2 つ目の型引数で指定してください。`hidden` に入れ忘れた機密性の高いカラムは `guren audit` が警告するので、実行時の正しさはそちらで確かめられます。
 
 ## 認証の仕組み
 
 生成される認証は次の部品でできていて、このページの後半ではこれらを設定します。
 
-- **AuthManager**: ガードとユーザープロバイダーを登録しておく場所です。サービスコンテナから `this.container.make<AuthManager>('auth')` で取り出します。
-- **ガード**: リクエストを認証する実行時のオブジェクトです。既定の `SessionGuard` はセッションにユーザー ID を保持し、必要なら「ログイン状態を保持する」ための remember トークンも扱います。
-- **ユーザープロバイダー**: ガードがユーザーを読み込んだり検証したりするためのデータアクセス層です。`ModelUserProvider` は Guren の `Model` に対応しているので、Drizzle のテーブルをそのまま認証に使えます。
-- **Auth コンテキスト**: リクエストごとの窓口で、`auth.check()`, `auth.user()`, `auth.login()` などのヘルパーを持ちます。`AuthServiceProvider` が自動で取り付け、コントローラーでは `this.auth`、ミドルウェアでは `attachAuthContext` 経由で使えます。
-- **OAuthManager**: ソーシャルログイン用のヘルパーです。OAuth の state の管理、コードの交換、プロフィールの取得を扱います。
+```mermaid
+flowchart LR
+  Req["リクエスト"]
+  Ctx["this.auth<br/>（Auth コンテキスト）"]
+  Guard["SessionGuard"]
+  Session["セッション"]
+  Provider["ModelUserProvider"]
+  Model["User モデル"]
+  Hasher["ハッシャー"]
+  Manager["AuthManager"]
+
+  Req --> Ctx --> Guard
+  Guard -->|"ユーザー ID"| Session
+  Guard -->|"読み込み・検証"| Provider --> Model
+  Provider -->|"パスワード検証"| Hasher
+  Manager -.->|"登録"| Guard
+  Manager -.->|"登録"| Provider
+```
+
+- **AuthManager** は、ガードとユーザープロバイダーを保持します。`this.container.make<AuthManager>('auth')` で取り出します。
+- **ガード**は、リクエストを認証します。既定の `SessionGuard` はセッションにユーザー ID を保持し、remember トークン（ログイン状態の保持）も扱います。
+- **ユーザープロバイダー**は、ユーザーを読み込み、資格情報を確かめます。`ModelUserProvider` は Guren の `Model` を通して読みます。
+- **Auth コンテキスト**は、`auth.check()`、`auth.user()`、`auth.login()` などのヘルパーを持ちます。`AuthServiceProvider` がリクエストごとに取り付け、コントローラーでは `this.auth`、ミドルウェアでは `attachAuthContext` で使えます。
+
+ソーシャルログインは別の `OAuthManager` が扱います。詳しくは [OAuth](./oauth.md) を参照してください。
 
 ## セッション
 
@@ -264,7 +303,7 @@ if (refreshed) {
 }
 ```
 
-生成されるプロフィールコントローラーは、パスワードを変更したリクエストに限ってログインし直します。`login()` はその時点で保存されているハッシュにセッションを結び付けるので、ほかの更新のあとで呼ぶと、リクエストの途中で行われたパスワードリセットをまたいでセッションが残ることがあります。ほかに、同じ仕組みでログアウトされる場面が 2 つあります。この確認が入る前のバージョンでログインしたセッションにはダイジェストがないので、一度ログアウトされます。また、ログインや `validate()` によるパスワード確認の際に保存済みのハッシュが書き換えられると（[パスワードハッシャー](#パスワードハッシャー)を参照）、そのアカウントの他のセッションはログアウトされます。
+生成されるプロフィールコントローラーは、パスワードを変更したリクエストに限ってログインし直します。`login()` はその時点で保存されているハッシュにセッションを結び付けるので、ほかの更新のあとで呼ぶと、リクエストの途中で行われたパスワードリセットをまたいでセッションが残ることがあります。ログインや `validate()` によるパスワード確認の際に保存済みのハッシュが書き換えられた場合も（[パスワードハッシャー](#パスワードハッシャー)を参照）、ハッシュが変わるので、そのアカウントの他のセッションは同じようにログアウトされます。
 
 独自のユーザープロバイダーでは、`credentialFingerprint(user)` を実装するとこの確認が有効になります。実装していないプロバイダーでは、セッションはパスワードに結び付けられません。
 
@@ -386,7 +425,7 @@ OAuth だけでサインアップする場合など、パスワードなしで�
 
 資格情報のカラムにパスワードのハッシュ以外の値が入っていれば、そのアカウントはパスワードでは認証できないという意味になります。`ModelUserProvider` は、null、空文字列、`'oauth:...'` のような番兵の値をどれも同じように扱います。ログインを拒否しつつ、本物の検証と同じだけハッシュの計算を行うので、応答時間からも区別できません。
 
-一方、ハッシュの形式を名乗っているのに中身がそれを満たさない値には、これまでどおり例外を投げます。これはカラムの破損や切り詰めなので、黙って拒否すると気付く手がかりがなくなってしまうためです。
+一方、ハッシュの形式を名乗っているのに中身がそれを満たさない値には、例外を投げます。これはカラムの破損や切り詰めなので、黙って拒否すると気付く手がかりがなくなってしまうためです。
 
 パスワードを持たないアカウントには nullable なカラムを使うほうが分かりやすく、`make:auth --oauth` もそちらを生成します。
 
@@ -402,11 +441,11 @@ OAuth だけでサインアップする場合など、パスワードなしで�
 
 ## 独自のワンタイムトークンストア
 
-パスワード再設定とメール認証は、ワンタイムトークンをストアに保存します。メモリ版と Redis 版のストアを使う場合は何もする必要がなく、この節は独自のストアを書くときや、古い雛形を更新するときのためのものです。
+パスワード再設定とメール認証は、ワンタイムトークンをストアに保存します。メモリ版と Redis 版のストアを使う場合は何もする必要がなく、この節は独自のストアを書くときのためのものです。
 
 ヘルパーは、ストアの 2 つのアトミックな操作を前提にしています。`replace()` は、そのメールアドレスの既存トークンの失効と新しいトークンの保存を一度に行います。`consume(tokenId, email)` は、保存済みのメールアドレスとの照合とトークンの削除を一度に行い、同時に呼ばれても成功を示す `true` を返すのは 1 回だけです。メモリ版と Redis 版のストアは、どちらもこの 2 つを実装しています。発行時は、メールアドレスを小文字にそろえてから置き換えます。
 
-独自の `PasswordResetTokenStore` や `EmailVerificationTokenStore` を使っている場合は、発行・完了のヘルパーを使う前に、これらのメソッドを追加してください。パスワード再設定のストアは `replace(tokenId, email, expiresAt)`、メール認証のストアは `replace(token)` を受け取ります。型の互換性のためにメソッドは省略可能になっていますが、必要な操作が実装されていなければ、ヘルパーはエラーにします。
+独自の `PasswordResetTokenStore` や `EmailVerificationTokenStore` には、この 2 つのメソッドを実装してください。各ヘルパーは、使う操作が実装されていないストアをエラーにします。パスワード再設定のストアは `replace(tokenId, email, expiresAt)`、メール認証のストアは `replace(token)` を受け取ります。
 
 複数のワーカーで共有するストアでは、プロセス内のロックだけでは足りません。トランザクションや、データベースのアトミックなコマンドで実装してください。
 
@@ -414,22 +453,3 @@ OAuth だけでサインアップする場合など、パスワードなしで�
 
 `verifyPasswordResetToken()` と `verifyEmailToken()` は有効かどうかを確かめるだけで、トークンを予約したり消費したりはしません。更新には完了用のヘルパーを使ってください。
 
-生成済みのパスワード再設定コントローラーで検証・更新・削除を別々に呼んでいる場合は、`completePasswordReset()` に置き換えてください。その際は `@guren/core` と `@guren/cli` を一緒に更新し、トークンを発行・消費するすべてのインスタンスを再起動してください。古いインスタンスには、同時実行の問題が残ります。
-
-## 実例アプリ
-
-ブログのサンプルには、認証の機能がひととおり入っています。
-
-- ガードとプロバイダーを設定する `AuthProvider` と、`config/session.ts`・`config/oauth.ts` の定義
-- ログイン・登録・パスワードリセット・メール確認の各コントローラーと `DashboardController`
-- `resources/js/pages/auth/` 配下の Inertia ページ（`Login`・`Register`・`ForgotPassword`・`ResetPassword`・`VerifyEmail`）と `resources/js/pages/dashboard/Index.tsx`
-- GitHub・Google 向けの OAuth ログインボタン
-- `users` のスキーマ、マイグレーション、シーダー
-
-デモは次のコマンドで起動します。
-
-```bash
-bun run dev
-```
-
-`http://localhost:3333/login` を開き、シード済みの `demo@guren.dev` / `secret` でログインしてください。`/register` から新しいアカウントを作ることもできます。

@@ -26,14 +26,17 @@ bun install
 bunx guren add auth
 ```
 
-生成されるのは次のものです。
+次のファイルが生成されます。
 
-- `app/Http/Controllers/Auth/LoginController.ts` と `RegisterController.ts`
-- パスワードとリメンバートークンのカラムを持つ `app/Models/User.ts`
-- `resources/js/pages/Auth/` 以下の Inertia ページ
+- `app/Http/Controllers/Auth/LoginController.ts`、`RegisterController.ts`、パスワードリセット用のコントローラー
+- パスワードとリメンバートークンのカラムを持つ `app/Models/User.ts` と、`users` テーブルのマイグレーション
+- `resources/js/pages/auth/` 以下の Inertia ページと、ダッシュボードとプロフィールのページ
+- レイアウトの `resources/js/components/Layout.tsx` と、そのリンクを定義する `config/navigation.ts`
 - アプリケーションのプロバイダーに登録された `AuthProvider`
-- 開発環境向けの既定値で設定されたセッションミドルウェア
+- セッションをデータベースのテーブルに保存する `config/session.ts` と、パスワードリセットのメールに使う `config/mail.ts`
 - `routes/web.ts` の registrar から呼ばれる `routes/auth.ts`
+
+メール認証は、`--verify` を付けたときだけ生成されます。
 
 ## 3. データベースを起動する
 
@@ -161,7 +164,7 @@ export default class DashboardController extends Controller {
 2. `/login` を開き、作ったアカウントでログインする
 3. `/dashboard` に移り、ユーザー名が表示されることを確かめる
 4. シークレットウィンドウで `/dashboard` を開き、`/login` にリダイレクトされることを確かめる
-5. ログアウトして、ログインページに戻ることを確かめる
+5. ログアウトして、トップページ（`/`）に移ることを確かめる
 
 ## 次のステップ
 

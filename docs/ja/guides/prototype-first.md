@@ -127,10 +127,10 @@ bun run dev:prototype
 
 **リセット。** 状態はタブの `sessionStorage` に保存されます。リロードしても顧客の操作は残り、新しいタブはシードの状態から始まります。任意の URL に `?prototype.reset=1` を付けて開くと、保存された状態を捨て、このフラグを外した URL でリロードします。シェルにリセット用のボタンを置けるよう、モジュールは `resetPrototypeState()` もエクスポートしています。決まった状態に戻せないデモは顧客の前では使えないので、リセットのリンクは説明する人がすぐ押せる場所に置いてください。
 
-**動かないもの。** ブラウザのランタイムが横取りするのは Inertia の visit だけです。
+**動かないもの。** ブラウザのランタイムは Inertia の visit しか横取りしません。
 
 - 素の `<a href>`、ネイティブの `<form>` の送信、`window.location`、直接の `fetch()` は fixture に届きません。静的ホストでは SPA フォールバック（その URL からのフルリロードになり、`persist: false` の状態は失われます）か 404 になります。`<Link>`、`useForm()`、`router.visit()` を使ってください。
-- Deferred props、`mergeProps`、`once` props、`encryptHistory`、アセットバージョンのハンドシェイクは再現されません。現時点では、Guren のサーバー自体もこれらを出力しません。
+- Deferred props、`mergeProps`、`once` props、`encryptHistory`、アセットバージョンのハンドシェイクは再現されません。サーバーは deferred props とアセットのバージョン管理に対応しているので（[Inertia プロトコル対応](./inertia.md)）、これらに頼るページはプロトタイプでは動きが変わります。
 - ブラウザではミドルウェアが動きません。`auth` で保護したルートでも、ハンドラーが `shared.auth.user` を自分で確認しない限り、ゲストのまま入れます。
 - プリフェッチと `cacheFor` はクリックより前に GET ハンドラーを実行するので、GET ハンドラーには副作用を持たせないでください。
 
@@ -216,7 +216,11 @@ boot 時には次の 3 つのルールが検査されます。違反はどれも
 prototype: { load: () => import('../resources/js/prototype/index.js'), inProduction: 'skip' },
 ```
 
-こうすると、本番の boot では fixture を読み込みません。`prototype` ルートは登録された位置に残ったまま、そのルートのミドルウェアや契約より前に、何も登録されていないパスと同じく 404 を返します。そのため、後ろに登録したルート（`/posts/new` の後の `/posts/:id`）がそのリクエストを横取りすることはありません。boot はこうして止めたルートをログに出し、そこへのナビゲーションの項目は隠れます。introspect したアプリがこの指定を示していれば、`bunx guren doctor` もこれらのルートをデプロイを妨げる問題ではなく警告として報告します。`GUREN_PROTOTYPE_ROUTES=1` を付ければ従来どおり fixture で答え、本番以外では何も変わりません。テストでは、`TestApp.fromApp(app, { prototypeFixtures: false })` で自分のリクエストだけ fixture を切れます（[テスト](./testing.md#prototype-の-fixture-を切る)）。`guren add review` が書く Deploy ワークフローは、デプロイの前に [`release:check`](./change-review.md#releasecheck) を実行します。本番の起動がこれらのルートを拒否する間はデプロイを止め、止めたまま出したルートはリリースの記録に並ぶので、昇格し忘れたルートはそこで分かります。
+こうすると、本番の boot では fixture を読み込みません。`prototype` ルートは登録された位置に残ったまま、そのルートのミドルウェアや契約より前に、何も登録されていないパスと同じく 404 を返します。そのため、後ろに登録したルート（`/posts/new` の後の `/posts/:id`）がそのリクエストを横取りすることはありません。
+
+boot はこうして止めたルートをログに出し、そこへのナビゲーションの項目は隠れます。introspect したアプリがこの指定を示していれば、`bunx guren doctor` もこれらのルートをデプロイを妨げる問題ではなく警告として報告します。`GUREN_PROTOTYPE_ROUTES=1` を付ければ従来どおり fixture で答え、本番以外では何も変わりません。テストでは、`TestApp.fromApp(app, { prototypeFixtures: false })` で自分のリクエストだけ fixture を切れます（[テスト](./testing.md#prototype-の-fixture-を切る)）。
+
+`guren add review` が書く Deploy ワークフローは、デプロイの前に [`release:check`](./change-review.md#releasecheck) を実行します。本番の起動がこれらのルートを拒否する間はデプロイを止め、止めたまま出したルートはリリースの記録に並ぶので、昇格し忘れたルートはそこで分かります。
 
 `bunx guren context` は、まだ fixture で応答しているルートを **prototype backlog** として一覧にします。次の画面の実装を頼まれたエージェントは、コントローラーとルートを突き合わせなくても、この一覧を読めば済みます。
 

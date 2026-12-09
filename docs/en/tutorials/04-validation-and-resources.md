@@ -133,7 +133,7 @@ export function registerWebRoutes(router: Router): void {
 }
 ```
 
-`body: PostPayloadSchema` is a **route contract**. It does not validate the request by itself; for a controller action, validation is the controller's `validateBody()` call, and `guren audit` checks that the call is there. What the contract does is feed codegen: the route's body type becomes part of the generated `ApiRoutes`, which is what types the form in the next section.
+`body: PostPayloadSchema` is a **route contract**. It does not validate the request by itself: for a controller action, that is the `validateBody()` call, and `guren audit` checks that the call is there. The contract feeds codegen, which types the form in the next section.
 
 And the controller reads the schema from the validator:
 
@@ -176,7 +176,20 @@ export default class PostController extends Controller {
 bun test
 ```
 
-Green. One schema, three readers: the route contract, the controller, and (next) the form.
+Green. One schema, three readers:
+
+```mermaid
+flowchart LR
+  Schema["PostPayloadSchema"]
+  Contract["route contract<br/>body:"]
+  Codegen["bun run codegen"]
+  Api["ApiRoutes"]
+  Form["RouteBody<br/>(the form)"]
+  Ctrl["validateBody()<br/>(the controller)"]
+
+  Schema --> Contract --> Codegen --> Api --> Form
+  Schema --> Ctrl
+```
 
 ## 3. Show the messages
 
@@ -242,7 +255,7 @@ export default function NewPost() {
 }
 ```
 
-`RouteBody<ApiRoutes, 'posts.store'>` is `{ title: string; body: string }`, derived from `PostPayloadSchema` through the route contract. Add a field to the schema and the form's type gains it; misspell a route name and the type is `never`. You wrote the shape once, in the validator, and it reached the browser without being written again.
+`RouteBody<ApiRoutes, 'posts.store'>` is `{ title: string; body: string }`. Add a field to the schema and the form's type gains it; misspell a route name and the type is `never`.
 
 **Checkpoint:** open [http://localhost:3333/posts/create](http://localhost:3333/posts/create) and submit the empty form. "Title is required" under the title, "Body is required" under the body. That request did not get a 422. An Inertia request gets a 303 redirect back to the form, with the messages flashed in a short-lived `guren_validation_errors` cookie; Inertia followed the redirect, found the messages in `form.errors`, and re-rendered the same page. You wrote no error handling.
 

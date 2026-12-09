@@ -116,12 +116,10 @@ accepts, in the two documents the specification tells a client to read: the
 `scope` on the 401 `WWW-Authenticate` challenge, and Protected Resource
 Metadata (RFC 9728). Both carry `tools:read`.
 
-That value is the coarse read scope on purpose. A conforming client requests
-everything the field lists, and the field is specified to carry the minimum
-that basic functionality needs, so listing `tools:*` there would have every
-client ask for your whole tool surface. The wider `tools:*` stays advertised in
-the authorization server metadata (RFC 8414), which no client reads to *choose*
-a scope, for anyone inspecting what the server accepts.
+That value is the coarse read scope on purpose: a conforming client requests
+everything those fields list, so `tools:*` there would have every client ask
+for your whole tool surface. `tools:*` is advertised only in the authorization
+server metadata (RFC 8414), which no client reads to choose a scope.
 
 A client that ignores all of it and still sends nothing reaches the consent
 screen with a default applied, so it is never offered an empty page. Widening
@@ -130,15 +128,12 @@ one: a tool outside the grant is absent from `tools/list`, and
 [`guren_preflight`](./agent-interface.md#rehearsing-a-call-over-mcp) refuses it too. Read the name from `bunx guren tool:list` and
 re-authorize with `tool:<name>`.
 
-A token calls only the tools its own `scope` names. A client can narrow one
-by sending `scope` on the token request (the authorization code exchange or a
-refresh), and the token keeps the granted entries that request names, compared
-as written. A refresh that sends the advertised `tools:read` against a grant
-stored as `tool:<name>` entries therefore keeps none.
-`@cloudflare/workers-oauth-provider` 1.2.0 and later refuse that request with
-`invalid_scope`; an older provider returns `scope: ""` and a token that can call
-nothing. To refresh without losing what the
-user consented to, send no `scope`, or the one the token response returned.
+A token calls only the tools its own `scope` names, and a `scope` sent on the
+code exchange or a refresh narrows it to the granted entries that request names, compared as
+written. A refresh sending `tools:read` against a grant stored as
+`tool:<name>` entries keeps none, so it is refused or yields a token that can
+call nothing. To refresh without losing what the user consented to, send no
+`scope`, or the one the token response returned.
 
 ## Approval-gated tools
 
@@ -152,8 +147,23 @@ router
   .agent({ description: 'Delete a post.', approval: 'required' })
 ```
 
-The first call is refused. Nothing runs, a pending record is created, your
-approvers are notified, and the agent is handed the request id:
+```mermaid
+sequenceDiagram
+  participant A as Agent
+  participant E as MCP endpoint
+  participant S as Approval store
+  participant H as Approver
+  A->>E: posts.destroy {id: 5}
+  E->>S: pending record
+  E-->>H: notify
+  E-->>A: pending, requestId
+  H->>S: approve (in your app)
+  A->>E: same call, same arguments
+  E->>S: consume the approval
+  E-->>A: the route's result
+```
+
+The first call runs nothing. The agent is handed the request id:
 
 ```json
 {
@@ -167,8 +177,8 @@ approvers are notified, and the agent is handed the request id:
 }
 ```
 
-Once a human approves the record, the agent repeats **the same call with the
-same arguments** and it goes through — once. Repeating it is the caller's job
+After approval, **the same call with the same arguments** goes through, once.
+Repeating it is the caller's job
 here; an agent your own application hosts retries automatically from a durable
 ledger of its own (see [Durable Agents](./durable-agents.md)).
 

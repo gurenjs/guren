@@ -1,8 +1,8 @@
 # イベントガイド
 
-Guren のイベントシステムを使うと、アプリケーション内のコンポーネント同士を疎結合に保てます。起きた出来事をイベントとして発行しておけば、アプリの別の部分がそれをリッスンして反応できます。
+起きた出来事をイベントとして発行しておけば、アプリの別の部分がそれを受け取って反応できます。発行する側と反応する側は、お互いを知らなくて構いません。
 
-おすすめの使い方は、`@guren/core` から event API をインポートし、リスナーやプロバイダーを一か所でまとめて登録することです。コントローラーはドメインイベントを発火するだけにしておきます。
+おすすめの使い方は、`@guren/core` から event API をインポートし、リスナーを 1 つのプロバイダーでまとめて登録することです。コントローラーはドメインイベントを発火するだけにしておきます。そのプロバイダー `app/Providers/EventProvider.ts` は `bunx guren add events` が書き出し、`EventServiceProvider`（イベントマネージャーを `events` としてバインドします）と並べて登録します。サンプルのイベントとリスナーも追加されます。リスナーは、このプロバイダーの `boot()` で `events.listen()` に渡します。
 
 ## コアコンセプト
 
@@ -160,7 +160,7 @@ bunx guren make:listener SendWelcomeEmail
 // app/Listeners/SendWelcomeEmail.ts
 import { Listener } from '@guren/core'
 import { UserRegistered } from '@/app/Events/UserRegistered'
-import { mail } from '@guren/core'
+import { mail, resolve, type MailManager } from '@guren/core'
 
 export class SendWelcomeEmail extends Listener<UserRegistered> {
   // このリスナーが処理するイベント
@@ -174,7 +174,7 @@ export class SendWelcomeEmail extends Listener<UserRegistered> {
   static priority = 10
 
   async handle(event: UserRegistered): Promise<void> {
-    await mail(mailManager)
+    await mail(resolve<MailManager>('mail'))
       .to(event.email)
       .subject('ようこそ！')
       .text('ご登録ありがとうございます！')
@@ -228,7 +228,7 @@ await events.emitParallel(new UserRegistered('123', 'user@example.com'))
 
 ## 組み込みイベント
 
-Guren には、あらかじめ次のイベントが用意されています。
+Guren は次のイベントクラスを export していますが、フレームワーク自身はこれらを発行しません。リスナーに知らせたいときは、ミドルウェアやログインの処理、ワーカーの `jobProcessed` フックなど、アプリのコードから発行してください。
 
 ### HTTPイベント
 
@@ -290,13 +290,15 @@ events.on(ApplicationShutdown, (event) => {
 
 ## キュー対応リスナー
 
-`queue` を付けて登録したリスナーは、その場では実行されず、キューワーカーで実行されます。アプリが `QueueManager` を `queue` としてバインドしていれば（`QueueServiceProvider` でも自前のプロバイダでもかまいません）、`EventServiceProvider` がイベントとキューをつなぎます。
+`queue` を付けて登録したリスナーは、その場では実行されず、キューワーカーで実行されます。アプリが `QueueManager` を `queue` としてバインドしていれば、`EventServiceProvider` がイベントとキューをつなぎます。このバインドは `config/queue.ts` が行います（[キューガイド](./queue.md#直接セットアップ)を参照）。
 
 ```ts
-import { createApp, EventServiceProvider, QueueServiceProvider } from '@guren/core'
+import { createApp, EventServiceProvider } from '@guren/core'
+import queue from '../config/queue.js'
 
 const app = createApp({
-  providers: [EventServiceProvider, QueueServiceProvider],
+  config: [queue],
+  providers: [EventServiceProvider],
 })
 ```
 
@@ -312,9 +314,23 @@ events.on(
 )
 ```
 
-イベントを 1 回発行すると、キュー対応リスナーごとに、イベントのフィールドを載せたジョブが 1 つずつキューに積まれます。そのためリトライもリスナーごとに行われ、1 つが失敗しても、ほかのリスナーまで再実行されることはありません。
+```mermaid
+flowchart LR
+  Emit["emit(event)"]
+  Manager["EventManager"]
+  Inline["インラインの<br/>リスナーはすぐ実行"]
+  Job["キュー対応リスナーごとに<br/>QueuedEventJob を 1 つ"]
+  Worker["ワーカーが eventName から<br/>イベントを組み立て直す"]
+  Run["そのリスナーを<br/>実行"]
+  Failed["リトライ後に<br/>failed()"]
 
-ワーカーはイベントをそのクラスのインスタンスとして組み立て直し、メッセージが指定するリスナーを実行します。このため、ワーカープロセスでも発行側と同じ方法で、しかも**同じ順序で**キュー対応リスナーを登録しておく必要があります。通常は同じプロバイダが両方のプロセスで boot するので、特別な作業は要りません。ワーカーにないリスナーを指定したメッセージは、別のリスナーを実行することなく失敗します。
+  Emit --> Manager
+  Manager --> Inline
+  Manager --> Job --> Worker --> Run
+  Run -. "失敗が続く" .-> Failed
+```
+
+キュー対応リスナーごとにジョブが分かれるので、失敗したリスナーだけがリトライされ、ほかのリスナーまで再実行されることはありません。ワーカーは登録の順番でリスナーを見つけるため、ワーカープロセスでも発行側と同じ方法で、しかも**同じ順序で**キュー対応リスナーを登録しておく必要があります。通常は同じプロバイダが両方のプロセスで boot するので、特別な作業は要りません。ワーカーにないリスナーを指定したメッセージは、別のリスナーを実行することなく失敗します。
 
 キューを往復しても変わってはいけない名前が 2 つあります。ワーカーはイベントクラスを名前から探すので、ジョブで `jobName` を固定するのと同じように、リネームや識別子の mangling に備えてイベント名を固定しておきます。
 
@@ -366,7 +382,37 @@ const listeners = events.getListeners(UserRegistered)
 events.removeAllListeners()
 ```
 
+## コンテナとの統合
+
+`EventServiceProvider` は、イベントマネージャーを `events` という名前でシングルトンとしてバインドします。コンテナから取り出せます。
+
+```ts
+// Access via app.container or this.container in providers
+
+const events = container.make('events') // EventManager
+events.emit(new UserRegistered('123', 'user@example.com'))
+```
+
+### `container.fake()` を使ったテスト
+
+テストでは、イベントマネージャーをフェイクに差し替えられます。
+
+```ts
+// Access via app.container or this.container in providers
+import { EventManager } from '@guren/core'
+
+test('application emits events', async () => {
+  const fakeEvents = new EventManager()
+  using _ = container.fake('events', fakeEvents)
+
+  // All code resolving 'events' from the container (including the facade)
+  // now uses fakeEvents — no real listeners are triggered
+})
+```
+
 ## テスト
+
+リクエストがイベントを発行するかを確かめるなら、`TestApp` の `http.fakeEvents()` が、リスナーを動かさずにすべての発行を記録します。[サービスのフェイク](./testing.md#サービスのフェイク)を参照してください。リスナーそのものをテストするときは、新しい `EventManager` を使います。
 
 ```ts
 import { describe, test, expect, beforeEach, mock } from 'bun:test'

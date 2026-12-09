@@ -9,9 +9,11 @@ Use this guide when you move an app to a newer version. Follow the workflow belo
 3. Update dependencies and regenerate artifacts:
 
 ```bash
-bun install
+bunx guren upgrade --install
 bunx guren codegen
 ```
+
+`upgrade` moves every `@guren/*` dependency to the latest release (`--dry-run` shows the changes first), applies the configuration fixes the release needs, and `--install` runs `bun install` afterwards.
 
 4. Check the project for deprecated API usage:
 
@@ -40,7 +42,9 @@ bun run test
 /* guren:tokens end */
 ```
 
-When a release changes the tokens, `bunx guren doctor` reports the `guren-ui-tokens` check and `bunx guren upgrade` replaces the block. Lines outside the markers stay as you wrote them, so put your own overrides after the end marker. Upgrade replaces only a block some release shipped: if you edited the block, or a newer Guren wrote it, doctor warns and leaves the file to you. `bunx guren upgrade` runs the CLI the app has installed, so a token change reaches the file on the first upgrade after `bun install` brings in the release that carries it.
+When a release changes the tokens, `bunx guren doctor` reports the `guren-ui-tokens` check and `bunx guren upgrade` replaces the block. Lines outside the markers stay as you wrote them, so put your own overrides after the end marker.
+
+Upgrade replaces only a block some release shipped. If you edited the block, or a newer Guren wrote it, doctor warns and leaves the file to you. `bunx guren upgrade` runs the CLI the app has installed, so a token change reaches the file on the first upgrade after the release that carries it is installed.
 
 An app created before the markers existed has a `guren.css` without them. If you never edited it, `bunx guren upgrade` swaps it for the marked sheet. If you did, doctor leaves it alone and prints how to move your edits after the end marker of the current sheet. Broken markers (a begin with no end, an end with no begin, two blocks) are reported too, and upgrade writes nothing to the file until you fix them.
 
@@ -190,13 +194,3 @@ await Post.create(data, { set: { authorId: user.id } })
 - **What changed**: `private-` / `presence-` channels without a registered authorizer are now denied by default, and subscribing requires the `clientId` delivered in the SSE `connected` event.
 - **Who is affected**: Apps using the SSE broadcasting endpoints.
 - **How to migrate**: Register authorizers with `broadcast.privateChannel()` / `broadcast.presenceChannel()`, capture the `clientId` from the `connected` event, and send it in `POST /broadcasting/auth` to authorize and subscribe in one call. See the [Broadcasting guide](./broadcasting.md).
-
-## Breaking Change Template (for maintainers)
-
-When a release breaks something, its migration note documents:
-
-- **What changed**
-- **Why**
-- **Who is affected**
-- **Before/After code examples**
-- **One-command verification**

@@ -48,6 +48,20 @@ The reverse also slips through: a module under `modules/` that `createApp()` doe
 
 ## Who sees an entry
 
+Each entry is linked to its route once, at boot, then judged on every page before the layout receives it:
+
+```mermaid
+flowchart LR
+  Config["config/navigation.ts"]
+  Boot["boot: link each entry<br/>to a GET route"]
+  Auth["auth and where"]
+  Can["can: ask the gate"]
+  Prop["navigation prop:<br/>label, path, current"]
+  Layout["Layout"]
+
+  Config --> Boot --> Auth --> Can --> Prop --> Layout
+```
+
 `show` takes up to three conditions, and every one you give must hold:
 
 | Condition | Shows the entry when |
@@ -58,7 +72,7 @@ The reverse also slips through: a module under `modules/` that `createApp()` doe
 | `where: { role: 'admin' }` | each field of the user equals the value, compared with `===` |
 | `can: ['create', Job]` | the gate allows the ability on the model class |
 
-`auth` and `where` are judged first, so an entry that requires sign-in never asks the gate for a guest. `where` compares strictly: a user whose `teamId` is the string `'1'` does not match `{ teamId: 1 }`, and a guest matches no `where` at all. Use it in an app with no policy to ask.
+Since `auth` and `where` come first, the gate is never asked about a guest for an entry that requires sign-in. `where` compares strictly: a user whose `teamId` is the string `'1'` does not match `{ teamId: 1 }`, and a guest matches no `where` at all. Use it in an app with no policy to ask.
 
 `can` asks the gate the way `this.authorize('create', Job)` does in a controller, with the bare class and no record (see [Authorization](./authorization.md)). Name an ability whose policy method takes the user alone: the gate calls it with no second argument. A guest is asked with a `null` user, so guard a policy method that reads the user. A check that denies hides the entry; one that throws hides it too, and the server logs the error once per ability and model. So does an ability with no policy bound to the model and no gate of that name: the gate denies it, the entry is hidden for everyone, and nothing is logged.
 
@@ -77,15 +91,15 @@ bunx guren nav:remove jobs.create
 
 `--auth` takes `required`, `guest` or `any`, and `--can` takes `<ability>:<Model>`. The new entry goes last in the list, in the file's own indentation and comma style. A `--can` model is imported from `@/app/Models/<Model>`, and the command refuses when that file does not exist or exports the name as something other than a class (a type, a declaration or a value), since `createApp()` imports `config/navigation.ts` and the app would fail to start. When it cannot tell, as with a re-export or a value built by a call, it writes the entry and warns. Removing an entry also removes the model's import once nothing else in the file names it.
 
-Both commands read the file the way `guren check` does and refuse one written in a form they cannot read back, such as a spread or a translated label. Each edit holds a lock (`.guren/locks/navigation.lock`) from the read to the write, so two commands run at once both land. It is read back before it is written, and an edit that would not read back as the entries before plus or minus one writes nothing. Neither command checks the route itself; `guren check` does. They refuse when `config/navigation.ts` does not exist; `guren add auth` writes one together with the layout that renders it.
+Both commands refuse a file written in a form they cannot read back, such as a spread or a translated label, and refuse when `config/navigation.ts` does not exist (`guren add auth` writes one together with the layout that renders it). Neither checks the route itself; `guren check` does.
 
 `guren make:feature` and `guren add resource` add the index page's entry through the same writer, labelled with the collection (`Posts`, linking to `posts.index`). An app without `config/navigation.ts` gets no entry. A module's feature gets one too, since a module prefixes its paths and not its route names.
 
-With `make:feature --policy`, the entry also carries `can: ['viewAny', Post]`, so the gate decides who sees it. The index action itself does not ask the policy, so a user it hides the link from can still open the page by its URL. Until the policy is registered, the gate denies `viewAny` and the entry stays hidden, unless a `gate.before()` callback or a gate defined for `viewAny` answers first. The entry imports the model, which imports its table from `db/schema.ts`, so the entry is added only once the schema exports that table; before that, an import the schema cannot satisfy would stop the app from starting, and the command prints the `nav:add --can` line to run once the table is in. A module's feature with `--policy` gets no entry either, since a module's model cannot be a `can` model yet: the command prints a `nav:add` line that adds the entry with no `can`.
+With `make:feature --policy`, the entry also carries `can: ['viewAny', Post]`, so the gate decides who sees it. The index action itself does not ask the policy, so the page still opens by its URL, and the entry stays hidden until the policy is registered. The entry is added only once `db/schema.ts` exports the model's table; until then the command prints the `nav:add --can` line to run later. A module's feature with `--policy` gets a printed `nav:add` line with no `can` instead, since a module's model cannot be a `can` model yet.
 
-`add resource` adds the entry only when the index route carries its name: when `routes/web.ts` already answered `/posts` and the command left it as it was, it prints the `nav:add` line instead. When the file already lists the route, either command says so, and `make:feature --policy` warns when the entry it holds has no `viewAny`. A file it cannot read back or write gets a warning. Either way the feature's files are written.
+`add resource` adds the entry only when the index route carries its name, and otherwise prints the `nav:add` line. When the file already lists the route, or cannot be written, either command says so, and the feature's files are written either way.
 
-When `resources/js/components/Layout.tsx` takes props the pages can pass, as the one `guren add auth` writes does, the four pages `make:feature` writes render inside `<Layout>`, and the index page passes `wide`. The props are those of its default export function: `children`, an optional boolean `wide`, and nothing else required. Any other layout is left alone, and the pages keep their own `<main>`.
+When `resources/js/components/Layout.tsx` takes `children`, an optional boolean `wide` and nothing else required, as the one `guren add auth` writes does, the four pages `make:feature` writes render inside `<Layout>`, with `wide` on the index page. Any other layout is left alone, and the pages keep their own `<main>`.
 
 ## Rendering the links
 
@@ -146,15 +160,15 @@ bunx guren add navigation
 
 It writes `config/navigation.ts` when the app has none, with the Home and Dashboard entries `guren add auth` writes, each only when a parameterless `GET` route carries its name (`home`, `dashboard`), and adds it to the `config` array of `createApp()`. An existing `config/navigation.ts` is kept, and still wired when it is a `defineNavigation()` definition.
 
-The layout is replaced only when `resources/js/components/Layout.tsx` is still, byte for byte, a version an earlier `guren add auth` wrote, line ends aside. The command knows every version a release shipped by its hash, as `guren upgrade` knows the UI components. `lang/en/layout.json` is written beside it when absent. Even such a layout stays when the new one would not work in the app, and the command says why:
+The layout is replaced only when `resources/js/components/Layout.tsx` is still, byte for byte, a version an earlier `guren add auth` wrote, and `lang/en/layout.json` is written beside it when absent. Even such a layout stays, and the command says why, when the new one would not work in the app:
 
-- `config/navigation.ts` is no `defineNavigation()` definition, so nothing shares the links.
-- The routes file does not register `GET /login`, `GET /profile` and `POST /logout`, which the new layout links (a layout from an early release ran without `/profile`), or the file could not be loaded to tell.
-- The installed `@guren/inertia-client` has no `hasTranslation()`, which the new layout imports.
-- `createApp()` does not list `config/navigation.ts` once the command has wired it, as when `config` is a variable the command cannot extend. It then prints the line to add by hand.
-- The layout is a symbolic link, which a write would follow to the file it points to.
+- `config/navigation.ts` is no `defineNavigation()` definition.
+- The routes file does not register `GET /login`, `GET /profile` and `POST /logout`, or could not be loaded.
+- The installed `@guren/inertia-client` has no `hasTranslation()`.
+- `createApp()` still does not list `config/navigation.ts`, as when `config` is a variable; the command prints the line to add by hand.
+- The layout is a symbolic link.
 
-The command writes nothing when the installed `@guren/core` has no `defineNavigation()`, since `config/navigation.ts` imports it when the app starts: upgrade and install the packages first (`bunx guren upgrade --install`). A layout you have edited is left as it is, and so is the blog starter's, which `create-guren-app` writes with the app's name in it. The command then prints the lines that render the prop. An app with no layout gets the same lines rather than a layout, since the one `guren add auth` writes links to `/login`, `/profile` and `/logout`.
+The command writes nothing when the installed `@guren/core` has no `defineNavigation()`: run `bunx guren upgrade --install` first. An edited layout, the blog starter's and a missing one are left alone, and the command prints the lines that render the prop instead.
 
 ## When an entry is hidden at boot
 
@@ -172,7 +186,14 @@ When the app boots, each entry is linked to its route. An entry whose route is n
 | `navigation-ability:<route>` | the action calls `this.authorize()` with a literal ability and the bare model class, on a policy method that takes the user alone, and the entry does not name that ability in `can`, names another one, or names one of two the action authorizes |
 | `navigation-can:<route>` | the `can` model has no policy, the policy has no such ability (a `definePolicy()` policy given no callback for it denies everyone), or the ability's method requires a second parameter |
 
-Write the file as plain data for the check to read it: a label and a route as strings, `where` values as literals, and the `can` model as a class imported from its own file. A spread, a computed key or a translated label makes the whole file unreadable, and the check says so on one line. What it cannot follow is reported as unverified rather than passed: an inline handler, a helper the action calls, an ability that is not a string written in place, a model imported through a barrel, a model name two app roots share, or a policy whose `before()` may answer first. A prototype route passes without its fixture entry being read. When the app cannot be introspected, the routes come from the routes file, and one `navigation-routes-unverified` line names the entries whose mounting, and sign-in for those shown to guests, that leaves unknown.
+Write the file as plain data for the check to read it: a label and a route as strings, `where` values as literals, and the `can` model as a class imported from its own file. A spread, a computed key or a translated label makes the whole file unreadable, and the check says so on one line. What it cannot follow is reported as unverified rather than passed:
+
+- an inline handler, or a helper the action calls
+- an ability that is not a string written in place
+- a model imported through a barrel, or a model name two app roots share
+- a policy whose `before()` may answer first
+
+A prototype route passes without its fixture entry being read. When the app cannot be introspected, the routes come from the routes file, and one `navigation-routes-unverified` line names the entries whose mounting, and sign-in for those shown to guests, that leaves unknown.
 
 A model's policy is the one in `app/Policies/<Model>Policy.ts`, the file `guren audit` pairs it by. A policy registered under another name through `gate.policy()` is not read, so keep the file name `make:policy` writes.
 

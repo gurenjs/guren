@@ -40,13 +40,29 @@ export const posts = sqliteTable('posts', {
 
 列は 4 つで、自動採番の id、タイトル、本文、自動で入る作成日時です。`notNull()` はデータベース側の制約として働きます。単なる目印ではないので、アプリケーションのコードがどうであれ、タイトルの無い行は SQLite が受け付けません。
 
-スキーマは TypeScript で書きますが、データベースは TypeScript を読めません。データベースが読むのは SQL で、その SQL は次のコマンドで生成します。
+データベースは TypeScript ではなく SQL を読むので、スキーマは生成したマイグレーションを通してデータベースに届きます。モデルの型も同じファイルから作られます。
+
+```mermaid
+flowchart LR
+  Schema["db/schema.ts"]
+  Make["bun run db:make"]
+  SQL["migration.sql"]
+  Migrate["bun run db:migrate"]
+  Dev["data/guren.db"]
+  Test["data/guren.test.db"]
+  Model["defineModel(posts)<br/>PostRecord"]
+
+  Schema --> Make --> SQL --> Migrate --> Dev
+  SQL -->|"テストが開くときに適用"| Test
+  Schema --> Model
+```
+
 
 ```bash run
 bun run db:make create_posts_table
 ```
 
-`db:make` は、`db/schema.ts` と `db/migrations/` にある既存のマイグレーションをすべて突き合わせ、差分を埋める SQL を書き出します。今回は最初のマイグレーションなので、両方のテーブルを作る SQL になります。`db/migrations/` の下にできた新しいフォルダを開いてみてください。中には読みやすい `migration.sql` が入っていますが、このファイルを手で編集することはありません。
+`db:make` は、スキーマと `db/migrations/` にある既存のマイグレーションを突き合わせ、差分を埋める SQL を書き出します。今回は最初なので、両方のテーブルを作る SQL になります。できた `migration.sql` は読んでかまいませんが、手で編集することはありません。
 
 マイグレーションを適用します。
 
@@ -54,7 +70,7 @@ bun run db:make create_posts_table
 bun run db:migrate
 ```
 
-いま適用した先は、開発用データベース `./data/guren.db` です。テストでは別のファイル `./data/guren.test.db` を使います。Guren はどちらのデータベースでも、最初に開いたときに未適用のマイグレーションを適用するので、テストスイートのためにマイグレーションを実行する手順は要りません。
+いま適用した先は開発用のデータベースです。Guren はデータベースを開くときに未適用のマイグレーションを適用するので、テスト用のデータベースのために別の手順は要りません。
 
 ## 2. モデル
 
@@ -545,7 +561,7 @@ git clean -fd
 git branch -D scratch/add-resource
 ```
 
-`git switch main` と `git branch -D` は参照を動かすだけで、どちらを実行してもコミットしていない作業は元に戻りません。`reset` と `clean` を省くと、ジェネレーターが書いたファイルはすべて `main` の作業ツリーに残ります。消す前に対象の一覧を確認できるよう、先に `-n` で空実行します。また、ジェネレーターが新しく作ったファイルは未追跡で diff には表示されないため、`git diff` ではなく `git status` で確認します。
+第 1 章の演習と同じく、ジェネレーターが書いたファイルは `reset` と `clean` で消します。先に `-n` で空実行し、消える対象を確認します。また、ジェネレーターが新しく作ったファイルは未追跡で diff には表示されないため、`git diff` ではなく `git status` で確認します。
 
 コードを読む前に、まずファイルの一覧を見てください。`db/schema.ts` と `routes/web.ts` は一覧にありません。スキーマはすでに `posts` をエクスポートしていて、ルートも `/posts` を登録済みなので、コマンドはどちらのファイルも変更せず、生成すべきマイグレーションもありません。
 

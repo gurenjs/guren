@@ -1,6 +1,6 @@
 # Email Verification Guide
 
-Guren provides a secure email verification system with token generation, verification, and expiration. The token is signed rather than stored: only an opaque token id reaches the store.
+`bunx guren make:auth --verify` already generates this flow: a notice page, a resend action and a confirmation link (see [Email verification](./authentication.md#email-verification)). This page covers the helpers behind it, for when you change the flow or write your own. The token is signed rather than stored: only an opaque token id reaches the store.
 
 ## Core Concepts
 
@@ -55,12 +55,11 @@ const user = await completeEmailVerification(
   token,
   store,
   async (email) => {
-    // Mark user as verified
-    await User.forceUpdate(
+    // Mark the user as verified and return the updated record
+    return User.forceUpdate(
       { email },
       { emailVerifiedAt: new Date() }
     )
-    return User.findByEmail(email)
   }
 )
 
@@ -85,7 +84,7 @@ export function registerWebRoutes(router: Router): void {
     auth.post('/email/resend', [VerificationController, 'resend'])
   })
 
-  router.get('/email/verify/:token', [VerificationController, 'verify'])
+  router.get('/email/verify/confirm', [VerificationController, 'verify'])
 }
 ```
 
@@ -131,8 +130,9 @@ export class VerificationController extends Controller {
     )
 
     const verifyUrl = buildVerificationUrl(
-      `${process.env.APP_URL}/email/verify`,
-      token
+      `${process.env.APP_URL}/email/verify/confirm`,
+      token,
+      user.email
     )
 
     await this.sendVerificationEmail(user, verifyUrl)
@@ -141,7 +141,7 @@ export class VerificationController extends Controller {
   }
 
   async verify() {
-    const token = this.request.param('token')
+    const token = this.request.query('token') ?? ''
 
     const user = await completeEmailVerification(
       token,
@@ -263,10 +263,12 @@ console.log(email) // 'user@example.com'
 
 ### Implementing EmailVerificationTokenStore
 
+For Redis, use `RedisEmailVerificationStore` from `@guren/core/redis`. For a database table, implement the store yourself. `replace()` and `consume()` are optional in the interface's type, but token issuance and completion throw without them:
+
 ```ts
 import type { EmailVerificationTokenStore, EmailVerificationToken } from '@guren/core'
 import { emailVerifications } from '@/db/schema'
-import { eq } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
 
 export class DatabaseEmailVerificationStore implements EmailVerificationTokenStore {
   async store(token: EmailVerificationToken): Promise<void> {
@@ -276,6 +278,30 @@ export class DatabaseEmailVerificationStore implements EmailVerificationTokenSto
       expiresAt: token.expiresAt,
       createdAt: token.createdAt,
     })
+  }
+
+  // Required by createEmailVerificationToken: drop the email's old tokens
+  // and store the new one in one step.
+  async replace(token: EmailVerificationToken): Promise<void> {
+    const email = token.email.toLowerCase()
+    await db.transaction(async (tx) => {
+      await tx.delete(emailVerifications).where(eq(emailVerifications.email, email))
+      await tx.insert(emailVerifications).values({
+        tokenId: token.tokenId,
+        email,
+        expiresAt: token.expiresAt,
+        createdAt: token.createdAt,
+      })
+    })
+  }
+
+  // Required by completeEmailVerification: delete the token only if its
+  // email matches, and report whether a row was deleted.
+  async consume(tokenId: string, email: string): Promise<boolean> {
+    const deleted = await db.delete(emailVerifications)
+      .where(and(eq(emailVerifications.tokenId, tokenId), eq(emailVerifications.email, email)))
+      .returning({ tokenId: emailVerifications.tokenId })
+    return deleted.length > 0
   }
 
   async findByTokenId(tokenId: string): Promise<EmailVerificationToken | null> {
@@ -328,7 +354,7 @@ export const users = pgTable('users', {
 })
 ```
 
-The physical column name is yours to choose; only the store's method signatures are fixed. An earlier version of this guide called it `hashed_token`, from when the store held a hash of the token. If you already have that column, keep it and map it to `tokenId` rather than migrating.
+The physical column name is yours to choose; only the store's method signatures are fixed.
 
 ## Configuration
 
@@ -437,8 +463,7 @@ async register() {
   const user = await User.create({
     name,
     email,
-    password: await Bun.password.hash(password),
-    emailVerifiedAt: null,
+    password, // AuthenticatableModel hashes it before saving
   })
 
   // Create verification token
@@ -446,8 +471,9 @@ async register() {
 
   // Send verification email
   const verifyUrl = buildVerificationUrl(
-    `${process.env.APP_URL}/email/verify`,
-    token
+    `${process.env.APP_URL}/email/verify/confirm`,
+    token,
+    email
   )
   await this.sendVerificationEmail(user, verifyUrl)
 

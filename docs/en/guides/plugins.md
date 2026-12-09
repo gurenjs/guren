@@ -1,6 +1,6 @@
 # Plugin Authoring Guide
 
-This guide walks you through creating, testing, and publishing a Guren plugin.
+This guide builds a small analytics plugin, then tests and publishes it.
 
 ## What Is a Plugin?
 
@@ -40,7 +40,7 @@ Set up your `package.json`:
 ```
 
 Key points:
-- `@guren/core` is a **peer dependency** -- the host application provides it.
+- `@guren/core` is a **peer dependency**: the host application provides it.
 - `@guren/core` and `@guren/testing` are **dev dependencies** for building and testing.
 - The `gurenPlugin.compatibility` field declares which Guren versions your plugin supports.
 
@@ -75,12 +75,12 @@ export const analyticsPlugin = definePlugin<AnalyticsConfig>({
   },
 
   boot(container) {
-    // Subscribe to framework events after all providers are registered
+    // Runs after every provider registered; listens for an event the host app emits
     if (container.has('events')) {
       const events = container.make('events')
       const analytics = container.make<AnalyticsClient>('analytics')
-      events.on('request.completed', (data: Record<string, unknown>) => {
-        analytics.track('page_view', data)
+      events.on('OrderPlaced', (event) => {
+        analytics.track('order_placed', { ...event })
       })
     }
   },
@@ -107,7 +107,6 @@ Your `package.json` must include the `gurenPlugin` field:
 {
   "gurenPlugin": {
     "compatibility": ">=1.0.0",
-    "provider": "AnalyticsServiceProvider",
     "env": [
       { "key": "ANALYTICS_API_KEY", "comment": "Analytics service API key", "secret": true },
       { "key": "ANALYTICS_BATCH_SIZE", "type": "number", "default": 50 }
@@ -118,6 +117,8 @@ Your `package.json` must include the `gurenPlugin` field:
   }
 }
 ```
+
+This plugin is a `definePlugin()` factory, so the manifest leaves out `provider`. A plugin that exports a `ServiceProvider` class names it there.
 
 | Field | Purpose |
 |-------|---------|
@@ -273,7 +274,8 @@ bunx guren plugin @guren/plugin-vercel
 
 The `plugin` command installs the package with `bun add` when missing (pass `--no-install` to skip), verifies the plugin's declared Guren compatibility (`--ignore-compatibility` to register anyway), adds the provider import, registers it in `createApp({ providers })`, and applies any `env` (see [Env entries](#env-entries)) and `publishes` entries from the plugin's `gurenPlugin` manifest. `--force` overwrites already-published files.
 
-> **Note:** Automatic registration covers class-based provider exports and the official zero-config factory plugins (`@guren/plugin-vercel`, `@guren/plugin-cloudflare`, `@guren/plugin-lambda`, `@guren/plugin-amplify`), which are registered as `providers: [vercelPlugin()]`-style calls. Third-party plugins built with `definePlugin()` export a factory that must be called with its configuration, so register them manually in `createApp({ providers })` as shown below.
+> [!NOTE]
+> Automatic registration covers class-based provider exports and the official zero-config factory plugins (`@guren/plugin-vercel`, `@guren/plugin-cloudflare`, `@guren/plugin-lambda`, `@guren/plugin-amplify`), which are registered as `providers: [vercelPlugin()]`-style calls. Third-party plugins built with `definePlugin()` export a factory that must be called with its configuration, so register them manually in `createApp({ providers })` as shown below.
 
 The same applies to first-party factory plugins that take configuration. `@guren/plugin-agents` is one: `agentsPlugin(agents)` takes the durable-agent registry from `config/agents.ts`, so `guren plugin` installs it and checks its compatibility range while the registration stays yours to write (see [Durable Agents](./durable-agents.md)).
 

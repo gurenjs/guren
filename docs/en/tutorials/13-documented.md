@@ -89,7 +89,7 @@ That is the maintenance rule, and it is one line: **after any structural change,
 | an event, listener, job, mail or notification | `events.md`, `modules.md` |
 | any source file at all | `modules.md` |
 
-The last row makes the table academic in practice: run `bunx guren codegen && bunx guren spec:generate` and let it sort itself out. `guren gate` runs the check, so the answer to "did I forget?" is the same command you already run before every commit.
+Because of the last row, you never need the table: run `bunx guren codegen && bunx guren spec:generate` after any change. `guren gate` runs the check, so the answer to "did I forget?" is the same command you already run before every commit.
 
 ## 3. The half nobody can generate
 

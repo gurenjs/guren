@@ -21,7 +21,6 @@ Workers is a different shape of runtime from a long-lived server: there is no fi
 
 ```bash
 bunx guren plugin @guren/plugin-cloudflare
-bun add @guren/plugin-cloudflare
 ```
 
 The plugin registers a `cloudflare:build` command and scaffolds `wrangler.jsonc` on the first build.
@@ -47,11 +46,11 @@ bunx wrangler deploy
 > [!IMPORTANT]
 > `.cloudflare/` is generated output, so add it to `.gitignore` and rebuild before every deploy. Nothing else reads from it, so a stale directory silently ships old code.
 
-Before the app build it runs the deploy-runtime checks `guren doctor` reports and warns, without failing, when sessions or OAuth state would sit in process memory, a [Bun-only password hasher](/docs/guides/authentication#password-hasher) is selected, or providers are discovered from the filesystem. Each works locally and breaks on Workers, and the warning prints where you are still reading rather than after the Vite output.
+Before the app build it runs the deploy-runtime checks `guren doctor` reports and warns, without failing, when sessions or OAuth state would sit in process memory, a [Bun-only password hasher](./authentication.md#password-hasher) is selected, or providers are discovered from the filesystem. Each works locally and breaks on Workers, and the warning prints where you are still reading rather than after the Vite output.
 
-These checks read the app as Workers runs it. While the build introspects the app, `isWorkersRuntime()` from `@guren/plugin-cloudflare/env` returns true, so a config that branches on it is judged on its Workers branch (D1, not SQLite), while `guren doctor` and `guren check` keep reading the branch `bun run dev` takes. Reading a binding while the app registers, rather than behind a closure, fails that introspection, and the checks then report what they could not verify.
+These checks read the app as Workers runs it: during the build, `isWorkersRuntime()` from `@guren/plugin-cloudflare/env` returns true, so a config that branches on it is judged on its Workers branch (D1, not SQLite). Read bindings lazily, as the examples below do; a binding read while the app registers makes the checks report what they could not verify.
 
-The build also refuses a `wrangler.jsonc` that sets `"keep_names": false`, at the top level or in any `env.<name>` block. Guren keeps class names in records that outlive a deploy: queued jobs, queued events and stored notifications are keyed by class name unless they pin `static jobName`, `static eventName` or a `type` getter, and a [durable agent](./durable-agents.md) is found by its class name. wrangler bundles with esbuild's `keepNames` on unless `keep_names` turns it off, so `"minify": true` alone keeps those names. With `keep_names` off, minification renames every class, and even an unminified bundle renames the second of two top-level classes that share a name (`OrderShipped2`). Records the previous deploy wrote then stop resolving.
+The build also refuses a `wrangler.jsonc` that sets `"keep_names": false`, at the top level or in any `env.<name>` block. Queued jobs, queued events, stored notifications and [durable agents](./durable-agents.md) are found by class name by default, so a bundle that renames classes cannot read what the previous deploy wrote. wrangler keeps names unless `keep_names` turns that off, so `"minify": true` is safe.
 
 ## Database (D1)
 
@@ -123,22 +122,10 @@ bunx wrangler d1 migrations apply my-app --remote
 
 Until the last command finishes, the new worker is live against an empty database and any request that reads a table fails. Run the three back to back, or create the database with `wrangler d1 create` beforehand and migrate before the first deploy.
 
-Wrangler applies whatever the folder holds, so Guren's destructive-migration
-guard cannot run at that point. `bunx guren check` (and `bunx guren gate`) judge
-the migrations your branch adds before they are merged, and report a `DROP`,
-a narrowed type or a table rebuild that carries no
-`-- guren:allow-destructive` comment. That makes the pull request the guard: run
-`bunx guren check --ci` in its CI with the full history (`fetch-depth: 0`), and
-merge only when it passes. On `main` itself the check treats every committed
-migration as shipped and judges nothing, so running it there right before
-`--remote` proves nothing about what wrangler is about to apply.
-[Destructive migrations](./database.md#destructive-migrations) covers what it
-reports. D1 keeps foreign keys on during a migration, so a rebuild of a table
-that another table references with `ON DELETE CASCADE` is reported here even
-though it copies every column.
+Wrangler applies whatever the folder holds, so Guren's destructive-migration guard cannot run at that point. Run it on the pull request instead: `bunx guren check --ci` (with the full history, `fetch-depth: 0`) judges the migrations the branch adds and reports a `DROP`, a narrowed type or a table rebuild that carries no `-- guren:allow-destructive` comment. Merge only when it passes. On `main` the check treats every committed migration as shipped, so running it right before `--remote` proves nothing. D1 keeps foreign keys on during a migration, so a rebuild of a table that another table references with `ON DELETE CASCADE` is reported even though it copies every column. [Destructive migrations](./database.md#destructive-migrations) covers what the check reports.
 
 > [!WARNING]
-> Build first. `migrations_dir` points inside the generated directory, and `wrangler` reports "no migrations to apply" — successfully, with no error — when it finds an empty folder. Applying before building is the one failure here that looks like success.
+> Build first. `migrations_dir` points inside the generated directory, and `wrangler` reports "no migrations to apply", with no error, when it finds an empty folder. Applying before building is the one failure here that looks like success.
 
 The worker never seeds itself either. `defineDatabaseConfig` seeds only when `seedOnBoot` is true and the database reports migrations; `cloudflare:build` pins `NODE_ENV` to `production`, and a D1 handle reports none, since it has no filesystem to look in. Locally, `bun run dev` sets `NODE_ENV=development`, takes the SQLite branch and seeds on boot once migrations exist.
 
@@ -151,7 +138,7 @@ bunx guren cloudflare:deploy --plan   # shows what it would do and writes nothin
 bunx guren cloudflare:deploy
 ```
 
-It reads `wrangler.jsonc` and never writes it. The ids it resolves go into `.cloudflare/wrangler.deploy.json`, a copy of your config that it deploys with `wrangler deploy -c`, and into `.cloudflare/guren-worker.json`. The build lists both in a `.gitignore` inside `.cloudflare/`. The plan, its checks and the flags are the ones [Planning a deploy](#planning-a-deploy) and [Deploying with one command](#deploying-with-one-command) describe for the cf CLI. What differs on `wrangler.jsonc`:
+It reads `wrangler.jsonc` and never writes it. The ids it resolves go into `.cloudflare/wrangler.deploy.json`, a copy of your config that it deploys with `wrangler deploy -c`, and into `.cloudflare/guren-worker.json`. The build lists both in a `.gitignore` inside `.cloudflare/`. The plan, its checks and the flags are the ones [Planning a deploy](#planning-a-deploy) and [Deploying with one command](#deploying-with-one-command) describe for the [cf CLI](#deploying-with-the-cf-cli-beta). What differs on `wrangler.jsonc`:
 
 - Preflight needs Wrangler 4.129 or later in the app, the Node version that Wrangler requires as the `node` on PATH, and a logged-in Wrangler (`bunx wrangler login`, or `CLOUDFLARE_API_TOKEN` in CI).
 - The D1 database is looked up by its `database_name`. Migrations go to the binding whose `migrations_dir` is `.cloudflare/d1-migrations` (the scaffold's `DB`), as the flattened copy. A database whose `d1_migrations` holds nested names (`<folder>/migration.sql`) from a cf deploy is a `tracker-layout` blocker, since Wrangler would apply its whole history again.
@@ -286,7 +273,7 @@ The [attachments layer](./attachments.md) works on Workers with one split: Worke
 - **Run the worker on Bun.** A separate Bun process (`Bun.Image` present) processes the queue: it runs the deferred full decode, converts HEIC where the collection opted in, and generates the variants. `configureAttachments()` registers the job, so any worker that boots the app's config can process it with no extra wiring.
 - **Private attachments work on the binding alone via the signed delivery route.** Declare the disk private and enable the route in `configureAttachments()`: `disks: { media: 'private' }, delivery: {}`. Undeclared disks default to **public**, and a bucket configured with `publicUrl` is public by default too. Then mount `registerAttachmentRoutes(router)` in your route registrar: private attachments get path-relative signed URLs, and the route streams `get().body` through the Worker with no `presign` credentials. With `presign` configured, the driver declares `capabilities.presignedGet` and the same route upgrades to a 302 redirect to a short-lived presigned URL. One R2 caveat: its S3 API ignores the `response-content-*` header overrides, so a redirect serves the object's stored metadata. An app that must force `Content-Disposition: attachment` on a presign-capable R2 disk uses `serve: 'proxy'`. Public attachments are unchanged: they serve from the bucket's custom domain with zero Worker CPU.
 
-The one class the synchronous gates cannot catch — bytes whose header lies — is detected by the worker after acceptance: on an `image: 'require'` collection the job purges the attachment; elsewhere the bytes stay as an opaque file.
+The one class the synchronous gates cannot catch, bytes whose header lies, is detected by the worker after acceptance: on an `image: 'require'` collection the job purges the attachment; elsewhere the bytes stay as an opaque file.
 
 ## Secrets
 
@@ -307,7 +294,7 @@ Two limits shape what an app can do:
 | Worker size | 64 MiB uncompressed, every plan | Generated content belongs in Static Assets, KV or R2, not in the bundle |
 | CPU per request | 10 ms | Anything expensive belongs at build time or save time |
 
-Cloudflare removed the compressed size limits (3 MB Free, 10 MB Paid) on 2026-09-04; only the uncompressed bundle counts now. Measure yours with `bunx guren cloudflare:size` (or `cloudflare:build --report-size`): it runs wrangler's dry run and lists the largest sources by package, which is where a bundle that grew unnoticed shows up. Two limits the number does not cover: startup time (1 s, `wrangler check startup`) and memory (128 MB per isolate), both of which large bundled data also eats.
+Only the uncompressed bundle counts. Measure yours with `bunx guren cloudflare:size` (or `cloudflare:build --report-size`): it runs wrangler's dry run and lists the largest sources by package, which is where a bundle that grew unnoticed shows up. Two limits the number does not cover: startup time (1 s, `wrangler check startup`) and memory (128 MB per isolate), both of which large bundled data also eats.
 
 The CPU budget rules out password hashing entirely: a deliberately slow operation cannot fit in 10 ms. Apps on the free plan should authenticate through OAuth rather than passwords. See the [OAuth guide](./oauth.md) for the OAuth flow.
 
@@ -348,7 +335,7 @@ Your normal `bun run dev` server is still the faster loop for day-to-day work. R
 
 Everything under `public/` is staged into `.cloudflare/assets/` and served by Workers Static Assets, which answers **before** the worker runs. Two consequences the build handles for you:
 
-- It writes a `_headers` file alongside the staged files, giving the types a browser renders as a document (`.html`, `.htm`, `.svg`, `.xhtml`, `.xml`) `Content-Disposition: attachment` and `X-Content-Type-Options: nosniff`. This is the same policy the framework applies to `public/` locally, which the worker never gets the chance to apply here. Images, scripts, stylesheets and fonts are untouched. A `_headers` of your own under `public/` is kept, with the generated rules placed ahead of it; the platform reads at most 100 rules and stops there rather than reporting the rest, so the build warns when the two together cross that line. Matching is case-sensitive, which a glob cannot work around (one splat per rule), so a file staged as `Logo.SVG` gets an exact rule of its own instead. An app that spells its extensions in lowercase gets no extra rules.
+- It writes a `_headers` file alongside the staged files, giving the types a browser renders as a document (`.html`, `.htm`, `.svg`, `.xhtml`, `.xml`) `Content-Disposition: attachment` and `X-Content-Type-Options: nosniff`. This is the same policy the framework applies to `public/` locally, which the worker never gets the chance to apply here. Images, scripts, stylesheets and fonts are untouched. A `_headers` of your own under `public/` is kept after the generated rules, and the build warns when the two together pass the platform's limit of 100 rules.
 - It sets `"html_handling": "none"` on the `assets` binding, so a staged `page.html` is served at `/page.html` and nowhere else. Under the platform default it would also answer at `/page`, which both shadows any route of that name in your app and moves the file off the path the `_headers` rule matches. Requests that no staged file answers fall through to the worker, which is where your pages come from.
 
 If your app deliberately serves pretty-URL HTML out of `public/`, set `"html_handling"` yourself in `wrangler.jsonc`. The build leaves any value you name alone and prints what follows from it: the `.html` rule no longer reaches those documents, and each one shadows a route of the same name.
@@ -420,7 +407,7 @@ Constraints particular to Workers:
 - **`preventOverlapping()` does not carry across firings.** It is an in-memory flag on the task, and every invocation may get a fresh isolate, so a task slower than the trigger interval overlaps itself. Keep tasks shorter than the interval, or hold the guard somewhere that outlives the isolate: a row in D1, or a Durable Object, which has durable per-instance state and its own alarm-backed schedules ([Durable Agents](./durable-agents.md)). A cron trigger is the right shape for an app-wide sweep with no identity; a job that must not overlap itself has an identity, and that is what a Durable Object addresses.
 - **`runOnOneServer()` needs a `SchedulerLock` the isolates share.** The default `MemorySchedulerLock` lives in one isolate and so guards nothing here; the scheduler warns and runs the task on every firing. Workers has no Redis, and KV has no conditional write, so implement `SchedulerLock` over a D1 insert on a unique key, or a Durable Object, and pass it as `createScheduler({ lock })`.
 
-An `--mcp-oauth` worker sweeps one thing more. Before your tasks run, each firing checks whether an hour has passed since its last sweep and, if so, calls the OAuth provider's `purgeExpiredData`: the only thing that removes a grant orphaned by a deleted client, which carries no expiry for KV's own TTLs to act on. One sweep checks up to 15 grants and, in a second call, up to 15 tokens. They are separate calls because the provider stops as soon as the grant pass fills its budget and would never reach the tokens behind it. Both start from the head of the key space: the provider's cursor does not survive a call, so records past that window are never reached, and a capped sweep says so in `wrangler tail`. The window is that shallow because a Free-plan invocation allows 50 subrequests, KV reads count, and your own tasks share the same budget. A worker cannot tell which plan it is on. A sweep that fails is logged, marks itself done for the interval, and does not stop your tasks.
+An `--mcp-oauth` worker sweeps one thing more. At most once an hour, before your tasks run, a firing calls the OAuth provider's `purgeExpiredData`, which removes grants left behind by deleted clients (KV's own expiry never reaches them). Each sweep checks only a few grants and tokens, to stay inside the Free plan's 50 subrequests per invocation, and says so in `wrangler tail` when it stops short. A sweep that fails is logged and does not stop your tasks.
 
 The sweep needs a `triggers.crons` entry like anything else here. An app that adds one only for the sweep still has to bind a `scheduler`, or every firing sweeps and then throws on the empty binding above.
 

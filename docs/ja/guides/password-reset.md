@@ -1,6 +1,6 @@
 # パスワードリセットガイド
 
-Guren のパスワードリセット機能は、トークンの生成、検証、有効期限をまとめて扱います。トークン自体は保存せずに署名し、ストアには中身の読めないトークン ID だけを渡します。
+`bunx guren make:auth` を実行すると、動くリセットの流れ（`ForgotPasswordController`、`ResetPasswordController` とそのページ）が生成されます（[パスワードリセット](./authentication.md#パスワードリセット)）。このページでは、流れを変えたり自分で書いたりするときのために、それらのコントローラーが呼んでいるヘルパーを説明します。トークン自体は保存せずに署名し、ストアには中身の読めないトークン ID だけを渡します。
 
 ## コアコンセプト
 
@@ -56,9 +56,8 @@ const user = await completePasswordReset(
   store,
   userProvider,
   async (user, password) => {
-    // パスワードをハッシュ化して更新
-    user.password = await hashPassword(password)
-    await user.save()
+    // AuthenticatableModel が平文のパスワードをハッシュ化してから保存する
+    await User.update({ id: user.id }, { password })
   }
 )
 
@@ -89,8 +88,8 @@ export function registerWebRoutes(router: Router): void {
 ### コントローラー
 
 ```ts
- import { Controller } from '@guren/core'
- import { z } from 'zod'
+import { Controller, ModelUserProvider } from '@guren/core'
+import { z } from 'zod'
 import {
   createPasswordResetToken,
   verifyPasswordResetToken,
@@ -98,6 +97,7 @@ import {
   buildPasswordResetUrl,
 } from '@guren/core'
 import { User } from '@/app/Models/User'
+import { DatabasePasswordResetStore } from '@/app/Auth/DatabasePasswordResetStore'
 import { pages } from '@/.guren/pages.gen'
 
 const ForgotPasswordSchema = z.object({
@@ -111,7 +111,7 @@ const ResetPasswordSchema = z.object({
 
 export class PasswordResetController extends Controller {
   private store = new DatabasePasswordResetStore()
-  private userProvider = new EloquentUserProvider(User)
+  private userProvider = new ModelUserProvider(User)
 
   async sendResetLink() {
     const { email } = await this.validateBody(ForgotPasswordSchema)
@@ -160,8 +160,8 @@ export class PasswordResetController extends Controller {
       this.store,
       this.userProvider,
       async (user, newPassword) => {
-        user.password = await Bun.password.hash(newPassword)
-        await user.save()
+        // AuthenticatableModel が平文のパスワードをハッシュ化してから保存する
+        await User.update({ id: user.id }, { password: newPassword })
       }
     )
 
@@ -225,10 +225,12 @@ console.log(email) // 'user@example.com'
 
 ### PasswordResetTokenStoreの実装
 
+Redis を使うなら `@guren/core/redis` の `RedisPasswordResetStore` があります。データベースのテーブルに保存する場合は、ストアを自分で実装します。`replace()` と `consume()` は型の上では省略できますが、ないとトークンの発行と完了で例外が投げられます。
+
 ```ts
 import type { PasswordResetTokenStore } from '@guren/core'
 import { passwordResets } from '@/db/schema'
-import { eq, lt } from 'drizzle-orm'
+import { and, eq, lt } from 'drizzle-orm'
 
 export class DatabasePasswordResetStore implements PasswordResetTokenStore {
   async store(tokenId: string, email: string, expiresAt: Date): Promise<void> {
@@ -238,6 +240,24 @@ export class DatabasePasswordResetStore implements PasswordResetTokenStore {
       expiresAt,
       createdAt: new Date(),
     })
+  }
+
+  // createPasswordResetToken が使う: そのメールアドレスの古いトークンを消し、
+  // 新しいトークンを 1 回で保存する。
+  async replace(tokenId: string, email: string, expiresAt: Date): Promise<void> {
+    await db.transaction(async (tx) => {
+      await tx.delete(passwordResets).where(eq(passwordResets.email, email))
+      await tx.insert(passwordResets).values({ tokenId, email, expiresAt, createdAt: new Date() })
+    })
+  }
+
+  // completePasswordReset が使う: メールアドレスが一致するときだけトークンを消し、
+  // 行を消したかどうかを返す。
+  async consume(tokenId: string, email: string): Promise<boolean> {
+    const deleted = await db.delete(passwordResets)
+      .where(and(eq(passwordResets.tokenId, tokenId), eq(passwordResets.email, email)))
+      .returning({ tokenId: passwordResets.tokenId })
+    return deleted.length > 0
   }
 
   async find(tokenId: string): Promise<{ email: string; expiresAt: Date } | null> {
@@ -293,7 +313,7 @@ export const passwordResets = pgTable('password_resets', {
 })
 ```
 
-物理カラム名は自由に決めて構いません。決まっているのは、ストアのメソッドのシグネチャだけです。このガイドでも以前は、ストアがトークンのハッシュを保持していた頃の `token_hash` という名前を使っていました。すでにそのカラムがある場合は、移行せずにそのまま `tokenId` に対応付けてください。
+物理カラム名は自由に決めて構いません。決まっているのは、ストアのメソッドのシグネチャだけです。
 
 ## 設定
 

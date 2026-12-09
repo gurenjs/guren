@@ -1,6 +1,6 @@
 # Production Operations Runbook
 
-This runbook defines minimum reliability operations before GA.
+This runbook lists the minimum operations to have in place before an app takes production traffic.
 
 ## SLO Baseline
 
@@ -81,7 +81,7 @@ minimumReleaseAgeExcludes = [
 
 Run `guren audit` to see the advisories `bun audit` finds for the installed packages. To see which direct dependency brings a flagged package in, and whether production installs it, run `guren deps:why <package>`. `guren deps:exposure --package <package>` adds which routes reach it and whether it runs on the server or in the browser.
 
-The files the server entry (`src/main.ts`, `bin/serve.ts`) loads at boot, such as `src/app.ts`, the routes files, `config/` and middleware files, run on every route, so a package they import is attributed to every route. Seeders, console commands and `resources/js/dev-entry.ts` run only from the CLI or the Vite dev server and are placed `build`. Middleware built inline in a routes file (`requireGuest({ … })`) has no identity in the graph, but the code it runs comes from a package or a file loaded at boot, so it does not leave the result partial. Middleware exported from a controller or model file is the exception: it is attributed only to that file's routes.
+A package imported by a file the server loads at boot (`src/app.ts`, the routes files, `config/`, middleware) is attributed to every route. One imported only by seeders, console commands or the Vite dev entry is placed `build`.
 
 Under each advisory, `guren audit` lists the installed versions inside its affected ranges and the routes that reach each one, read from the same document as `deps:exposure`. A version reached only through `@guren` packages reads "reaches every route through @guren packages". One whose routes the readers could not settle reads "routes unknown", and the section that ends the report names which reader was partial. An advisory with no installed version in range says why instead of showing nothing. With `--json`, each `deps:*` finding carries `advisory` (the GHSA and every affected range), `exposures` and, when that list is empty, `exposureReason`.
 
@@ -89,15 +89,7 @@ Each advisory with an installed version in range also comes with a fix. For a pa
 
 `bun audit` covers npm packages, not Bun itself, so `guren audit` also checks the Bun versions the app runs on: the Bun running the command, `engines.bun` and `packageManager` in `package.json`, and the `oven/bun` images in the Dockerfiles at the app root. Each one is matched against the advisories in the `oven-sh/bun` repository, which the databases `bun audit` reads have not always carried, and against GitHub's advisory database for the npm package `bun`, which has held one the repository does not. A version inside an advisory's range is a `deps:runtime:<GHSA>` finding naming the patched release; a canary counts as the release it precedes. An image reference that names no exact release (`oven/bun:1`) or carries no digest is a `deps:runtime-unpinned` warning, since a rebuild can pick up another Bun; `guren deploy` writes `oven/bun:<version>@sha256:…`. The advisories come from `api.github.com`, which allows 60 requests an hour without a token; set `GITHUB_TOKEN` in CI. When either source cannot be read, the audit reports `deps:runtime-scan` rather than a clean result. `guren deps:exposure` prints the same versions under "Bun runtime".
 
-`guren audit` and `guren deps:exposure` both end with "What these results rest on without checking". The section is built from what the run read, so it never lists a check the run skipped; under `--no-deps` it says the runtime was not checked. It names:
-
-- the sources of Bun's own advisories (`oven-sh/bun`'s repository and GitHub's advisory database, or the one that was read) and any version or image tag that names no exact release;
-- how many packages no app import reaches except through `@guren` packages, which no route is attributed to;
-- each reader that stopped short in this run, such as an import that resolves to no file, each graph entry left unresolved (with its relation and target), or a response value the column rule could not follow;
-- each fix left as `candidate`, with its reason;
-- the lockfile's integrity hashes, which Bun checks at install and Guren does not.
-
-`--json` carries the same entries under `trustBoundary`, each with `from` (the reader or step) and `message`.
+`guren audit` and `guren deps:exposure` both end with "What these results rest on without checking": the sources of Bun's advisories, each reader that stopped short in this run, each fix left as `candidate`, and the lockfile's integrity hashes, which Bun checks at install and Guren does not. `--json` carries the same entries under `trustBoundary`, each with `from` (the reader or step) and `message`.
 
 ### Watching for new advisories
 

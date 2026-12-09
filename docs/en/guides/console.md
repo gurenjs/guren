@@ -4,6 +4,7 @@ Console commands let you run application code from a terminal (backfills, one-of
 
 A command is a class. A kernel collects those classes and dispatches one of them based on `argv`. Your app owns both, so nothing runs until you register it.
 
+> [!NOTE]
 > Not to be confused with `bunx guren console`, the framework's interactive REPL. That is documented in the [CLI reference](./cli.md#interactive-repl). This guide covers commands *your application* defines.
 
 ## Defining a Command
@@ -52,7 +53,7 @@ static signature = 'users:create {email} {name?} {--admin} {--role=member}'
 | `{name}` | Required argument |
 | `{name?}` | Optional argument |
 | `{name=default}` | Argument with a default value |
-| `{name*}` | Array argument — consumes the rest, must come last |
+| `{name*}` | Array argument: consumes the rest, must come last |
 | `{--flag}` | Boolean option, `false` when absent |
 | `{--opt=}` | Option that takes a value |
 | `{--opt=default}` | Option with a default value |
@@ -82,7 +83,7 @@ async handle(): Promise<number | void> {
 }
 ```
 
-`argument()` returns `undefined` for a required argument the caller omitted — the parser does not reject it for you, so validate what you require. Boolean options are always defined (`false` when the flag is absent).
+`argument()` returns `undefined` for a required argument the caller omitted. The parser does not reject it for you, so validate what you require. Boolean options are always defined (`false` when the flag is absent).
 
 ## Output
 
@@ -120,7 +121,7 @@ const token = await this.secret('API token')
 
 These read from stdin, so guard them behind a `--force`-style option if the command also runs unattended (in CI or on a schedule).
 
-If stdin closes before a prompt is answered, `ask()`, `confirm()` and `choice()` return the default you gave them, and `secret()` throws — a password has no safe default. Input that ends without a trailing newline still counts as an answer.
+If stdin closes before a prompt is answered, `ask()`, `confirm()` and `choice()` return the default you gave them, and `secret()` throws, since a password has no safe default. Input that ends without a trailing newline still counts as an answer.
 
 ## Registering Commands
 
@@ -140,7 +141,7 @@ kernel.registerMany([SendDigestCommand])
 
 Passing `app.container` lets commands resolve services with `this.resolve()`. `register(OneCommand)` is equivalent for a single class.
 
-If your project predates this file, create it yourself. The export must be named `kernel`, since the deployment recipes import it by that name. `make:command` prints the exact lines to add when it cannot patch the file itself.
+If your project predates this file, create it yourself. The export must be named `kernel`, since the [serverless console handler](./serverless.md#console-createconsolehandlerkernel) and the deploy recipes import it by that name. `make:command` prints the exact lines to add when it cannot patch the file itself.
 
 Because registration is explicit, `bunx guren check` warns about any command class no console entrypoint uses:
 
@@ -189,10 +190,7 @@ A command whose signature declares `--help` or `-h` itself (`{-h|--host=}`, say)
 
 An unrecognised name exits `1` and suggests the closest matches.
 
-Note that `bin/console.ts` boots the application before dispatching, so even
-`list` pays that cost, and in a development app with migrations, boot also runs
-your seeders. Reach for `list` and `help` freely in development; on a deployed
-environment, remember the invocation is a full boot.
+`bin/console.ts` boots the application before dispatching, so even `list` pays that cost, and in a development app with migrations, boot also runs your seeders. On a deployed environment, every invocation is a full boot.
 
 `kernel.handle()` resolves to the exit code rather than terminating the process, which is what makes it testable:
 
