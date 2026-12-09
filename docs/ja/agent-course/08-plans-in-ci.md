@@ -56,6 +56,11 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
+      # The tests boot the app, which reads APP_KEY, and .env is not committed. The key
+      # made here exists only for this run and encrypts nothing that outlives it.
+      - name: Test key
+        run: echo "APP_KEY=base64:$(openssl rand -base64 32)" >> "$GITHUB_ENV"
+
       # Every verification stage in one exit code: codegen, typecheck, lint,
       # check, audit, test. --deps scans dependencies too; drop it if this
       # runner cannot reach the npm registry. `bunx guren gate` runs the same
