@@ -6,7 +6,7 @@ export const PLAN_VERSION = 6
  * `navigation` section (RFC 0040 §5); a version 2 plan no `triggeredBy`, flow `event` node or
  * `expect.sideEffects` (RFC 0044 §4); a version 3 plan no behaviour with `command`,
  * `expect.exitCode` or `expect.order` (RFC 0046 §3); a version 4 plan no `screens` (RFC 0040 §5); a
- * version 5 plan no `expect.rows` (RFC 0047 §2).
+ * version 5 plan no `expect.rows` (RFC 0047 §2) and no `stamps` (RFC 0040 §5).
  */
 export const SUPPORTED_PLAN_VERSIONS: readonly number[] = [1, 2, 3, 4, 5, 6]
 
@@ -25,6 +25,9 @@ export const SCREENS_FIRST_VERSION = 5
 /** The version that reads a behaviour's `expect.rows`. */
 export const EXPECTED_ROWS_VERSION = 6
 
+/** The version that reads `stamps`, the context a revision of a proposed plan took beside its baseline. */
+export const REVISION_STAMPS_VERSION = 6
+
 /** The shape {@link VERSIONED_CONTENT} reads, kept free of the schema so the page and the revision can use it. */
 export interface VersionedPlanContent {
   providers?: unknown
@@ -32,6 +35,7 @@ export interface VersionedPlanContent {
   env?: unknown
   navigation?: unknown
   screens?: unknown
+  stamps?: unknown
   sideEffects?: ReadonlyArray<{ triggeredBy?: unknown }>
   flows?: ReadonlyArray<{ nodes: ReadonlyArray<{ kind: string }> }>
   tasks?: ReadonlyArray<{ acceptance: ReadonlyArray<{ command?: unknown; expect: { sideEffects?: unknown; exitCode?: unknown; order?: unknown; rows?: unknown } }> }>
@@ -73,6 +77,10 @@ export const VERSIONED_CONTENT: ReadonlyArray<{ version: number; holds: (plan: V
     version: EXPECTED_ROWS_VERSION,
     holds: (plan) =>
       (plan.tasks ?? []).some((task) => task.acceptance.some((behaviour) => behaviour.expect.rows !== undefined)) ? ['tasks.acceptance.expect.rows'] : [],
+  },
+  {
+    version: REVISION_STAMPS_VERSION,
+    holds: (plan) => (plan.stamps === undefined ? [] : ['stamps']),
   },
 ]
 

@@ -4,6 +4,7 @@
  * ops `diffPlans()` derives (`--edited`). `createPlanRevision()` stamps them, the record is written
  * beside the plan, then the plan file becomes the result. Feedback (`--feedback`) supplies the locks
  * and answered questions that function enforces; turning comments into ops is `plan --revise`'s.
+ * A proposed parent's revision stamps what it adds or renames beside the baseline (RFC 0040 §5).
  */
 
 import { stat } from 'node:fs/promises'
@@ -13,15 +14,17 @@ import { CliError, formatSchemaIssues } from './cli-error'
 import { toPosixRelative } from './discovery'
 import { plansSharingSlug, sharedSlugReason } from './plan-check'
 import { readPlanFile } from './plan-render'
+import { loadPlanAppState, type PlanAppState } from './plan/app-state'
 import { describeUnapproved, PLAN_APPROVAL_GATED_COMMANDS, readPlanApprovalStanding } from './plan/approvals'
 import { writeFileAtomic } from './plan/beside'
 import { readPlanDecisions } from './plan/decisions'
+import { revisionStampsNeeded, takeRevisionStamps } from './plan/freshness'
 import { FEEDBACK_STDIN, readJsonWithinLimit, readPlanFeedback, recoverStdinDash, type PlanFeedback } from './plan/feedback'
 import { canonicalJson, planDigest } from './plan/identity'
 import { readPlanRevisionRecords, writePlanRevisionRecord } from './plan/revision-records'
 import { readSavedPlanFeedback, savedFeedbackFile } from './plan/saved-feedback'
 import { createPlanRevision, diffPlans, type PlanReopenedElement, type PlanRevisionRejection, type PlanRevisionOp } from './plan/revision'
-import { hasBaseline, planBaseline, PlanDraftSchema, planSchemaFor, type Plan, type PlanDraft } from './plan/schema'
+import { hasBaseline, planBaseline, PlanDraftSchema, planSchemaFor, planStamps, type Plan, type PlanDraft } from './plan/schema'
 import { versionFor } from './plan/version'
 import { planSlug } from './plan/state'
 
@@ -44,6 +47,10 @@ export interface PlanReviseReport {
   savedFeedback?: { used: string } | { skipped: string }
   /** The plan has a baseline, so the new hash needs `plan:approve` before the gated commands accept it. */
   approvalNeeded: boolean
+  /** The parent was proposed, so `plan:approve --propose` proposes the new hash. */
+  proposed?: true
+  /** Elements this revision of a proposed plan stamped beside the baseline (RFC 0040 §5). */
+  stamped?: string[]
   /** Elements the decision log waived at the parent hash: a waiver names its hash, so the result inherits none. */
   waiversLeft: string[]
   decisionsUnreadable?: string
@@ -64,6 +71,8 @@ export interface PlanReviseFileOptions {
   cwd?: string
   /** Test seam: where `-` reads from. */
   stdin?: () => AsyncIterable<Uint8Array>
+  /** The application a proposed parent's revision stamps against; read from the app root by default, and only when an element needs a stamp. */
+  appState?: (plan: Plan) => Promise<PlanAppState>
 }
 
 const DOCUMENT_FLAGS = ['ops', 'edited', 'feedback'] as const
@@ -105,13 +114,14 @@ function refuseInputs(options: PlanReviseFileOptions): void {
  * can be revised again before it is approved. This catches an edit made in place, not a forger:
  * the records are committed files anyone can write.
  */
-async function requireRevisableParent(path: string, plan: PlanDraft | Plan): Promise<void> {
+async function requireRevisableParent(path: string, plan: PlanDraft | Plan): Promise<{ proposed: boolean }> {
   const standing = await readPlanApprovalStanding(path, plan)
-  if (standing === undefined || standing.state === 'approved' || standing.state === 'proposed') return
+  if (standing === undefined || standing.state === 'approved') return { proposed: false }
+  if (standing.state === 'proposed') return { proposed: true }
   if (standing.state !== 'unapproved') throw new CliError(describeUnapproved(path, standing, 'it is not revised'))
 
   const read = await readPlanRevisionRecords(path)
-  if (read.records.some((record) => record.revision.result === standing.hash)) return
+  if (read.records.some((record) => record.revision.result === standing.hash)) return { proposed: false }
   if (read.unreadable.length > 0) {
     throw new CliError(
       `${read.unreadable.join('\n')}\n${path} is not approved at its current hash ${standing.hash}, and a revision record that may name it will not read, so it is not revised. Fix the record, then run this again.`,
@@ -150,6 +160,11 @@ async function readEditedPlan(
   if (canonicalJson(planBaseline(parsed.data)) !== canonicalJson(planBaseline(parent))) {
     throw new CliError(
       `The edited plan on ${origin} has ${hasBaseline(parsed.data) ? 'a different baseline' : 'no baseline'} from ${parentPath}${hasBaseline(parent) ? '' : ', which is a draft'}. A revision carries the baseline over unchanged; copy the plan with its baseline as it stands and edit the copy.`,
+    )
+  }
+  if (canonicalJson(planStamps(parsed.data)) !== canonicalJson(planStamps(parent))) {
+    throw new CliError(
+      `The edited plan on ${origin} has other stamps than ${parentPath}. plan:revise writes them itself; copy the plan with its stamps as they stand and edit the copy.`,
     )
   }
   // No op names `planVersion`: a revision moves it only to the lowest version that reads the content it adds.
@@ -230,7 +245,7 @@ export async function planReviseFile(planPath: string, options: PlanReviseFileOp
   const cwd = options.cwd ?? process.cwd()
   const { path, plan, document } = await readPlanFile(planPath, cwd)
   const root = resolve(options.app ?? cwd)
-  await requireRevisableParent(path, plan)
+  const { proposed } = await requireRevisableParent(path, plan)
   // The dev server writes the review under the app root, which a run from elsewhere without --app does not name.
   const saved = options.feedback === undefined ? await savedFeedbackFor(options.app ? root : planAppRoot(path), path, plan) : undefined
   const feedback = options.feedback === undefined ? saved?.feedback : await readPlanFeedback(options.feedback, { cwd, stdin: options.stdin })
@@ -251,13 +266,35 @@ export async function planReviseFile(planPath: string, options: PlanReviseFileOp
     opsDocument = { ops }
   }
 
-  const created = createPlanRevision(plan, opsDocument, feedback ? { feedback } : {})
+  let created = createPlanRevision(plan, opsDocument, feedback ? { feedback } : {})
   if (!created.ok) {
     throw new CliError(`The revision of ${path} is refused, and nothing was written:\n${describeRejections(created.rejections, edited !== undefined)}`)
   }
+  let stamped: string[] = []
+  if (hasBaseline(plan)) {
+    const needed = proposed ? revisionStampsNeeded(plan, created.plan) : []
+    const load = options.appState ?? (() => loadPlanAppState(options.app ? root : planAppRoot(path)))
+    const app = needed.length > 0 ? await load(created.plan as Plan) : undefined
+    const taken = takeRevisionStamps(plan, planStamps(plan), created.plan, app)
+    if (taken.refused.length > 0) {
+      throw new CliError(
+        `The revision of ${path} is refused, and nothing was written. ${path} is proposed, so each element a revision adds or renames is stamped beside the baseline, and these could not be:\n${taken.refused.map((entry) => `  ${entry.id}: ${entry.reason}`).join('\n')}\nUnder a proposal a plan is revised before it is built: undo the work on these elements (or move what holds the name), run plan:revise again, then build them.`,
+      )
+    }
+    if (canonicalJson(taken.stamps) !== canonicalJson(planStamps(plan))) {
+      created = createPlanRevision(plan, opsDocument, { ...(feedback ? { feedback } : {}), stamps: taken.stamps })
+      if (!created.ok) {
+        throw new CliError(`The revision of ${path} is refused, and nothing was written:\n${describeRejections(created.rejections, edited !== undefined)}`)
+      }
+      stamped = needed.filter((id) => Object.hasOwn(taken.stamps, id))
+    }
+  }
   const { revision } = created
   // For a copy this is also where an edit no op expresses would show: writing it would miss the record, writing the result would drop the edit.
-  const content = edited ? edited.raw : `${JSON.stringify(revisedDocument(document, created.plan), null, 2)}\n`
+  const content =
+    edited && revision.stamps === undefined
+      ? edited.raw
+      : `${JSON.stringify(revisedDocument(edited ? JSON.parse(edited.raw) : document, created.plan), null, 2)}\n`
   const reread = planSchemaFor(plan).safeParse(JSON.parse(content))
   if (!reread.success || planDigest(reread.data) !== revision.result) {
     throw new Error(
@@ -293,6 +330,8 @@ export async function planReviseFile(planPath: string, options: PlanReviseFileOp
     answered: (feedback?.answers ?? []).map((answer) => answer.questionId),
     ...(saved ? { savedFeedback: saved.report } : {}),
     approvalNeeded: hasBaseline(created.plan),
+    ...(proposed ? { proposed: true as const } : {}),
+    ...(stamped.length > 0 ? { stamped } : {}),
     waiversLeft,
     ...(decisions.unreadable ? { decisionsUnreadable: decisions.unreadable } : {}),
   }
@@ -316,13 +355,16 @@ export function formatPlanRevise(report: PlanReviseReport, planArgument: string)
       `Warning: the decision log waived ${report.waiversLeft.join(', ')} at the parent hash, and a waiver does not carry over to a revision. Waive them again with plan:waive once the revision is approved, or withdraw them with plan:waive --remove.`,
     )
   }
+  if (report.stamped) lines.push(`Stamped beside the baseline, as the application reads before they are built: ${report.stamped.join(', ')}`)
   if (report.decisionsUnreadable) lines.push(`Warning: the decision log could not be read, so its waivers were not compared: ${report.decisionsUnreadable}`)
   const proposeHint = report.plan.screensFirst
     ? ` Its screens are built first: guren plan:approve ${planArgument} --propose proposes it instead, and its screens task is worked from the proposal.`
     : ''
   lines.push(
     '',
-    report.approvalNeeded
+    report.proposed
+      ? `Next: guren plan:approve ${planArgument} --propose. The proposal names the parent hash, so propose the plan again at the new one${report.plan.screensFirst ? '; a screens step verified at the old hash is verified again' : ''}.`
+      : report.approvalNeeded
       ? `Next: guren plan:approve ${planArgument}. No approval names the new hash yet, so ${PLAN_APPROVAL_GATED_COMMANDS.join(', ')} refuse the plan until then.${proposeHint}`
       : `Next: guren plan:render ${planArgument} to review the revised draft, then guren plan:approve ${planArgument}.${proposeHint}`,
   )

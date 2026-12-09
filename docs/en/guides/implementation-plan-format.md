@@ -20,6 +20,7 @@ This page describes the plan file itself: its sections, element ids and changes,
 | `tasks` | What each slice must achieve, and its acceptance behaviours |
 | `hints` | Ordering advice, such as `task/entity/model.tag before task/entity/model.comment` |
 | `baseline` | Written by `plan:approve`, never by hand |
+| `stamps` | Written by `plan:revise` on a proposed plan, never by hand (see [Screens first](#screens-first)) |
 
 Every section may be left out. An omitted section and an empty one are the same plan.
 
@@ -351,7 +352,9 @@ That `http` step promotes each route: it names the action in place of `prototype
 
 A plan with screens first is worked from its proposal (`plan:approve --propose`), so the person walks the screens before approving it. `plan:next`, `plan:scaffold` and `plan:verify` refuse such a plan as a draft, and under the proposal they work its screens task alone: `plan:next` returns its steps and lists every other step as waiting for the approval, a whole-plan `plan:verify` runs only that task, the Stop hook verifies a marked screens step, and a step of another task is refused by name. When Foundation has work, the screens task waits for it, and Foundation waits for the approval, since its work runs in production, so such a plan is walked once it is approved. A screens step does not verify while an added element of another task exists, or while a route it creates is served by anything but the `prototype` handler: its record lists each as built beyond the screens. `plan:waive` (but `--remove`) and `plan:close` refuse a proposed plan as before, and `change:evidence` runs no step of one. After the screens are verified, the Dev Center's walk builds them and saves a comment against the view whose page is open.
 
-`screens` needs `planVersion` `5`, and `plan:revise` moves a plan to `5` when it turns it on. `plan:scaffold` writes the test skeleton of the screens task's `tests` step and everything of its `pages` step but the pages. A revision of a proposed plan does not stamp what it adds or renames yet, so an element a revision made on the walk adds is reported as a collision at approval once it is built, and `guren plan --print-prompt` still tells the producer to leave `screens` out.
+`screens` needs `planVersion` `5`, and `plan:revise` moves a plan to `5` when it turns it on. `plan:scaffold` writes the test skeleton of the screens task's `tests` step and everything of its `pages` step but the pages. `guren plan --print-prompt` still tells the producer to leave `screens` out.
+
+A comment made on the walk reaches the plan through `plan:revise`, which accepts a proposed plan as its parent. The baseline was stamped at the proposal, so it does not cover what the revision adds or renames. The revision stamps each such element in `stamps`, beside the baseline, which is read ahead of the baseline's entry, and the approval then tells the element once built from a collision. It refuses, writing nothing, while an element it would stamp is already built or its name is taken, since a stamp taken then would let the collision through. So under a proposal the order is revise, then build. Run `plan:approve --propose` again afterwards: the proposal names the parent's hash, and a screens step verified at that hash is verified again. A revision keeps a stamp while the element keeps its name, and a revision of an approved plan takes none. `stamps` needs `planVersion` `6`.
 
 ## Commands
 
