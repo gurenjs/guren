@@ -194,7 +194,9 @@ await cache.store().tags(['user:1']).flush()  // Removes user:1:posts and user:1
 await cache.store().tags(['posts']).flush()   // Removes all post caches
 ```
 
-`flush()` makes every entry carrying the tags unreachable at once. It deletes the entries stored without a TTL; an entry stored with a TTL stays in the store until the TTL runs out, and until then it still counts towards a memory store's `maxSize`.
+`flush()` makes every entry carrying the tags unreachable at once. It deletes the entries stored without a TTL. On the memory store it also deletes the entries stored with a TTL, so they stop counting towards `maxSize`; on the file and Redis stores such an entry stays until its TTL runs out.
+
+To find the entries stored without a TTL, each tag keeps the names of those entries. The Redis and file stores keep them in a set that every process sharing the store adds to without losing another's names, so a flush from one process deletes what the others wrote. Deleting a tagged key removes its name.
 
 ### Common Tag Patterns
 
@@ -221,6 +223,8 @@ await cache.store().tags([`user:${userId}`]).flush()
 ```
 
 The built-in stores all support tags. A custom store used with tags must implement an atomic `add(key, value): Promise<boolean>`: insert without expiration only when the key is absent, and return whether it inserted.
+
+A custom store shared by several processes should also implement the three optional set methods, `addToSet(key, member)`, `removeFromSet(key, member)` and `drainSet(key)` (delete the set and return its members), each as one atomic step. Without all three, a tagged cache keeps the names in a JSON array that it reads and writes back, and two processes writing at once can drop each other's names, which leaves those entries in the store after a flush. A store that can list its own keys may implement `deleteMatching(matches)` as well; `flush()` then also deletes the flushed entries stored with a TTL.
 
 ## Use Cases
 

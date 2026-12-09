@@ -5,7 +5,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import type { CacheStore, FileStoreOptions, CachedItem } from '../types'
 import { withFileLock } from './file-lock'
 
-// Locks guard read-modify-write (add, increment), delete and cleanup; reads and set()
+// Locks guard read-modify-write (add, increment, the set methods), delete and cleanup; reads and set()
 // take none. One held this long is taken over: its owner most likely died mid-operation,
 // and losing one update beats a key that stays locked until someone deletes the directory.
 const LOCK_TIMEOUT_MS = 5000
@@ -197,6 +197,40 @@ export class FileStore implements CacheStore {
     }
 
     return deleted
+  }
+
+  private async membersAt(filePath: string): Promise<string[]> {
+    const item = await this.readCacheFile(filePath)
+    if (!item || this.isExpired(item) || !Array.isArray(item.value)) return []
+    return item.value.filter((member): member is string => typeof member === 'string')
+  }
+
+  async addToSet(key: string, member: string): Promise<void> {
+    const filePath = this.getFilePath(key)
+    await this.locked(filePath, async () => {
+      const members = await this.membersAt(filePath)
+      if (!members.includes(member)) await this.writeCacheFile(filePath, { value: [...members, member], expiresAt: null })
+    })
+  }
+
+  async removeFromSet(key: string, member: string): Promise<void> {
+    const filePath = this.getFilePath(key)
+    await this.locked(filePath, async () => {
+      const members = await this.membersAt(filePath)
+      if (!members.includes(member)) return
+      const rest = members.filter((listed) => listed !== member)
+      if (rest.length > 0) await this.writeCacheFile(filePath, { value: rest, expiresAt: null })
+      else await this.deleteCacheFile(filePath)
+    })
+  }
+
+  async drainSet(key: string): Promise<string[]> {
+    const filePath = this.getFilePath(key)
+    return this.locked(filePath, async () => {
+      const members = await this.membersAt(filePath)
+      await this.deleteCacheFile(filePath)
+      return members
+    })
   }
 
   async ttl(key: string): Promise<number> {

@@ -7,18 +7,42 @@ function expiresNever(ttl: number | undefined): boolean {
   return !ttl || ttl === Number.POSITIVE_INFINITY
 }
 
+type SetStore = CacheStore & Required<Pick<CacheStore, 'addToSet' | 'removeFromSet' | 'drainSet'>>
+
+function setStoreOf(store: CacheStore): SetStore | undefined {
+  return store.addToSet && store.removeFromSet && store.drainSet ? store as SetStore : undefined
+}
+
+// A tagged key is `tagged:<namespace>:…:<key>`; a namespace holds no colon, a key may.
+function carriesNamespace(key: string, namespace: string): boolean {
+  if (!key.startsWith('tagged:') || !key.includes(namespace)) return false
+  return key.slice('tagged:'.length).split(':').slice(0, -1).includes(namespace)
+}
+
 /** Groups cache items by tags for bulk invalidation. */
 export class TaggedCache implements TaggedCacheStore {
   private readonly store: CacheStore
   private readonly tags: string[]
   private readonly tagSetPrefix: string
   private readonly pending: PendingComputations
+  private readonly sets: SetStore | undefined
 
   constructor(store: CacheStore, tags: string[], tagSetPrefix = 'tag:') {
     this.store = store
     this.tags = tags
     this.tagSetPrefix = tagSetPrefix
     this.pending = pendingComputationsFor(store)
+    this.sets = setStoreOf(store)
+  }
+
+  // The JSON list every store can hold; on a store with sets only older versions write it.
+  private listKey(tag: string): string {
+    return `${this.tagSetPrefix}${tag}:keys`
+  }
+
+  // A key of its own: a set command on the JSON list's key fails on Redis.
+  private membersKey(tag: string): string {
+    return `${this.tagSetPrefix}${tag}:members`
   }
 
   private async getTagNamespace(): Promise<string> {
@@ -54,12 +78,17 @@ export class TaggedCache implements TaggedCacheStore {
   }
 
   // Only entries that never expire are listed: after a flush an expiring entry is unreachable
-  // through the new namespace and its store drops it once its TTL runs out.
+  // through the new namespace and its store drops it once its TTL runs out. A store with sets
+  // takes each name in one step, so writers in two processes cannot drop each other's.
   private async trackKey(taggedKey: string, ttl: number | undefined): Promise<void> {
     if (!expiresNever(ttl)) return
 
     for (const tag of this.tags) {
-      const setKey = `${this.tagSetPrefix}${tag}:keys`
+      if (this.sets) {
+        await this.sets.addToSet(this.membersKey(tag), taggedKey)
+        continue
+      }
+      const setKey = this.listKey(tag)
       await queueListWrite(this.store, setKey, async () => {
         const keys = (await this.store.get<string[]>(setKey)) ?? []
         if (!keys.includes(taggedKey)) {
@@ -92,7 +121,11 @@ export class TaggedCache implements TaggedCacheStore {
   async delete(key: string): Promise<boolean> {
     const taggedKey = await this.taggedKey(key)
     this.pending.forget(taggedKey)
-    for (const tag of this.tags) await this.unlistKey(`${this.tagSetPrefix}${tag}:keys`, taggedKey)
+    for (const tag of this.tags) {
+      // A legacy list an older version wrote is left alone: flush still drains it.
+      if (this.sets) await this.sets.removeFromSet(this.membersKey(tag), taggedKey)
+      else await this.unlistKey(this.listKey(tag), taggedKey)
+    }
     return this.store.delete(taggedKey)
   }
 
@@ -184,23 +217,30 @@ export class TaggedCache implements TaggedCacheStore {
 
   /**
    * Deletes each tag's namespace, so every item carrying the tags becomes unreachable, and the
-   * listed items with it; an item stored with a TTL is not listed and expires in its store.
+   * listed items with it; an item stored with a TTL is not listed and expires in its store,
+   * unless the store offers `deleteMatching()`, which deletes it at once.
    */
   async flush(): Promise<void> {
     for (const tag of this.tags) {
       const tagKey = `${this.tagSetPrefix}${tag}`
-      const setKey = `${this.tagSetPrefix}${tag}:keys`
+      const listKey = this.listKey(tag)
 
       // One queued step, namespace last: a name listed meanwhile waits and outlives the list, and
       // rotating first could list a write under the new namespace before the drain deleted it.
-      await queueListWrite(this.store, setKey, async () => {
-        const keys = (await this.store.get<string[]>(setKey)) ?? []
+      await queueListWrite(this.store, listKey, async () => {
+        const namespace = this.store.deleteMatching ? await this.store.get<string>(tagKey) : null
+        const keys = [
+          ...(this.sets ? await this.sets.drainSet(this.membersKey(tag)) : []),
+          ...((await this.store.get<string[]>(listKey)) ?? []),
+        ]
         for (const key of keys) {
           await this.store.delete(key)
         }
 
-        await this.store.delete(setKey)
+        await this.store.delete(listKey)
         await this.store.delete(tagKey)
+        // Frees the entries stored with a TTL too, which no list holds.
+        if (namespace) await this.store.deleteMatching?.((key) => carriesNamespace(key, namespace))
       })
     }
   }

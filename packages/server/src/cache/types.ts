@@ -36,6 +36,18 @@ export interface CacheStore {
    * does not exist.
    */
   ttl(key: string): Promise<number>
+
+  /** Adds `member` to the set of strings at `key`, as one step no other client of the store can split. */
+  addToSet?(key: string, member: string): Promise<void>
+
+  /** Removes `member` from the set of strings at `key`, as one step no other client of the store can split. */
+  removeFromSet?(key: string, member: string): Promise<void>
+
+  /** Deletes the set of strings at `key` and returns its members, as one step no other client of the store can split. */
+  drainSet?(key: string): Promise<string[]>
+
+  /** Deletes every entry whose key `matches`, for a store that can scan its own keys; returns how many it deleted. */
+  deleteMatching?(matches: (key: string) => boolean): Promise<number>
 }
 
 export interface TaggableCacheStore extends CacheStore {

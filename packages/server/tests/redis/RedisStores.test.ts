@@ -393,8 +393,81 @@ describe('Redis client options', () => {
   })
 })
 
+import { randomUUID } from 'node:crypto'
 import { RedisDriver } from '../../src/queue/drivers/RedisDriver'
 import type { QueuedJob } from '../../src/queue/types'
+import { RedisStore } from '../../src/cache/stores/RedisStore'
+import { TaggedCache } from '../../src/cache/TaggedCache'
+
+describeRedis('Tagged cache over two RedisStores (requires REDIS_URL)', () => {
+  // Unique per run, so a concurrent run on the same server cannot see these keys.
+  const prefix = `test:tagged:${randomUUID()}:`
+  let firstClient: Redis
+  let secondClient: Redis
+  let first: RedisStore
+  let second: RedisStore
+
+  beforeAll(() => {
+    firstClient = createRedisClient({ url: REDIS_URL })
+    secondClient = createRedisClient({ url: REDIS_URL })
+    first = new RedisStore({ client: firstClient, prefix })
+    second = new RedisStore({ client: secondClient, prefix })
+  })
+
+  beforeEach(async () => {
+    await first.clear()
+  })
+
+  afterAll(async () => {
+    await first.clear()
+    await firstClient.quit()
+    await secondClient.quit()
+  })
+
+  const writeFromBoth = async (tag: string) => {
+    await new TaggedCache(first, [tag]).set('seed', 0)
+    const namespace = await first.get<string>(`tag:${tag}`)
+    await Promise.all(Array.from({ length: 25 }, (_, index) => [
+      new TaggedCache(first, [tag]).set(`first:${index}`, index),
+      new TaggedCache(second, [tag]).set(`second:${index}`, index),
+    ]).flat())
+    return ['seed', ...Array.from({ length: 25 }, (_, index) => [`first:${index}`, `second:${index}`]).flat()]
+      .map((key) => `tagged:${namespace}:${key}`)
+  }
+
+  it('keeps every name concurrent forever-writes through both stores add to the set', async () => {
+    const written = await writeFromBoth('shared')
+
+    expect((await firstClient.smembers(`${prefix}tag:shared:members`)).sort()).toEqual([...written].sort())
+  })
+
+  it('deletes every entry and the set on a flush through the other store', async () => {
+    const written = await writeFromBoth('flushed')
+
+    await new TaggedCache(second, ['flushed']).flush()
+
+    expect(await firstClient.exists(...written.map((key) => `${prefix}${key}`))).toBe(0)
+    expect(await firstClient.exists(`${prefix}tag:flushed:members`, `${prefix}tag:flushed`)).toBe(0)
+  })
+
+  it('drains a legacy JSON list beside the set without WRONGTYPE', async () => {
+    const tagged = new TaggedCache(first, ['mixed'])
+    await tagged.set('new', 1)
+    const namespace = await first.get<string>('tag:mixed')
+    const legacyKey = `tagged:${namespace}:legacy`
+    await first.set(legacyKey, 'value')
+    await first.set('tag:mixed:keys', [legacyKey])
+
+    await new TaggedCache(second, ['mixed']).flush()
+
+    expect(await firstClient.exists(
+      `${prefix}${legacyKey}`,
+      `${prefix}tagged:${namespace}:new`,
+      `${prefix}tag:mixed:keys`,
+      `${prefix}tag:mixed:members`,
+    )).toBe(0)
+  })
+})
 
 describeRedis('RedisDriver Queue (requires REDIS_URL)', () => {
   let driver: RedisDriver

@@ -188,6 +188,41 @@ export class MemoryStore implements CacheStore {
     return Math.max(0, Math.ceil((item.expiresAt - this.now()) / 1000))
   }
 
+  // A set's value is a Set held by reference, so adding and removing a member is O(1).
+  private liveSet(key: string): Set<string> | undefined {
+    const item = this.cache.get(key)
+    return item && !this.isExpired(item) && item.value instanceof Set ? item.value as Set<string> : undefined
+  }
+
+  async addToSet(key: string, member: string): Promise<void> {
+    const members = this.liveSet(key)
+    if (members) {
+      members.add(member)
+      return
+    }
+    this.evictIfNeeded(key)
+    this.cache.set(key, { value: new Set([member]), expiresAt: null })
+  }
+
+  async removeFromSet(key: string, member: string): Promise<void> {
+    const members = this.liveSet(key)
+    if (members?.delete(member) && members.size === 0) this.cache.delete(key)
+  }
+
+  async drainSet(key: string): Promise<string[]> {
+    const members = this.liveSet(key)
+    if (members) this.cache.delete(key)
+    return members ? [...members] : []
+  }
+
+  async deleteMatching(matches: (key: string) => boolean): Promise<number> {
+    let deleted = 0
+    for (const key of this.cache.keys()) {
+      if (matches(key) && this.cache.delete(key)) deleted++
+    }
+    return deleted
+  }
+
   size(): number {
     return this.cache.size
   }

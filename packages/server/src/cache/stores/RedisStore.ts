@@ -15,6 +15,16 @@ interface RedisClient {
   keys(pattern: string): Promise<string[]>
   flushdb(): Promise<unknown>
   pipeline(): RedisPipeline
+  sadd?(key: string, member: string): Promise<number>
+  srem?(key: string, member: string): Promise<number>
+  multi?(): RedisTransaction
+}
+
+interface RedisTransaction {
+  smembers(key: string): this
+  del(key: string): this
+  /** One `[error, result]` pair per queued command; null when the transaction was aborted. */
+  exec(): Promise<Array<[Error | null, unknown]> | null>
 }
 
 interface RedisPipeline {
@@ -28,9 +38,34 @@ export class RedisStore implements CacheStore {
   private readonly client: RedisClient
   private readonly prefix: string
 
+  // Set only when the client has SADD, SREM and MULTI, so a tagged cache over a client
+  // without them keeps its JSON lists rather than calling a command that is not there.
+  readonly addToSet?: (key: string, member: string) => Promise<void>
+  readonly removeFromSet?: (key: string, member: string) => Promise<void>
+  readonly drainSet?: (key: string) => Promise<string[]>
+
   constructor(options: RedisStoreOptions) {
     this.client = resolveLazyRedisClient(options.client, 'Redis cache store') as RedisClient
     this.prefix = options.prefix ?? 'cache:'
+
+    const sadd = this.client?.sadd
+    const srem = this.client?.srem
+    const multi = this.client?.multi
+    if (typeof sadd === 'function' && typeof srem === 'function' && typeof multi === 'function') {
+      this.addToSet = async (key, member) => { await sadd.call(this.client, this.prefixKey(key), member) }
+      this.removeFromSet = async (key, member) => { await srem.call(this.client, this.prefixKey(key), member) }
+      this.drainSet = (key) => this.drain(multi.call(this.client), this.prefixKey(key))
+    }
+  }
+
+  private async drain(transaction: RedisTransaction, key: string): Promise<string[]> {
+    const replies = await transaction.smembers(key).del(key).exec()
+    if (!replies) throw new Error(`Redis cache store: the transaction draining ${key} was aborted.`)
+    const [error, members] = replies[0] ?? [new Error(`Redis cache store: no reply draining ${key}.`), null]
+    if (error) throw error
+    const deleteError = replies[1]?.[0]
+    if (deleteError) throw deleteError
+    return Array.isArray(members) ? members.filter((member): member is string => typeof member === 'string') : []
   }
 
   private prefixKey(key: string): string {
