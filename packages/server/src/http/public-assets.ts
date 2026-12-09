@@ -6,7 +6,9 @@ import { applyDocumentDisposition } from './static-documents'
 
 declare const Bun: any
 
-const DEFAULT_CACHE_CONTROL = 'public, max-age=31536000, immutable'
+// Root files keep their names across deploys, unlike Vite's hashed output under
+// `/public/assets/`, so a replaced favicon or robots.txt must reach browsers.
+const DEFAULT_CACHE_CONTROL = 'public, max-age=3600'
 /**
  * The root-asset extensions served when `rootPublicAssets.extensions` is
  * omitted. Exported because the option *replaces* this list rather than
@@ -50,7 +52,10 @@ export interface RootPublicAssetsOptions {
   enabled?: boolean
   /** List of file extensions to expose from the public directory. */
   extensions?: string[]
-  /** Cache-Control header applied to served files. */
+  /**
+   * Cache-Control header applied to served files. Defaults to `public, max-age=3600`:
+   * these names carry no content hash, so they must not be cached as `immutable`.
+   */
   cacheControlHeader?: string
   /** Optional prefix filter (e.g. `/assets`). Defaults to all paths. */
   routePrefix?: string

@@ -269,6 +269,15 @@ const app = createApp({
 
 The markup is emitted verbatim, so keep it to developer-authored strings. Files at the root of `public/` are served by the Bun runtime; on Node-based deployments serve them from a CDN.
 
+Those files keep their names from one deploy to the next, so when the app serves them itself it sends `Cache-Control: public, max-age=3600`, and a browser checks for a new copy of `/favicon.svg` or `/robots.txt` after an hour. The hashed build output under `/public/assets/` is still cached for a year as `immutable`. To send another header, pass `rootPublicAssets: { cacheControlHeader }` to `autoConfigureInertiaAssets()` in `src/main.ts`:
+
+```typescript
+autoConfigureInertiaAssets(app, {
+  importMeta: import.meta,
+  rootPublicAssets: { cacheControlHeader: 'public, max-age=86400' },
+})
+```
+
 Files a browser would render as a *document* (`.html`, `.htm`, `.svg`, `.xhtml`, `.xml`) are served with `Content-Disposition: attachment` and `X-Content-Type-Options: nosniff`, so navigating straight to one downloads it instead of running its script on your origin. Images, scripts, stylesheets and fonts are unaffected: an `<img src="/logo.svg">`, a CSS `url()` and a `<link rel="icon">` all still load, because the disposition only decides navigate-versus-download. An `<iframe>` or `<object>` embed *is* a navigation, so a document embedded that way stops rendering. For a public directory holding nothing user-supplied, `rootPublicAssets: { inlineDocuments: true }` and `inlineDocuments: true` turn this off per route family; otherwise serve the page from a controller.
 
 The same policy follows your app onto the deploy targets whose platform serves `public/` before the app runs: the Cloudflare, Vercel and Lambda plugins declare it to the platform at build time, so a file that downloads locally downloads in production. Those declarations are keyed on file extension rather than on the content type the framework computes, and `inlineDocuments` does not reach them: the plugins read a built directory, not your route configuration. An app that turned the policy off deliberately can undo it at the platform: delete the rules from the generated `.cloudflare/assets/_headers`, the `handle: "hit"` route from `.vercel/output/config.json`, or the CloudFront function association from the CDK stack. Repeat that after each build, since the build regenerates those files.

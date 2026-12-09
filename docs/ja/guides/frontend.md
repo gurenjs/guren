@@ -271,6 +271,15 @@ const app = createApp({
 
 マークアップは手を加えずにそのまま出力されるので、開発者が書いた文字列だけを渡してください。`public/` 直下のファイルは Bun ランタイムが配信します。Node ベースのデプロイでは CDN から配信してください。
 
+これらのファイルはデプロイしても名前が変わらないので、アプリが自分で配信するときは `Cache-Control: public, max-age=3600` を付けます。ブラウザは 1 時間たつと `/favicon.svg` や `/robots.txt` の新しい版を確かめに来ます。`/public/assets/` 以下のハッシュ付きのビルド出力は、これまでどおり 1 年間 `immutable` でキャッシュされます。別のヘッダーを送るときは、`src/main.ts` の `autoConfigureInertiaAssets()` に `rootPublicAssets: { cacheControlHeader }` を渡します。
+
+```typescript
+autoConfigureInertiaAssets(app, {
+  importMeta: import.meta,
+  rootPublicAssets: { cacheControlHeader: 'public, max-age=86400' },
+})
+```
+
 ブラウザがドキュメントとして描画する形式のファイル (`.html`、`.htm`、`.svg`、`.xhtml`、`.xml`) には、`Content-Disposition: attachment` と `X-Content-Type-Options: nosniff` が付きます。URL を直接開いてもファイルはダウンロードされ、中のスクリプトが自サイトのオリジンで動くことはありません。
 
 画像・スクリプト・スタイルシート・フォントは影響を受けず、`<img src="/logo.svg">`、CSS の `url()`、`<link rel="icon">` もこれまでどおり読み込まれます。Content-Disposition は、遷移するかダウンロードするかを決めるだけだからです。ただし `<iframe>` や `<object>` への埋め込みは遷移として扱われるため、この形では描画されなくなります。
