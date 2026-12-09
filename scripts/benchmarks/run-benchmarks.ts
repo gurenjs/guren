@@ -1,5 +1,5 @@
-import { readFileSync, writeFileSync, existsSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { readFileSync, writeFileSync, existsSync, readdirSync, statSync } from 'node:fs'
+import { join, resolve } from 'node:path'
 import { execSync } from 'node:child_process'
 
 const ROOT = resolve(import.meta.dir, '../..')
@@ -62,10 +62,16 @@ function measureBuildSize(): { blogSizeKb: number; webSizeKb: number } {
   const blogDist = resolve(ROOT, 'examples/blog/public/assets')
   const webDist = resolve(ROOT, 'web/public/assets')
 
+  // The Vite plugin writes `.br`/`.gz` copies beside the larger files; they are
+  // alternatives to a file already counted, not more code shipped.
   function dirSizeKb(dir: string): number {
     if (!existsSync(dir)) return 0
-    const output = execSync(`du -sk "${dir}"`, { encoding: 'utf-8' })
-    return parseInt(output.split('\t')[0], 10)
+    let bytes = 0
+    for (const entry of readdirSync(dir, { recursive: true, withFileTypes: true })) {
+      if (!entry.isFile() || /\.(br|gz)$/.test(entry.name)) continue
+      bytes += statSync(join(entry.parentPath, entry.name)).size
+    }
+    return Math.round(bytes / 1024)
   }
 
   return {
