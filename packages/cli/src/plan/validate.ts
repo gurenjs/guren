@@ -42,7 +42,7 @@ import { envEntryProblem } from '../plugin-manifest'
 import { policyProviderName } from './scaffold-http'
 import { isAutoIncrementPrimaryKey } from '../schema-columns'
 import { planMayPassNow, routeAnswersBefore } from './scaffold-tests'
-import { derivePlanTasks, planCommandTasks, type PlanTaskDerivation } from './tasks'
+import { derivePlanTasks, modelNamed, planCommandTasks, type PlanTaskDerivation } from './tasks'
 import {
   findDuplicatePlanIds,
   hasBaseline,
@@ -1090,15 +1090,14 @@ function checkRows(plan: PlanDraft, results: PlanCheckResult[]): void {
   }
 }
 
-/** The plan model a rows source lists: a page prop's resource's model, else the model the behaviour's task names as its entity. */
+/** The plan model a rows source lists: a page prop's resource's model, or for printed lines and a JSON body the model the task names; a prop typed without a resource names none. */
 function listedModel(plan: PlanDraft, task: PlanDraft['tasks'][number], behaviour: PlanAcceptance, source: PlanRowsSource): string | undefined {
-  if ('prop' in source && behaviour.expect.inertia !== undefined) {
+  if ('prop' in source) {
     const name = source.prop.split('.')[0]
     const resource = plan.views.find((view) => view.id === behaviour.expect.inertia)?.props.find((prop) => prop.name === name)?.resource
-    const model = plan.resources.find((candidate) => candidate.id === resource)?.model
-    if (model !== undefined) return model
+    return plan.resources.find((candidate) => candidate.id === resource)?.model
   }
-  return plan.models.find((model) => model.name === task.entity && model.module === undefined)?.id
+  return modelNamed(plan.models, task.entity)?.id
 }
 
 function seededRowsOf(behaviour: PlanAcceptance, model: string | undefined): PlanSeedRow[] {
@@ -1204,9 +1203,10 @@ function checkSeeds(plan: PlanDraft, app: PlanAppState, results: PlanCheckResult
           continue
         }
         const targetModel = models.get(target.model)
-        const attributes = ref.column === undefined || targetModel === undefined || targetModel.module !== undefined ? undefined : seedAttributes(targetModel, app)
-        if (attributes !== undefined && 'known' in attributes && !attributes.known.has(ref.column!)) {
-          report('plan:seed-values', attributes.opaque ? 'warn' : 'fail', `sets "${ref.name}" of the row "${row.as}" from "${ref.column}" of the row "${ref.row}", and ${targetModel!.name} has no such attribute${attributes.opaque ? ' the schema reader could see' : ''}.`, `の行「${row.as}」は「${ref.name}」を行「${ref.row}」の「${ref.column}」から取りますが、${targetModel!.name} にその属性${attributes.opaque ? 'はスキーマの読み取りで見つかり' : 'があり'}ません。`)
+        const column = ref.column ?? 'id'
+        const attributes = targetModel === undefined || targetModel.module !== undefined ? undefined : seedAttributes(targetModel, app)
+        if (attributes !== undefined && 'known' in attributes && !attributes.known.has(column)) {
+          report('plan:seed-values', attributes.opaque ? 'warn' : 'fail', `sets "${ref.name}" of the row "${row.as}" from "${column}" of the row "${ref.row}", and ${targetModel!.name} has no such attribute${attributes.opaque ? ' the schema reader could see' : ''}.`, `の行「${row.as}」は「${ref.name}」を行「${ref.row}」の「${column}」から取りますが、${targetModel!.name} にその属性${attributes.opaque ? 'はスキーマの読み取りで見つかり' : 'があり'}ません。`)
         }
       }
       const attributes = [...(row.values ?? []).map((value) => value.name), ...(row.refs ?? []).map((ref) => ref.name)]
@@ -1245,8 +1245,9 @@ function seedAttributes(model: PlanModel, app: PlanAppState): SeedAttributes {
   const required = new Set((table.required ?? []).filter((name) => !dropped.has(name)).map((name) => renamed.get(name) ?? name))
   for (const column of planned) {
     if (column.change.kind === 'existing') continue
-    if (needs(column, 0) && column.change.kind === 'add') required.add(column.name)
-    else if (column.nullable || column.default !== undefined) required.delete(column.name)
+    if (column.nullable || column.default !== undefined) required.delete(column.name)
+    // An altered key may be filled on insert (serial, identity), which the plan's column does not say.
+    else if (column.change.kind === 'add' ? needs(column, 0) : !column.primaryKey) required.add(column.name)
   }
   return {
     known: new Set([...planned.map((column) => column.name), ...table.columns.filter((name) => !gone.has(name))]),

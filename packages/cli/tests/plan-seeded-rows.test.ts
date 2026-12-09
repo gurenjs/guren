@@ -170,6 +170,21 @@ describe('the seed read against the plan\'s end state', () => {
     ])
   })
 
+  test('should require a column the plan alters to no null and no default', () => {
+    const tables = [{ identifier: 'posts', tableName: 'posts', columns: ['id', 'title', 'body'] }]
+    const input = document(7, [POST], (plan) => { plan.models[0].columns.push({ id: 'column.post.body', name: 'body', type: 'text', nullable: false, unique: false, index: false, change: { kind: 'alter' } }) })
+    expect(findings(input, ['plan:seed-required'], { tables }).map(([, , message]) => message)).toEqual([
+      'Behaviour "AC-comments-1" seeds the row "post" without "body", which Post cannot be inserted without; its scaffolded test leaves the value to be written.',
+    ])
+  })
+
+  test('should check a reference with no column against the earlier row\'s id', () => {
+    const tables = [{ identifier: 'posts', tableName: 'posts', columns: ['code', 'title'] }]
+    expect(findings(document(7, [POST, COMMENT], (plan) => { plan.models[0].columns = [] }), ['plan:seed-values'], { tables }).map(([, , message]) => message)).toEqual([
+      'Behaviour "AC-comments-1" sets "postId" of the row "note" from "id" of the row "post", and Post has no such attribute.',
+    ])
+  })
+
   test('should refuse a reference to a column the earlier row\'s model lacks', () => {
     const seed = [POST, { ...COMMENT, refs: [{ name: 'postId', row: 'post', column: 'slug' }] }]
     expect(findings(document(7, seed), SEED_KEYS)).toEqual([
@@ -224,6 +239,13 @@ describe('the order checks with a seed', () => {
 
   test('should keep the prose rule when the seed holds no row of the ordered model', () => {
     expect(findings(ordered([POST], BY), KEYS).map(([key, , message]) => [key, message.includes('gives no rows')])).toEqual([['plan:order-given', true]])
+  })
+
+  test('should name no ordered model for a prop with no resource', () => {
+    const seed = [POST, comment('a', '2099-03-01T00:00:00.000Z'), comment('b', '2099-03-02T00:00:00.000Z')]
+    const input = ordered(seed, BY)
+    input.views[0].props[0].resource = undefined
+    expect(findings(input, KEYS).map(([key, , message]) => [key, message.includes('gives no rows')])).toEqual([['plan:order-given', true]])
   })
 
   test('should keep the prose rule for a behaviour with no seed', () => {

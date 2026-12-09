@@ -407,7 +407,7 @@ async function tableSection(cwd: string, roots: ReadonlyArray<AppRoot>): Promise
   return parsed.map((table) => {
     const opaque = table.opaqueColumns === true || table.columns.some((column) => column.opaqueBuilder || column.opaqueOptions)
     const required = table.columns
-      .filter((column) => column.notNull && column.default === undefined && column.runtimeDefault === undefined && !column.insertValue)
+      .filter((column) => (column.notNull || column.primaryKey) && column.default === undefined && column.runtimeDefault === undefined && !column.insertValue)
       .filter((column) => !column.opaqueBuilder && !column.opaqueOptions)
       // A serial numbers itself, and SQLite's integer primary key is the rowid; elsewhere an integer key needs identity or auto-increment.
       .filter((column) => !/serial/i.test(column.type ?? '') && !(table.dialect === 'sqlite' && column.primaryKey && column.type === 'integer'))
