@@ -47,9 +47,9 @@ const http = await TestApp.fromApp(app)
 await http.get('/').assertOk()
 ```
 
-## Console commands and order
+## Console commands, order and rows
 
-`console()` runs a command through the kernel `src/console.ts` exports and keeps its exit code and printed lines. `assertOrdered()` checks a sort, on a command's lines or on a response's Inertia prop or JSON path, and a failure names the two rows that break it:
+`console()` runs a command through the kernel `src/console.ts` exports and keeps its exit code and printed lines. `assertOrdered()` checks a sort, on a command's lines or on a response's Inertia prop or JSON path, and a failure names the two rows that break it. `assertRows()` reads the same rows and checks that a row matching `has` is listed and none matching `missing` is:
 
 ```typescript
 import { kernel } from '../src/console.js'
@@ -61,6 +61,7 @@ result.assertExitCode(0).assertOrdered({
 })
 
 await http.json().get('/posts/1').assertOrdered({ rows: { prop: 'comments' }, by: [{ key: 'id', direction: 'asc' }] })
+await http.json().get('/posts/1').assertRows({ rows: { prop: 'comments' }, missing: { body: 'Spam' } })
 ```
 
 ## Fakes

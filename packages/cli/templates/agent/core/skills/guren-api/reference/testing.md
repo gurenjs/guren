@@ -103,7 +103,50 @@ A failure names the key and the two rows, and its last line is
 
 Rows inserted in the expected order pass against a query that does not sort,
 so insert them in another order. The assertion says nothing about which rows
-are present.
+are present: that is `assertRows()`.
+
+## Asserting rows
+
+`assertRows({ rows, has, missing })` is on a console result and on a response,
+and reads `rows` from the same three places as `assertOrdered()`. `has` names a
+row that must be listed and `missing` one that must not; give either or both.
+
+```typescript
+await http.json().get(`/posts/${post.id}`)
+  .assertInertia('posts/Show')
+  .assertRows({ rows: { prop: 'comments' }, has: { body: 'Still here' } })
+  .assertRows({ rows: { prop: 'comments' }, missing: { body: 'Spam' } })
+
+const result = await http.console(kernel, 'posts:scheduled')
+result.assertExitCode(0).assertRows({
+  rows: { lines: { separator: 'tab', fields: ['id', 'title', 'publishedAt'] } },
+  missing: { title: 'Published last week' },
+})
+```
+
+A pattern maps dot paths into a row to values (`{ 'author.name': 'Ada' }`). A
+row matches when every path holds an equal value, compared as JSON with nothing
+converted: `'1'` does not match `1`, and a field of a printed line is a string.
+A prop or path holding an object, such as `{ prop: 'post' }`, is read as one
+row. One call takes one pattern for each of `has` and `missing`; a second row
+is a second call.
+
+A failure's last line is `guren:rows {...}` with an `outcome` of:
+
+- `violated`: no row matches a `has` (the first five rows are shown), or a row
+  matches a `missing`.
+- `unexercised`: a `missing` on an empty list, or rows at a `data` path whose
+  `meta` says there is a further page. Create the row the `missing` names and
+  another one that stays listed, fewer than a page.
+- `unreadable`: a row that does not hold a path of the pattern (so a misspelt
+  key fails), a body that is not JSON, a deferred prop (request it with a
+  partial reload), or a line with the wrong field count.
+
+`assertRows()` cannot tell whether the row a `missing` names was ever created,
+so assert it in the database in the same test. For a plan behaviour with
+`expect.rows`, `plan:verify` requires an `assertRows()` per entry whose literal
+equals it, on the result of the planned request or `console()` call, chained or
+on a `const` bound to it; a missing one fails the step before any test runs.
 
 ## Test database isolation (SQLite)
 

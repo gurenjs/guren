@@ -50,14 +50,14 @@ decides. Prime after `actingAs()`, so the token belongs to that user's session.
 `assertUnauthorized()` · `assertUnprocessable()` · `assertJson(exact)` ·
 `assertJsonCount(n, key?)` · `assertJsonStructure(keys)` ·
 `assertJsonPath(path, value)` · `assertInertia(component, props?)` ·
-`assertOrdered(order)` ·
+`assertOrdered(order)` · `assertRows(expectation)` ·
 `assertCookie(name, value?)` · `assertCookieMissing(name)` ·
 `assertHeader(name, value?)` · `assertHeaderMissing(name)`
 
 The awaited `TestResponse` has `status`, `headers`, `raw`, `await text()`,
 `await json<T>()`, the status and header asserts, `assertSuccessful()`,
 `assertBadRequest()`, `assertServerError()`, and the async
-`await res.assertJson / assertJsonPath / assertJsonContains / assertBodyContains / assertOrdered`.
+`await res.assertJson / assertJsonPath / assertJsonContains / assertBodyContains / assertOrdered / assertRows`.
 `assertInertia`, `assertJsonCount`, `assertJsonStructure` and the cookie asserts
 exist only on the chain.
 
@@ -71,13 +71,13 @@ an `X-Inertia` GET without that version answers 409.
 Validation failures are 422 with `{ message, errors: Record<string, string[]> }`:
 `assertJsonPath('errors.title.0', 'Title is required')`.
 
-## Console commands and the order of a list
+## Console commands, and the order and rows of a list
 
 `http.console(kernel, name, ...args)` runs a console command in the test
 process, with `kernel` the export of `src/console.ts`. The result has
 `exitCode` and `stdout` / `stderr` (one entry per line), plus
-`assertExitCode(n)` and `assertOrdered()`. A line printed with `console.log`
-is not captured, and a name the kernel has not registered throws.
+`assertExitCode(n)`, `assertOrdered()` and `assertRows()`. A line printed with
+`console.log` is not captured, and a name the kernel has not registered throws.
 
 `assertOrdered()` checks a sort and names the two rows that break it. A
 console result reads printed lines, and a response reads an Inertia prop
@@ -96,6 +96,22 @@ It fails as unexercised when a `by` key decides no pair of neighbouring
 rows (one row, or no two rows equal on the keys before it): the example
 above needs three posts, two of them sharing a `publishedAt`. Insert them in another order than the expected one: rows
 already in order pass against a query that does not sort.
+
+`assertRows()` checks which rows are listed: `has` names a row that must be
+there, `missing` one that must not, each as a map from dot paths to values
+(`{ 'author.name': 'Ada' }`, compared as JSON, so `'1'` is not `1`). It reads
+rows from `{ prop }`, `{ json }` or `{ lines }` as `assertOrdered()` does:
+
+```typescript
+await http.json().get(`/posts/${post.id}`)
+  .assertRows({ rows: { prop: 'comments' }, missing: { body: 'Spam' } })
+```
+
+A `missing` fails as unexercised on an empty list or on one page of several,
+so create the row it names and another one that stays listed, fewer than a
+page. When a plan behaviour has `expect.rows`, `plan:verify` holds each entry
+to an `assertRows()` whose literal equals it, on the result of the planned
+request or `console()` call, chained or on a `const` bound to it.
 
 ## Mistakes that cost a rerun
 
