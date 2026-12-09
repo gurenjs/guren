@@ -176,7 +176,7 @@ When several requests miss the same key at once, the callback runs only once; se
 
 ## Tagged Cache
 
-Tags group related keys so you can delete them together:
+Tags group related keys so you can invalidate them together:
 
 ```ts
 // Store items with tags
@@ -193,6 +193,8 @@ await cache.store().tags(['user:1']).flush()  // Removes user:1:posts and user:1
 // Flush all posts
 await cache.store().tags(['posts']).flush()   // Removes all post caches
 ```
+
+`flush()` makes every entry carrying the tags unreachable at once. It deletes the entries stored without a TTL; an entry stored with a TTL stays in the store until the TTL runs out, and until then it still counts towards a memory store's `maxSize`.
 
 ### Common Tag Patterns
 
