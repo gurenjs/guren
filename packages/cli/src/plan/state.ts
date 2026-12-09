@@ -96,6 +96,17 @@ const PlanOrderFailureSchema = z.object({
   reason: z.string().optional(),
 })
 
+/** The rows failure a failed case's junit message carried (RFC 0047 §3, `readRowsPayload()`); absent as an order failure is. */
+const PlanRowsFailureSchema = z.object({
+  outcome: z.enum(['violated', 'unexercised', 'unreadable']),
+  expected: z.enum(['has', 'missing']),
+  pattern: z.record(z.string(), z.unknown()),
+  at: z.number().int().positive().optional(),
+  count: z.number().int().nonnegative().optional(),
+  rows: z.array(z.string()),
+  reason: z.string().optional(),
+})
+
 export const PlanStepRecordSchema = z.object({
   outcome: z.enum(['verified', 'failed', 'blocked', 'incomplete']),
   /** {@link planDigest} of the plan the step was verified against. */
@@ -104,7 +115,7 @@ export const PlanStepRecordSchema = z.object({
   durationMs: z.number().int().nonnegative(),
   commands: z.array(PlanCommandRecordSchema),
   acceptance: z.array(
-    z.object({ id: z.string(), status: z.enum(['pending', 'failing', 'passing']), red: PlanRedRunSchema.optional(), order: PlanOrderFailureSchema.optional() }),
+    z.object({ id: z.string(), status: z.enum(['pending', 'failing', 'passing']), red: PlanRedRunSchema.optional(), order: PlanOrderFailureSchema.optional(), rows: PlanRowsFailureSchema.optional() }),
   ),
   /** Elements the step owns that were not at their completion state, `id: state`; empty when a command failed or was blocked. */
   incomplete: z.array(z.string()),
@@ -121,6 +132,11 @@ export const PlanStepRecordSchema = z.object({
    * the only reach to one a record carries: a record written before the check lifts none.
    */
   assertedSideEffects: z.array(z.string()).optional(),
+  /**
+   * Under a proposal, a screens step's run that found work beyond the screens (RFC 0040 §5): an added element of another
+   * task built, or a route the screens create taken off its fixture. Each fails the step until it is undone or approved.
+   */
+  beyondScreens: z.array(z.string()).optional(),
 })
 
 const PlanStallSchema = z.object({

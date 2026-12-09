@@ -257,7 +257,7 @@ id では書けない条件があるので、`trigger` は引き続き必須で�
 
 行が除かれたことは、テストがその行を作ったときにしか確かめられません。そのため、`given` が空で `seed` もないまま `expect.rows` を書くと、チェックが警告を出します。`expect.redirect`、それ以外の 3xx のステータス、`expect.errors` と並べた行も、並び順と同じく警告になります。
 
-`expect.rows` を使う計画は `planVersion` を `6` にします。version 1 から 5 しか読めないリリースは、その計画を受け付けません。`plan:revise` で足すと、計画は `6` に上がります。`plan:verify` はまだ `assertRows()` の呼び出しを読めないので、行を期待する振る舞いのステップは、テストを 1 件も実行しないまま失敗します。このため `guren plan --print-prompt` は、`expect.rows` を書かないよう計画の作成者に伝えます。
+`expect.rows` を使う計画は `planVersion` を `6` にします。version 1 から 5 しか読めないリリースは、その計画を受け付けません。`plan:revise` で足すと、計画は `6` に上がります。`plan:scaffold` は、エントリーごとに `assertRows()` を 1 つ、計画のリクエストまたは `console()` の結果に対して書きます。位置は `assertInertia()` か `assertExitCode()` の後、`assertOrdered()` の前で、`has` と `missing` は名前と値のオブジェクトとして書きます。`plan:verify` は、テストを実行する前にその中身を読みます。各エントリーには、そのリクエストまたはコマンドの結果に対して、リテラルが一致する `assertRows()` が必要です。呼び出しにそのままつなげるか、結果を受けた `const` に対して呼んでください。欠けていると、テストを 1 件も実行しないままステップが失敗します。`assertRows()` が失敗すると、結果（`violated`、`unexercised`、`unreadable` のどれか）、渡された行、読んだ行が報告され、ステップの記録にも残ります。
 
 ## 振る舞いが準備する行
 
@@ -375,7 +375,9 @@ screens タスクの `pages` ステップは `plan:scaffold` で書けます。�
 
 その `http` ステップで、各ルートを昇格させます。`prototype` の代わりにアクションを書き、計画にある `bind` と `agent` のオプションを足して、それらが指すものを import します。ファイルが screens タスクの書いたままなら、すべてのルートを昇格させた後の形を `plan:next` が表示します。変更レーンが昇格として読むのはこの編集だけなので、ファイルのほかの部分は変えないでください。
 
-`screens` を持つ計画は `planVersion` を `5` にします。`plan:revise` で `screens` を付けると、計画は `5` に上がります。`plan:scaffold` が screens タスクについて書くのは、`tests` ステップのテストの雛形と、`pages` ステップのページ以外のすべてです。提案中の計画の画面を作って承認前に確かめるコマンドは、まだありません。そのため `guren plan --print-prompt` は、`screens` を書かないよう指示します。
+画面先行の計画は、提案（`plan:approve --propose`）した状態で進めます。人が承認の前に画面を確かめられるようにするためです。`plan:next`、`plan:scaffold`、`plan:verify` は、こうした計画が draft のうちは拒否します。提案中は screens タスクだけを扱います。`plan:next` は screens タスクのステップを返し、ほかのステップは承認待ちとして一覧に出します。計画全体の `plan:verify` も screens タスクだけを実行し、Stop hook は印の付いた screens のステップを検証します。ほかのタスクのステップを渡すと、名前を挙げて拒否します。Foundation に作業があるときは、screens タスクがそれを待ちます。Foundation の作業は本番で動くので承認を待ち、その計画の画面は承認の後に確かめることになります。ほかのタスクの足す要素がすでにある間と、作るルートが `prototype` ハンドラー以外で動いている間は、screens のステップは検証が通りません。記録には、それぞれが画面より先に作られたものとして並びます。`plan:waive`（`--remove` を除く）と `plan:close` は今までどおり提案中の計画を拒否し、`change:evidence` も提案中の計画のステップは実行しません。画面の検証が通ったら、Dev Center の歩きで画面をビルドし、開いているページの view にコメントを残せます。
+
+`screens` を持つ計画は `planVersion` を `5` にします。`plan:revise` で `screens` を付けると、計画は `5` に上がります。`plan:scaffold` が screens タスクについて書くのは、`tests` ステップのテストの雛形と、`pages` ステップのページ以外のすべてです。提案中の計画を改訂しても、足したり名前を変えたりした要素の stamp はまだ書かれません。そのため、歩いた結果の改訂で足した要素は、作った後の承認で衝突として報告されます。`guren plan --print-prompt` が `screens` を書かないよう指示するのも、そのためです。
 
 ## コマンド
 

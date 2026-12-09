@@ -5,7 +5,8 @@
  * a signed-in actor, a path parameter's value) is a `given()` call that throws, and an expectation the
  * skeleton cannot write is an `unwritten()` call that throws, so every case fails until it is written
  * and none is skipped. Requests are spelled so `test-requests.ts` reads each one back to its route,
- * and a `console()` call and an `assertOrdered()` literal so it reads them back to the behaviour (RFC 0046 §4).
+ * and a `console()` call and an `assertOrdered()` literal so it reads them back to the behaviour (RFC 0046 §4),
+ * and an `assertRows()` literal per rows entry the same way (RFC 0047 §3).
  */
 
 import { MODELS_DIR, SIDE_EFFECT_DIRS } from '../discovery'
@@ -13,6 +14,7 @@ import { collectionSlug } from '../inflect'
 import { quoteString } from '../schema-columns'
 import { escapeTemplateLiteral, importSpecifier, isBindingName, PATH_PARAM_PATTERN, quoteObjectKey } from '../utils'
 import { alreadyHoldingIds, bracketedTokens, isAcceptanceId, SKELETON_BOOT_FAILED } from './acceptance-status'
+import { rowsArgument } from './behaviour-requests'
 import { readPlanConsoleCommand } from './console-command'
 import { EXPECTABLE_SIDE_EFFECTS, fakedKinds, fakedUpstream } from './expected-side-effects'
 import type { PlanScaffoldFile } from './scaffold'
@@ -394,7 +396,11 @@ class TestsEmitter {
     for (const [binding, member] of fakes) lines.push(`    using ${binding} = (await ready()).${member}()`)
     const call = `await (await ready()).console(kernel, ${quoteString(read.name)})`
     const { exitCode, order } = behaviour.expect
-    const chain = [...(exitCode === undefined ? [] : [`.assertExitCode(${exitCode})`]), ...(order === undefined ? [] : [`.assertOrdered(${literal(order)})`])]
+    const chain = [
+      ...(exitCode === undefined ? [] : [`.assertExitCode(${exitCode})`]),
+      ...(behaviour.expect.rows ?? []).map((entry) => `.assertRows(${literal(rowsArgument(entry))})`),
+      ...(order === undefined ? [] : [`.assertOrdered(${literal(order)})`]),
+    ]
     if (chain.length === 0) lines.push(`    ${call}`)
     else lines.push(`    const result = ${call}`, `    result${chain.join('')}`)
     for (const row of behaviour.expect.database ?? []) this.databaseRow(behaviour, row, lines)
@@ -459,6 +465,12 @@ class TestsEmitter {
         chain.push(`.assertInertia(${quoteString(view.page)})`)
         failsUnrouted = true
       } else this.leave(behaviour, `inertia ${behaviour.expect.inertia}`, 'the plan declares no such view', after)
+    }
+    // Before the order, so a failed case reports which rows are there before their order (RFC 0047 §3).
+    for (const entry of behaviour.expect.rows ?? []) {
+      chain.push(`.assertRows(${literal(rowsArgument(entry))})`)
+      // A missing route's 404 holds none of the rows a plan names, so the call fails as unreadable there.
+      failsUnrouted = true
     }
     // On the request itself, so `plan:verify` ties it to the planned request (RFC 0046 §4); a missing route answers no rows.
     if (behaviour.expect.order !== undefined) {

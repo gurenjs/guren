@@ -9,7 +9,7 @@ import { Hono } from 'hono'
 
 import { extractClassDeclaration } from '../src/model-parser'
 import { ParseCache, parseSourceFile } from '../src/parse-cache'
-import { BUILDERS, CONSOLE_METHOD, ORDER_ASSERTION, REQUEST_METHODS, routePathCovers, routePathMatches, routePathsMayOverlap, scanTestRequests, testCoverage, type TestRequestRoute, type TestRequestScan, type TestRequestSegment } from '../src/test-requests'
+import { BUILDERS, CONSOLE_METHOD, ORDER_ASSERTION, REQUEST_METHODS, ROWS_ASSERTION, routePathCovers, routePathMatches, routePathsMayOverlap, scanTestRequests, testCoverage, type TestRequestRoute, type TestRequestScan, type TestRequestSegment } from '../src/test-requests'
 import { writeWorkspaceFiles } from './helpers'
 
 let ROOT: string
@@ -504,17 +504,19 @@ describe('the TestApp surface', () => {
     expect(byType.ConsoleResult).toEqual([CONSOLE_METHOD])
   })
 
-  test('should name the order assertion each result of a request or a console command declares', async () => {
-    const declaring: string[] = []
-    for (const file of ['http.ts', 'test-app.ts', 'console.ts', 'agent.ts']) {
-      const path = fileURLToPath(new URL(`../../testing/src/${file}`, import.meta.url))
-      const ast = parseSourceFile(await readFile(path, 'utf8'), path)
-      for (const node of ast?.program.body ?? []) {
-        const declaration = extractClassDeclaration(node)
-        const named = declaration?.body.body.some((member) => member.type === 'ClassMethod' && member.key.type === 'Identifier' && member.key.name === ORDER_ASSERTION)
-        if (declaration?.id && named) declaring.push(declaration.id.name)
+  test('should name the order and rows assertions each result of a request or a console command declares', async () => {
+    for (const assertion of [ORDER_ASSERTION, ROWS_ASSERTION]) {
+      const declaring: string[] = []
+      for (const file of ['http.ts', 'test-app.ts', 'console.ts', 'agent.ts']) {
+        const path = fileURLToPath(new URL(`../../testing/src/${file}`, import.meta.url))
+        const ast = parseSourceFile(await readFile(path, 'utf8'), path)
+        for (const node of ast?.program.body ?? []) {
+          const declaration = extractClassDeclaration(node)
+          const named = declaration?.body.body.some((member) => member.type === 'ClassMethod' && member.key.type === 'Identifier' && member.key.name === assertion)
+          if (declaration?.id && named) declaring.push(declaration.id.name)
+        }
       }
+      expect(declaring.sort()).toEqual(['ConsoleResult', 'PendingTestResponse', 'TestResponse'])
     }
-    expect(declaring.sort()).toEqual(['ConsoleResult', 'PendingTestResponse', 'TestResponse'])
   })
 })

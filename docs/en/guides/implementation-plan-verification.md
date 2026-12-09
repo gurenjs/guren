@@ -97,6 +97,8 @@ A behaviour that names a `command` is read the same way, with the command in pla
 
 A behaviour that expects an order (`expect.order`) needs `assertOrdered()` on the result of that request or `console()` call: chained on the call, or called on a `const` the call was bound to. Its argument is the plan's `expect.order` written as a literal of strings, numbers, arrays and objects. Keys may come in any order, and the entries of `by` and `fields` must come in the plan's. An assertion on another response does not count, and an argument built from a variable or a spread is reported as unreadable. `tests:fail` checks the order too, since the assertion imports nothing the step has yet to write.
 
+Each entry of `expect.rows` needs an `assertRows()` whose literal equals it, on the result of that request or `console()` call, bound the same way. Its argument is the entry with `has` and `missing` written as objects from each name to its value, such as `{ rows: { prop: 'comments' }, missing: { body: 'Spam' } }`. The literal may also hold booleans, `null` and negative numbers. A plain `__proto__` key is unreadable, since it sets the prototype; write `['__proto__']` for that key. A missing call fails the step before any test runs, naming the literal it expects.
+
 ## Step outcomes in detail
 
 From the example, a `data` step whose model relationship does not typecheck yet:
@@ -156,6 +158,14 @@ A failed `assertOrdered()` ends its message with a `guren:order` line, which `pl
 ```
 
 Rows that could not have shown a violation read `order unexercised:` with the reason, and rows the assertion could not read `order unreadable:` with the row it stopped at. Control characters in a row are printed escaped, so a newline in a value cannot pass for a second row. The record holds the rows only where Bun writes the failure message into the report, which 1.4 does and 1.3.x does not. On 1.3.x the behaviour still fails by its id, and `plan:verify` prints no rows: run the test file with `bun test <file>` to see them in Bun's own output.
+
+A failed `assertRows()` ends its message with a `guren:rows` line, read the same way into `acceptance[n].rows`. The behaviour's line names the outcome, then the row it was given and the rows it read:
+
+```text
+  failing  [AC-comments-12]  rows violated: holds a row expected missing, at row 2
+      missing: {"body":"Spam"}
+      2: {"body":"Spam"}
+```
 
 ## Files and lines per step
 

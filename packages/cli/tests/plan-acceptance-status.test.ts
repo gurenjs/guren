@@ -10,12 +10,16 @@ import {
   JUNIT_MAX_DEPTH,
   ORDER_PAYLOAD_PREFIX,
   ORDER_ROW_MAX_CHARS,
+  ROWS_PAYLOAD_PREFIX,
+  ROWS_SHOWN_MAX,
   acceptanceStatus,
   planAcceptanceIds,
   readOrderPayload,
+  readRowsPayload,
   type AcceptanceBehaviourStatus,
   type AcceptanceError,
   type OrderReport,
+  type RowsReport,
 } from '../src/plan/acceptance-status'
 import { PlanSchema } from '../src/plan/schema'
 import { TEST_BASELINE, loadCommentsPlan } from './plan-fixture'
@@ -645,4 +649,63 @@ describe('outer', () => {
     },
     90_000,
   )
+})
+
+const ROWS_SOURCE = join(import.meta.dir, '../../testing/src/rows.ts')
+
+describe('rows failures in a failure message (RFC 0047 §3)', () => {
+  const thrown = (run: () => unknown): string => {
+    try {
+      run()
+    } catch (error) {
+      return (error as Error).message
+    }
+    throw new Error('expected the assertion to fail')
+  }
+  const rowsModule = async (): Promise<typeof import('../../testing/src/rows')> => (await import(ROWS_SOURCE)) as typeof import('../../testing/src/rows')
+
+  test('should restate the prefix @guren/testing writes', async () => {
+    expect(ROWS_PAYLOAD_PREFIX).toBe((await rowsModule()).ROWS_PAYLOAD_PREFIX)
+  })
+
+  test('should read every outcome the assertion writes, and carry it to the behaviour', async () => {
+    const { assertLineRows, assertResponseRows } = await rowsModule()
+    const many = Array.from({ length: ROWS_SHOWN_MAX + 2 }, (_, index) => ({ body: `comment ${index}` }))
+    const cases: Array<[string, Partial<RowsReport>]> = [
+      [thrown(() => assertResponseRows({ body: { data: many } }, { rows: { json: 'data' }, has: { body: 'absent' } })), { outcome: 'violated', expected: 'has', count: many.length }],
+      [thrown(() => assertResponseRows({ body: { data: [{ body: 'Spam' }] } }, { rows: { json: 'data' }, missing: { body: 'Spam' } })), { outcome: 'violated', expected: 'missing', at: 1, count: 1 }],
+      [thrown(() => assertResponseRows({ body: { data: [] } }, { rows: { json: 'data' }, missing: { body: 'Spam' } })), { outcome: 'unexercised', expected: 'missing', count: 0 }],
+      [thrown(() => assertResponseRows({ body: {} }, { rows: { json: 'data' }, has: { body: 'a' } })), { outcome: 'unreadable', expected: 'has' }],
+      [thrown(() => assertResponseRows({ body: { data: [1] } }, { rows: { json: 'data' }, has: { body: 'a' } })), { outcome: 'unreadable', expected: 'has', at: 1, count: 1 }],
+      [thrown(() => assertLineRows(['1\tDraft'], { rows: { lines: { separator: 'tab', fields: ['id', 'title'] } }, missing: { title: 'Draft' } })), { outcome: 'violated', expected: 'missing', at: 1 }],
+    ]
+    for (const [message, expected] of cases) {
+      expect(readRowsPayload(message)).toMatchObject(expected)
+      const behaviour = behaviourOf(judged(failedWith(message), ['AC-a-1']), 'AC-a-1')
+      expect(behaviour.rows).toMatchObject(expected)
+      expect(behaviour.cases[0]?.rows).toEqual(behaviour.rows)
+    }
+    expect(readRowsPayload(cases[0]![0])?.rows).toHaveLength(ROWS_SHOWN_MAX)
+    expect(readRowsPayload(cases[1]![0])?.pattern).toEqual({ body: 'Spam' })
+  })
+
+  test.each([
+    ['no payload line', 'expected 1 to be 2'],
+    ['an order payload', `${ORDER_PAYLOAD_PREFIX}{"outcome":"unexercised","key":"id","rows":[],"reason":"r"}`],
+    ['no expected side', `${ROWS_PAYLOAD_PREFIX}{"outcome":"violated","pattern":{"a":1},"count":1,"rows":[]}`],
+    ['an empty pattern', `${ROWS_PAYLOAD_PREFIX}{"outcome":"violated","expected":"has","pattern":{},"count":1,"rows":[]}`],
+    ['a violated missing without its row number', `${ROWS_PAYLOAD_PREFIX}{"outcome":"violated","expected":"missing","pattern":{"a":1},"count":1,"rows":["x"]}`],
+    ['a violated has past the rows it shows', `${ROWS_PAYLOAD_PREFIX}{"outcome":"violated","expected":"has","pattern":{"a":1},"count":9,"rows":["1","2","3","4","5","6"]}`],
+    ['an unexercised failure without its reason', `${ROWS_PAYLOAD_PREFIX}{"outcome":"unexercised","expected":"missing","pattern":{"a":1},"count":0,"rows":[]}`],
+    ['a field the assertion never writes', `${ROWS_PAYLOAD_PREFIX}{"outcome":"unreadable","expected":"has","pattern":{"a":1},"rows":[],"reason":"r","key":"id"}`],
+    ['a violated has showing fewer rows than it read', `${ROWS_PAYLOAD_PREFIX}{"outcome":"violated","expected":"has","pattern":{"a":1},"count":2,"rows":[]}`],
+    ['a row number past the rows read', `${ROWS_PAYLOAD_PREFIX}{"outcome":"violated","expected":"missing","pattern":{"a":1},"at":2,"count":1,"rows":["{}"]}`],
+    ['an unreadable row shown without its row', `${ROWS_PAYLOAD_PREFIX}{"outcome":"unreadable","expected":"has","pattern":{"a":1},"at":1,"count":1,"rows":[],"reason":"r"}`],
+    ['a pattern path with an empty segment', `${ROWS_PAYLOAD_PREFIX}{"outcome":"unreadable","expected":"has","pattern":{"a..b":1},"rows":[],"reason":"r"}`],
+  ])('should read %s as no rows failure, leaving the case failing', (_label, message) => {
+    expect(readRowsPayload(message)).toBeUndefined()
+    const behaviour = behaviourOf(judged(failedWith(message), ['AC-a-1']), 'AC-a-1')
+    expect(behaviour.status).toBe('failing')
+    expect(behaviour.rows).toBeUndefined()
+  })
 })
