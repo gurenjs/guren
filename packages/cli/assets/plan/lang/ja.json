@@ -182,6 +182,8 @@
 
   "acceptance.given": "前提",
   "acceptance.givenNothing": "特になし",
+  "acceptance.seedRow": "{model} の行「{row}」 ({values})",
+  "acceptance.seedRowBare": "{model} の行「{row}」",
   "acceptance.when": "操作",
   "acceptance.calls": "{actor} が {route} を呼ぶ",
   "acceptance.callsWith": "{actor} が {input} を付けて {route} を呼ぶ",

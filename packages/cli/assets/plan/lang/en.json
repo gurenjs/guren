@@ -182,6 +182,8 @@
 
   "acceptance.given": "Given",
   "acceptance.givenNothing": "nothing in particular",
+  "acceptance.seedRow": "the row \"{row}\" of {model}, with {values}",
+  "acceptance.seedRowBare": "the row \"{row}\" of {model}",
   "acceptance.when": "When",
   "acceptance.calls": "a {actor} calls {route}",
   "acceptance.callsWith": "a {actor} calls {route} with {input}",

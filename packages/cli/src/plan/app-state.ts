@@ -84,6 +84,10 @@ export interface PlanAppTable {
   tableName?: string
   /** Model property names, a lower bound for {@link COLUMNS_ARE_A_LOWER_BOUND}. */
   columns: string[]
+  /** Columns a row cannot be inserted without: `NOT NULL`, no default the schema states, not a generated integer key. */
+  required?: string[]
+  /** Set when a column went unreported or its options were not read, so an absent name is unconfirmed. */
+  opaqueColumns?: true
 }
 
 /** The table `name` means in one app root: a plan names a table by identifier or SQL name alike. */
@@ -389,7 +393,7 @@ async function controllerSections(
 async function tableSection(cwd: string, roots: ReadonlyArray<AppRoot>): Promise<PlanAppState['tables']> {
   let parsed: Awaited<ReturnType<typeof parseSchemaTables>>
   try {
-    parsed = await parseSchemaTables(cwd)
+    parsed = await parseSchemaTables(cwd, { insertValues: true })
   } catch (error) {
     return { unreadable: error instanceof Error ? error.message : String(error) }
   }
@@ -400,10 +404,26 @@ async function tableSection(cwd: string, roots: ReadonlyArray<AppRoot>): Promise
     return { unreadable: `${schemaPathFor(root.module)} declared no table this parser could read` }
   }
 
-  return parsed.map((table) => ({
-    identifier: table.identifier,
-    tableName: table.tableName,
-    module: table.module,
-    columns: table.columns.map((column) => column.name),
-  }))
+  return parsed.map((table) => {
+    // Only a spread or computed key hides a column's name; builder options never set nullability or a default.
+    const opaque = table.opaqueColumns === true
+    const keys = new Set([
+      ...table.columns.filter((column) => column.primaryKey).map((column) => column.name),
+      ...table.constraints.filter((constraint) => constraint.kind === 'primaryKey').flatMap((constraint) => constraint.columns),
+    ])
+    // SQLite's sole integer primary key is the rowid; elsewhere an integer key needs serial, identity or auto-increment, which insertValue marks.
+    const rowid = table.dialect === 'sqlite' && keys.size === 1 ? table.columns.find((column) => keys.has(column.name) && (column.type === 'integer' || column.type === 'int'))?.name : undefined
+    const required = table.columns
+      .filter((column) => (column.notNull || keys.has(column.name)) && column.default === undefined && column.runtimeDefault === undefined && !column.insertValue)
+      .filter((column) => !column.opaqueBuilder && column.name !== rowid)
+      .map((column) => column.name)
+    return {
+      identifier: table.identifier,
+      tableName: table.tableName,
+      module: table.module,
+      columns: table.columns.map((column) => column.name),
+      ...(required.length > 0 ? { required } : {}),
+      ...(opaque ? { opaqueColumns: true as const } : {}),
+    }
+  })
 }

@@ -113,7 +113,11 @@ function everyBranch(): Loose[] {
   plan.tasks[0].acceptance[0].expect.rows = [
     { rows: { prop: 'comments' }, has: [{ name: 'body', json: '"Still here"' }], missing: [{ name: 'body', json: '"Spam"' }] },
   ]
-  plan.planVersion = 6
+  plan.tasks[0].acceptance[0].seed = [
+    { as: 'author', model: plan.models[0].id },
+    { as: 'post', model: plan.models[0].id, values: [{ name: 'title', json: '"First"' }], refs: [{ name: 'parentId', row: 'author', column: 'id' }] },
+  ]
+  plan.planVersion = 7
   plan.screens = 'first'
   plan.providers = [{ id: 'provider.jobs', change: { kind: 'add' }, className: 'JobsProvider', purpose: 'Registers the queue jobs.' }]
   plan.config = [{ id: 'config.queue', change: { kind: 'add' }, name: 'queue' }]
