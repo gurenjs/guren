@@ -467,6 +467,17 @@ describeRedis('Tagged cache over two RedisStores (requires REDIS_URL)', () => {
       `${prefix}tag:mixed:members`,
     )).toBe(0)
   })
+  it('removes a flushed entry from the set of its other tag', async () => {
+    await new TaggedCache(first, ['left', 'right']).set('both', 1)
+    await new TaggedCache(first, ['right']).set('right-only', 2)
+
+    await new TaggedCache(second, ['left']).flush()
+
+    const right = await firstClient.smembers(`${prefix}tag:right:members`)
+    expect(right).toHaveLength(1)
+    expect(right[0]).toMatch(/^tagged:[^:]+:right-only$/)
+    expect(await new TaggedCache(second, ['right']).get('right-only')).toBe(2)
+  })
 })
 
 describeRedis('RedisDriver Queue (requires REDIS_URL)', () => {
