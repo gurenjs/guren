@@ -467,6 +467,7 @@ describeRedis('Tagged cache over two RedisStores (requires REDIS_URL)', () => {
       `${prefix}tag:mixed:members`,
     )).toBe(0)
   })
+
   it('removes a flushed entry from the set of its other tag', async () => {
     await new TaggedCache(first, ['left', 'right']).set('both', 1)
     await new TaggedCache(first, ['right']).set('right-only', 2)

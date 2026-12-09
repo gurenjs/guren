@@ -12,6 +12,7 @@ import type { CacheStore } from '../../src/cache/types'
 /** One Redis keyspace with the commands a RedisStore with sets sends. */
 class FakeRedis {
   readonly data = new Map<string, string | Set<string>>()
+  readonly sremCalls: Array<[string, string[]]> = []
 
   private setAt(key: string): Set<string> | undefined {
     const value = this.data.get(key)
@@ -47,11 +48,13 @@ class FakeRedis {
     return added
   }
 
-  srem = async (key: string, member: string) => {
+  srem = async (key: string, ...removed: string[]) => {
+    if (removed.length === 0) throw new Error("ERR wrong number of arguments for 'srem' command")
+    this.sremCalls.push([key, removed])
     const members = this.setAt(key)
-    const removed = members?.delete(member) ? 1 : 0
+    const count = removed.filter((member) => members?.delete(member)).length
     if (members?.size === 0) this.data.delete(key)
-    return removed
+    return count
   }
 
   multi = () => {
@@ -190,6 +193,38 @@ describe('TaggedCache flush and the sets of an entry\'s other tags', () => {
         expect(await members(store, 'b')).toEqual([])
       })
 
+      it('should leave the other tag\'s set holding exactly the entries a batch flush did not delete', async () => {
+        const store = make()
+        await new TaggedCache(store, ['b']).set('b-only', 0)
+        for (let index = 0; index < 5; index++) await new TaggedCache(store, ['b', 'c']).set(`bc:${index}`, index)
+        const kept = await members(store, 'b')
+        for (let index = 0; index < 50; index++) await new TaggedCache(store, ['a', 'b']).set(`ab:${index}`, index)
+        expect(await members(store, 'b')).toHaveLength(56)
+
+        await new TaggedCache(store, ['a']).flush()
+
+        expect(await members(store, 'b')).toEqual(kept)
+        expect(await members(store, 'c')).toHaveLength(5)
+        expect(await new TaggedCache(store, ['b']).get<number>('b-only')).toBe(0)
+      })
+
+      it('should remove several members, ignore absent ones and do nothing for an empty list', async () => {
+        const store = make()
+        for (const member of ['x', 'y', 'z']) await store.addToSet?.('names', member)
+
+        await store.removeFromSet?.('names', ['x', 'z', 'missing'])
+        expect((await store.drainSet?.('names')) ?? []).toEqual(['y'])
+
+        await store.addToSet?.('names', 'y')
+        await store.removeFromSet?.('names', [])
+        await store.removeFromSet?.('absent-set', ['y'])
+        expect((await store.drainSet?.('names')) ?? []).toEqual(['y'])
+
+        await store.addToSet?.('names', 'y')
+        await store.removeFromSet?.('names', ['y'])
+        expect((await store.drainSet?.('names')) ?? []).toEqual([])
+      })
+
       it('should write a plain member for a single-tag entry', async () => {
         const store = make()
         await new TaggedCache(store, ['solo']).set('k', 1)
@@ -199,6 +234,34 @@ describe('TaggedCache flush and the sets of an entry\'s other tags', () => {
       })
     })
   }
+
+  it('should send one SREM to the other tag\'s set for a flush over many entries', async () => {
+    const client = new FakeRedis()
+    const store = new RedisStore({ client: client as never })
+    for (let index = 0; index < 100; index++) await new TaggedCache(store, ['a', 'b']).set(`k${index}`, index)
+
+    await new TaggedCache(store, ['a']).flush()
+
+    const toB = client.sremCalls.filter(([key]) => key === 'cache:tag:b:members')
+    expect(toB).toHaveLength(1)
+    expect(toB[0]?.[1]).toHaveLength(100)
+    expect(client.data.has('cache:tag:b:members')).toBe(false)
+  })
+
+  it('should send a long removal list to Redis in chunks and an empty one not at all', async () => {
+    const client = new FakeRedis()
+    const store = new RedisStore({ client: client as never })
+    const names = Array.from({ length: 2500 }, (_, index) => `n${index}`)
+    for (const name of names) await store.addToSet?.('names', name)
+
+    await store.removeFromSet?.('names', [])
+    expect(client.sremCalls).toEqual([])
+
+    await store.removeFromSet?.('names', names)
+
+    expect(client.sremCalls.map(([, removed]) => removed.length)).toEqual([1000, 1000, 500])
+    expect(client.data.has('cache:names')).toBe(false)
+  })
 
   it('should treat a member that is not a JSON array of strings as a plain key', async () => {
     const store = memory()

@@ -146,7 +146,7 @@ export class TaggedCache implements TaggedCacheStore {
     this.pending.forget(taggedKey)
     for (const tag of this.tags) {
       // A legacy list an older version wrote is left alone: flush still drains it.
-      if (this.sets) await this.sets.removeFromSet(this.membersKey(tag), this.memberFor(taggedKey))
+      if (this.sets) await this.sets.removeFromSet(this.membersKey(tag), [this.memberFor(taggedKey)])
       else await this.unlistKey(this.listKey(tag), taggedKey)
     }
     return this.store.delete(taggedKey)
@@ -253,12 +253,20 @@ export class TaggedCache implements TaggedCacheStore {
       await queueListWrite(this.store, listKey, async () => {
         const namespace = this.store.deleteMatching ? await this.store.get<string>(tagKey) : null
         const sets = this.sets
-        for (const member of sets ? await sets.drainSet(this.membersKey(tag)) : []) {
-          const { key, tags } = decodeMember(member)
-          await this.store.delete(key)
-          for (const other of new Set(tags)) {
-            if (other !== tag) await sets?.removeFromSet(this.membersKey(other), member)
+        if (sets) {
+          const unlist = new Map<string, string[]>()
+          for (const member of await sets.drainSet(this.membersKey(tag))) {
+            const { key, tags } = decodeMember(member)
+            await this.store.delete(key)
+            for (const other of new Set(tags)) {
+              if (other === tag) continue
+              const listed = unlist.get(other)
+              if (listed) listed.push(member)
+              else unlist.set(other, [member])
+            }
           }
+          // One call per other tag: on FileStore each call rewrites that tag's whole set file.
+          for (const [other, members] of unlist) await sets.removeFromSet(this.membersKey(other), members)
         }
         for (const key of (await this.store.get<string[]>(listKey)) ?? []) {
           await this.store.delete(key)
