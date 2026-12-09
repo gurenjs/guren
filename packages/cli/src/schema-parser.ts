@@ -331,6 +331,12 @@ export interface SchemaColumn {
   opaqueBuilder?: true
   /** Set under `{ insertValues: true }` when the chain fills the column on insert without `default`: identity, generated, `$onUpdate`, auto-increment. */
   insertValue?: true
+  /** The builder's `mode` option under `{ insertValues: true }`, which decides what a value reads back as (`timestamp`'s `'string'`, SQLite `integer`'s `'timestamp'`). */
+  mode?: string
+  /** The drizzle export the builder is imported as under `{ insertValues: true }`, where it differs from `type` (`serial as autoId`). */
+  builder?: string
+  /** Set under `{ insertValues: true }` when `.$type<…>()`, an `enum` option or a computed option key may narrow what a value is written as. */
+  narrowed?: true
 }
 
 /** What a reader asks of `parseSchemaTables()` beyond the columns every caller compares. */
@@ -464,6 +470,19 @@ function hasOpaqueOptions(call: CallExpression | undefined): boolean {
  * boolean literal. A `satisfies` / `as const` wrapper is unwrapped on both sides, since
  * `{ withTimezone: true } as const` is the same `true` to Postgres.
  */
+/** A string literal option; `null` when the option is written as anything else. */
+function stringOption(builder: CallExpression | undefined, option: string): string | null | undefined {
+  const options = firstObjectArgument(builder)
+  const prop = options?.properties.find((candidate) => candidate.type === 'ObjectProperty' && memberKeyName(candidate) === option)
+  if (prop === undefined || prop.type !== 'ObjectProperty') return undefined
+  const value = unwrapTypeAssertion(prop.value)
+  return value.type === 'StringLiteral' ? value.value : null
+}
+
+function narrowsOptions(builder: CallExpression | undefined): boolean {
+  return firstObjectArgument(builder)?.properties.some((property) => property.type !== 'SpreadElement' && (property.computed || memberKeyName(property) === 'enum')) ?? false
+}
+
 function booleanOption(builder: CallExpression | undefined, option: string): boolean | undefined {
   const options = firstObjectArgument(builder)
   if (!options) return undefined
@@ -537,6 +556,10 @@ function columnsFromObject(columnsArg: ObjectExpression, source: string, imports
 
     const nameArg = builder?.arguments[0]
     const columnDefault = extractDefault(methods, source, imports)
+    const mode = options.insertValues ? stringOption(builder, 'mode') : undefined
+    const canonical = builder ? drizzleName(builder.callee, imports) : undefined
+    // `.$type<…>()`, an `enum` option or a computed key narrows or hides the type a value is written as.
+    const narrowed = options.insertValues === true && (methods.has('$type') || narrowsOptions(builder))
     const runtimeDefault = (methods.get('$defaultFn') ?? methods.get('$default'))?.arguments[0]
 
     columns.push({
@@ -547,12 +570,15 @@ function columnsFromObject(columnsArg: ObjectExpression, source: string, imports
       primaryKey: methods.has('primaryKey'),
       references: extractReference(methods.get('references')),
       withTimezone: booleanOption(builder, 'withTimezone'),
-      ...(hasOpaqueOptions(builder) ? { opaqueOptions: true as const } : {}),
+      ...(hasOpaqueOptions(builder) || mode === null ? { opaqueOptions: true as const } : {}),
+      ...(typeof mode === 'string' ? { mode } : {}),
+      ...(narrowed ? { narrowed: true as const } : {}),
       unique: methods.has('unique'),
       ...(columnDefault ? { default: columnDefault } : {}),
       ...(runtimeDefault ? { runtimeDefault: nodeText(source, runtimeDefault) } : {}),
       ...(rooted ? {} : { opaqueBuilder: true as const }),
-      ...(options.insertValues && fillsOnInsert(methods, builder ? drizzleName(builder.callee, imports) : undefined) ? { insertValue: true as const } : {}),
+      ...(options.insertValues && fillsOnInsert(methods, canonical) ? { insertValue: true as const } : {}),
+      ...(options.insertValues && canonical !== undefined && canonical !== type ? { builder: canonical } : {}),
     })
   }
   return columns

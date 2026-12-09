@@ -40,8 +40,8 @@ import { planEnvEntry } from '../env-declarations'
 import { isRawEnvKey } from '@guren/server'
 import { envEntryProblem } from '../plugin-manifest'
 import { policyProviderName } from './scaffold-http'
-import { isAutoIncrementPrimaryKey } from '../schema-columns'
 import { planMayPassNow, routeAnswersBefore } from './scaffold-tests'
+import { modelCreateOptions, seedAttributes, seedModelFacts } from './seed-attributes'
 import { derivePlanTasks, modelNamed, planCommandTasks, type PlanTaskDerivation } from './tasks'
 import {
   findDuplicatePlanIds,
@@ -1234,7 +1234,7 @@ function checkSeeds(plan: PlanDraft, app: PlanAppState, results: PlanCheckResult
         }
         const targetModel = models.get(target.model)
         const column = ref.column ?? 'id'
-        const attributes = targetModel === undefined || targetModel.module !== undefined ? undefined : seedAttributes(targetModel, app)
+        const attributes = targetModel === undefined || targetModel.module !== undefined ? undefined : seedAttributes(targetModel, app.tables, modelCreateOptions(targetModel, app.modelCreate))
         if (attributes !== undefined && 'known' in attributes && !attributes.known.has(column)) {
           report('plan:seed-values', attributes.opaque ? 'warn' : 'fail', `sets "${ref.name}" of the row "${row.as}" from "${column}" of the row "${ref.row}", and ${targetModel!.name} has no such attribute${attributes.opaque ? ' the schema reader could see' : ''}.`, `の行「${row.as}」は「${ref.name}」を行「${ref.row}」の「${column}」から取りますが、${targetModel!.name} にその属性${attributes.opaque ? 'はスキーマの読み取りで見つかり' : 'があり'}ません。`)
         }
@@ -1255,41 +1255,6 @@ function checkSeeds(plan: PlanDraft, app: PlanAppState, results: PlanCheckResult
   }
 }
 
-/** A plan model's attributes as the plan leaves them: its columns, the table's other columns under their planned names, and the ones an insert needs. */
-type SeedAttributes = { known: Set<string>; required: string[]; opaque: boolean; planned: PlanColumn[] } | { unreadable: string } | { missing: string }
-
-function seedAttributes(model: PlanModel, app: PlanAppState): SeedAttributes {
-  const planned = model.columns.filter((column) => column.change.kind !== 'drop')
-  const needs = (column: PlanColumn, keys: number): boolean => !column.nullable && column.default === undefined && !isAutoIncrementPrimaryKey(column, keys)
-  if (model.change.kind === 'add') {
-    const keys = planned.filter((column) => column.primaryKey).length
-    return { known: new Set(planned.map((column) => column.name)), required: planned.filter((column) => needs(column, keys)).map((column) => column.name), opaque: false, planned }
-  }
-  const lookup = model.tableRenamedFrom ?? model.table
-  if (isUnreadable(app.tables)) return { unreadable: app.tables.unreadable }
-  // A rename an implementation already applied leaves the table under its new name.
-  const table = findTable(app.tables, lookup, null) ?? (model.tableRenamedFrom === undefined ? undefined : findTable(app.tables, model.table, null))
-  if (table === undefined) return { missing: lookup }
-  const gone = new Set(model.columns.flatMap((column) => column.change.kind === 'drop' ? [column.name] : column.change.kind === 'rename' ? [column.change.from] : []))
-  const renamed = new Map(planned.flatMap((column) => column.change.kind === 'rename' ? [[column.change.from, column.name] as const] : []))
-  const dropped = new Set(model.columns.flatMap((column) => column.change.kind === 'drop' ? [column.name] : []))
-  const required = new Set((table.required ?? []).filter((name) => !dropped.has(name)).map((name) => renamed.get(name) ?? name))
-  for (const column of planned) {
-    if (column.change.kind === 'existing') continue
-    if (column.nullable || column.default !== undefined) required.delete(column.name)
-    // A rename keeps the column's builder, runtime default included, which the table's reading already carries.
-    else if (column.change.kind === 'rename') continue
-    // An altered key may be filled on insert (serial, identity), which the plan's column does not say.
-    else if (column.change.kind === 'add' ? needs(column, 0) : !column.primaryKey) required.add(column.name)
-  }
-  return {
-    known: new Set([...planned.map((column) => column.name), ...table.columns.filter((name) => !gone.has(name))]),
-    required: [...required],
-    opaque: table.opaqueColumns === true,
-    planned,
-  }
-}
-
 function checkSeedAttributes(
   row: PlanSeedRow,
   model: PlanModel,
@@ -1297,7 +1262,7 @@ function checkSeedAttributes(
   app: PlanAppState,
   report: (code: 'plan:seed-values' | 'plan:seed-required', status: 'fail' | 'warn', message: string, ja: string, suggestion?: [string, string]) => void,
 ): void {
-  const read = seedAttributes(model, app)
+  const read = seedAttributes(model, app.tables, modelCreateOptions(model, app.modelCreate))
   if ('unreadable' in read) {
     report('plan:seed-values', 'warn', `seeds the row "${row.as}" of ${model.name}, and the application's tables could not be read to check its attributes: ${read.unreadable}`, `の行「${row.as}」は ${model.name} の行ですが、アプリの表を読めず、属性を確かめられませんでした: ${read.unreadable}`)
     return
@@ -2206,7 +2171,7 @@ function checkRedRuns(plan: PlanDraft, app: PlanAppState, results: PlanCheckResu
   const routes = new Map(plan.routes.map((route) => [route.id, route]))
   const actions = new Map(plan.controllers.flatMap((controller) => controller.actions.map((action) => [action.id, action] as const)))
 
-  for (const { id, step, because } of planMayPassNow(plan, derivation, rootModels)) {
+  for (const { id, step, because } of planMayPassNow(plan, derivation, rootModels, seedModelFacts(plan, app.tables, app.modelCreate))) {
     const name = routes.get(because.route)?.name ?? because.route
     const exists = because.kind === 'exists'
     const answers = exists ? `"${name}" exists already (${because.change})` : `${because.task} mounts "${name}" before this behaviour's tests step`
