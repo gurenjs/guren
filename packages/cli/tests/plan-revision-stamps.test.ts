@@ -80,6 +80,16 @@ describe('revisionStampsNeeded', () => {
     expect(revisionStampsNeeded(PARENT, result)).toEqual(RENAMED_IDS)
     expect(revisionStampsNeeded(PARENT, PARENT)).toEqual([])
   })
+
+  test('should name an altered model whose table the revision renames, since the table target brings the name in', () => {
+    const copy = structuredClone(DOCUMENT) as { models: Array<{ table: string; tableRenamedFrom?: string }> }
+    copy.models[0]!.table = 'articles'
+    copy.models[0]!.tableRenamedFrom = 'posts'
+    const result = parsePlanDocument(copy)
+
+    expect(revisionStampsNeeded(PARENT, result)).toEqual(['model.post'])
+    expect(Object.keys(takeRevisionStamps(PARENT, {}, result, planAppState()).stamps)).toEqual(['model.post'])
+  })
 })
 
 describe('takeRevisionStamps', () => {
@@ -212,6 +222,32 @@ describe('plan:revise on a proposed parent (RFC 0040 §5)', () => {
 
     expect(report.stamped).toBeUndefined()
     expect((await readJson(plan)).stamps).toEqual(first.stamps)
+  })
+
+  test('should stamp a second rename before the plan is proposed again, as the revisions still start from the proposal', async () => {
+    const { app, plan } = await createApp('chain')
+    await planReviseFile(plan, { edited: 'edited.json', message: 'renamed on the walk', cwd: app, appState: async () => planAppState() })
+    const first = await readJson(plan)
+    const again = structuredClone(first) as { routes: Array<{ name: string }> }
+    again.routes[1]!.name = 'comments.delete'
+    await writeFile(join(app, 'again.json'), JSON.stringify(again))
+
+    const report = await planReviseFile(plan, { edited: 'again.json', message: 'renamed again', cwd: app, appState: async () => planAppState() })
+    const stamps = (await readJson(plan)).stamps as Record<string, string>
+
+    expect(report.proposed).toBe(true)
+    expect(report.stamped).toEqual(['route.comments.destroy'])
+    expect(Object.keys(stamps)).toEqual(RENAMED_IDS)
+    expect(stamps['route.comments.destroy']).not.toBe((first.stamps as Record<string, string>)['route.comments.destroy'])
+  })
+
+  test('should refuse to read an application from a directory that holds no package.json', async () => {
+    const { app, plan } = await createApp('elsewhere')
+    const before = await readFile(plan, 'utf8')
+    await writeWorkspaceFiles(join(app, 'plans'), { 'edited.json': JSON.stringify(renamedOnTheWalk(DOCUMENT)) })
+
+    await expect(planReviseFile(plan, { edited: 'edited.json', message: 'from elsewhere', cwd: join(app, 'plans') })).rejects.toThrow('holds no package.json')
+    expect(await readFile(plan, 'utf8')).toBe(before)
   })
 
   test('should refuse an edited copy whose stamps differ from the plan', async () => {

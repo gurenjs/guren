@@ -327,22 +327,22 @@ export function judgeFreshness(
 }
 
 /** What each element is judged by against the application, so a revision that renames or moves one is told apart. */
-function targetSignatures(plan: PlanDraft): Map<string, { kind: PlanChange['kind']; signature: string }> {
-  const byId = new Map<string, { kind: PlanChange['kind']; targets: unknown[] }>()
+/** Per element, whether any of its targets brings a name in (a model's table rename is its table target's), and all of them as one signature. */
+function targetSignatures(plan: PlanDraft): Map<string, { names: boolean; signature: string }> {
+  const byId = new Map<string, { names: boolean; targets: unknown[] }>()
   for (const { id, ...target } of listPlanAppTargets(plan)) {
-    const entry = byId.get(id) ?? { kind: target.kind, targets: [] }
+    const entry = byId.get(id) ?? { names: false, targets: [] }
+    entry.names ||= target.kind === 'add' || target.kind === 'rename'
     entry.targets.push(target)
     byId.set(id, entry)
   }
-  return new Map([...byId].map(([id, { kind, targets }]) => [id, { kind, signature: canonicalJson(targets) }]))
+  return new Map([...byId].map(([id, { names, targets }]) => [id, { names, signature: canonicalJson(targets) }]))
 }
 
 /** The elements of `result` a revision of a proposed `parent` stamps: added or renamed, and named otherwise than in the parent. */
 export function revisionStampsNeeded(parent: PlanDraft, result: PlanDraft): string[] {
   const before = targetSignatures(parent)
-  return [...targetSignatures(result)]
-    .filter(([id, { kind, signature }]) => (kind === 'add' || kind === 'rename') && before.get(id)?.signature !== signature)
-    .map(([id]) => id)
+  return [...targetSignatures(result)].filter(([id, { names, signature }]) => names && before.get(id)?.signature !== signature).map(([id]) => id)
 }
 
 export interface RevisionStamps {

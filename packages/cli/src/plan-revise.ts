@@ -7,20 +7,22 @@
  * A proposed parent's revision stamps what it adds or renames beside the baseline (RFC 0040 §5).
  */
 
+import { existsSync } from 'node:fs'
 import { stat } from 'node:fs/promises'
-import { basename, dirname, resolve, sep } from 'node:path'
+import { basename, dirname, join, resolve, sep } from 'node:path'
 
 import { CliError, formatSchemaIssues } from './cli-error'
 import { toPosixRelative } from './discovery'
 import { plansSharingSlug, sharedSlugReason } from './plan-check'
 import { readPlanFile } from './plan-render'
 import { loadPlanAppState, type PlanAppState } from './plan/app-state'
-import { describeUnapproved, PLAN_APPROVAL_GATED_COMMANDS, readPlanApprovalStanding } from './plan/approvals'
+import { approvalAt, describeUnapproved, PLAN_APPROVAL_GATED_COMMANDS, readPlanApprovals, readPlanApprovalStanding } from './plan/approvals'
 import { writeFileAtomic } from './plan/beside'
 import { readPlanDecisions } from './plan/decisions'
 import { revisionStampsNeeded, takeRevisionStamps } from './plan/freshness'
 import { FEEDBACK_STDIN, readJsonWithinLimit, readPlanFeedback, recoverStdinDash, type PlanFeedback } from './plan/feedback'
 import { canonicalJson, planDigest } from './plan/identity'
+import { readPlanProposal } from './plan/proposal'
 import { readPlanRevisionRecords, writePlanRevisionRecord } from './plan/revision-records'
 import { readSavedPlanFeedback, savedFeedbackFile } from './plan/saved-feedback'
 import { createPlanRevision, diffPlans, type PlanReopenedElement, type PlanRevisionRejection, type PlanRevisionOp } from './plan/revision'
@@ -121,7 +123,7 @@ async function requireRevisableParent(path: string, plan: PlanDraft | Plan): Pro
   if (standing.state !== 'unapproved') throw new CliError(describeUnapproved(path, standing, 'it is not revised'))
 
   const read = await readPlanRevisionRecords(path)
-  if (read.records.some((record) => record.revision.result === standing.hash)) return { proposed: false }
+  if (read.records.some((record) => record.revision.result === standing.hash)) return { proposed: await revisesProposal(path, standing.hash, read.records) }
   if (read.unreadable.length > 0) {
     throw new CliError(
       `${read.unreadable.join('\n')}\n${path} is not approved at its current hash ${standing.hash}, and a revision record that may name it will not read, so it is not revised. Fix the record, then run this again.`,
@@ -130,6 +132,24 @@ async function requireRevisableParent(path: string, plan: PlanDraft | Plan): Pro
   throw new CliError(
     `${path} is not approved at its current hash ${standing.hash}, and no revision beside it names that hash: it was edited in place after approval, and the parent of a revision is a plan somebody approved or revised. Restore the approved plan (git checkout -- ${path}), keep the edit in a copy, and pass that copy as --edited <copy>.`,
   )
+}
+
+/**
+ * Whether the revisions leading to `hash` start from the plan's proposal, with no approval on the way:
+ * a second revision before the plan is proposed again stamps what it renames as the first did (RFC 0040 §5).
+ */
+async function revisesProposal(path: string, hash: string, records: ReadonlyArray<{ revision: { parent: string; result: string } }>): Promise<boolean> {
+  const proposal = (await readPlanProposal(path)).value
+  if (proposal === undefined) return false
+  const approvals = (await readPlanApprovals(path)).value
+  const parentOf = new Map(records.map((record) => [record.revision.result, record.revision.parent]))
+  const seen = new Set<string>()
+  for (let at: string | undefined = hash; at !== undefined && !seen.has(at); at = parentOf.get(at)) {
+    if (approvals !== undefined && approvalAt(approvals, at) !== undefined) return false
+    if (at === proposal.hash) return true
+    seen.add(at)
+  }
+  return false
 }
 
 /** Any stat failure answers no: the read that follows reports it as a CliError, where `plan-render.ts`'s copy would throw it raw. */
@@ -273,7 +293,15 @@ export async function planReviseFile(planPath: string, options: PlanReviseFileOp
   let stamped: string[] = []
   if (hasBaseline(plan)) {
     const needed = proposed ? revisionStampsNeeded(plan, created.plan) : []
-    const load = options.appState ?? (() => loadPlanAppState(options.app ? root : planAppRoot(path)))
+    // The root plan:approve reads, so a stamp and the approval it settles judge one application.
+    const load =
+      options.appState ??
+      (() => {
+        if (!existsSync(join(root, 'package.json'))) {
+          throw new CliError(`${path} is proposed, and ${root} holds no package.json to read the application from before its elements are stamped. Run plan:revise from the application root, as plan:approve is run, or pass --app.`)
+        }
+        return loadPlanAppState(root)
+      })
     const app = needed.length > 0 ? await load(created.plan as Plan) : undefined
     const taken = takeRevisionStamps(plan, planStamps(plan), created.plan, app)
     if (taken.refused.length > 0) {
