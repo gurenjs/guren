@@ -880,8 +880,14 @@ or MySQL first.
    deploy on push itself, with the GitHub App given only that repository, three
    pushes to `main` and one to another branch started no deployment in the 3
    to 13 minutes each was watched (a fourth push was not watched), while a source upload of the same commit
-   deployed in about 30 s. Both runs were in ap-northeast-1; another region was not tried. The
-   guide keeps describing the two CLI paths only.
+   deployed in about 30 s. Both runs were in ap-northeast-1; ~~another region
+   was not tried~~ **narrowed afterwards (Appendix B):** a fresh app in
+   us-east-2 with its own connected Git connection started no deployment
+   from two pushes either, while a deployment of the same branch requested by
+   Git ref through the API built the pushed commit. The Region is not the
+   cause, and Amplify can read the repository through the GitHub App; what
+   fails is a push turning into a deployment, which only the service's side
+   can show. The guide keeps describing the two CLI paths only.
 
 ## Appendix A: Spike results (PR 1)
 
@@ -1009,6 +1015,17 @@ the throttle, SSE, S3, uploads) were not repeated.
 | Pushes to `main` | three watched (an `amplify.jsonc` commit, an empty commit, a `README.md` change, the last after a successful deployment existed): no deployment in the 13, 3 and 4 minutes watched. A fourth push, of the probe route below, was not watched. On the first commit the only check run was the app's own GitHub Actions workflow; the other commits were not looked at |
 | Push to another branch | no preview deployment within 3 minutes |
 | Source upload (`aws amplifygen3 deploy -e production`) of the same commit | built and deployed in 25 to 33 s |
+
+Run again on 2026-12-09 in us-east-2 with AWS CLI 2.43.3, on a static app (an
+`index.html` copied to `dist/` by its build script) in a new private
+repository, to tell the Region apart from the rest:
+
+| Check | Result |
+|---|---|
+| Git connection | one per Region: us-east-2 had none until GitHub was connected in its console, then listed the repository. The GitHub App is the same one in every Region (`aws-amplify-gen-3`, subscribed to `push` and `pull_request`). The ap-northeast-1 connection now answers `GitConnectionDisconnectedException`; when it changed is not known |
+| Environment branches | set by `create --git <url> --git-branch main`: production tracks `main` with deploy on push enabled |
+| Pushes to `main` | two (the generated `amplify.jsonc`, then an `index.html` change): no deployment in the 10 and 6 minutes watched, and no check run or commit status on either commit |
+| `CreateDeployment` with `SourceConfig.GitSource.GitRef` `main` (an API field the CLI does not expose) | built and deployed the second pushed commit in about 8 s |
 
 ### Request identity and hosts (Open Question 5)
 
