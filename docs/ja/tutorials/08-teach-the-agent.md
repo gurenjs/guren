@@ -30,7 +30,7 @@ bunx guren guidelines -o .claude/rules/project-guidelines.md
 
 ファイルを開くと、モデルとそのリレーションシップ、バリデーター、ポリシー(`PostPolicy` も見つかっています)、`audit` が強制するセキュリティルール、新しい機能を追加する手順が並んでいます。どれもアプリを読んで得た内容なので、再生成すれば常に最新の状態になります。もう 1 つ言えるのは、**このファイルに載っていることは自分で書かなくてよい**ということです。自分で書くルールは、コードからは読み取れないことのために使います。
 
-`.claude/rules/` は、ハーネスがファイル名で管理するディレクトリです。`agent:sync` はフレームワークが同梱する 6 つのファイルを更新し、それ以外のファイルには触れません。`project-guidelines.md` と、これから書くファイルは読者のものです。
+`.claude/rules/` は、ハーネスがファイル名で管理するディレクトリです。`agent:sync` はフレームワークが同梱する 7 つのファイルを更新し、それ以外のファイルには触れません。`project-guidelines.md` と、これから書くファイルは読者のものです。
 
 ## 2. ルール
 
@@ -54,12 +54,12 @@ A record that belongs to a user carries the owner's id (`authorId` on posts, `us
 3. **The owner is set by the server**, never by the request: `Model.create(validated, { set: { userId: user.id } })` with `user` from `this.auth.userOrFail()`. The owner column is never in `fillable`, and `forceCreate`/`forceUpdate` never carry request data.
 4. **Every mutating action has two tests**: the owner succeeds, and another signed-in user gets `assertForbidden()`. A guest test (`assertRedirect('/login')`) covers the wall, not the door; write both.
 
-`guren audit` verifies authentication only and stays green when a policy call is missing. The tests in rule 4 are the only check that sees it. Write them before the action.
+`guren audit` warns when an action that changes a record never asks the policy, but the warning is advisory: the gate stays green, and the audit cannot tell whether the ability or the record is the right one. The tests in rule 4 are the check that fails. Write them before the action.
 ```
 
 ルールがいつ読み込まれるかは frontmatter で決まります。`paths` には、このルールを適用するファイルを指定します。Claude Code がルールの frontmatter から読むキーは `paths` だけです。この指定により、エージェントがコントローラー、ポリシー、ルート、テストを編集するときにはルールがコンテキストに読み込まれ、ページを編集するときには読み込まれません。
 
-本文は、これを読んで実際に手を動かす相手に向けて書きます。番号を振り、1 項目に義務を 1 つだけ書き、呼ぶべきメソッドをそのまま示し、最後の行に理由を添えます。audit では*なぜ*見つけられないのかを知っているエージェントは、audit が通ったことを「問題なし」の意味に取りにくくなります。ルールが読み込まれる条件は、Claude Code のドキュメントの[パス固有のルール](https://code.claude.com/docs/ja/memory#path-specific-rules)で説明されています。
+本文は、これを読んで実際に手を動かす相手に向けて書きます。番号を振り、1 項目に義務を 1 つだけ書き、呼ぶべきメソッドをそのまま示し、最後の行に理由を添えます。audit が通るだけでは足りない*理由*を知っているエージェントは、audit が通ったことを「問題なし」の意味に取りにくくなります。ルールが読み込まれる条件は、Claude Code のドキュメントの[パス固有のルール](https://code.claude.com/docs/ja/memory#path-specific-rules)で説明されています。
 
 ## 3. スキル
 
@@ -73,7 +73,7 @@ description: Add a resource that belongs to the user who created it (a blogroll 
 
 # Owned resource
 
-Follow these steps in order. Do not skip the tests; the audit cannot see a missing policy call.
+Follow these steps in order. Do not skip the tests; the audit only warns about a missing policy call, and the tests are what fail.
 
 1. Scaffold the resource, then its policy: `bunx guren add resource <Name> --fields "<fields>"` and `bunx guren make:policy <Name>`.
 2. Add the owner column to the table in `db/schema.ts`: `userId: integer('user_id').notNull().references(() => users.id)`. Then `bun run db:make create_<names>` and `bun run db:migrate`. Never `db:reset` to get there.
@@ -122,7 +122,7 @@ bunx guren agent:sync --dry-run
 
 出力には更新対象のファイルが並びます(ハーネスが最新なら何も出ません)。いま書いた 3 つのファイルは一度も出てきません。
 
-「Skipped 3 existing file(s): .claude/settings.json, .mcp.json, CLAUDE.md」と表示される 3 つのファイルは、それとは別のものです。これらは雛形が書き出したファイルで、読者が編集してよいものなので、sync はファイルが存在しないときにしか書き込みません。これがファイル名で持ち主を決めるルールです。sync が管理するのはフレームワークが同梱するファイル名だけで、`ownership.md`、`owned-resource`、`ownership-review` はそこに含まれません。
+代わりに、別の 3 つのファイルが「Skipped 3 existing file(s): .claude/settings.json, .mcp.json, CLAUDE.md」として表示されます。これらは雛形が書き出したファイルで、読者が編集してよいものなので、sync はファイルが存在しないときにしか書き込みません。これがファイル名で持ち主を決めるルールです。sync が管理するのはフレームワークが同梱するファイル名だけで、`ownership.md`、`owned-resource`、`ownership-review` はそこに含まれません。
 
 ハーネスには、まだ使っていない部品がもう 1 つあります。`.mcp.json` は、`bun run dev` がマウントする開発用の MCP エンドポイントをエージェントに教えるファイルです。これがあると、エージェントはシェルでコマンドを実行する代わりに、`guren_check`、`guren_get_context`、`guren_entity_context`、`guren_gate` をツールとして呼び出せます。`guren_make_feature` でジェネレーターを実行することもできます。
 
@@ -551,7 +551,7 @@ Only this rule states the convention.
 
 `agent:sync` は、書き込む予定のファイルを 2 種類に分けます。フレームワークが自分の名前で配布し、同期のたびに更新する管理対象のファイルと、存在しないときにだけ書く利用者のファイルです。
 
-ハーネスが最新なら、何も書き込みません。管理対象のファイル(`.claude/rules/` の 6 つのルール、`.claude/skills/` に配布されるスキルのディレクトリ、`.claude/agents/` の `code-review.md` と `test-writer.md`、`.claude/hooks/` の 2 つのフック)は、「already up to date」の 1 行にまとめて数えられます。フレームワークのテンプレートと内容が違う管理対象のファイルがあれば「Would write」に並び、置き換えるという警告が出ます。
+ハーネスが最新なら、何も書き込みません。管理対象のファイル(`.claude/rules/` の 7 つのルール、`.claude/skills/` に配布されるスキルのディレクトリ、`.claude/agents/` の `code-review.md` と `test-writer.md`、`.claude/hooks/` の 2 つのフック)は、「already up to date」の 1 行にまとめて数えられます。フレームワークのテンプレートと内容が違う管理対象のファイルがあれば「Would write」に並び、置き換えるという警告が出ます。
 
 `.claude/settings.json`、`.mcp.json`、`CLAUDE.md` はスキップされたと報告されます。一度書いたあとは読者のファイルだからです。
 

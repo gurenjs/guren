@@ -1,6 +1,6 @@
 # メールガイド
 
-Guren ではメールの送信を Fluent API で書け、配信に使うトランスポートを複数使い分けられます。キューと組み合わせれば非同期に送れ、HTML テンプレートや添付ファイルも扱えます。
+メールはビルダーのメソッドをつなげて組み立て、トランスポート（SMTP、Resend、ログ、テスト用のメモリ）で送るか、キューに渡してあとで送ります。HTML の本文や添付ファイルは、どのトランスポートでも使えます。
 
 標準的な書き方では、mail の API を `@guren/core` からインポートし、mail manager の設定は `config/mail.ts` にまとめます。コントローラーでは、メールを組み立てて送ることだけを書きます。
 
@@ -56,6 +56,8 @@ await mail(mailManager)
 ```
 
 ### Fluent API
+
+このガイドの以降の例では、マネージャーを `mailManager` と呼びます。アプリでは `config/mail.ts` が `mail` としてバインドしたものを使い、コントローラーやジョブでは `this.make('mail')`、それ以外の場所では `resolve<MailManager>('mail')` で取り出します。
 
 ```ts
 const builder = mail(mailManager)
@@ -331,7 +333,7 @@ await mail(mailManager)
 
 ## Mailableクラス
 
-何度も使うメールは、Mailable クラスとして生成しておけます。
+Mailable は、何度も使うメールを `build()` の中で組み立てる `Mail` のサブクラスです。`build()` は `send()` と `queue()` が呼ぶので、自分で呼ぶ必要はありません。次のコマンドで生成します。
 
 ```bash
 bunx guren make:mail WelcomeMail
@@ -339,38 +341,25 @@ bunx guren make:mail WelcomeMail
 
 ```ts
 // app/Mail/WelcomeMail.ts
-import { Mail, MailManager } from '@guren/core'
+import { Mail, type MailManager } from '@guren/core'
 
 interface WelcomeMailData {
   user: { name: string; email: string }
   loginUrl: string
 }
 
-export class WelcomeMail {
+export class WelcomeMail extends Mail {
   constructor(
-    private readonly manager: MailManager,
-    private readonly data: WelcomeMailData
-  ) {}
-
-  async send(): Promise<void> {
-    const { user, loginUrl } = this.data
-
-    await new Mail(this.manager)
-      .to(user.email)
-      .subject(`ようこそ、${user.name}さん！`)
-      .html(`
-        <h1>MyAppへようこそ！</h1>
-        <p>こんにちは ${user.name}さん、</p>
-        <p>ご参加ありがとうございます。</p>
-        <a href="${loginUrl}">始める</a>
-      `)
-      .send()
+    manager: MailManager,
+    private readonly data: WelcomeMailData,
+  ) {
+    super(manager)
   }
 
-  async queue(queueName: string = 'emails'): Promise<string> {
+  build(): this {
     const { user, loginUrl } = this.data
 
-    return new Mail(this.manager)
+    return this
       .to(user.email)
       .subject(`ようこそ、${user.name}さん！`)
       .html(`
@@ -379,7 +368,6 @@ export class WelcomeMail {
         <p>ご参加ありがとうございます。</p>
         <a href="${loginUrl}">始める</a>
       `)
-      .queue(queueName)
   }
 }
 

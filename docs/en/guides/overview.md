@@ -83,8 +83,8 @@ Testing reads like plain English:
 ```ts
 const app = await TestApp.create({ boot })
 
-await app.get('/tasks').assertOk().assertJsonCount(3, 'tasks')
-await app.post('/tasks', { title: 'Ship it' }).assertRedirect('/tasks')
+await app.json().get('/tasks').assertOk().assertInertia('tasks/Index')
+await app.post('/tasks', { title: 'Ship it' }).assertRedirect()
 await app.actingAs(user).get('/dashboard').assertOk()
 ```
 
@@ -119,7 +119,7 @@ For a deeper, honest comparison with Hono, Next.js, and Laravel, and for how Gur
 
 ## Get Started
 
-Four commands. No Docker, no database server — a fresh app uses SQLite out of the box:
+Four commands, with no Docker and no database server: a fresh app uses SQLite out of the box.
 
 ```bash
 bunx create-guren-app my-app   # scaffold — accept the default prompts (SSR, SQLite)
@@ -135,8 +135,9 @@ Open `http://localhost:3333` and you have a running Guren app.
 Follow this path, in order:
 
 1. **[Quickstart](./getting-started.md)**: scaffold a project and see it running in about five minutes.
-2. **[The Guren Tutorial](../tutorials/00-overview.md)**, recommended for newcomers: a hands-on fourteen-chapter course that builds a blog from an empty directory to a deployed app. Every chapter hands one slice to a coding agent and judges the result with a test and `guren gate`, so you finish having touched every core concept and knowing how to delegate the next one.
-3. **Topic guides** for deep dives once you know your way around:
+2. **[First Steps](./first-steps.md)** (optional): generate one resource with `bunx guren add resource posts`, then trace a request through every layer in ten minutes.
+3. **[The Guren Tutorial](../tutorials/00-overview.md)**, recommended for newcomers: a hands-on fourteen-chapter course that builds a blog from an empty directory to a deployed app. Every chapter hands one slice to a coding agent and judges the result with a test and `guren gate`, so you finish having touched every core concept and knowing how to delegate the next one.
+4. **Topic guides** for deep dives once you know your way around:
    - [Routing](./routing.md): route groups, middleware, and resource routes.
    - [Controllers](./controllers.md): request handling, input helpers, and validation.
    - [Database](./database.md): connections, Drizzle schemas, migrations, and seeding.
@@ -144,7 +145,5 @@ Follow this path, in order:
    - [Frontend](./frontend.md): Inertia-powered React pages and SSR.
    - [Testing](./testing.md): TestApp, fluent assertions, and test utilities.
    - [Spec-Anchored Development](./spec-anchored.md): generated diagrams, architecture decisions, verified links, and the Docs Graph.
-
-Prefer a quick guided tour before the tutorial? [First Steps](./first-steps.md) traces one request through every layer in ten minutes.
 
 For a full reference of CLI commands, see the [CLI Reference](./cli.md). If any term is unfamiliar, check the [Glossary](./glossary.md).

@@ -22,15 +22,12 @@ From `1.0`, breaking changes ship only in major releases; minors and patches are
 | Node.js | Deployment adapters | AWS Lambda, AWS Amplify and Vercel builds use their adapter's supported runtime; development and CLI still require Bun |
 | Cloudflare Workers | Deployment adapter | Requires the Cloudflare plugin and its generated compatibility settings |
 
-If the matrix changes, update this guide and the [Support Matrix](./support-matrix.md) in the same PR, and add a changeset that states the change so it reaches the release notes.
-
 ## Backward Compatibility Rules
 
 - Public exports in `@guren/*` are considered API surface.
 - Removing or changing public types/behavior requires:
   - a migration section in the release notes
   - a deprecation path when feasible
-  - tests covering old/new behavior boundaries
 
 ## Release Cadence & Notes
 
@@ -43,4 +40,4 @@ If the matrix changes, update this guide and the [Support Matrix](./support-matr
 
 ## Upgrade Documentation Requirement
 
-Each minor release must have an upgrade entry in `docs/en/guides/upgrading.md` and `docs/ja/guides/upgrading.md`.
+Each minor release gets an entry in the [Upgrading guide](./upgrading.md).

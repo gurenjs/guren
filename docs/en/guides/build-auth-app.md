@@ -28,12 +28,15 @@ bunx guren add auth
 
 This scaffolds:
 
-- `app/Http/Controllers/Auth/LoginController.ts` and `RegisterController.ts`
-- `app/Models/User.ts` with password and remember-token columns
-- Inertia pages under `resources/js/pages/Auth/`
+- `app/Http/Controllers/Auth/LoginController.ts`, `RegisterController.ts`, and the password-reset controllers
+- `app/Models/User.ts` with password and remember-token columns, and the migration for the `users` table
+- Inertia pages under `resources/js/pages/auth/`, plus a dashboard and a profile page
+- `resources/js/components/Layout.tsx` and `config/navigation.ts`, the layout's links
 - `AuthProvider` registered in your application providers
-- Session middleware with development-friendly defaults
+- `config/session.ts`, which keeps sessions in a database table, and `config/mail.ts` for the password-reset mail
 - `routes/auth.ts`, wired into your `routes/web.ts` registrar
+
+Email verification is left out unless you pass `--verify`.
 
 ## 3. Start the Database
 
@@ -161,7 +164,7 @@ export default class DashboardController extends Controller {
 2. Navigate to `/login` and sign in with your new credentials.
 3. Confirm you land on `/dashboard` and can see your user name.
 4. Visit `/dashboard` in an incognito window and confirm you are redirected to `/login`.
-5. Click logout and confirm you return to the login page.
+5. Click logout and confirm you land on the home page (`/`).
 
 ## Next Steps
 

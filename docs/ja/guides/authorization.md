@@ -193,9 +193,28 @@ await gate.authorize('update', [Post, post])
 const canView = await gate.allows('view', somePostInstance)
 ```
 
-プレーンなレコードをタプルにせずに渡すと、ポリシーは見つかりません。その ability のゲートも定義されていなければ、チェックは拒否を返さずに `Error` を投げます。エラーメッセージには ability 名と、`[Model, record]` に直すよう促す内容が入ります。レコードの持ち主本人が理由のわからない 403 を受け取るのではなく、誤りが 500 として表に出るようにするためです。
+ゲートは次の順に確認し、最初に答えを返した段階で結果が決まります。
 
-`before()` コールバックと、その ability に定義したゲートには、プレーンなレコードがそのまま渡ります。ポリシーのないクラスのインスタンスや、ポリシーのないモデルのタプルを渡した場合は拒否になります。それ以外の配列(レコードだけを括弧に入れたもの、要素が 3 つのもの、レコードの一覧など)もポリシーを示さないので、その ability に定義したゲートが受け取らない限り、同じように `Error` を投げます。
+```mermaid
+flowchart LR
+  Check["authorize(ability, subject)"]
+  Before["gate.before()"]
+  Policy["subject のポリシー:<br/>before()、次にメソッド"]
+  Define["その ability の<br/>gate.define()"]
+  Throw["Error を投げる"]
+  Result["after コールバック、<br/>そして結果"]
+
+  Check --> Before
+  Before -->|"答えた"| Result
+  Before -->|"undefined"| Policy
+  Policy -->|"答えた"| Result
+  Policy -->|"ポリシーかメソッドがない"| Define
+  Define -->|"定義あり"| Result
+  Define -->|"なし: 拒否"| Result
+  Define -->|"なし、プレーンなレコード"| Throw
+```
+
+プレーンなレコードをタプルにせずに渡すとポリシーが見つからないので、その ability のゲートも定義されていなければ、チェックは `Error` を投げます。エラーメッセージには、`[Model, record]` に直すよう促す内容が入ります。レコードの持ち主本人が理由のわからない 403 を受け取る代わりに、誤りが 500 として表に出ます。それ以外の配列(レコードだけを括弧に入れたもの、要素が 3 つのもの、レコードの一覧など)もポリシーを示さないので、同じように `Error` を投げます。
 
 `gate.any()` と、配列を渡した `authorizeMiddleware()` は、ability を先頭から順に確認します。プレーンなレコードを渡すと、何も解決できなかった最初の ability で例外になり、後ろの ability が許可する場合でもそこで止まります。こちらでもタプルを渡してください。`authorizeMiddleware()` や `authorizeResourceMiddleware()` に渡す `modelResolver` も、レコードではなく `[Model, record]` を返すようにします。
 
@@ -264,7 +283,8 @@ export default class PostController extends Controller {
 }
 ```
 
-> **Tip:** `bunx guren make:feature Post --policy` を実行すると、ポリシーの生成に加えて、`store`/`update`/`destroy` への `authorize()` の呼び出しまで自動で組み込まれます。
+> [!TIP]
+> `bunx guren make:feature Post --policy` を実行すると、ポリシーの生成に加えて、`store`/`update`/`destroy` への `authorize()` の呼び出しまで自動で組み込まれます。
 
 ## ミドルウェア
 

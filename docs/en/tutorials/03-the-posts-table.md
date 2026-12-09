@@ -40,19 +40,35 @@ export const posts = sqliteTable('posts', {
 
 Four columns: an auto-incrementing id, a title, a body, and a creation timestamp that fills itself in. `notNull()` is a database constraint, not a hint; a row without a title is refused by SQLite, whatever the application code does.
 
-The schema is TypeScript, but the database does not read TypeScript. It reads SQL, and the SQL is generated:
+The database reads SQL, not TypeScript, so the schema reaches it through a generated migration, and the model reads its types from the same file:
+
+```mermaid
+flowchart LR
+  Schema["db/schema.ts"]
+  Make["bun run db:make"]
+  SQL["migration.sql"]
+  Migrate["bun run db:migrate"]
+  Dev["data/guren.db"]
+  Test["data/guren.test.db"]
+  Model["defineModel(posts)<br/>PostRecord"]
+
+  Schema --> Make --> SQL --> Migrate --> Dev
+  SQL -->|"applied when tests open it"| Test
+  Schema --> Model
+```
+
 
 ```bash run
 bun run db:make create_posts_table
 ```
 
-`db:make` diffs `db/schema.ts` against every migration already in `db/migrations/` and writes the SQL that closes the gap. This is the first migration, so it creates both tables. Open the new folder under `db/migrations/`: a `migration.sql` you can read, and that you never edit by hand. Apply it:
+`db:make` diffs the schema against the migrations already in `db/migrations/` and writes the SQL that closes the gap; this first one creates both tables. Read the new `migration.sql`, but never edit it by hand. Apply it:
 
 ```bash run
 bun run db:migrate
 ```
 
-That ran against `./data/guren.db`, the development database. Tests use a separate file, `./data/guren.test.db`, and Guren applies pending migrations to whichever database it opens first, so the test suite does not need a migration step of its own.
+That ran against the development database. The test database needs no step of its own: Guren applies pending migrations to a database when it opens it.
 
 ## 2. The model
 
@@ -537,7 +553,7 @@ git clean -fd
 git branch -D scratch/add-resource
 ```
 
-`git switch main` and `git branch -D` move a reference; neither undoes work you never committed. Without the `reset` and the `clean`, everything the generator wrote is still in your working tree on `main`. The dry run (`-n`) is there so you read that list before deleting it. `git status` rather than `git diff`, because the files the generator created are untracked and a diff leaves them out.
+The `reset` and the `clean` are what remove the generator's files, as in chapter 1's exercises; the dry run (`-n`) lists them first. `git status` rather than `git diff`, because the files the generator created are untracked and a diff leaves them out.
 
 Read the list before you read the code. `db/schema.ts` and `routes/web.ts` are not on it: your schema already exports `posts` and your routes already register `/posts`, so the command leaves both alone and there is no migration to generate. Everything else it overwrote, because of `--force`. That includes `app/Models/Post.ts`, and the generated model has no `fillable`; `bunx guren audit` on that branch warns about mass assignment for exactly that reason.
 

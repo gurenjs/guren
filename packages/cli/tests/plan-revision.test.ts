@@ -176,8 +176,9 @@ describe('PlanRevisionOpsSchema', () => {
 })
 
 describe('what a revision can reach', () => {
-  test('should cover every key of the plan but planVersion and baseline', () => {
-    const reachable = [...Object.keys(PlanHeadSchema.shape), ...PLAN_TOP_SECTIONS, 'planVersion', 'baseline']
+  // `stamps` is written by plan:revise beside the ops (RFC 0040 §5), never by one.
+  test('should cover every key of the plan but planVersion, baseline and stamps', () => {
+    const reachable = [...Object.keys(PlanHeadSchema.shape), ...PLAN_TOP_SECTIONS, 'planVersion', 'baseline', 'stamps']
 
     expect(reachable.sort()).toEqual(Object.keys(PlanSchema.shape).sort())
   })

@@ -1,6 +1,6 @@
 # 通知ガイド
 
-Guren では、メール、データベース、Slack など複数のチャンネルへの通知を 1 つの API で送れます。通知はクラスとして書くので、使い回しやすく、テストも簡単です。
+通知は、誰に何を伝えるかと、どのチャンネル（メール、データベース、Slack、自作のチャンネル）で送るかをまとめたクラスです。クラスなので、同じ出来事が起きる場所ならどこでも使い回せて、テストも簡単です。
 
 ## コアコンセプト
 
@@ -75,6 +75,8 @@ override get type(): string {
 
 ### セットアップ
 
+`bunx guren add notifications` を実行すると、`NotificationManager` を `notifications` としてバインドする `NotificationServiceProvider` が登録され、`app/Providers/NotificationProvider.ts` が書き出されます。このプロバイダーの `boot()` が、`mail` と `database` のチャンネルを登録します。サンプルの通知も追加されます。スキャフォールドを使わない場合は、マネージャーを作ってチャンネルを自分で登録します。
+
 ```ts
 import {
   NotificationManager,
@@ -88,6 +90,17 @@ const notifications = new NotificationManager()
 notifications
   .registerChannel('mail', new MailChannel(mailManager))
   .registerChannel('database', new DatabaseChannel())
+```
+
+### コンテナとの統合
+
+`NotificationServiceProvider` は、マネージャーを `notifications` という名前でシングルトンとしてバインドします。コンテナから取り出せます。
+
+```ts
+// Access via app.container or this.container in providers
+
+const notifications = container.make('notifications') // NotificationManager
+await notifications.send(user, new OrderShipped(order, 'ABC123'))
 ```
 
 ### ユーザーへの送信
@@ -303,18 +316,9 @@ export class WelcomeNotification extends Notification {
 
 ### キューのセットアップ
 
+キューに入る通知は `Job.dispatch()` で積まれるので、アプリには `config/queue.ts` が `queue` としてバインドするキューマネージャーが必要です（[キューガイド](./queue.md#直接セットアップ)を参照）。それさえあれば、送り方は変わりません。
+
 ```ts
-import { createQueueManager, MemoryDriver } from '@guren/core'
-
-const queue = createQueueManager({
-  default: 'memory',
-  drivers: {
-    memory: () => new MemoryDriver(),
-  },
-})
-
-queue.driver()
-
 // shouldQueue = trueの通知はキューに入る
 await notifications.send(user, new WelcomeNotification())
 
@@ -324,16 +328,19 @@ await notifications.send(user, new WelcomeNotification())
 
 ### 別プロセスで動かすワーカー
 
-キューに入った通知はデータとして保存されるので、ワーカーは配信するときにクラスを復元します。通知を送ったプロセスでワーカーも動いているなら、クラスの登録は自動で行われます。`queue:work` を独立したプロセスとして動かす場合は、ワーカーが必要とする通知クラスをプロバイダから登録してください。
+キューに入った通知はデータとして保存されるので、ワーカーは配信するときにクラスを復元します。通知を送ったプロセスでワーカーも動いているなら、クラスの登録は自動で行われます。`queue:work` を独立したプロセスとして動かす場合は、ワーカーが必要とする通知クラスを、スキャフォールドの `NotificationProvider` などのプロバイダから登録してください。
 
 ```ts
+// app/Providers/NotificationProvider.ts
 import { ServiceProvider, registerNotification } from '@guren/core'
 import { WelcomeNotification } from '@/app/Notifications/WelcomeNotification'
 
-export class NotificationServiceProvider extends ServiceProvider {
+export default class NotificationProvider extends ServiceProvider {
   register(): void {
     registerNotification(WelcomeNotification)
   }
+
+  // boot() registers the mail and database channels, as scaffolded
 }
 ```
 
@@ -345,7 +352,7 @@ export class NotificationServiceProvider extends ServiceProvider {
 
 保存されるのは通知が自分で持つプロパティだけなので、次の 2 つはキューを通すと失われます。
 
-- **コンストラクタ引数**: コンストラクタは再実行されません。チャンネルが必要とする値は、上の `WelcomeNotification` のようにプロパティとして持たせてください。
+- **コンストラクタ引数**: コンストラクタは再実行されません。チャンネルが必要とする値は、`OrderShipped` が `order` と `trackingNumber` をパラメータープロパティで持っているように、プロパティとして持たせてください。
 - **JSON で表現できない値**（`Map`、`Set`、`#private` フィールドなど）: 素の値を使ってください。
 
 ルーティングには影響しません。`routeNotificationFor()` はキューに積むときに呼ばれ、解決したルートが通知と一緒に運ばれるので、受信者ごとのアドレスや Webhook はそのまま届きます。
@@ -440,6 +447,8 @@ class OrderConfirmation extends Notification {
 ```
 
 ## テスト
+
+リクエストが通知を送るかを確かめるなら、`TestApp` の `http.fakeNotifications()` が、チャンネルを呼ばずにすべての送信を記録します。[サービスのフェイク](./testing.md#サービスのフェイク)を参照してください。以下では、マネージャーを直接使ってテストします。
 
 ### `container.fake()` を使う
 

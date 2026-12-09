@@ -1,34 +1,74 @@
 # Architecture
 
-Guren reimagines Laravel's design principles in TypeScript, tying together Bun, Hono, Inertia.js, React, and Drizzle ORM into a full-stack MVC framework. This document outlines the end-to-end flow from routing to response generation and explains the main building blocks.
+Guren is a full-stack MVC framework that brings Laravel's design to TypeScript: Bun runs it, Hono handles HTTP, Drizzle ORM talks to the database, and Inertia.js renders React pages. This page shows how a request travels through an app, then walks through each building block.
 
 ## High-Level Flow
+
+An app does two things: it boots once, then answers every request through the same chain.
+
+```mermaid
+flowchart LR
+  Create["createApp()"]
+  Register["providers<br/>register()"]
+  Mount["routes<br/>mounted"]
+  Boot["providers<br/>boot()"]
+  Listen["listen()"]
+  Requests["requests<br/>(see below)"]
+
+  Create --> Register --> Mount --> Boot --> Listen --> Requests
+```
+
+The building blocks:
+
 1. **Container & Providers**: `ServiceProvider` classes register services into the IoC container during boot.
 2. **Routing**: Define routes in `routes/web.ts` with a registrar that receives an app-local `Router`.
 3. **Controllers**: Extend the `Controller` base class with dependency injection via `static inject`.
-4. **Models**: Extend `Model<TRecord>` and link to a Drizzle schema via `static table`.
+4. **Models**: `defineModel(table)` builds a model class from a Drizzle table.
 5. **Views**: Render React components (`resources/js/pages/`) through Inertia.js.
-6. **Application boot**: `Application` initialises the container, runs providers, mounts routes, and starts the Bun/Hono server.
+
+## Request Lifecycle
+
+<!-- interactive: request-lifecycle -->
+
+```mermaid
+flowchart LR
+  Hono["1. Hono receives<br/>the request"]
+  Global["2. Global<br/>middleware"]
+  Route["3-4. Route resolved<br/>route middleware<br/>model binding"]
+  Ctrl["5-6. Controller,<br/>database via models"]
+  Inertia["7. this.inertia()"]
+  Client["8. Client<br/>hydrates"]
+
+  Hono --> Global --> Route --> Ctrl --> Inertia --> Client
+```
+
+1. Hono receives an HTTP request.
+2. Global middleware runs (session, CSRF, rate limiting, etc.).
+3. The application router resolves the matching handler and runs route-level middleware.
+4. Route model binding resolves any bound parameters.
+5. The controller is instantiated with injected dependencies.
+6. The controller method executes, using models to access the database.
+7. `this.inertia()` hands data to the view and builds the Inertia response.
+8. The client hydrates React on the first load; subsequent navigation stays within Inertia-powered SPA transitions.
 
 ## Project Layout
 
 ```tree
 my-app/
 ├── app/
-│   ├── Http/
-│   │   ├── Controllers/   # Home for your controllers
-│   │   └── Requests/      # Optional legacy `FormRequest` classes for compatibility-heavy apps
-│   ├── Models/            # Drizzle-backed models extending `Model<T>`
-│   ├── Providers/         # ServiceProvider classes for registering services
-│   ├── Events/            # Event classes
-│   ├── Listeners/         # Event listener classes
-│   └── Jobs/              # Queue job classes
-├── config/                # Application and database configuration files
-├── db/                    # Schema definitions, migrations, and seeders
-├── resources/js/pages/    # React pages rendered via Inertia
-├── routes/                # Route declarations (`routes/web.ts`)
-└── src/                   # Application bootstrapping (`src/main.ts`, `src/app.ts`)
+│   ├── Http/Controllers/   # Controllers
+│   └── Models/             # Models built with `defineModel()`
+├── bin/                    # `serve.ts` (the server) and `console.ts`
+├── config/                 # Application and database configuration
+├── db/                     # Schema, migrations, and seeders
+├── lang/                   # Translation catalogs
+├── resources/js/pages/     # React pages rendered via Inertia
+├── routes/                 # Route registrars (`routes/web.ts`)
+├── src/                    # Bootstrapping (`src/app.ts`, `src/main.ts`)
+└── tests/                  # Tests
 ```
+
+Generators add directories as you need them: `bunx guren make:provider` creates `app/Providers/`, `make:job` creates `app/Jobs/`, and so on.
 
 ## Naming Conventions
 - Files that export a single class or type (e.g. controllers, models, HTTP application) use `PascalCase.ts` so the filename mirrors the exported identifier.
@@ -229,8 +269,8 @@ export class Post extends defineModel(posts) {
 
 ## Inertia.js and Views
 - Place React pages under `resources/js/pages/` and reference them by component name.
-- The server embeds the Inertia payload inside HTML via the `data-page` attribute.
-- The client loads React/Inertia from CDN ESM modules and hydrates the initial page.
+- On the first visit the server returns full HTML, with the page's props in a `<script data-page="app" type="application/json">` element. The client bundle Vite builds from `resources/js/app.tsx` reads it and hydrates React.
+- Later visits through `<Link>` or `router.visit()` send an `X-Inertia` header and get the same page object back as JSON, so only the page component changes.
 
 ## Bootstrapping the Application
 `src/main.ts` in a generated project illustrates the boot process:
@@ -262,7 +302,7 @@ export class Post extends defineModel(posts) {
    begins at `GUREN_VITE_PORT` (5173 when unset) and moves on by itself, and
    the banner names the port it bound; see [Hot Reloading](./frontend.md#hot-reloading).
 
-This process runs under Bun as a native module and is triggered by `bun run dev`.
+`bun run dev` loads this file through `bin/serve.ts` under `bun --hot`, and `bun run start` loads the same file in production.
 
 ### Stopping the Server
 
@@ -293,11 +333,8 @@ A `bun --hot` reload is the exception: the server it replaces gets 250 ms (or
 `GUREN_BUN_STOP_TIMEOUT_MS` when that is shorter), and running out is not
 reported. That stop is forced, and the reload has already
 closed every broadcasting socket, so nothing is left to drain. The short bound
-matters on Bun 1.3.x, where `stop()` never resolves once the server itself has
-closed a WebSocket: with one broadcasting client connected, each reload took
-about 5.1 seconds on Bun 1.3.11 and 1.3.14 under the default bound and now
-takes about 0.3 seconds. On Bun 1.4.2 the same reload takes about 100 ms
-either way.
+keeps reloads quick on Bun 1.3.x, where `stop()` can hang once a WebSocket has
+been closed.
 
 Calling `stop()` when nothing is listening, or calling it twice, does nothing.
 A later `listen()` starts cleanly, so you can stop and restart within a single
@@ -322,30 +359,7 @@ that fits a production run.
 
 ## Database Schema
 - Drizzle schema definitions live in `db/schema.ts`.
-- `config/database.ts` provisions tables when the container starts.
+- `config/database.ts` applies pending migrations from `db/migrations` when the app boots, and runs the seeders on boot in development and test.
 - Migrations are managed via `bunx guren make:migration` and applied with `bun run db:migrate`.
-
-## Request Lifecycle
-
-```mermaid
-flowchart LR
-  Hono["1. Hono receives<br/>the request"]
-  Global["2. Global<br/>middleware"]
-  Route["3-4. Route resolved<br/>route middleware<br/>model binding"]
-  Ctrl["5-6. Controller,<br/>database via models"]
-  Inertia["7. this.inertia()"]
-  Client["8. Client<br/>hydrates"]
-
-  Hono --> Global --> Route --> Ctrl --> Inertia --> Client
-```
-
-1. Hono receives an HTTP request.
-2. Global middleware runs (session, CSRF, rate limiting, etc.).
-3. The application router resolves the matching handler and runs route-level middleware.
-4. Route model binding resolves any bound parameters.
-5. The controller is instantiated with injected dependencies.
-6. The controller method executes, using models to access the database.
-7. `this.inertia()` hands data to the view and builds the Inertia response.
-8. The client hydrates React on the first load; subsequent navigation stays within Inertia-powered SPA transitions.
 
 For a deeper dive into internals, explore the [CLI Reference](./cli.md) and the inline documentation within your generated project.

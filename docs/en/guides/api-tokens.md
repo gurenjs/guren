@@ -1,6 +1,6 @@
 # API Tokens Guide
 
-Guren provides a secure API token system for authenticating API requests. Tokens are hashed before storage, support abilities (scopes), and can have expiration times.
+API tokens authenticate requests from clients that hold no session, such as mobile apps and scripts. Tokens are hashed before storage, carry abilities (scopes), and can expire.
 
 ## Core Concepts
 
@@ -94,6 +94,25 @@ tokenCan({ abilities: ['*'] }, 'anything')  // true
 
 ## Bearer Token Middleware
 
+The middleware reads the `Authorization: Bearer {id}|{token}` header and checks it in this order before your controller runs:
+
+```mermaid
+flowchart LR
+  Header["Authorization<br/>header"]
+  Verify["Split id and token,<br/>hash, look up"]
+  Abilities["Required<br/>abilities?"]
+  Load["loadUser<br/>(if given)"]
+  Ctrl["Controller"]
+  E401["401"]
+  E403["403"]
+
+  Header --> Verify
+  Verify -- "missing, unknown<br/>or expired" --> E401
+  Verify --> Abilities
+  Abilities -- "lacking" --> E403
+  Abilities --> Load --> Ctrl
+```
+
 ### Basic Setup
 
 ```ts
@@ -138,17 +157,13 @@ router.get('/api/me', (ctx) => {
 
 The loaded user becomes the request's principal, so `this.auth.user()` in a
 controller, `requireAuthenticated()`, and the Gate (policies,
-`this.authorize()`, `authorizeMiddleware()`) all answer with it. The principal
-is recorded on the request rather than on the auth context, so it is read
-whether the middleware is mounted before or after `boot()`.
+`this.authorize()`, `authorizeMiddleware()`) all answer with it, whether the
+middleware is mounted before or after `boot()`.
 
-`auth.logout()` on such a request revokes the token it presented and leaves a
-co-present session alone. A `loadUser` that returns `null` leaves the request
-unauthenticated: the token verified, so that request belongs to the token, and
-a logged-in session does not stand in for the user it names. A request the
-middleware never ran for keeps its session user. Where `useTokens({ provider })`
-is configured, the loaded user is sanitized through that provider, so password
-hashes and the model's `hidden` fields never leave the auth layer.
+- `auth.logout()` on such a request revokes the token it presented and leaves a session alone.
+- A `loadUser` that returns `null` leaves the request unauthenticated. A logged-in session does not stand in for the user the token names.
+- A request the middleware never ran for keeps its session user.
+- Where `useTokens({ provider })` is configured, the loaded user is sanitized through that provider, so password hashes and the model's `hidden` fields never leave the auth layer.
 
 ### Custom Error Handlers
 
@@ -251,7 +266,7 @@ const { plainTextToken } = await createApiToken(store, {
 })
 ```
 
-The store uses the app's configured ORM connection (the standard `DatabaseProvider` setup), so it needs no extra wiring. Expired tokens are already rejected by `verifyApiToken`; call `store.deleteExpired()` from a scheduled job to prune them from the table.
+The store uses the ORM connection that `config/database.ts` sets up (the definition the scaffold passes to `createApp({ config })`), so it needs no extra wiring. Expired tokens are already rejected by `verifyApiToken`; call `store.deleteExpired()` from a scheduled job to prune them from the table.
 
 ### Database Schema
 

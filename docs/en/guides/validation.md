@@ -8,8 +8,8 @@ Write schemas with zod 4 (`import { z } from 'zod'`). [Schema Interface](#schema
 
 | Where | Use it when | Read the values with |
 |-------|-------------|----------------------|
-| [Controller helpers](#controller-validation-helpers) | The default, inside a controller action | The return value of `this.validateBody()` and its siblings |
-| [Route contract](#route-contract-validation) | The route should also carry its types into codegen, OpenAPI and agent tools | `this.validated('route.name')` |
+| [Controller helpers](#controller-validation-helpers) | Inside a controller action, on a route with no contract | The return value of `this.validateBody()` and its siblings |
+| [Route contract](#route-contract-validation) | Recommended: the route also carries its types into codegen, OpenAPI and agent tools | `this.validated('route.name')` |
 | [Middleware](#middleware-validation) | The handler is an inline function, or the schema depends on the request | `getValidatedData(ctx)` |
 | [`validate()` / `validateSafe()`](#manual-validation) | The data does not come from a request: a job, a console command, a script | The return value |
 
@@ -255,11 +255,23 @@ A JSON or API request that throws `ValidationException` gets a 422:
 
 ### Automatic Handling on Inertia Requests
 
-An Inertia request (one carrying the `X-Inertia` header) gets no JSON. Instead:
+An Inertia request (one carrying the `X-Inertia` header) gets no JSON. The errors travel back to the form through a redirect:
 
-1. The errors are stored for the next request only.
-2. The response is a `303` redirect back to the previous page.
-3. On that page load, the errors arrive in the shared `errors` prop, one message per field.
+```mermaid
+sequenceDiagram
+  participant Browser
+  participant App
+  participant Store as Session or cookie
+  Browser->>App: POST with X-Inertia
+  App->>App: ValidationException
+  App->>Store: keep errors for one request
+  App-->>Browser: 303 to the Referer path
+  Browser->>App: GET the form page
+  Store-->>App: errors, read once
+  App-->>Browser: page with the errors prop
+```
+
+The page reads them from the shared `errors` prop, one message per field:
 
 ```tsx
 function Login({ errors }: { errors?: Record<string, string> }) {
@@ -277,7 +289,8 @@ This covers failures from `validateBody`, `validateQuery`, `validateParams` and 
 A few details:
 
 - The errors are stored in the session when the app has one (`createApp({ auth })` mounts it), and otherwise in a short-lived cookie, so a fresh scaffold shows them too.
-- The redirect goes to the path of the `Referer` header when it names the request's host or the host of `APP_URL`, and to `/` when there is no `Referer` or it names another host. Only the path and query are kept, so a forged `Referer` cannot send the browser off the site. Behind a proxy that does not forward the `Host` header, the request names the proxy's upstream address, so set `APP_URL` to the public URL; `X-Forwarded-Host` is not read.
+- The redirect keeps only the path and query of the `Referer` header, and only when it names the request's host or the host of `APP_URL`. With no `Referer`, or one naming another host, it goes to `/`, so a forged `Referer` cannot send the browser off the site.
+- Behind a proxy that does not forward the `Host` header, the request names the proxy's upstream address. Set `APP_URL` to the public URL there; `X-Forwarded-Host` is not read.
 - To replace this behavior, register your own renderer from a service provider's `boot()`: `this.container.make<ExceptionHandler>('exception.handler').render(ValidationException, (error, ctx) => …)`. It runs before the built-in one.
 
 ### Displaying in Inertia

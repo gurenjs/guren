@@ -1,6 +1,6 @@
 # Storage Guide
 
-Guren provides a unified file storage API with support for multiple storage backends. The storage system makes it easy to work with local filesystems, Amazon S3, and other cloud storage providers with a consistent interface.
+The storage API reads and writes files the same way whether they live on the local filesystem, Amazon S3, or another cloud store. You name the stores (disks) once in config and pick one per call.
 
 ## Core Concepts
 
@@ -38,6 +38,8 @@ const exists = await storage.disk().exists('avatars/user-1.jpg')
 // Delete a file
 await storage.disk().delete('avatars/user-1.jpg')
 ```
+
+In an app you do not build the manager yourself. `bunx guren add storage` writes `config/storage.ts`, which binds it as `storage` (see [Choosing a Disk per Environment](#choosing-a-disk-per-environment)); get it with `this.make('storage')` in a controller or `resolve<StorageManager>('storage')` elsewhere. The examples below call it `storage`.
 
 ### File Operations
 
@@ -156,13 +158,12 @@ export default defineStorageConfig((env) => ({
     local: {
       driver: 'local',
       root: './storage/app',
-      url: '/storage',
       visibility: 'private',
     },
     public: {
       driver: 'local',
-      root: './storage/public',
-      url: '/files',
+      root: './public/storage',
+      url: '/storage',
       visibility: 'public',
     },
     s3: {
@@ -370,6 +371,7 @@ export default defineStorageConfig((env) => {
 
 `guren add storage` also adds `storage/app/` and `public/storage` to `.gitignore`. Both hold files the app writes while it runs (the `local` disk's uploads, the `public` disk, and the link `guren storage:link` creates), so `git add -A` would otherwise commit what users uploaded. Running the command again adds nothing twice. A file you commit with the app, such as a logo, goes elsewhere under `public/`.
 
+> [!WARNING]
 > **Do not root a disk that receives uploads inside `public/`, or anywhere `guren storage:link` exposes.** Everything under the served tree is fetchable by URL with no signature, no expiry and no authorization check, including files a stranger uploaded. Keep uploads on a disk like `local` above and hand them out through the [attachments delivery route](./attachments.md); `guren check` fails an attachments config whose disk is reachable that way.
 
 Two things to know about this shape:
@@ -379,6 +381,7 @@ Two things to know about this shape:
 
 ## File Uploads
 
+> [!NOTE]
 > For uploads that belong to a model (a post's cover image, a user's
 > avatar), the [attachments layer](./attachments.md) handles naming,
 > storage, image validation, thumbnail variants, and cleanup in one call
@@ -413,15 +416,13 @@ export class UploadController extends Controller {
     const ext = file.name.split('.').pop()
     const filename = `avatars/${crypto.randomUUID()}.${ext}`
 
-    // The public disk declares its own visibility, so the upload does not
-    // have to ask for one the disk may not be able to honour.
-    await storage.disk('public').put(filename, buffer, {
+    // Uploads stay on the private `local` disk, never under public/.
+    // Serve them through a route that checks access.
+    await storage.disk('local').put(filename, buffer, {
       contentType: file.type,
     })
 
-    const url = storage.disk('public').url(filename)
-
-    return this.json({ url })
+    return this.json({ path: filename })
   }
 }
 ```

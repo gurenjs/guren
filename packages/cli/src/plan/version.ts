@@ -2,11 +2,10 @@
 export const PLAN_VERSION = 7
 
 /**
- * Every version this CLI reads. A version 1 plan holds no `providers`, `config`, `env` or
- * `navigation` section (RFC 0040 §5); a version 2 plan no `triggeredBy`, flow `event` node or
- * `expect.sideEffects` (RFC 0044 §4); a version 3 plan no behaviour with `command`,
- * `expect.exitCode` or `expect.order` (RFC 0046 §3); a version 4 plan no `screens` (RFC 0040 §5); a
- * version 5 plan no `expect.rows` (RFC 0047 §2); a version 6 plan no `seed` (RFC 0048 §1).
+ * Every version this CLI reads. Each holds none of what a later one reads: 2 `providers`, `config`, `env`,
+ * `navigation` (RFC 0040 §5); 3 `triggeredBy`, a flow `event` node, `expect.sideEffects` (RFC 0044 §4);
+ * 4 a behaviour's `command`, `expect.exitCode`, `expect.order` (RFC 0046 §3); 5 `screens` (RFC 0040 §5);
+ * 6 `expect.rows` (RFC 0047 §2) and `stamps` (RFC 0040 §5); 7 a behaviour's `seed` (RFC 0048 §1).
  */
 export const SUPPORTED_PLAN_VERSIONS: readonly number[] = [1, 2, 3, 4, 5, 6, 7]
 
@@ -25,6 +24,9 @@ export const SCREENS_FIRST_VERSION = 5
 /** The version that reads a behaviour's `expect.rows`. */
 export const EXPECTED_ROWS_VERSION = 6
 
+/** The version that reads `stamps`, the context a revision of a proposed plan took beside its baseline. */
+export const REVISION_STAMPS_VERSION = 6
+
 /** The version that reads a behaviour's `seed`. */
 export const SEEDED_ROWS_VERSION = 7
 
@@ -35,6 +37,7 @@ export interface VersionedPlanContent {
   env?: unknown
   navigation?: unknown
   screens?: unknown
+  stamps?: unknown
   sideEffects?: ReadonlyArray<{ triggeredBy?: unknown }>
   flows?: ReadonlyArray<{ nodes: ReadonlyArray<{ kind: string }> }>
   tasks?: ReadonlyArray<{ acceptance: ReadonlyArray<{ command?: unknown; seed?: unknown; expect: { sideEffects?: unknown; exitCode?: unknown; order?: unknown; rows?: unknown } }> }>
@@ -76,6 +79,10 @@ export const VERSIONED_CONTENT: ReadonlyArray<{ version: number; holds: (plan: V
     version: EXPECTED_ROWS_VERSION,
     holds: (plan) =>
       (plan.tasks ?? []).some((task) => task.acceptance.some((behaviour) => behaviour.expect.rows !== undefined)) ? ['tasks.acceptance.expect.rows'] : [],
+  },
+  {
+    version: REVISION_STAMPS_VERSION,
+    holds: (plan) => (plan.stamps === undefined ? [] : ['stamps']),
   },
   {
     version: SEEDED_ROWS_VERSION,

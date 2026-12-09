@@ -118,7 +118,7 @@ const url = router.route('posts.show', { id: 42 })
 
 ```ts
 import { Router, requireAuthenticated } from '@guren/core'
-import { requireAdmin } from '@/app/Http/middleware/admin'
+import { requireAdmin } from '@/app/Http/Middleware/admin'
 
 export function registerWebRoutes(baseRouter: Router): void {
   const router = baseRouter

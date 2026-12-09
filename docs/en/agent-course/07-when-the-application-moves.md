@@ -207,7 +207,29 @@ Held, since what they depend on changed after the plan was approved:
       fail  The route name "meetups.show" was not found in this application, …
 ```
 
-This is the baseline from chapter 3 at work. At approval Guren hashed what the app held for each element. Now it hashes again, and the hash for `route.meetups.show` matches neither the approved state nor the state the plan itself would produce. So the step that depends on it is **held**, and so is everything waiting on that step.
+This is the baseline from chapter 3 at work. At approval Guren hashed what the app held for each element, and `plan:next` hashes it again:
+
+```mermaid
+flowchart LR
+  Hash["Hash the element<br/>in the app now"]
+  Stamp{"Matches the<br/>approval stamp?"}
+  End{"Matches the plan's<br/>end state?"}
+  Fresh["Fresh:<br/>the step can run"]
+  Held["Held: the step and<br/>the steps waiting on it"]
+  Revert["Revert<br/>the change"]
+  Revise["Revise the plan,<br/>approve again"]
+  Reverify["Verify the done<br/>steps again"]
+
+  Hash --> Stamp
+  Stamp -- yes --> Fresh
+  Stamp -- no --> End
+  End -- yes --> Fresh
+  End -- no --> Held
+  Held --> Revert --> Fresh
+  Held --> Revise --> Reverify
+```
+
+The hash for `route.meetups.show` matches neither, so its step is **held**.
 
 The agent gets the same output. The `plan-implement` skill tells it to stop and report, not to fix it, because either fix is a decision about the design:
 

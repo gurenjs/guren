@@ -29,7 +29,7 @@ sequenceDiagram
 
 ## Setup
 
-Enable CSRF protection by adding the middleware to your application:
+An app whose `createApp()` takes an `auth` option (which `bunx guren make:auth --install` adds) already runs the session and CSRF middleware. Pass options as `auth.csrfOptions`, or set `auth.autoCsrf: false` to turn it off. Without the `auth` option, add the middleware yourself:
 
 ```ts
 // src/app.ts
@@ -110,8 +110,8 @@ fetch('/api/posts', {
 })
 ```
 
-Axios, and therefore Inertia.js, does this for you, so you only need the code
-above for plain `fetch`.
+Inertia's client does this for you (see [Inertia.js Integration](#inertiajs-integration)),
+so you only need the code above for plain `fetch` or another HTTP client.
 
 The middleware accepts the token from three places, in this order:
 
@@ -207,20 +207,13 @@ await session.regenerate()
 
 ## Inertia.js Integration
 
-When using Inertia.js, CSRF is handled automatically through cookies. Ensure your Axios/fetch configuration includes credentials:
-
-```ts
-// resources/js/app.tsx
-axios.defaults.withCredentials = true
-```
-
-Inertia automatically reads the `XSRF-TOKEN` cookie and includes it in requests.
+Inertia sends the token for you. Its client reads the `XSRF-TOKEN` cookie and sends it as the `X-XSRF-TOKEN` header on every same-origin request, with nothing to configure.
 
 ### Submit through Inertia, not a native form
 
-That only covers requests Inertia sends through Axios. A native
+That only covers requests Inertia sends itself. A native
 `<form method="post">` submits as a full browser navigation, which carries no
-`X-XSRF-TOKEN` header — so Guren rejects it with the 419 "Page Expired" page
+`X-XSRF-TOKEN` header, so Guren rejects it with the 419 "Page Expired" page
 unless the form itself carries a `_token` hidden field.
 
 In an Inertia page, prefer `useForm()`:

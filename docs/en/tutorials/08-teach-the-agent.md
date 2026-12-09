@@ -28,7 +28,7 @@ bunx guren guidelines -o .claude/rules/project-guidelines.md
 
 Open the file. It lists your models and their relationships, your validators, your policies (it found `PostPolicy`), the security rules `audit` enforces, and the steps for a new feature. All of it comes from reading the app, which means it is never out of date after you regenerate it, and it means one thing more: **anything in that file, you do not need to write yourself.** Your rule is for what the code cannot say.
 
-`.claude/rules/` is a directory the harness manages by name: `agent:sync` refreshes the six files the framework ships and leaves every other file alone. `project-guidelines.md` and the file you are about to write are yours.
+`.claude/rules/` is a directory the harness manages by name: `agent:sync` refreshes the seven files the framework ships and leaves every other file alone. `project-guidelines.md` and the file you are about to write are yours.
 
 ## 2. The rule
 
@@ -52,10 +52,10 @@ A record that belongs to a user carries the owner's id (`authorId` on posts, `us
 3. **The owner is set by the server**, never by the request: `Model.create(validated, { set: { userId: user.id } })` with `user` from `this.auth.userOrFail()`. The owner column is never in `fillable`, and `forceCreate`/`forceUpdate` never carry request data.
 4. **Every mutating action has two tests**: the owner succeeds, and another signed-in user gets `assertForbidden()`. A guest test (`assertRedirect('/login')`) covers the wall, not the door; write both.
 
-`guren audit` verifies authentication only and stays green when a policy call is missing. The tests in rule 4 are the only check that sees it. Write them before the action.
+`guren audit` warns when an action that changes a record never asks the policy, but the warning is advisory: the gate stays green, and the audit cannot tell whether the ability or the record is the right one. The tests in rule 4 are the check that fails. Write them before the action.
 ```
 
-The frontmatter is the mechanism. `paths` names the files this rule applies to, and it is the only key Claude Code reads from a rule; when the agent edits a controller, a policy, a route or a test, the rule is loaded into its context, and when it edits a page it is not. The body is written for a reader who will act on it: numbered, one obligation per item, the exact call to make, and the reason the last line gives, because an agent that knows *why* the audit cannot help is less likely to treat a green audit as permission. Claude Code's documentation lists how rules load under [path-specific rules](https://code.claude.com/docs/en/memory#path-specific-rules).
+The frontmatter is the mechanism. `paths` names the files this rule applies to, and it is the only key Claude Code reads from a rule; when the agent edits a controller, a policy, a route or a test, the rule is loaded into its context, and when it edits a page it is not. The body is written for a reader who will act on it: numbered, one obligation per item, the exact call to make, and the reason the last line gives, because an agent that knows *why* a green audit is not enough is less likely to treat it as permission. Claude Code's documentation lists how rules load under [path-specific rules](https://code.claude.com/docs/en/memory#path-specific-rules).
 
 ## 3. The skill
 
@@ -69,7 +69,7 @@ description: Add a resource that belongs to the user who created it (a blogroll 
 
 # Owned resource
 
-Follow these steps in order. Do not skip the tests; the audit cannot see a missing policy call.
+Follow these steps in order. Do not skip the tests; the audit only warns about a missing policy call, and the tests are what fail.
 
 1. Scaffold the resource, then its policy: `bunx guren add resource <Name> --fields "<fields>"` and `bunx guren make:policy <Name>`.
 2. Add the owner column to the table in `db/schema.ts`: `userId: integer('user_id').notNull().references(() => users.id)`. Then `bun run db:make create_<names>` and `bun run db:migrate`. Never `db:reset` to get there.
@@ -116,7 +116,7 @@ Check that the framework's files are still the framework's:
 bunx guren agent:sync --dry-run
 ```
 
-It reports what it would refresh (nothing, on a current harness) and never mentions the three files you just wrote. The three files it does name, as "Skipped 3 existing file(s): .claude/settings.json, .mcp.json, CLAUDE.md", are different ones: the scaffold wrote them, and the sync writes them only when they are missing, because they are yours to edit. That is the claim-by-name rule: the sync owns the names it ships, and `ownership.md`, `owned-resource` and `ownership-review` are not among them.
+It reports what it would refresh (nothing, on a current harness) and never mentions the three files you just wrote. It does name three other files, under "Skipped 3 existing file(s): .claude/settings.json, .mcp.json, CLAUDE.md": the scaffold wrote them, and the sync writes them only when they are missing, because they are yours to edit. That is the claim-by-name rule: the sync owns the names it ships, and `ownership.md`, `owned-resource` and `ownership-review` are not among them.
 
 One more piece of the harness you have not used: `.mcp.json` points your agent at the development MCP endpoint that `bun run dev` mounts. Through it the agent can call `guren_check`, `guren_get_context`, `guren_entity_context` and `guren_gate` as tools rather than shelling out, and `guren_make_feature` to run the generator. Nothing in this course depends on it, but if you see `guren_check` in a transcript rather than `bunx guren check`, that is what it is.
 
@@ -539,7 +539,7 @@ Other rules work as well. What matters is a narrow `paths` list and a last parag
 
 `agent:sync` sorts every file it plans into two kinds: managed files, which it ships under names it owns and refreshes, and user-owned files, which it writes only when they are missing.
 
-On a current harness it writes nothing. The managed files (the six rules in `.claude/rules/`, the skill directories it ships under `.claude/skills/`, `code-review.md` and `test-writer.md` in `.claude/agents/`, and the two hooks in `.claude/hooks/`) are counted in one "already up to date" line. A managed file whose contents differ from the framework's template is listed under "Would write", with a warning that the sync would replace it. `.claude/settings.json`, `.mcp.json` and `CLAUDE.md` are reported as skipped, because they are yours once written. `ownership.md`, `project-guidelines.md`, `owned-resource/` and `ownership-review.md` do not appear at all: the sync only looks at the names it ships. So the framework's harness is exactly that list of names, and everything else under `.claude/` is yours.
+On a current harness it writes nothing. The managed files (the seven rules in `.claude/rules/`, the skill directories it ships under `.claude/skills/`, `code-review.md` and `test-writer.md` in `.claude/agents/`, and the two hooks in `.claude/hooks/`) are counted in one "already up to date" line. A managed file whose contents differ from the framework's template is listed under "Would write", with a warning that the sync would replace it. `.claude/settings.json`, `.mcp.json` and `CLAUDE.md` are reported as skipped, because they are yours once written. `ownership.md`, `project-guidelines.md`, `owned-resource/` and `ownership-review.md` do not appear at all: the sync only looks at the names it ships. So the framework's harness is exactly that list of names, and everything else under `.claude/` is yours.
 
 </details>
 

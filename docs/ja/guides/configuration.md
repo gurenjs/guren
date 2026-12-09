@@ -126,7 +126,21 @@ export default defineCacheConfig((env) => ({
 | `defineOAuthConfig` | `oauth` | `providers` と、任意で `stateStore` |
 | `defineNavigation(entries)` | `navigation` | レイアウトのリンク（[ナビゲーション](./navigation.md) を参照） |
 
-`createApp()` は、アプリのプロバイダより前に `ConfigServiceProvider` を登録します。このプロバイダは `register()` で env を検証して各定義のマネージャをバインドし、`boot()` ではほかのどのプロバイダよりも先に、定義の起動処理（データベース接続）を実行します。そのため、アプリのプロバイダは自分の `register()` の中で `cache` や `mail` を解決できますし、`config` 配列の並び順を気にする必要もありません。
+`createApp()` はアプリのプロバイダより前に `ConfigServiceProvider` を登録するので、起動は次の順に進みます。
+
+```mermaid
+flowchart LR
+  Env[".env と<br/>process.env"]
+  Validate["config/env.ts<br/>で検証"]
+  Bind["各定義の<br/>マネージャをバインド"]
+  Register["アプリのプロバイダの<br/>register()"]
+  Connect["定義の起動処理<br/>（データベース接続）"]
+  Boot["アプリのプロバイダの<br/>boot()"]
+
+  Env --> Validate --> Bind --> Register --> Connect --> Boot
+```
+
+そのため、アプリのプロバイダは自分の `register()` の中で `cache` や `mail` を解決できますし、`config` 配列の並び順を気にする必要もありません。
 
 **1 つのキーは 1 か所でしか設定できません。** 定義とプロバイダの両方が `cache` をバインドしていると、起動は両方の名前を挙げて失敗します。どちらか一方が黙って優先されることはありません。サービスを定義に移したら、元のプロバイダは削除してください。
 

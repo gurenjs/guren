@@ -1,8 +1,8 @@
 # Events Guide
 
-Guren provides a simple yet powerful event system for decoupling components in your application. Events allow you to broadcast occurrences in your application that other parts can listen and react to.
+Events let one part of your application announce that something happened, and other parts react to it without the two knowing about each other.
 
-The standard vNext path is: import event APIs from `@guren/core`, register listeners/providers centrally, and keep controllers focused on emitting domain events.
+Import the event API from `@guren/core`, register listeners in one provider, and keep controllers focused on emitting domain events. `bunx guren add events` writes that provider, `app/Providers/EventProvider.ts`, registers it beside `EventServiceProvider` (which binds the event manager as `events`), and adds a sample event and listener. Call `events.listen()` in the provider's `boot()`.
 
 ## Core Concepts
 
@@ -162,7 +162,7 @@ bunx guren make:listener SendWelcomeEmail
 // app/Listeners/SendWelcomeEmail.ts
 import { Listener } from '@guren/core'
 import { UserRegistered } from '@/app/Events/UserRegistered'
-import { mail } from '@guren/core'
+import { mail, resolve, type MailManager } from '@guren/core'
 
 export class SendWelcomeEmail extends Listener<UserRegistered> {
   // The event this listener handles
@@ -176,7 +176,7 @@ export class SendWelcomeEmail extends Listener<UserRegistered> {
   static priority = 10
 
   async handle(event: UserRegistered): Promise<void> {
-    await mail(mailManager)
+    await mail(resolve<MailManager>('mail'))
       .to(event.email)
       .subject('Welcome!')
       .text('Thanks for registering!')
@@ -228,7 +228,7 @@ await events.emitParallel(new UserRegistered('123', 'user@example.com'))
 
 ## Built-in Events
 
-Guren provides several built-in events:
+Guren exports the event classes below, but the framework never emits them itself. Emit them from your own code (a middleware, a login action, a worker's `jobProcessed` hook) when you want listeners to hear about these moments:
 
 ### HTTP Events
 
@@ -290,13 +290,15 @@ events.on(ApplicationShutdown, (event) => {
 
 ## Queued Listeners
 
-A listener registered with `queue` runs in a queue worker instead of inline. The `EventServiceProvider` wires the events to the queue when the app also binds a `QueueManager` as `queue` (`QueueServiceProvider`, or a provider of your own):
+A listener registered with `queue` runs in a queue worker instead of inline. `EventServiceProvider` wires the events to the queue once the app also binds a `QueueManager` as `queue`, which `config/queue.ts` does (see the [queue guide](./queue.md#manual-setup)):
 
 ```ts
-import { createApp, EventServiceProvider, QueueServiceProvider } from '@guren/core'
+import { createApp, EventServiceProvider } from '@guren/core'
+import queue from '../config/queue.js'
 
 const app = createApp({
-  providers: [EventServiceProvider, QueueServiceProvider],
+  config: [queue],
+  providers: [EventServiceProvider],
 })
 ```
 
@@ -312,7 +314,23 @@ events.on(
 )
 ```
 
-An emit pushes one job per queued listener, carrying the event's fields. Each listener therefore retries on its own: one that throws does not re-run the ones beside it. The worker rebuilds the event as an instance of its class and runs the listener the message names, so the worker process registers the queued listeners the same way, and **in the same order**, as the process that emits: the same provider boots in both. A message naming a listener the worker does not have fails rather than running the wrong one.
+```mermaid
+flowchart LR
+  Emit["emit(event)"]
+  Manager["EventManager"]
+  Inline["inline listener<br/>runs now"]
+  Job["one QueuedEventJob<br/>per queued listener"]
+  Worker["worker rebuilds<br/>the event by eventName"]
+  Run["runs that<br/>listener"]
+  Failed["failed()<br/>after retries"]
+
+  Emit --> Manager
+  Manager --> Inline
+  Manager --> Job --> Worker --> Run
+  Run -. "keeps throwing" .-> Failed
+```
+
+Because each queued listener gets its own job, one that throws retries alone and does not re-run the ones beside it. The worker finds the listener by its position, so the worker process registers the queued listeners the same way, and **in the same order**, as the process that emits: the same provider boots in both. A message naming a listener the worker does not have fails rather than running the wrong one.
 
 Two names have to survive the round trip. The worker resolves the event class by name, so pin it against a rename or identifier mangling the way a job pins `jobName`:
 
@@ -364,7 +382,7 @@ events.removeAllListeners()
 
 ## Container Integration
 
-The event system is registered as a singleton via a `ServiceProvider`. You can resolve it from the container:
+`EventServiceProvider` binds the event manager as a singleton under `events`. You can resolve it from the container:
 
 ```ts
 // Access via app.container or this.container in providers
@@ -391,6 +409,8 @@ test('application emits events', async () => {
 ```
 
 ## Testing
+
+To check that a request emits an event, `http.fakeEvents()` on a `TestApp` records every emit without running a listener; see [Faking Services](./testing.md#faking-services). To test listeners themselves, use a fresh `EventManager`:
 
 ```ts
 import { describe, test, expect, beforeEach, mock } from 'bun:test'

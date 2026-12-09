@@ -13,7 +13,7 @@ Prefer to build this yourself step by step? Take [The Guren Tutorial](../tutoria
 Here is the whole path first. `GET /posts` moves through these layers in order, and HTML comes back out.
 
 ```mermaid
-flowchart TD
+flowchart LR
   Browser["Browser<br/>GET /posts"]
   Route["1. Route<br/>routes/web.ts"]
   Controller["2. Controller<br/>PostController.index()"]
@@ -119,7 +119,7 @@ See the [API Resources Guide](./api-resources.md).
 
 ## 6. The Inertia page
 
-`this.inertia(pages.posts.Index, props)` renders `resources/js/pages/posts/Index.tsx` — a plain React component that receives the controller's props directly, no API layer in between:
+`this.inertia(pages.posts.Index, props)` renders `resources/js/pages/posts/Index.tsx`, a plain React component that receives the controller's props directly, with no API layer in between:
 
 ```tsx
 import type { PageProps } from '@guren/inertia-client/contracts'

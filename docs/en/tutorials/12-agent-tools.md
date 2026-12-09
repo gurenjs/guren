@@ -558,7 +558,7 @@ git add -A
 git commit -m "feat: expose reading and publishing as agent tools"
 ```
 
-Chapter 7 ended on an uncomfortable note. You wrote a policy, and then found that `guren audit` stayed green on a route with no policy call at all, because audit asks whether a mutating route requires *a user*, not whether it decides *which* user. The tests were the only thing between you and a blog anyone could edit.
+Chapter 7 ended on an uncomfortable note. You wrote a policy, and then found that the gate stayed green on a route with no policy call at all. Audit asks whether a mutating route requires *a user*; it warns when an action that uses `Post` skips the policy, but that warning is advisory. The tests were the only thing between you and a blog anyone could edit.
 
 Declaring the route a tool changes that. Take the authorization out of `publish`. `unpublish` checks the same ability, so this `sed` deletes its line too; the check below reports only `publish`, the one of the two that is a tool:
 
@@ -582,7 +582,7 @@ only if it truly changes nothing — that claim is itself checked against the ac
 Results: 25 passed, 0 warnings, 1 failures
 ```
 
-Read what changed and what did not. `guren audit` still passes this route: it sits inside the `auth` group, so a user is required, which is all audit ever asked. The route's tests would catch it, and these are tests you wrote. What the check adds is that the *build* now refuses, without running a single test, because a mutating tool is a different kind of promise. It is an action offered to a caller you will never meet, and "some authenticated principal" is not a person.
+Read what changed and what did not. `guren audit` still passes this route: it sits inside the `auth` group, so a user is required, and the missing policy call is only an advisory warning. The route's tests would catch it, and these are tests you wrote. What the check adds is that the *build* now refuses, without running a single test, because a mutating tool is a different kind of promise. It is an action offered to a caller you will never meet, and "some authenticated principal" is not a person.
 
 Put it back:
 
@@ -918,7 +918,22 @@ app.auth.useTokens(new DatabaseApiTokenStore(apiTokens))
 
 That mounts `/mcp`: a real endpoint, in production, that answers `tools/list` with the tools you declared and runs each call as an ordinary request through your middleware. It is gated by a bearer token, per-token tool scopes and a rate limit, and it needs a token store, which needs a table. That is chapter 14's work, alongside the rest of going live.
 
-Do not confuse it with the endpoint your editor already talks to. `GUREN_MCP=1` mounts `/_guren/mcp` in development only, refuses any caller that is not on the loopback interface, and its tools are `guren_check`, `guren_gate`, `guren_get_context` and friends. Those act on your *project*: they are for the agent writing the app. The plugin's tools are your *application's*: they are for an agent using the app. Same protocol, opposite direction, and the harness in chapter 8 configured the first one for you.
+Do not confuse it with the endpoint your editor already talks to. Both speak MCP, in opposite directions:
+
+```mermaid
+flowchart LR
+  Writer["Agent writing<br/>the app"]
+  Dev["/_guren/mcp<br/>dev only, loopback"]
+  Project["guren_check, guren_gate, …<br/>act on the project"]
+  User["Agent using<br/>the app"]
+  Prod["/mcp<br/>bearer token, scopes"]
+  App["your tools, through<br/>middleware and policies"]
+
+  Writer --> Dev --> Project
+  User --> Prod --> App
+```
+
+`GUREN_MCP=1` mounts `/_guren/mcp`, and the harness in chapter 8 configured your editor for it.
 
 Until the plugin is installed there is no `/mcp` route, yet a POST to it answers 403 `CSRF token mismatch`, not 404. CSRF verification runs before routing, so every path without a token gets that answer, including ones that do not exist.
 

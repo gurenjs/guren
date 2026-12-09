@@ -185,11 +185,10 @@ const archived = await Post.where('status', 'draft')
   .update({ status: 'archived' }, { returning: false })
 ```
 
-- 件数はドライバが報告する値で、`WHERE` に一致した行の数です。すでに同じ値を持っていた行も数えます。mysql2 は `FOUND_ROWS` を付けて接続するので、MySQL でも同じ数え方になります。
+- 件数は `WHERE` に一致した行の数で、すでに同じ値を持っていた行も数えます。どのデータベースでも同じ数え方です。
 - `SoftDeletes` を使うモデルでは、`delete({ returning: false })` は論理削除した行数を返します。
 - `fillable`、`set`、[グローバルスコープ](#グローバルスコープ)は、オプションがない場合と同じように適用されます。ビルダーでの書き込みでは、どちらの場合もフックとオブザーバーは実行されません。
-- オプションを省略するか `{ returning: true }` を渡すと、これまでどおり行が返ります。
-- 独自のアダプターでこのオプションを使うには、`updateCountAdvanced` と `deleteCountAdvanced` の実装が必要です。実装がなければ、書き込む前にエラーになります。
+- オプションを省略するか `{ returning: true }` を渡すと、行が返ります。
 
 ### カラムの加算と減算
 

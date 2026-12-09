@@ -163,7 +163,7 @@ bun test
 
 Every test that submitted a form is red with a 403: "CSRF token mismatch". Nothing about posts changed. What changed is that the app now has sessions, and an app with sessions has to defend them.
 
-A cross-site request forgery is another site's page making your browser submit a form to this app. The browser attaches your session cookie; the app cannot tell the request from one you meant. The defence is a token the app puts in a cookie and expects back in a header or a form field on every `POST`, `PUT`, `PATCH` and `DELETE`. Another site cannot read your cookies, so it cannot produce the token. Inertia's forms do this automatically: `form.post()` copies the `XSRF-TOKEN` cookie into the `X-XSRF-TOKEN` header, which is why the browser never noticed.
+A cross-site request forgery is another site's page making your browser submit a form to this app. The browser attaches your session cookie; the app cannot tell the request from one you meant. The defence is a token the app puts in a cookie and expects back in a header or a form field on every `POST`, `PUT`, `PATCH` and `DELETE`. Another site cannot read your cookies, so it cannot produce the token. Inertia's forms do this automatically: `form.post()` copies the `XSRF-TOKEN` cookie into the `X-XSRF-TOKEN` header, which is why the browser never noticed. The [CSRF guide](../guides/csrf.md) covers exemptions and the other ways to send the token.
 
 Your tests noticed, because they are not a browser. `TestApp` has `withCsrf()` for exactly this: it makes one `GET`, keeps the cookies and the token it was given, and returns a client that sends them with every request. Replace `tests/PostController.test.ts`; the only change is that the mutating requests go through `csrf`:
 

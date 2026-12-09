@@ -94,6 +94,25 @@ tokenCan({ abilities: ['*'] }, 'anything')  // true
 
 ## Bearerトークンミドルウェア
 
+このミドルウェアは `Authorization: Bearer {id}|{token}` ヘッダーを読み、コントローラーに渡す前に次の順で確かめます。
+
+```mermaid
+flowchart LR
+  Header["Authorization<br/>ヘッダー"]
+  Verify["id とトークンに分け<br/>ハッシュして照合"]
+  Abilities["必要な<br/>abilities"]
+  Load["loadUser<br/>（指定時）"]
+  Ctrl["コントローラー"]
+  E401["401"]
+  E403["403"]
+
+  Header --> Verify
+  Verify -- "なし・不明<br/>・期限切れ" --> E401
+  Verify --> Abilities
+  Abilities -- "不足" --> E403
+  Abilities --> Load --> Ctrl
+```
+
 ### 基本セットアップ
 
 ```ts
@@ -136,13 +155,12 @@ router.get('/api/me', (ctx) => {
 })
 ```
 
-読み込んだユーザーは、そのリクエストの呼び出し主体（principal）になります。コントローラの `this.auth.user()`、`requireAuthenticated()`、Gate（Policy、`this.authorize()`、`authorizeMiddleware()`）は、どれもこのユーザーを返します。呼び出し主体は auth context ではなくリクエストに記録されるので、ミドルウェアを `boot()` の前にマウントしても後にマウントしても読み取れます。
+読み込んだユーザーは、そのリクエストの呼び出し主体（principal）になります。コントローラーの `this.auth.user()`、`requireAuthenticated()`、Gate（Policy、`this.authorize()`、`authorizeMiddleware()`）は、ミドルウェアを `boot()` の前と後のどちらにマウントしても、このユーザーを返します。
 
-このリクエストで `auth.logout()` を呼ぶと、送られてきたトークンが失効し、同じリクエストにあるセッションはそのまま残ります。
-
-`loadUser` が `null` を返したリクエストは、未認証として扱われます。トークンの検証そのものは通っていて、そのリクエストはトークンに属するものなので、ログイン中のセッションのユーザーが代わりに使われることはありません。ミドルウェアが実行されなかったリクエストでは、セッションのユーザーがそのまま使われます。
-
-`useTokens({ provider })` を設定している場合は、読み込んだユーザーからその provider が機密項目を取り除く（sanitize）ので、パスワードハッシュやモデルの `hidden` フィールドが auth 層の外に出ることはありません。
+- このリクエストで `auth.logout()` を呼ぶと、送られてきたトークンが失効し、セッションはそのまま残ります。
+- `loadUser` が `null` を返したリクエストは未認証になります。ログイン中のセッションのユーザーが代わりに使われることはありません。
+- ミドルウェアが実行されなかったリクエストでは、セッションのユーザーがそのまま使われます。
+- `useTokens({ provider })` を設定している場合は、その provider が読み込んだユーザーから機密項目を取り除く（sanitize）ので、パスワードハッシュやモデルの `hidden` フィールドが auth 層の外に出ることはありません。
 
 ### カスタムエラーハンドラー
 
@@ -245,7 +263,7 @@ const { plainTextToken } = await createApiToken(store, {
 })
 ```
 
-ストアはアプリで設定済みの ORM の接続（標準の `DatabaseProvider` の構成）を使うので、ほかに何かをつなぐ必要はありません。期限切れのトークンは `verifyApiToken` が拒否します。テーブルから消すには、スケジュールしたジョブから `store.deleteExpired()` を呼んでください。
+ストアは `config/database.ts` が用意する ORM の接続（scaffold が `createApp({ config })` に渡している定義）を使うので、ほかに何かをつなぐ必要はありません。期限切れのトークンは `verifyApiToken` が拒否します。テーブルから消すには、スケジュールしたジョブから `store.deleteExpired()` を呼んでください。
 
 ### データベーススキーマ
 

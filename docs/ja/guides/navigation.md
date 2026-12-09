@@ -48,6 +48,20 @@ export {}
 
 ## 誰にエントリーを見せるか
 
+各エントリーは起動時に一度ルートへ結び付けられ、そのあとページごとに判定されてからレイアウトに届きます。
+
+```mermaid
+flowchart LR
+  Config["config/navigation.ts"]
+  Boot["起動時に各エントリーを<br/>GET ルートに結び付ける"]
+  Auth["auth と where"]
+  Can["can: ゲートに問い合わせ"]
+  Prop["navigation prop:<br/>label, path, current"]
+  Layout["Layout"]
+
+  Config --> Boot --> Auth --> Can --> Prop --> Layout
+```
+
 `show` には条件を 3 つまで書けます。書いた条件をすべて満たしたときだけ、エントリーが表示されます。
 
 | 条件 | 表示されるとき |
@@ -77,15 +91,15 @@ bunx guren nav:remove jobs.create
 
 `--auth` には `required`、`guest`、`any` のどれかを、`--can` には `<ability>:<Model>` の形で指定します。新しいエントリーはリストの最後に入り、インデントとカンマの付け方はファイルに合わせます。`--can` のモデルは `@/app/Models/<Model>` から import されます。`createApp()` は `config/navigation.ts` を import するので、モデルのファイルが無いときや、その名前をクラス以外（型、宣言だけのもの、値）として export しているときに書き込むと、アプリが起動できなくなります。そのため、この場合は書き込まずに止まります。再 export や関数呼び出しで作った値のように、クラスかどうかを確かめられないときは、エントリーを書いたうえで警告します。エントリーを外したときは、ファイルのどこからもモデルの名前が使われなくなった場合に限って、その import も消えます。
 
-どちらのコマンドも `guren check` と同じ読み方でファイルを読むので、スプレッドや翻訳したラベルのように読み戻せない書き方のファイルは編集しません。読み込みから書き込みまでの間はロック（`.guren/locks/navigation.lock`）を取るので、2 つのコマンドを同時に実行してもどちらの編集も残ります。書き込む前には編集結果を読み直し、元のエントリーに 1 つ足した（または 1 つ外した）結果と一致しなければ、何も書きません。ルートそのものの確認は行わないので、`guren check` で確かめてください。`config/navigation.ts` が無いときも止まります。`guren add auth` を実行すると、このファイルがそれを描画するレイアウトと一緒に作られます。
+どちらのコマンドも、スプレッドや翻訳したラベルのように読み戻せない書き方のファイルは編集しません。`config/navigation.ts` が無いときも止まります（`guren add auth` を実行すると、このファイルがそれを描画するレイアウトと一緒に作られます）。ルートそのものは確かめないので、`guren check` で確認してください。
 
 `guren make:feature` と `guren add resource` も同じ書き手を使って、一覧ページのエントリーを足します。ラベルはコレクション名で、`Posts` なら `posts.index` へのリンクになります。`config/navigation.ts` が無いアプリには、エントリーは足されません。モジュールが接頭辞を付けるのはパスだけで、ルート名はそのままなので、モジュールの機能にもエントリーが足されます。
 
-`make:feature` に `--policy` を付けると `can: ['viewAny', Post]` も入り、誰に表示するかは Gate が決めます。ただし一覧のアクション自体は Policy に問い合わせないため、リンクが隠れたユーザーでも URL を直接開けばページを見られます。Policy を登録するまでは Gate が `viewAny` を拒否するので、エントリーは表示されません。ただし `gate.before()` のコールバックや、`viewAny` に定義した Gate が先に答える場合は別です。エントリーはモデルを import し、モデルは `db/schema.ts` からテーブルを import します。スキーマにまだテーブルが無いと、満たせない import のせいでアプリが起動しなくなります。そのため、エントリーはスキーマがテーブルを export してから足され、それまではテーブルを足した後に実行する `nav:add --can` の行が表示されます。モジュールの機能に `--policy` を付けた場合もエントリーは足されません。モジュールのモデルはまだ `can` に使えないためで、`can` の無いエントリーを足す `nav:add` の行が表示されます。
+`make:feature` に `--policy` を付けると `can: ['viewAny', Post]` も入り、誰に表示するかは Gate が決めます。一覧のアクション自体は Policy に問い合わせないので、URL を直接開けばページは見られます。また、Policy を登録するまでエントリーは表示されません。エントリーが足されるのは `db/schema.ts` がモデルのテーブルを export してからで、それまでは後で実行する `nav:add --can` の行が表示されます。モジュールの機能に `--policy` を付けた場合は、モジュールのモデルがまだ `can` に使えないので、代わりに `can` の無い `nav:add` の行が表示されます。
 
-`add resource` がエントリーを足すのは、一覧のルートに名前が付いているときだけです。`routes/web.ts` が既に `/posts` を登録していて、コマンドがそれをそのまま残したときは、代わりに `nav:add` の行が表示されます。同じルートのエントリーが既にあるときは、どちらのコマンドもその旨を表示します。`make:feature --policy` では、そのエントリーに `viewAny` が無いときに警告します。ファイルを読み戻せないときや書けないときも警告します。どの場合も、機能のファイルは書かれます。
+`add resource` がエントリーを足すのは一覧のルートに名前が付いているときだけで、それ以外のときは `nav:add` の行が表示されます。同じルートのエントリーが既にあるときやファイルに書けないときは、どちらのコマンドもその旨を表示します。どの場合も、機能のファイルは書かれます。
 
-`resources/js/components/Layout.tsx` の props がページから渡せる形なら（`guren add auth` が書くレイアウトがそうです）、`make:feature` が書く 4 つのページは `<Layout>` の中に描画され、一覧ページには `wide` が付きます。見るのは default export の関数の props で、`children` と省略できる真偽値の `wide` があり、ほかに必須の props が無いことが条件です。それ以外のレイアウトには手を付けず、ページはそれぞれ自前の `<main>` を持ちます。
+`resources/js/components/Layout.tsx` の props が `children` と省略できる真偽値の `wide` だけで、ほかに必須の props が無ければ（`guren add auth` が書くレイアウトがそうです）、`make:feature` が書く 4 つのページは `<Layout>` の中に描画され、一覧ページには `wide` が付きます。それ以外のレイアウトには手を付けず、ページはそれぞれ自前の `<main>` を持ちます。
 
 ## リンクを描画する
 
@@ -146,15 +160,15 @@ bunx guren add navigation
 
 `config/navigation.ts` が無ければ、`guren add auth` と同じ Home と Dashboard のエントリーを書き、`createApp()` の `config` 配列に足します。エントリーを書くのは、パラメーターの無い `GET` ルートにその名前（`home`、`dashboard`）が付いているものだけです。`config/navigation.ts` が既にあれば残し、`defineNavigation()` の定義であれば配線だけ行います。
 
-レイアウトを置き換えるのは、`resources/js/components/Layout.tsx` が以前の `guren add auth` が書いた版とバイト単位で同じときだけです（改行コードの違いは無視します）。リリースが出荷したすべての版をハッシュで覚えていて、`guren upgrade` が UI コンポーネントを見分けるのと同じ判定をします。`lang/en/layout.json` が無ければ、あわせて書きます。出荷した版でも、新しいレイアウトがそのアプリで動かない場合は残し、その理由を表示します。
+レイアウトを置き換えるのは、`resources/js/components/Layout.tsx` が以前の `guren add auth` が書いた版とバイト単位で同じときだけです。`lang/en/layout.json` が無ければ、あわせて書きます。そうした版でも、新しいレイアウトがそのアプリで動かない場合は残し、その理由を表示します。
 
-- `config/navigation.ts` が `defineNavigation()` の定義ではないので、リンクを共有するものがない。
-- 新しいレイアウトがリンクする `GET /login`、`GET /profile`、`POST /logout` をルートファイルが登録していない（初期のリリースのレイアウトは `/profile` 無しで動いていました）。または、確かめるためのルートファイルを読み込めなかった。
-- インストールされている `@guren/inertia-client` に、新しいレイアウトが import する `hasTranslation()` が無い。
-- 配線を試みた後も、`createApp()` が `config/navigation.ts` を並べていない。`config` がコマンドで書き足せない変数になっている場合などで、そのときは手で足す行を表示します。
-- レイアウトがシンボリックリンクで、書き込むとリンク先のファイルが変わってしまう。
+- `config/navigation.ts` が `defineNavigation()` の定義ではない。
+- ルートファイルが `GET /login`、`GET /profile`、`POST /logout` を登録していない。または、ルートファイルを読み込めなかった。
+- インストールされている `@guren/inertia-client` に `hasTranslation()` が無い。
+- 配線を試みた後も、`createApp()` が `config/navigation.ts` を並べていない（`config` が変数になっている場合など）。このときは手で足す行を表示します。
+- レイアウトがシンボリックリンクになっている。
 
-インストールされている `@guren/core` に `defineNavigation()` が無いときは、何も書きません。`config/navigation.ts` はアプリの起動時にそれを import するので、先にパッケージを上げてインストールしてください（`bunx guren upgrade --install`）。手を加えたレイアウトはそのまま残ります。`create-guren-app` がアプリ名を埋め込んで書く blog スターターのレイアウトも残ります。そのうえで、prop を描画するのに要る行を表示します。レイアウトが無いアプリにも、レイアウトを書く代わりに同じ行を表示します。`guren add auth` が書くレイアウトは `/login`、`/profile`、`/logout` へリンクしているためです。
+インストールされている `@guren/core` に `defineNavigation()` が無いときは何も書かないので、先に `bunx guren upgrade --install` を実行してください。手を加えたレイアウト、blog スターターのレイアウト、レイアウトが無い場合はどれもそのままにして、prop を描画するのに要る行を表示します。
 
 ## 起動時に隠れるエントリー
 
@@ -172,7 +186,14 @@ bunx guren add navigation
 | `navigation-ability:<route>` | アクションが、ユーザーだけを受け取るポリシーのメソッドについて、リテラルの ability とモデルのクラスそのものを渡して `this.authorize()` を呼んでいるのに、エントリーの `can` がその ability を書いていない、別の ability を書いている、またはアクションが確かめる 2 つの ability の片方しか書いていない |
 | `navigation-can:<route>` | `can` のモデルにポリシーがない、ポリシーにその ability がない（`definePolicy()` でコールバックを渡していない ability は全員を拒否します）、または ability のメソッドが 2 つ目の引数を必須にしている |
 
-検査で読めるように、ファイルはただのデータとして書きます。ラベルとルートは文字列、`where` の値はリテラル、`can` のモデルはそのモデルのファイルから import したクラスにします。spread、計算したキー、翻訳したラベルがあるとファイル全体が読めなくなり、その旨が 1 行で報告されます。インラインのハンドラー、アクションが呼ぶヘルパー、文字列をそのまま書いていない ability、バレル経由で import したモデル、2 つのアプリのルートで同じ名前を持つモデル、先に `before()` が答えうるポリシーは追えないので、通ったことにはせず、確かめられなかったものとして報告します。プロトタイプのルートは、fixture のエントリーを読まずに通します。アプリを introspection できないときはルートをルートファイルから読み、マウントされるかどうか（ゲストに見えるエントリーはサインインの要否も）が分からないエントリーを `navigation-routes-unverified` の 1 行で示します。
+検査で読めるように、ファイルはただのデータとして書きます。ラベルとルートは文字列、`where` の値はリテラル、`can` のモデルはそのモデルのファイルから import したクラスにします。spread、計算したキー、翻訳したラベルがあるとファイル全体が読めなくなり、その旨が 1 行で報告されます。次のものは追えないので、通ったことにはせず、確かめられなかったものとして報告します。
+
+- インラインのハンドラーや、アクションが呼ぶヘルパー
+- 文字列をそのまま書いていない ability
+- バレル経由で import したモデルや、2 つのアプリのルートで同じ名前を持つモデル
+- 先に `before()` が答えうるポリシー
+
+プロトタイプのルートは、fixture のエントリーを読まずに通します。アプリを introspection できないときはルートをルートファイルから読み、マウントされるかどうか（ゲストに見えるエントリーはサインインの要否も）が分からないエントリーを `navigation-routes-unverified` の 1 行で示します。
 
 モデルのポリシーは `app/Policies/<Model>Policy.ts` のファイルで判断します。`guren audit` と同じ対応づけです。`gate.policy()` で別の名前のポリシーを登録していても読まないので、ファイル名は `make:policy` が書く名前のままにしてください。
 

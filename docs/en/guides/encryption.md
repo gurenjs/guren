@@ -1,6 +1,6 @@
 # Encryption & Hashing
 
-Guren provides utilities for encrypting data and hashing passwords securely.
+This page covers encrypting data with the app key and hashing passwords.
 
 ## APP_KEY
 
@@ -39,7 +39,18 @@ The `Encrypter` class provides AES-256-GCM encryption for sensitive data.
 
 ### Setup
 
-Create an encrypter with a 32-byte key:
+Most apps encrypt with the app key. List `EncryptionServiceProvider` in `createApp({ providers })` (`createApp()` does not register it for you), then call `encrypt()` and `decrypt()`. They use a key derived from `APP_KEY` and fall back to `APP_PREVIOUS_KEYS` when decrypting:
+
+```typescript
+import { encrypt, decrypt } from '@guren/core'
+
+const payload = encrypt({ userId: 1 })
+const data = decrypt<{ userId: number }>(payload)
+```
+
+In a controller, job or command, `this.make('encrypter')` returns the same `Encrypter`.
+
+To encrypt with a key of your own instead, create an `Encrypter` with a 32-byte key. `generateKey()` returns a new random key, not your `APP_KEY`:
 
 ```typescript
 import { Encrypter, generateKey } from '@guren/core'
@@ -92,7 +103,7 @@ const key = generateKey()
 const currentKey = encrypter.getKey()
 ```
 
-Store your encryption key securely in environment variables:
+`encrypt()` reads `APP_KEY` from the environment. Keep it, and any key of your own, out of version control:
 
 ```bash
 # .env
@@ -121,9 +132,10 @@ Password hashing goes through a `PasswordHasher`. Three implementations ship:
 | `Argon2Hasher` | `Bun.password`, Argon2id by default and bcrypt on request | Bun only |
 | `NodeHasher` | `crypto.scrypt` | Any |
 
-Reach for `Hash` unless you have a reason not to: it is what `AuthenticatableModel` and `ModelUserProvider` use by default, and the only one that verifies both formats. `NodeHasher` also runs on both, since Bun implements `node:crypto`. `Argon2Hasher` is the Bun-only one. Applications select the hasher once through `createApp({ auth: { hasher } })` rather than constructing it (see [Authentication](/docs/guides/authentication#password-hasher)).
+Reach for `Hash` unless you have a reason not to: it is what `AuthenticatableModel` and `ModelUserProvider` use by default, and the only one that verifies both formats. `NodeHasher` also runs on both, since Bun implements `node:crypto`. `Argon2Hasher` is the Bun-only one. Applications select the hasher once through `createApp({ auth: { hasher } })` rather than constructing it (see [Authentication](./authentication.md#password-hasher)).
 
-> `Argon2Hasher` was called `ScryptHasher` until 2.23.0, which is not what it writes. The old name still resolves to the same class and is deprecated.
+> [!NOTE]
+> `ScryptHasher` is a deprecated alias of `Argon2Hasher`.
 
 The two formats are not interchangeable: a `$scrypt$` hash verifies anywhere, an Argon2id one only where `Bun.password` exists. `Hash` writes scrypt for that reason, and reports a hash in the other format through `needsRehash()`.
 
@@ -148,7 +160,7 @@ const hashedPassword = await hash.hash('user-password')
 // $scrypt$N=16384,r=8,p=1$...
 ```
 
-Models extending `AuthenticatableModel` do this for you: pass a plain `password` on `create()` and the model hashes it into the `passwordHash` column. See [Authentication](/docs/guides/authentication).
+Models extending `AuthenticatableModel` do this for you: pass a plain `password` on `create()` and the model hashes it into the `passwordHash` column. See [Authentication](./authentication.md).
 
 ### Verifying Passwords
 

@@ -1,6 +1,6 @@
 # Controllers
 
-Controllers are where your application logic lives. They receive HTTP requests, interact with models and services, and return responses. Think of them as the glue between what the user asks for and what your app delivers.
+Controllers receive HTTP requests, call models and services, and return responses. They live in `app/Http/Controllers/` and extend the `Controller` base class.
 
 ## Your First Controller
 
@@ -104,6 +104,10 @@ export default class PostsController extends Controller {
 
 `this.inertia()` sets the Inertia page `url` to the request path including the query string (e.g. `/posts?page=2`), which is what `usePage().url` returns on the client. Pass the `url` option only when you need to override it.
 
+In an SSR app, `ssr: { enabled: false }` in the same options renders one response on the client only.
+
+`this.json()` takes a `ResponseInit` as its second argument and `this.redirect()` takes `{ status, headers }`, so a response that needs another header or status does not need its own helper. For anything else, `this.ctx` is the Hono context and `this.request` its request: `return this.ctx.newResponse(body, init)` builds the `Response` yourself.
+
 ## Reading Input
 
 Controllers parse both JSON and form-encoded bodies automatically:
@@ -148,7 +152,7 @@ async show() {
 }
 ```
 
-`this.request.method` reads `HEAD` for a HEAD request, although the action that runs is the GET route's. In a test, `http.head('/posts/1')` sends one (see [Testing](./testing.md#testapp)).
+`this.request.method` reads `HEAD` for a HEAD request, although the action that runs is the GET route's. In a test, a `TestApp`'s `head()` sends one (see [Testing](./testing.md#testapp)).
 
 ## Validation
 
@@ -257,29 +261,7 @@ The `as const` assertion on `inject` ensures type safety. Each string maps to a 
 
 ## Resource Controllers
 
-Instead of defining seven routes by hand, use `router.resource()`:
-
-```ts
-router.resource('/posts', PostsController)
-```
-
-This generates:
-
-| Method | Path | Controller Method |
-|--------|------|-------------------|
-| GET | `/posts` | `index` |
-| GET | `/posts/create` | `create` |
-| POST | `/posts` | `store` |
-| GET | `/posts/:id` | `show` |
-| GET | `/posts/:id/edit` | `edit` |
-| PUT | `/posts/:id` | `update` |
-| DELETE | `/posts/:id` | `destroy` |
-
-Only methods that exist on your controller are registered. Limit the routes with `only` or `except`:
-
-```ts
-router.resource('/posts', PostsController, { only: ['index', 'show'] })
-```
+`router.resource('/posts', PostsController)` registers the seven RESTful routes (`index`, `create`, `store`, `show`, `edit`, `update`, `destroy`), skipping any action the controller does not define. [Resource Routes](./routing.md#resource-routes) lists their paths and names and the `only` and `except` options.
 
 ## Sharing Data Between Methods
 
@@ -287,7 +269,7 @@ Controllers are instantiated per request, so one method can set an instance fiel
 
 ## Inertia Shared Props
 
-Use `shareInertiaProps()` to inject application-wide data into every Inertia response. The natural home for the call is a service provider's `boot()` (generate one with `bunx guren make:provider`).
+Use `shareInertiaProps()` to add application-wide data to every Inertia response. Call it from a service provider's `boot()` (generate one with `bunx guren make:provider`).
 
 ```ts
 // app/Providers/AppInfoProvider.ts
@@ -302,15 +284,12 @@ export default class AppInfoProvider extends ServiceProvider {
 }
 ```
 
-> [!NOTE]
-> The request locale and translation catalogs are already shared for you when the app is created with `createApp({ i18n })` — see the [i18n guide](./i18n.md). There's no need to hand-roll locale detection here.
-
 It merges its props over whatever resolver was registered before, so several providers can each contribute shared props without clobbering one another.
 
 Passing `this.container` scopes the props to that one application. Omit it and the props are process-wide, so a second application booted in the same process (a test suite, a warm serverless instance) receives them too.
 
 > [!NOTE]
-> Sharing the signed-in user (`auth.user`) is already registered for you by the `AuthProvider` that `bunx guren add auth` generates — there's no need to register it again. See the [Authentication guide](./authentication.md) for details.
+> Two things are already shared for you. An app created with `createApp({ i18n })` shares the request locale and translation catalogs (see the [i18n guide](./i18n.md)), and the `AuthProvider` that `bunx guren add auth` generates shares the signed-in user as `auth.user` (see the [Authentication guide](./authentication.md)).
 
 Augment the exported `InertiaSharedProps` interface to keep these props typed across controllers and React pages:
 
@@ -349,6 +328,8 @@ await app.get('/api/posts')
   .assertJsonCount(5, 'data')
   .assertJsonPath('data.0.title', 'Hello')
 ```
+
+To test one action with its models mocked, without booting the app, see [Testing a Controller Without the App](./testing.md#testing-a-controller-without-the-app-vitest).
 
 > [!TIP]
 > Controllers stay thin when they delegate business logic to models or services. Treat them as an orchestration layer that glues your app together.

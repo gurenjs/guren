@@ -114,15 +114,14 @@ throw new HttpException(429, 'Rate limit exceeded')
 
 The `ExceptionHandler` supports any error with a numeric `statusCode` property, not just `HttpException` subclasses. This means `ModelNotFoundException` (exported from `@guren/core`, with `statusCode: 404`) is automatically rendered as a 404 response without any extra configuration. For errors with `statusCode >= 500`, the message is hidden in production (replaced with "Internal Server Error").
 
-Outside debug, a 404 message the framework composed from the record reads `Not Found` instead: the one `findOrFail()` and route model binding throw (`Post not found for id=42`), the ones `NotFoundHttpException.forModel()` and the other `for*()` constructors write, and a 404 thrown with no message. `denyAsNotFound()` and `abort(404)` default to that same `Not Found`, so with the framework's defaults a record a policy hides reads exactly like one that does not exist, and the response cannot tell a stranger which ids exist. A message you write yourself, as in `abort(404, 'That invitation has expired')`, `denyAsNotFound('…')` or `new NotFoundHttpException('…', 'Invitation', id)`, is shown as written, so keep record details out of it. Only the framework's own construction counts: a `resourceType` or `modelName` field on your exception does not make its message replaceable. Only the body's top-level `message` changes, and only while it is the exception's own: a body your exception's `toResponse()` builds keeps its shape, and a message that `toResponse()` writes itself is kept. The exception is never modified, so reporters and logs see the original message.
+Outside debug, a 404 message the framework composed from the record (`Post not found for id=42` from `findOrFail()` or route model binding) reads `Not Found`. `denyAsNotFound()` and `abort(404)` default to the same `Not Found`, so a record a policy hides reads exactly like one that does not exist. A message you write yourself, as in `abort(404, 'That invitation has expired')`, is shown as written, so keep record details out of it. The exception itself is not modified, so reporters and logs see the original message. [Development vs Production](#development-vs-production) sums up what changes.
 
 ## HTTP Exceptions
 
-Throw `HTTPException` to return specific HTTP status codes:
+To answer with a specific status, throw one of the classes above or call `abort()`. Hono's own `HTTPException` keeps its status in a field the exception handler does not read, so it is answered as a 500.
 
 ```ts
-import { HTTPException } from 'hono/http-exception'
-import { Router } from '@guren/core'
+import { abort, Router } from '@guren/core'
 
 const router = new Router()
 
@@ -130,36 +129,26 @@ router.get('/posts/:id', async (ctx) => {
   const post = await Post.find(ctx.req.param('id'))
 
   if (!post) {
-    throw new HTTPException(404, { message: 'Post not found' })
+    abort(404, 'Post not found')
   }
 
   return ctx.json({ post })
 })
 ```
 
-Common HTTP exceptions:
+`abortIf()` and `abortUnless()` take a condition first:
 
 ```ts
+import { abort, abortIf, abortUnless } from '@guren/core'
+
 // 400 Bad Request
-throw new HTTPException(400, { message: 'Invalid request data' })
-
-// 401 Unauthorized
-throw new HTTPException(401, { message: 'Authentication required' })
-
-// 403 Forbidden
-throw new HTTPException(403, { message: 'Access denied' })
-
-// 404 Not Found
-throw new HTTPException(404, { message: 'Resource not found' })
-
-// 422 Unprocessable Entity
-throw new HTTPException(422, { message: 'Validation failed' })
+abort(400, 'Invalid request data')
 
 // 429 Too Many Requests
-throw new HTTPException(429, { message: 'Rate limit exceeded' })
+abortIf(attempts > 5, 429, 'Rate limit exceeded')
 
-// 500 Internal Server Error
-throw new HTTPException(500, { message: 'Server error' })
+// 403 Forbidden
+abortUnless(user.isAdmin, 403, 'Access denied')
 ```
 
 ## Not Found Handler
@@ -186,7 +175,7 @@ While `NODE_ENV` is not `production`, the exception handler shows what went wron
 - An Inertia visit, an XHR or a JSON caller gets the JSON body with the exception's name and stack added.
 - A browser request that ends in a 4xx gets the plain error page with its message. A 4xx is the caller's mistake, and a stack trace would not help with it.
 
-In production the details are dropped, the message of a 5xx that is not an `HttpException` becomes `Internal Server Error`, and a browser gets the generic error page. A 404 message the framework composed from a record reads `Not Found`, so with the defaults a missing record and one a policy hides cannot be told apart. Any other `HttpException` keeps its own message in production, a 404 you wrote a message for included, so do not put internal details in one.
+In production the details are dropped, the message of a 5xx that is not an `HttpException` becomes `Internal Server Error`, and a browser gets the generic error page. Apart from the 404 rule [above](#duck-typed-statuscode), an `HttpException` keeps its own message in production, so do not put internal details in one.
 
 To turn details on and off by another rule, bind your own handler under `exception.handler` in a provider's `register()`. The framework adds its own renderers in `boot()`, so they attach to yours:
 
@@ -210,7 +199,7 @@ export class ExceptionServiceProvider extends ServiceProvider {
 
 The debug page lists every request header, but shows `[redacted]` in place of the values of `Cookie`, `Authorization`, `Proxy-Authorization`, `X-XSRF-TOKEN` and `X-CSRF-Token`. The stack trace, file paths and the other headers are printed as they are, so keep details off on any server other people can reach.
 
-`debugErrorMiddleware()` is deprecated and will be removed in 3.0.0. Its `catch` never sees an error (see [Error Middleware](#error-middleware)), and the exception handler now renders the same page, so remove it from your middleware. `bunx guren upgrade --check-only` lists the files that import it.
+`debugErrorMiddleware()` is deprecated: its `catch` never sees an error (see [Error Middleware](#error-middleware)) and the exception handler renders the same page, so remove it from your middleware.
 
 ## Controller Error Handling
 
@@ -344,7 +333,7 @@ Use `Model.findOrFail()` instead of manual null-checking. It throws `ModelNotFou
 async show(): Promise<Response> {
   const post = await Post.find(Number(this.request.param('id')))
   if (!post) {
-    throw new HTTPException(404, { message: 'Post not found' })
+    throw new NotFoundHttpException('Post not found')
   }
   return this.inertia(pages.posts.Show, { post: new PostResource(post).toJSON() })
 }
@@ -405,4 +394,4 @@ The exception handler already answers differently by environment, so most apps n
 5. **Don't expose sensitive data** - Hide stack traces and internal details in production.
 6. **Provide user-friendly messages** - Technical errors should be translated to helpful messages.
 7. **Monitor errors** - Use error tracking services in production.
-8. **Use built-in exceptions** - Prefer `NotFoundHttpException`, `AuthorizationException`, etc. over generic `HTTPException`.
+8. **Use built-in exceptions** - Prefer `NotFoundHttpException`, `AuthorizationException`, etc., or `abort()`. Hono's `HTTPException` is answered as a 500.

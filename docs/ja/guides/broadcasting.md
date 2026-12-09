@@ -1,6 +1,6 @@
 # ブロードキャスティングガイド
 
-Guren のブロードキャスティングは、接続しているクライアントにイベントをリアルタイムで届ける仕組みです。ライブ通知、チャットアプリケーション、リアルタイムのダッシュボードといった機能を作るときに使います。
+ブロードキャスティングは、サーバーで起きたイベントを、接続しているブラウザに Server-Sent Events か WebSocket ですぐに届ける仕組みです。ライブ通知、チャット、再読み込みせずに更新されるダッシュボードといった機能に使います。
 
 ## コアコンセプト
 
@@ -20,13 +20,15 @@ Guren のブロードキャスティングは、接続しているクライア�
 
 ### セットアップ
 
+`bunx guren add broadcasting` を実行すると、`BroadcastServiceProvider` が登録され、`app/Providers/BroadcastProvider.ts` が書き出されます。このプロバイダーは、memory ドライバーを使うマネージャーを `broadcast` としてバインドし、サンプルのチャンネルを 2 つ登録します。public の `orders` と、private の `users.{id}.feed` です。マネージャーを手で組み立てる場合は次のようにします。
+
 ```ts
-import { BroadcastManager } from '@guren/core'
+import { BroadcastManager, MemoryBroadcastDriver } from '@guren/core'
 
 const broadcast = new BroadcastManager({
   default: 'memory',
   drivers: {
-    memory: () => new MemoryDriver(),
+    memory: () => new MemoryBroadcastDriver(),
   },
 })
 
@@ -34,6 +36,17 @@ const broadcast = new BroadcastManager({
 await broadcast.broadcast('notifications', 'NewMessage', {
   content: 'Hello world!',
 })
+```
+
+### コンテナとの統合
+
+マネージャーは、スキャフォールドの `BroadcastProvider` によって `broadcast` という名前でシングルトンとしてバインドされます。コンテナから取り出せます。
+
+```ts
+// Access via app.container or this.container in providers
+
+const broadcast = container.make('broadcast') // BroadcastManager
+await broadcast.broadcast('notifications', 'NewMessage', { content: 'Hello!' })
 ```
 
 ### チャンネルヘルパーの使用
@@ -397,7 +410,7 @@ if (await subscribeToPrivateChannel('private-orders.123')) {
 本番環境や、複数のサーバーで動かす構成では Redis ドライバーを使います。
 
 ```ts
-import { BroadcastManager, RedisDriver } from '@guren/core'
+import { BroadcastManager, MemoryBroadcastDriver, RedisBroadcastDriver } from '@guren/core'
 import { createRedisClient } from '@guren/core'
 
 const redis = createRedisClient({ url: process.env.REDIS_URL })
@@ -405,8 +418,8 @@ const redis = createRedisClient({ url: process.env.REDIS_URL })
 const broadcast = new BroadcastManager({
   default: 'redis',
   drivers: {
-    redis: () => new RedisDriver(redis),
-    memory: () => new MemoryDriver(), // テスト用フォールバック
+    redis: () => new RedisBroadcastDriver(redis),
+    memory: () => new MemoryBroadcastDriver(), // テスト用フォールバック
   },
 })
 ```
@@ -417,8 +430,8 @@ const broadcast = new BroadcastManager({
 const broadcast = new BroadcastManager({
   default: 'redis',
   drivers: {
-    redis: () => new RedisDriver(redis),
-    memory: () => new MemoryDriver(),
+    redis: () => new RedisBroadcastDriver(redis),
+    memory: () => new MemoryBroadcastDriver(),
   },
 })
 
@@ -485,7 +498,7 @@ await broadcast.broadcastEvent(new OrderShipped(order.id, tracking), { except: t
 Presence チャンネルでは、参加しているメンバーを追跡できます。
 
 ```ts
-import { PresenceChannel } from '@guren/core'
+import type { PresenceBroadcastDriver } from '@guren/core'
 
 const channel = broadcast.toPresence('chat.general')
 
@@ -506,9 +519,33 @@ await channel.broadcast('MemberLeft', {
 
 ## テスト
 
+リクエストがブロードキャストするかを確かめるなら、`TestApp` の `http.fakeBroadcasts()` がすべての配信を記録します。[サービスのフェイク](./testing.md#サービスのフェイク)を参照してください。以下では、マネージャーを直接使ってテストします。
+
+### `container.fake()` を使う
+
+テストでは、ブロードキャストのマネージャーを差し替えられます。
+
+```ts
+// Access via app.container or this.container in providers
+import { BroadcastManager, MemoryBroadcastDriver } from '@guren/core'
+
+test('broadcasts order update', async () => {
+  const fakeBroadcast = new BroadcastManager({
+    default: 'memory',
+    drivers: { memory: () => new MemoryBroadcastDriver() },
+  })
+
+  using _ = container.fake('broadcast', fakeBroadcast)
+
+  // Code under test that broadcasts events will use fakeBroadcast
+})
+```
+
+### マネージャーを直接使う
+
 ```ts
 import { describe, test, expect, beforeEach, mock } from 'bun:test'
-import { BroadcastManager, MemoryDriver } from '@guren/core'
+import { BroadcastManager, MemoryBroadcastDriver } from '@guren/core'
 
 describe('Broadcasting', () => {
   let broadcast: BroadcastManager
@@ -517,7 +554,7 @@ describe('Broadcasting', () => {
     broadcast = new BroadcastManager({
       default: 'memory',
       drivers: {
-        memory: () => new MemoryDriver(),
+        memory: () => new MemoryBroadcastDriver(),
       },
     })
   })

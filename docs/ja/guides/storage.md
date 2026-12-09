@@ -1,6 +1,6 @@
 # ストレージガイド
 
-Guren のファイルストレージ API を使うと、ローカルのファイルシステム、Amazon S3、その他のクラウドストレージを、同じインターフェースで同じように扱えます。
+ストレージ API を使うと、ファイルがローカルのファイルシステム、Amazon S3、その他のクラウドストレージのどこにあっても、同じ書き方で読み書きできます。保存先（ディスク）は設定で一度だけ名前を付け、呼び出すたびに選びます。
 
 ## コアコンセプト
 
@@ -38,6 +38,8 @@ const exists = await storage.disk().exists('avatars/user-1.jpg')
 // ファイルを削除
 await storage.disk().delete('avatars/user-1.jpg')
 ```
+
+アプリではマネージャーを自分で作りません。`bunx guren add storage` が書き出す `config/storage.ts` が、マネージャーを `storage` としてバインドします（[環境ごとのディスク切り替え](#環境ごとのディスク切り替え)を参照）。コントローラーでは `this.make('storage')`、それ以外の場所では `resolve<StorageManager>('storage')` で取り出します。以降の例では、これを `storage` と呼びます。
 
 ### ファイル操作
 
@@ -156,13 +158,12 @@ export default defineStorageConfig((env) => ({
     local: {
       driver: 'local',
       root: './storage/app',
-      url: '/storage',
       visibility: 'private',
     },
     public: {
       driver: 'local',
-      root: './storage/public',
-      url: '/files',
+      root: './public/storage',
+      url: '/storage',
       visibility: 'public',
     },
     s3: {
@@ -370,6 +371,7 @@ export default defineStorageConfig((env) => {
 
 `guren add storage` は、`.gitignore` に `storage/app/` と `public/storage` も追加します。どちらも、アプリが動いている間に書き込むファイルの置き場所です（`local` ディスクに保存したアップロード、`public` ディスク、`guren storage:link` が作るリンク）。追加しないと、ユーザーがアップロードしたファイルまで `git add -A` でコミットされてしまいます。コマンドをもう一度実行しても、同じ行が重ねて追加されることはありません。ロゴのようにアプリと一緒にコミットするファイルは、`public/storage` ではなく `public/` のほかの場所に置いてください。
 
+> [!WARNING]
 > **アップロードを受け取るディスクを、`public/` の下や `guren storage:link` が公開する場所に置かないでください。** 配信されるディレクトリの下にあるファイルは、署名も有効期限も認可のチェックもなしに、URL だけで取得できてしまいます。見知らぬ人がアップロードしたファイルも例外ではありません。アップロードは上の `local` のようなディスクに保存し、[attachments の配信ルート](./attachments.md)から渡してください。ディスクがそのように公開される attachments の設定は、`guren check` が失敗として報告します。
 
 この形には、注意点が 2 つあります。
@@ -379,6 +381,7 @@ export default defineStorageConfig((env) => {
 
 ## ファイルアップロード
 
+> [!NOTE]
 > 投稿のカバー画像やユーザーのアバターのように、モデルに属するアップロードには[アタッチメントレイヤー](./attachments.md)を使えます。名前の付け方、保存、画像のバリデーション、サムネイルのバリアント、後片付けまでを、`Post.attach(post.id, 'cover', file)` の 1 回の呼び出しで済ませられます。ここから先のレシピでは、より低レベルな、パスを指定して使うストレージ API を扱います。
 
 ### フォームアップロードの処理
@@ -409,15 +412,13 @@ export class UploadController extends Controller {
     const ext = file.name.split('.').pop()
     const filename = `avatars/${crypto.randomUUID()}.${ext}`
 
-    // The public disk declares its own visibility, so the upload does not
-    // have to ask for one the disk may not be able to honour.
-    await storage.disk('public').put(filename, buffer, {
+    // Uploads stay on the private `local` disk, never under public/.
+    // Serve them through a route that checks access.
+    await storage.disk('local').put(filename, buffer, {
       contentType: file.type,
     })
 
-    const url = storage.disk('public').url(filename)
-
-    return this.json({ url })
+    return this.json({ path: filename })
   }
 }
 ```

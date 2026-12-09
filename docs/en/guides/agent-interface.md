@@ -156,8 +156,9 @@ The details worth knowing:
   record, it lands under a single `body` property rather than flattening,
   because the tool input has to have an object root.
 - **A key collision is reported, not merged.** When two sources declare the
-  same key, the later one wins (params → path → query → body) and the
-  derivation emits a warning naming both. You will see it in `tool:list`, in
+  same key, the later one wins and the derivation emits a warning naming both.
+  The order is `params`, then the path parameters `params` leaves out, then
+  `query`, then `body`. You will see it in `tool:list`, in
   `tool:inspect` for that tool, and in the server log when the MCP plugin
   boots. Rename one of the two: merged tool input has one namespace.
 - **The advertised type is the input side of the schema.** `z.coerce`,
@@ -213,14 +214,9 @@ returns, such as `store` answering `this.redirect('/posts')`, is still a
 success.
 
 `createForceHttpsMiddleware()` lets a tool call through rather than redirecting
-it to https. The dispatcher builds the request on the origin its caller reached:
-`http://` for an MCP endpoint behind a TLS-terminating proxy, and
-`http://localhost` for durable agents, `guren tool:call`, `TestApp.agent()` and
-in-process AI agents with no `APP_URL`. It never leaves the process, so there
-is no transport to upgrade. Unlike the guards above, the
-middleware does not read the header: it lets through only the request object
-the dispatcher built, so an outside HTTP request that copies its headers is
-still redirected.
+it to https: the dispatcher's request never leaves the process, so there is no
+transport to upgrade. It recognizes the request object itself, not the header,
+so an outside HTTP request that copies the headers is still redirected.
 
 An action answering with `this.inertia(...)` returns whatever the page happens
 to pass its component, a shape nothing checks and any UI change can move.
@@ -527,7 +523,6 @@ which do not expose an agent surface never carry the MCP transport.
 
 ```bash
 bunx guren plugin @guren/plugin-mcp
-bun add @guren/plugin-mcp
 ```
 
 ```ts
@@ -569,6 +564,22 @@ A valid token is not enough to see a tool. The token also needs a `tool:` or
 token issued without one gets an empty `tools/list`. Issue one with
 [`guren token:issue --tools`](./agent-tool-governance.md#issuing-a-token).
 
+Once the token is accepted, every tool call passes the same checks before it reaches your controller:
+
+<!-- interactive: agent-tool-call -->
+
+```mermaid
+flowchart LR
+  Call["tools/call<br/>with a bearer token"]
+  Scope["scope gate"]
+  Limit["rate limit"]
+  Gate["confirmation,<br/>approval"]
+  Dispatch["your route:<br/>middleware, policy,<br/>validation, controller"]
+  Audit["tool result,<br/>audit trail"]
+
+  Call --> Scope --> Limit --> Gate --> Dispatch --> Audit
+```
+
 You do not need to write a CSRF exemption for it. A request carrying
 `Authorization: Bearer` and no `Cookie` header at all skips CSRF verification
 framework-wide, since with no cookie there is no ambient authority to protect,
@@ -589,14 +600,10 @@ for example in a `createApp({ boot })` callback, is not seen, and a request it
 answers at the endpoint's path skips CSRF verification. Keep such routes off
 that path.
 
-`bunx guren audit` reports that declaration, and any other package's, under
-**Plugin CSRF exemptions** (the audit's only view into an exemption made from
-inside `node_modules`). It names packages rather than paths: each path is an
-argument computed at boot from that package's own configuration. A declaration
-from a package outside the `@guren/` scope is a warning, since only this
-repository can vouch for its own. The packages it reads are the ones your
-`package.json` declares, so a plugin reached only through another dependency is
-outside its view.
+`bunx guren audit` lists that declaration, and any other package's your
+`package.json` declares,
+under **Plugin CSRF exemptions**, and warns on one from a package outside the
+`@guren/` scope.
 
 ### Configuration
 
@@ -705,8 +712,8 @@ agent's own user is asked about, and the audit trail.
 
 ## Dev MCP is a different endpoint
 
-Guren has shipped an MCP endpoint for a while, and it is not this one. Keep
-them apart:
+Guren has a second MCP endpoint, for your coding agent, and it is not this
+one. Keep them apart:
 
 | | Dev MCP | App MCP |
 |---|---|---|

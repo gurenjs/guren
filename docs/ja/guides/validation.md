@@ -8,8 +8,8 @@
 
 | 場所 | 使う場面 | 値の受け取り方 |
 |------|----------|----------------|
-| [コントローラーのヘルパー](#コントローラーバリデーションヘルパー) | 通常はこれ。コントローラーのアクションの中で検証する | `this.validateBody()` などの戻り値 |
-| [ルートコントラクト](#ルートコントラクトによる検証) | ルートの型を codegen、OpenAPI、エージェントのツールにも渡したい | `this.validated('route.name')` |
+| [コントローラーのヘルパー](#コントローラーバリデーションヘルパー) | コントラクトの無いルートで、コントローラーのアクションの中で検証する | `this.validateBody()` などの戻り値 |
+| [ルートコントラクト](#ルートコントラクトによる検証) | 推奨。ルートの型が codegen、OpenAPI、エージェントのツールにも渡る | `this.validated('route.name')` |
 | [ミドルウェア](#ミドルウェアバリデーション) | ハンドラーがインラインの関数のときや、リクエストによってスキーマを変えたいとき | `getValidatedData(ctx)` |
 | [`validate()` / `validateSafe()`](#手動バリデーション) | 検証するデータがリクエストから来ない（ジョブ、コンソールコマンド、スクリプト） | 戻り値 |
 
@@ -255,11 +255,23 @@ JSON や API のリクエストで `ValidationException` が投げられると�
 
 ### Inertia リクエストの自動ハンドリング
 
-Inertia のリクエスト（`X-Inertia` ヘッダー付き）には JSON を返さず、次の順で処理します。
+Inertia のリクエスト（`X-Inertia` ヘッダー付き）には JSON を返さず、リダイレクトを通してエラーをフォームに戻します。
 
-1. エラーを次のリクエストまでの一度だけ保持します。
-2. 直前のページへ `303` でリダイレクトします。
-3. そのページを読み込むと、エラーが共有 props の `errors` に入ります。メッセージはフィールドごとに 1 つです。
+```mermaid
+sequenceDiagram
+  participant Browser as ブラウザ
+  participant App as アプリ
+  participant Store as セッションか Cookie
+  Browser->>App: X-Inertia 付きの POST
+  App->>App: ValidationException
+  App->>Store: 次のリクエストまでエラーを保持
+  App-->>Browser: Referer のパスへ 303
+  Browser->>App: フォームのページを GET
+  Store-->>App: エラー（一度だけ読む）
+  App-->>Browser: errors を渡したページ
+```
+
+ページでは、共有 props の `errors` からエラーを読みます。メッセージはフィールドごとに 1 つです。
 
 ```tsx
 function Login({ errors }: { errors?: Record<string, string> }) {
@@ -277,7 +289,8 @@ function Login({ errors }: { errors?: Record<string, string> }) {
 細かい点は次のとおりです。
 
 - アプリにセッションがあればエラーをセッションに保持し（`createApp({ auth })` でマウントされます）、なければ有効期限の短い Cookie に保持します。そのため、作ったばかりのアプリでもエラーが表示されます。
-- リダイレクト先は、`Referer` ヘッダーがリクエストのホストか `APP_URL` のホストを指していればそのパスです。ヘッダーがないときや別のホストを指しているときは `/` に戻ります。パスとクエリだけを使うので、偽の `Referer` を送られてもサイトの外へは移動しません。`Host` ヘッダーを転送しないプロキシの後ろでは、リクエストのホストがプロキシの転送先のアドレスになるので、`APP_URL` に公開 URL を設定してください。`X-Forwarded-Host` は読みません。
+- リダイレクト先は、`Referer` ヘッダーがリクエストのホストか `APP_URL` のホストを指していればそのパスです。ヘッダーがないときや別のホストを指しているときは `/` に戻ります。パスとクエリだけを使うので、偽の `Referer` を送られてもサイトの外へは移動しません。
+- `Host` ヘッダーを転送しないプロキシの後ろでは、リクエストのホストがプロキシの転送先のアドレスになります。その場合は `APP_URL` に公開 URL を設定してください。`X-Forwarded-Host` は読みません。
 - この処理を差し替えるには、サービスプロバイダーの `boot()` で独自のレンダラーを登録します。`this.container.make<ExceptionHandler>('exception.handler').render(ValidationException, (error, ctx) => …)` のように書くと、組み込みのものより先に呼ばれます。
 
 ### Inertia での表示

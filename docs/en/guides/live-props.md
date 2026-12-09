@@ -1,6 +1,21 @@
 # Live Props
 
-A live prop reloads itself when a broadcast event says its data changed. The controller names the event, the server lists that event's channels in the page it renders, and the browser subscribes over the app's broadcasting socket. When the event arrives, Inertia fetches that one prop again with a partial reload, so another user's change shows up without a refresh or a poll.
+A live prop reloads itself when a broadcast event says its data changed, so another user's change shows up without a refresh or a poll. The controller only names the event; the rest follows from it:
+
+```mermaid
+sequenceDiagram
+  participant A as Browser A
+  participant App
+  participant Socket as Broadcast socket
+  participant B as Browser B
+  App-->>A: page listing the event's channels
+  A->>Socket: subscribe to the channels
+  B->>App: save the order
+  App->>Socket: broadcastEvent(OrderUpdated)
+  Socket-->>A: OrderUpdated
+  A->>App: partial reload of order
+  App-->>A: fresh order prop
+```
 
 This builds on Inertia 3.11's live props and on Guren's [broadcasting](./broadcasting.md): there is no Laravel Echo, Pusher or separate socket server to run. It needs `@inertiajs/react` 3.11 or later.
 

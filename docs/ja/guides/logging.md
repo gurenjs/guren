@@ -13,7 +13,7 @@ Guren のロギングは、RFC 5424 に沿ったログレベル、複数のチ�
 
 ### ファサードを使用（推奨）
 
-いちばん手軽なのは、`LogManager` を通して記録する方法です。`LogManager` は、使うときにコンテナから解決されます。
+コンテナには、自分で登録するまで `log` がありません。`createApp()` は `LogServiceProvider` を自動では登録しないので、`createApp({ providers })` に加えます。このプロバイダーがコンソールに書き込む `LogManager` を登録するので、あとはコンテナから取り出して使います。
 
 ```ts
 // Resolve the logger from the container
@@ -21,8 +21,9 @@ const Log = app.container.make('log')
 
 Log.info('アプリケーションが起動しました')
 Log.error('問題が発生しました', { error: '接続に失敗しました' })
-Log.channel('file').warning('ファイルにのみ記録')
 ```
+
+ほかのチャンネルを使うときは、自分で組み立てたマネージャーを登録します（[独自の LogManager を束縛する](#独自の-logmanager-を束縛する)）。
 
 ### クイックスタート
 
@@ -223,9 +224,20 @@ const log = new LogManager({
 })
 ```
 
+## コンテナとの統合
+
+`LogServiceProvider` か自分のプロバイダーが `log` を登録したあとは、コンテナから取り出せます。
+
+```ts
+// Access via app.container or this.container in providers
+
+const log = container.make('log') // LogManager
+log.info('Using container-resolved logger')
+```
+
 ## 独自の LogManager を束縛する
 
-`LogServiceProvider` は、`createApp({ logging })` の設定から組み立てたマネージャをコンテナに束縛します。マネージャを自分で組み立てる場合は、独自のプロバイダから束縛してください。
+`LogServiceProvider` が登録するのは、コンソールのチャンネルが 1 つだけのマネージャーです。チャンネルを設定したいときは、自分のプロバイダーでマネージャーを登録し、`LogServiceProvider` の代わりにそのプロバイダーを `createApp({ providers })` に加えます。
 
 ```ts
 import { ServiceProvider, LogManager } from '@guren/core'
@@ -241,7 +253,7 @@ export default class LoggingProvider extends ServiceProvider {
 ```
 
 > [!NOTE]
-> `setLogManager()` と `getLogManager()` は 2.23.0 で非推奨になり、3.0.0 で削除されます。この 2 つはプロセスに 1 つだけのマネージャを読み書きするので、1 つのプロセスに 2 つのアプリがあるとマネージャが共有されてしまいます。`bunx guren upgrade` が自動で書き換えるのは、プロバイダやジョブの中の呼び出しだけです。モジュールのトップレベルにある呼び出しは報告されるだけなので、上のような束縛に手で置き換えてください。
+> `setLogManager()` と `getLogManager()` は非推奨です。上の束縛に置き換えてください。
 
 ## カスタムチャンネル
 
@@ -297,6 +309,8 @@ log.registerDriver('slack', (config) => {
 
 ## リクエストロギング
 
+リクエストごとに 1 行の JSON を標準出力に書くだけなら、`@guren/core` の `requestLoggingMiddleware()` をマウントします。チャンネルを通さず `console.log` で書き込み、`requestIdMiddleware()` が設定した `requestId` も含めます。自分のチャンネルに記録したいときは、次のようなミドルウェアを書きます。
+
 ### ミドルウェアの例
 
 ```ts
@@ -335,6 +349,32 @@ export const requestLogging = defineMiddleware(async (c, next) => {
 ```
 
 ## テスト
+
+### `container.fake()` を使う
+
+テストではログのマネージャーを差し替えて、出力を受け取れます。
+
+```ts
+// Access via app.container or this.container in providers
+import { LogManager } from '@guren/core'
+
+test('logs error on failure', async () => {
+  const fakeLog = new LogManager({
+    default: 'memory',
+    channels: { memory: { driver: 'memory' } },
+  })
+  // 'memory' は組み込みのドライバーではないので、下の例のようにチャンネルを登録する
+  const channel = new MemoryChannel()
+  fakeLog.registerDriver('memory', () => channel)
+
+  using _ = container.fake('log', fakeLog)
+
+  // テスト対象のコードを実行する。ファサードやコンテナ経由のログは
+  // すべて fakeLog に記録される
+})
+```
+
+### カスタムメモリチャンネル
 
 ```ts
 import { describe, test, expect, beforeEach, mock } from 'bun:test'

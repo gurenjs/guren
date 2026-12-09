@@ -89,11 +89,9 @@ health.register(new CacheCheck(cache.store(), {
 }))
 ```
 
-以前の `get` / `put` / `forget` の形で書いたオブジェクトは、コンストラクタの型に合わないのでコンパイルが通りません。実行した場合も、チェックが呼び出すメソッドが存在しないため `unhealthy` になります。`StorageCheck` も同じように `StorageDriver` を受け取り、その `put` は保存先のパスを返す必要があります。
-
 ### ストレージチェック
 
-`StorageDriver` にファイルを 1 つ書き込み、読み戻してから削除します。コンストラクタには、マネージャではなくディスク本体（`StorageManager` の `storage.disk()`、または自作のドライバ）を渡してください。
+`StorageDriver` にファイルを 1 つ書き込み、読み戻してから削除します。コンストラクタには、マネージャではなくディスク本体（`StorageManager` の `storage.disk()`、または自作のドライバ）を渡してください。自作のドライバの `put` は、保存先のパスを返す必要があります。
 
 ```typescript
 import { StorageCheck } from '@guren/core'
@@ -248,7 +246,7 @@ const dbResult = await health.getCheck('database')
 
 ## HTTPミドルウェア
 
-組み込みのミドルウェアをルートに登録すると、ヘルスチェック用のエンドポイントを公開できます。
+組み込みのミドルウェアをルートに登録すると、ヘルスチェック用のエンドポイントを公開できます。scaffold のルートファイル（`routes/web.ts`、API 専用アプリでは `routes/api.ts`）には、固定の `{ status: 'ok' }` を返す `/health` がすでにあるので、そのルートを `health.middleware()` に置き換えてください。
 
 ```typescript
 import { createHealthManager } from '@guren/core'
@@ -313,7 +311,7 @@ router.get('/health/simple', health.middleware({ detailed: false }))
 
 ### ヘルスチェック実行
 
-ヘルスチェックはコマンドラインからも実行できます。
+ヘルスチェックはコマンドラインからも実行できます。このコマンドは、`app/health.ts`（なければ `src/health.ts`、`config/health.ts`）が `health`、`healthManager`、またはデフォルトエクスポートとして公開するマネージャを読み込みます（[統合例](#統合例)のファイルです）。別のファイルを使うときは `--health <path>` で指定します。
 
 ```bash
 # すべてのヘルスチェックを実行
