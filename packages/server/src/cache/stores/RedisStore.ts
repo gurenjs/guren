@@ -48,7 +48,9 @@ export class RedisStore implements CacheStore {
     this.client = resolveLazyRedisClient(options.client, 'Redis cache store') as RedisClient
     this.prefix = options.prefix ?? 'cache:'
 
-    const { sadd, srem, multi } = this.client
+    const sadd = this.client?.sadd
+    const srem = this.client?.srem
+    const multi = this.client?.multi
     if (typeof sadd === 'function' && typeof srem === 'function' && typeof multi === 'function') {
       this.addToSet = async (key, member) => { await sadd.call(this.client, this.prefixKey(key), member) }
       this.removeFromSet = async (key, member) => { await srem.call(this.client, this.prefixKey(key), member) }

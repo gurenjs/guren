@@ -15,7 +15,7 @@ function setStoreOf(store: CacheStore): SetStore | undefined {
 
 // A tagged key is `tagged:<namespace>:…:<key>`; a namespace holds no colon, a key may.
 function carriesNamespace(key: string, namespace: string): boolean {
-  if (!key.startsWith('tagged:')) return false
+  if (!key.startsWith('tagged:') || !key.includes(namespace)) return false
   return key.slice('tagged:'.length).split(':').slice(0, -1).includes(namespace)
 }
 
@@ -122,8 +122,9 @@ export class TaggedCache implements TaggedCacheStore {
     const taggedKey = await this.taggedKey(key)
     this.pending.forget(taggedKey)
     for (const tag of this.tags) {
-      await this.sets?.removeFromSet(this.membersKey(tag), taggedKey)
-      await this.unlistKey(this.listKey(tag), taggedKey)
+      // A legacy list an older version wrote is left alone: flush still drains it.
+      if (this.sets) await this.sets.removeFromSet(this.membersKey(tag), taggedKey)
+      else await this.unlistKey(this.listKey(tag), taggedKey)
     }
     return this.store.delete(taggedKey)
   }

@@ -167,18 +167,60 @@ describe('TaggedCache over a store with sets', () => {
     expect(redis.data.has('cache:tag:mixed:members')).toBe(false)
   })
 
-  it('removes a deleted key from the set and from a legacy list', async () => {
+  it('removes a deleted key from the set and leaves a legacy list for flush to drain', async () => {
     const store = memory()
     const tagged = new TaggedCache(store, ['users'])
     await tagged.set('a', 1)
     await tagged.set('b', 2)
     const namespace = await store.get<string>('tag:users')
-    await store.set('tag:users:keys', [`tagged:${namespace}:a`, `tagged:${namespace}:old`])
+    const legacy = [`tagged:${namespace}:a`, `tagged:${namespace}:old`]
+    await store.set(legacy[1], 'value')
+    await store.set('tag:users:keys', legacy)
 
     await tagged.delete('a')
 
-    expect(await store.get<string[]>('tag:users:members')).toEqual([`tagged:${namespace}:b`])
-    expect(await store.get<string[]>('tag:users:keys')).toEqual([`tagged:${namespace}:old`])
+    expect([...((await store.get<Set<string>>('tag:users:members')) ?? [])]).toEqual([`tagged:${namespace}:b`])
+    expect(await store.get<string[]>('tag:users:keys')).toEqual(legacy)
+
+    await tagged.flush()
+
+    expect(await present(store, [...legacy, `tagged:${namespace}:b`])).toEqual([])
+    expect(await store.has('tag:users:keys')).toBe(false)
+    expect(await store.has('tag:users:members')).toBe(false)
+  })
+
+  it('deletes a tagged key on Redis with SREM and DEL, reading no legacy list', async () => {
+    const redis = new SharedRedis()
+    const commands: Array<[string, ...unknown[]]> = []
+    const tagged = new TaggedCache(new RedisStore({ client: redis.client(commands) }), ['posts'])
+    await tagged.set('post:1', 1)
+    commands.length = 0
+
+    await tagged.delete('post:1')
+
+    expect(commands.map(([command, key]) => [command, key])).toEqual([
+      ['get', 'cache:tag:posts'],
+      ['srem', 'cache:tag:posts:members'],
+      ['del', expect.stringMatching(/:post:1$/)],
+    ])
+  })
+
+  it('holds a Set on a MemoryStore and treats a missing or non-Set value as empty', async () => {
+    const store = memory()
+    await store.addToSet('names', 'a')
+    await store.addToSet('names', 'b')
+    await store.addToSet('names', 'a')
+    expect(await store.get<Set<string>>('names')).toEqual(new Set(['a', 'b']))
+
+    await store.removeFromSet('names', 'a')
+    expect(await store.drainSet('names')).toEqual(['b'])
+    expect(await store.has('names')).toBe(false)
+
+    expect(await store.drainSet('missing')).toEqual([])
+    await store.set('plain', ['not', 'a', 'set'])
+    expect(await store.drainSet('plain')).toEqual([])
+    await store.removeFromSet('plain', 'not')
+    expect(await store.get<string[]>('plain')).toEqual(['not', 'a', 'set'])
   })
 
   it('keeps JSON lists on a Redis client without SADD, SREM and MULTI', async () => {
