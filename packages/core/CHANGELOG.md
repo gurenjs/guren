@@ -1,5 +1,47 @@
 # @guren/core
 
+## 1.31.0
+
+### Minor Changes
+
+- a4e9014: With the `database` session store, a request that leaves the session unchanged no longer updates the row while more than half of `ttlSeconds` remains, so it costs one query instead of two. An idle session now expires between `ttlSeconds / 2` and `ttlSeconds` after its last request, and the cookie's `Max-Age` ends with the row. A store can opt in by implementing the new optional `SessionStore.readEntry()`; stores without it are touched on every request as before.
+
+### Patch Changes
+
+- dd22f7a: Bulk `update()`, `forceUpdate()` and `delete()` on a query builder take `{ returning: false }`: the statement is sent without `RETURNING` and the call resolves to the number of rows it matched, as the driver reports it, instead of one written row. On a large write this skips sending back and decoding every column of every affected row. Calls without the option resolve as before. Custom adapters opt in by implementing `updateCountAdvanced` and `deleteCountAdvanced`; without them the option throws before writing.
+
+  The database session, OAuth state, API token and attachment stores send their deletes and the session TTL refresh without `RETURNING` where the adapter can count rows. `consume()` of the OAuth state store keeps it, since it reads the deleted row.
+
+- bc67174: The Vite plugin writes `.br` and `.gz` copies of the larger client build files, and an app served by Bun sends them to browsers that accept the encoding (`guren({ precompress: false })` turns this off; the deploy plugins leave the copies out of their uploads). Production pages also list `<link rel="modulepreload">` for the client entry's chunks and the current page's chunk, and the manifest the deploy builds bake in keeps the chunk imports those links need.
+- 5852ff3: The `database` session store writes a session with one `INSERT … ON CONFLICT (id) DO UPDATE` on Postgres and SQLite/D1, instead of a read followed by an insert or update, so a request that changes its session costs one database round trip fewer. MySQL, and tables whose `id` is not declared with `.primaryKey()` on the column, keep the previous two-statement write.
+- Updated dependencies [81728db]
+- Updated dependencies [d689940]
+- Updated dependencies [988043c]
+- Updated dependencies [599cc12]
+- Updated dependencies [795b07f]
+- Updated dependencies [23f248c]
+- Updated dependencies [8187ec3]
+- Updated dependencies [d814e51]
+- Updated dependencies [dd22f7a]
+- Updated dependencies [7d463f1]
+- Updated dependencies [099d5ac]
+- Updated dependencies [e13e23a]
+- Updated dependencies [8e80b29]
+- Updated dependencies [990d62d]
+- Updated dependencies [db855b9]
+- Updated dependencies [bc67174]
+- Updated dependencies [ff5e957]
+- Updated dependencies [bd98ed4]
+- Updated dependencies [e49d879]
+- Updated dependencies [1e9a562]
+- Updated dependencies [d27ebc2]
+- Updated dependencies [a4e9014]
+- Updated dependencies [de0077a]
+- Updated dependencies [1e08797]
+  - @guren/cli@2.44.0
+  - @guren/server@2.43.0
+  - @guren/orm@2.18.0
+
 ## 1.30.0
 
 ### Minor Changes

@@ -1,5 +1,36 @@
 # web
 
+## 0.1.74
+
+### Patch Changes
+
+- Updated dependencies [81728db]
+- Updated dependencies [d689940]
+- Updated dependencies [988043c]
+- Updated dependencies [599cc12]
+- Updated dependencies [795b07f]
+- Updated dependencies [23f248c]
+- Updated dependencies [d814e51]
+- Updated dependencies [dd22f7a]
+- Updated dependencies [7d463f1]
+- Updated dependencies [099d5ac]
+- Updated dependencies [e13e23a]
+- Updated dependencies [8e80b29]
+- Updated dependencies [990d62d]
+- Updated dependencies [db855b9]
+- Updated dependencies [bc67174]
+- Updated dependencies [ff5e957]
+- Updated dependencies [bd98ed4]
+- Updated dependencies [e49d879]
+- Updated dependencies [5852ff3]
+- Updated dependencies [a4e9014]
+- Updated dependencies [de0077a]
+- Updated dependencies [cd84c7e]
+  - @guren/cli@2.44.0
+  - @guren/testing@1.18.0
+  - @guren/orm@2.18.0
+  - @guren/core@1.31.0
+
 ## 0.1.73
 
 ### Patch Changes

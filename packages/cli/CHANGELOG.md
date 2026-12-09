@@ -1,5 +1,41 @@
 # @guren/cli
 
+## 2.44.0
+
+### Minor Changes
+
+- 599cc12: The Dev Center walks a screens-first plan's prototype: `/_guren/walk/<slug>` builds it from the checkout with the app's own Vite, frames it on the Dev Center's origin, and saves a comment against the plan view whose page is open in the saved review. The plan page and the plan's inbox card link to it, the dev server mounts the walk's routes, and the Vite plugin's dev watcher leaves `.guren/dev-center/` out.
+- d814e51: The `guren-new-app` skill of the agent plugin gains a setup page. Where the agent can show a local page beside the chat (Claude Desktop's preview pane, an IDE's built-in browser), it starts `scripts/setup.ts` from the skill's directory, and you pick the app's name, starter, database, rendering mode, sign-in, agents and git on one page. The page runs nothing: it hands the agent the `bunx create-guren-app` command for those choices, which the agent then runs. Without a pane, the skill asks in text as before. The catalog now publishes every file of a skill, and its audit holds the page's choices and flags to `create-guren-app`'s own.
+- 8e80b29: Plans can state the rows a list holds or leaves out (RFC 0047 §2). A behaviour's `expect.rows` lists entries of the shape `assertRows()` takes: a `rows` source (a prop of the expected page, a path into the JSON body, or a command's printed lines), with `has` and `missing` rows of named JSON values. Such a plan declares `planVersion` 6. The checks refuse a source the behaviour's target does not answer with, rows beside a redirect or a status with no body rows (204, 205, 3xx), an entry with neither side, a name twice or with an empty or `__proto__` segment, a number too large to read, a printed-line name outside the fields or with a value that is not a string or holds the line's separator, a `missing` a `has` of the same source matches, a name the prop's resource does not declare, and a `missing` with no database row stated beside it; they warn about rows with no `given`.
+- db855b9: `plan:verify` reads `assertRows()` (RFC 0047 §3). Each `expect.rows` entry of a behaviour needs an `assertRows()` on the result of the planned request or `console()` call whose literal equals it, chained on the call or on a `const` bound to it, or the step fails before any test runs (`unlisted`, or `unreadRows` for a call outside the literal grammar, which now takes booleans, `null` and negative numbers). A failed `assertRows()`'s `guren:rows` line is read from the junit report into the step record, `--json` and the text, as an order failure is. `plan:scaffold` writes one `assertRows()` per entry, after `assertInertia()` or `assertExitCode()` and before `assertOrdered()`, `plan:next` describes the rows a step's behaviours expect, and the producer prompt now asks for `expect.rows` where a request says which rows a list shows or hides.
+- ff5e957: `change:evidence` names the prototype build a verified screens pages step left (`dist/prototype/`) as the `guren-prototype-<head>` artifact in `evidence.json` and `evidence.md`, and `guren add review`'s Change workflow uploads it for 30 days, so a reviewer can download the screens and walk them.
+- bd98ed4: Queue workers take a `concurrency` option (`guren queue:work --concurrency=<n>`) to run up to that many jobs at once, which speeds up jobs that wait on I/O. The default stays 1, one job at a time in queue order; above 1, jobs may finish out of order.
+- e49d879: Work a screens-first plan's screens task from its proposal. `plan:next`, `plan:scaffold` and `plan:verify` refuse a plan with `screens: 'first'` until it is proposed (`plan:approve --propose`), and under the proposal they take the screens task alone: `plan:next` lists every other step as waiting for the approval (Foundation included, which the screens task waits for), a whole-plan `plan:verify` runs only that task, and the Stop hook verifies a marked screens step. A screens step does not verify while an added element of another task already exists, or while a route it creates is served by anything but the `prototype` handler; its record lists each under `beyondScreens`.
+
+### Patch Changes
+
+- 81728db: `guren key:generate` and `guren lang:list --json` print their value with no `[log] ` prefix when `CI` is set, so `bunx guren key:generate | aws amplifygen3 var set APP_KEY --secret` stores a key the app accepts.
+- d689940: `guren check` no longer parses the built client bundles in `public/assets/` as project source, so it runs faster and uses less memory once the app has been built. `check --changed` lists the changed files once instead of twice, and `--help` and every usage message end their lines without the trailing spaces that padded root `--help` to hundreds of kilobytes.
+- 988043c: `guren check`, `guren audit` and the edit hook parse each source file fewer times per run: a file read only for its text is no longer parsed, and the spec views and the deploy-runtime scan reuse the parses the other checks already made. Output is unchanged.
+- 795b07f: The agent harness's testing rule and reference now cover `assertRows()`: `has` and `missing` patterns read from the same rows as `assertOrdered()`, the rows a `missing` needs so it can fail, the three failure outcomes, and the `assertRows()` call `plan:verify` requires for each `expect.rows` entry of a plan behaviour. Run `bunx guren agent:sync` to take them. The `@guren/testing` README introduces the same API.
+- 23f248c: The agent harness's testing rule and reference now cover `http.console()`, `assertExitCode()` and `assertOrdered()`: running a console command in a test, the three places an order is read from, and why the rows need a tie and an insertion order other than the expected one. Run `bunx guren agent:sync` to take them. The `@guren/testing` README introduces the same two APIs.
+- 990d62d: `plan:render` and `plan:approve` judge an `expect.order` on a route by the response it sits beside, as `expect.rows` is judged. A status whose response has no body (204, 205, 304) fails under `plan:order-rows`. A redirect, another 3xx status or validation errors give a warning, since such a response seldom carries rows but a JSON redirect or a custom validation renderer can return some. `expect.rows` follows the same rule under `plan:rows-source`: a redirect and a 3xx status other than 304 now warn instead of failing, and validation errors warn too.
+- de0077a: The lint config a new app ships (and `guren add lint` writes) ignores `public/assets/**`, where the Vite build writes its minified bundles, in place of `public/build/**`, which nothing writes. `guren gate` and the lint edit hook skip the same directory. An existing app can make the same edit in its `.oxlintrc.json`.
+- Updated dependencies [599cc12]
+- Updated dependencies [8187ec3]
+- Updated dependencies [dd22f7a]
+- Updated dependencies [7d463f1]
+- Updated dependencies [099d5ac]
+- Updated dependencies [e13e23a]
+- Updated dependencies [bc67174]
+- Updated dependencies [bd98ed4]
+- Updated dependencies [1e9a562]
+- Updated dependencies [d27ebc2]
+- Updated dependencies [a4e9014]
+- Updated dependencies [1e08797]
+  - @guren/server@2.43.0
+  - @guren/orm@2.18.0
+
 ## 2.43.0
 
 ### Minor Changes
