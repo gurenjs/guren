@@ -22,4 +22,7 @@ export const INTERACTIVE_DIAGRAM_LOADERS: Record<InteractiveDiagramName, Diagram
   'csrf-exchange': sequence(() => import('./csrf-exchange.js').then((module) => module.CSRF_EXCHANGE)),
   'queue-lifecycle': sequence(() => import('./queue-lifecycle.js').then((module) => module.QUEUE_LIFECYCLE)),
   'course-loop': sequence(() => import('./course-loop.js').then((module) => module.COURSE_LOOP)),
+  'request-lifecycle': sequence(() => import('./request-lifecycle.js').then((module) => module.REQUEST_LIFECYCLE)),
+  'sign-in': sequence(() => import('./sign-in.js').then((module) => module.SIGN_IN)),
+  'agent-tool-call': sequence(() => import('./agent-tool-call.js').then((module) => module.AGENT_TOOL_CALL)),
 }
