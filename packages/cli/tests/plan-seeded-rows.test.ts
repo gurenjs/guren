@@ -150,6 +150,34 @@ describe('plan:seed-required', () => {
   })
 })
 
+describe('the seed read against the plan\'s end state', () => {
+  test('should read a renamed column by its new name, for the attribute and for the required column', () => {
+    const tables = [{ identifier: 'posts', tableName: 'posts', columns: ['id', 'content'], required: ['content'] }]
+    const rename = (plan: Record<string, any>): void => {
+      plan.models[0].columns.push({ id: 'column.post.body', name: 'body', type: 'text', nullable: false, unique: false, index: false, change: { kind: 'rename', from: 'content' } })
+    }
+    expect(findings(document(7, [{ as: 'post', model: 'model.post', values: [value('body', '"x"')] }], rename), SEED_KEYS, { tables })).toEqual([])
+    expect(findings(document(7, [{ as: 'post', model: 'model.post', values: [value('content', '"x"')] }], rename), SEED_KEYS, { tables }).map(([key, status]) => [key, status])).toEqual([
+      ['plan:seed-values', 'fail'],
+      ['plan:seed-required', 'warn'],
+    ])
+  })
+
+  test('should require a column the plan adds to an existing table with no null and no default', () => {
+    const input = document(7, [POST], (plan) => { plan.models[0].columns.push({ id: 'column.post.slug', name: 'slug', type: 'string', nullable: false, unique: false, index: false, change: { kind: 'add' } }) })
+    expect(findings(input, ['plan:seed-required']).map(([, , message]) => message)).toEqual([
+      'Behaviour "AC-comments-1" seeds the row "post" without "slug", which Post cannot be inserted without; its scaffolded test leaves the value to be written.',
+    ])
+  })
+
+  test('should refuse a reference to a column the earlier row\'s model lacks', () => {
+    const seed = [POST, { ...COMMENT, refs: [{ name: 'postId', row: 'post', column: 'slug' }] }]
+    expect(findings(document(7, seed), SEED_KEYS)).toEqual([
+      ['plan:seed-values', 'fail', 'Behaviour "AC-comments-1" sets "postId" of the row "note" from "slug" of the row "post", and Post has no such attribute.'],
+    ])
+  })
+})
+
 describe('the order checks with a seed', () => {
   const comment = (as: string, at: string): Record<string, unknown> => ({ as, model: 'model.comment', values: [value('body', `"${as}"`), value('createdAt', `"${at}"`)], refs: [{ name: 'postId', row: 'post' }] })
   const BY = [{ key: 'createdAt', direction: 'asc' }, { key: 'id', direction: 'asc', as: 'number' }]
@@ -180,6 +208,24 @@ describe('the order checks with a seed', () => {
     expect(findings(ordered(seed, [{ key: 'id', direction: 'desc', as: 'number' }]), KEYS)).toEqual([])
   })
 
+  test('should judge the rows of the listed model, not another model seeded with the same key', () => {
+    const post = { as: 'post', model: 'model.post', values: [value('title', '"P"'), value('createdAt', '"2099-01-01T00:00:00.000Z"')] }
+    const seed = [post, comment('late', '2099-03-02T00:00:00.000Z'), comment('earlyA', '2099-03-01T00:00:00.000Z'), comment('earlyB', '2099-03-01T00:00:00.000Z')]
+    expect(findings(ordered(seed, BY), KEYS)).toEqual([])
+  })
+
+  test('should warn about ids that put the rows in the expected order, which SQLite returns with no sort', () => {
+    const withId = (row: Record<string, any>, id: number): Record<string, unknown> => ({ ...row, values: [...row.values, value('id', String(id))] })
+    const seed = [POST, withId(comment('late', '2099-03-02T00:00:00.000Z'), 2), withId(comment('early', '2099-03-01T00:00:00.000Z'), 1)]
+    expect(findings(ordered(seed, [{ key: 'createdAt', direction: 'asc' }]), KEYS).map(([, , message]) => message)).toEqual([
+      'Behaviour "AC-comments-1" states ids that put the rows of the ordered model in the expected order, the order SQLite returns them in with no sort, so its test passes with the sort removed.',
+    ])
+  })
+
+  test('should keep the prose rule when the seed holds no row of the ordered model', () => {
+    expect(findings(ordered([POST], BY), KEYS).map(([key, , message]) => [key, message.includes('gives no rows')])).toEqual([['plan:order-given', true]])
+  })
+
   test('should keep the prose rule for a behaviour with no seed', () => {
     expect(findings(ordered(undefined, BY), KEYS).map(([key]) => key)).toEqual(['plan:order-given'])
     expect(findings(ordered(undefined, BY, ['comments out of order']), KEYS)).toEqual([])
@@ -198,6 +244,16 @@ describe('plan:rows-missing with a seed', () => {
     const unseeded = structuredClone(input)
     unseeded.tasks[0].acceptance[0].seed = [POST]
     expect(findings(unseeded, ['plan:rows-missing']).map(([, status]) => status)).toEqual(['fail'])
+  })
+
+  test('should not accept a seeded row of another model for a left-out comment', () => {
+    const input = document(7, [{ ...POST, values: [value('title', '"P"'), value('body', '"Spam"')] }, { ...COMMENT, values: [value('body', '"ok"')] }], (plan) => {
+      const behaviour = plan.tasks[0].acceptance[0]
+      behaviour.route = 'route.posts.show'
+      behaviour.input = undefined
+      behaviour.expect = { status: 200, inertia: 'view.posts.show', rows: [{ rows: { prop: 'comments' }, missing: [value('body', '"Spam"')] }] }
+    })
+    expect(findings(input, ['plan:rows-missing']).map(([, status]) => status)).toEqual(['fail'])
   })
 })
 

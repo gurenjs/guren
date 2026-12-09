@@ -393,7 +393,7 @@ async function controllerSections(
 async function tableSection(cwd: string, roots: ReadonlyArray<AppRoot>): Promise<PlanAppState['tables']> {
   let parsed: Awaited<ReturnType<typeof parseSchemaTables>>
   try {
-    parsed = await parseSchemaTables(cwd)
+    parsed = await parseSchemaTables(cwd, { insertValues: true })
   } catch (error) {
     return { unreadable: error instanceof Error ? error.message : String(error) }
   }
@@ -407,10 +407,10 @@ async function tableSection(cwd: string, roots: ReadonlyArray<AppRoot>): Promise
   return parsed.map((table) => {
     const opaque = table.opaqueColumns === true || table.columns.some((column) => column.opaqueBuilder || column.opaqueOptions)
     const required = table.columns
-      .filter((column) => column.notNull && column.default === undefined && column.runtimeDefault === undefined)
+      .filter((column) => column.notNull && column.default === undefined && column.runtimeDefault === undefined && !column.insertValue)
       .filter((column) => !column.opaqueBuilder && !column.opaqueOptions)
-      // An integer primary key is generated on insert: SQLite's rowid, a serial or an identity column.
-      .filter((column) => !(column.primaryKey && /int|serial/i.test(column.type ?? '')))
+      // A serial numbers itself, and SQLite's integer primary key is the rowid; elsewhere an integer key needs identity or auto-increment.
+      .filter((column) => !/serial/i.test(column.type ?? '') && !(table.dialect === 'sqlite' && column.primaryKey && column.type === 'integer'))
       .map((column) => column.name)
     return {
       identifier: table.identifier,

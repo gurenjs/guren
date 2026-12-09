@@ -15,6 +15,7 @@ import { CliError } from './cli-error'
 import { parseSourceFile } from './parse-cache'
 import { routeTarget } from './plan/app-targets'
 import { planSlug } from './plan/beside'
+import { behaviourSetup } from './plan/seed-rows'
 import { BOUND_RULE, FORMAT_RULES } from './plan/field-status'
 import type { Plan, PlanAcceptance, PlanView } from './plan/schema'
 import { quoteString } from './schema-columns'
@@ -373,7 +374,7 @@ function behaviourCase(file: string, plan: Plan, behaviour: PlanAcceptance, app:
   const instruction = located === undefined ? buildInstruction(view, form, route.id, inputs) : undefined
   const needsGiven = startParameters.size > 0
     ? `its start page ${start.path} takes a path parameter`
-    : behaviour.given.length > 0 ? 'the plan gives it a starting state' : undefined
+    : behaviourSetup(behaviour).length > 0 ? 'the plan gives it a starting state' : undefined
   const params = instruction && instruction.params.length > 0 ? `, { params: { ${instruction.params.map(([param, value]) => `${param}: ${literal(value)}`).join(', ')} } }` : ''
   const opened = startParameters.size === 0
     ? quoteString(start.path)

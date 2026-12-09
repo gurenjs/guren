@@ -18,6 +18,7 @@ import { EXPECTABLE_SIDE_EFFECTS, fakedKinds, fakedUpstream } from './expected-s
 import type { PlanScaffoldFile } from './scaffold'
 import type { PlanScaffoldUnwritten } from './scaffold-http'
 import type { PlanAcceptance, PlanColumn, PlanDraft, PlanModel, PlanRoute, PlanSideEffect } from './schema'
+import { behaviourSetup } from './seed-rows'
 import { planCommandPlacements, type PlanDerivedStep, type PlanDerivedTask, type PlanTaskDerivation } from './tasks'
 
 export interface PlanTestsApp {
@@ -600,14 +601,8 @@ function writeTests(plan: PlanDraft, derivation: PlanTaskDerivation, task: PlanD
   return { emitter, wanted, behaviours, tests: behaviours.map((behaviour) => emitter.test(behaviour)) }
 }
 
-/** The prose setup, then each seeded row as a sentence: the scaffold writes no insert until RFC 0048 M2, so a row is a `given()` too. */
-function setupPrompts(behaviour: PlanAcceptance): string[] {
-  const rows = (behaviour.seed ?? []).map((row) => {
-    const values = [...(row.values ?? []).map((value) => `${value.name} = ${value.json}`), ...(row.refs ?? []).map((ref) => `${ref.name} = ${ref.row}.${ref.column ?? 'id'}`)]
-    return `the ${row.model} row "${row.as}"${values.length > 0 ? ` with ${values.join(', ')}` : ''}`
-  })
-  return [...behaviour.given, ...rows]
-}
+/** The scaffold writes no insert until RFC 0048 M2, so a seeded row is a `given()` too. */
+const setupPrompts = behaviourSetup
 
 /**
  * Every behaviour whose test, as `plan:scaffold` writes it, may pass before its implementation exists:

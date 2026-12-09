@@ -91,7 +91,26 @@ describe('loadPlanAppState', () => {
 
     const state = await loadPlanAppState(cwd)
 
-    expect(state.tables).toEqual([{ identifier: 'posts', tableName: 'posts', module: null, columns: ['id', 'title'] }])
+    expect(state.tables).toEqual([{ identifier: 'posts', tableName: 'posts', module: null, columns: ['id', 'title'], required: ['title'] }])
+  })
+
+  test('should list as required only the columns an insert has no value for', async () => {
+    await writeWorkspaceFiles(cwd, {
+      'db/schema.ts': `import { pgTable, integer, text, timestamp } from 'drizzle-orm/pg-core'
+
+export const posts = pgTable('posts', {
+  id: integer('id').primaryKey(),
+  seq: integer('seq').notNull().generatedAlwaysAsIdentity(),
+  updatedAt: timestamp('updated_at').notNull().$onUpdate(() => new Date()),
+  createdAt: timestamp('created_at').notNull().defaultNow(),
+  title: text('title').notNull(),
+})
+`,
+    })
+
+    const state = await loadPlanAppState(cwd)
+
+    expect(state.tables).toMatchObject([{ identifier: 'posts', required: ['id', 'title'] }])
   })
 
   test("should tag a module's table with the module that declares it", async () => {
@@ -102,7 +121,7 @@ describe('loadPlanAppState', () => {
 
     const state = await loadPlanAppState(cwd)
 
-    expect(state.tables).toEqual([{ identifier: 'invoices', tableName: 'invoices', module: 'billing', columns: ['id', 'title'] }])
+    expect(state.tables).toEqual([{ identifier: 'invoices', tableName: 'invoices', module: 'billing', columns: ['id', 'title'], required: ['title'] }])
   })
 
   test('should report tables as unreadable when a present schema yields none', async () => {

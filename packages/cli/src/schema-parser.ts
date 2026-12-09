@@ -329,6 +329,23 @@ export interface SchemaColumn {
    * and `default` report only the modifiers written here: false means "not visible".
    */
   opaqueBuilder?: true
+  /** Set under `{ insertValues: true }` when the chain fills the column on insert without `default`: identity, generated, `$onUpdate`, auto-increment. */
+  insertValue?: true
+}
+
+/** What a reader asks of `parseSchemaTables()` beyond the columns every caller compares. */
+export interface SchemaParseOptions {
+  insertValues?: boolean
+}
+
+/** Modifiers that give a column a value on insert with no `default`: drizzle calls `$onUpdate` on insert too when nothing else fills the column. */
+const INSERT_VALUE_METHODS = ['$onUpdate', '$onUpdateFn', 'generatedAlwaysAsIdentity', 'generatedByDefaultAsIdentity', 'generatedAlwaysAs', 'autoincrement']
+
+function fillsOnInsert(methods: Map<string, CallExpression>): boolean {
+  if (INSERT_VALUE_METHODS.some((method) => methods.has(method))) return true
+  const options = methods.get('primaryKey')?.arguments[0]
+  return options?.type === 'ObjectExpression' && options.properties.some((property) =>
+    property.type === 'ObjectProperty' && memberKeyName(property) === 'autoIncrement' && property.value.type === 'BooleanLiteral' && property.value.value)
 }
 
 /**
@@ -502,7 +519,7 @@ function extractDefault(methods: Map<string, CallExpression>, source: string, im
   return undefined
 }
 
-function columnsFromObject(columnsArg: ObjectExpression, source: string, imports: DrizzleImports): SchemaColumn[] {
+function columnsFromObject(columnsArg: ObjectExpression, source: string, imports: DrizzleImports, options: SchemaParseOptions = {}): SchemaColumn[] {
   const columns: SchemaColumn[] = []
   for (const prop of columnsArg.properties) {
     if (prop.type !== 'ObjectProperty') continue
@@ -533,6 +550,7 @@ function columnsFromObject(columnsArg: ObjectExpression, source: string, imports
       ...(columnDefault ? { default: columnDefault } : {}),
       ...(runtimeDefault ? { runtimeDefault: nodeText(source, runtimeDefault) } : {}),
       ...(rooted ? {} : { opaqueBuilder: true as const }),
+      ...(options.insertValues && fillsOnInsert(methods) ? { insertValue: true as const } : {}),
     })
   }
   return columns
@@ -685,7 +703,7 @@ function readConstraints(
  * `opaqueBuilder`, `opaqueConstraints`), never read. A table whose columns argument is
  * not a literal, and a re-exported table, go unreported altogether.
  */
-async function parseSchemaFile(schemaPath: string, module: string | null): Promise<SchemaTable[]> {
+async function parseSchemaFile(schemaPath: string, module: string | null, options: SchemaParseOptions = {}): Promise<SchemaTable[]> {
   let source: string
   try {
     source = await readFile(schemaPath, 'utf-8')
@@ -693,11 +711,11 @@ async function parseSchemaFile(schemaPath: string, module: string | null): Promi
     return []
   }
 
-  return parseSchemaSource(source, schemaPath, module) ?? []
+  return parseSchemaSource(source, schemaPath, module, options) ?? []
 }
 
 /** The tables one schema source declares, or `undefined` when it does not parse: a reader of two revisions must tell that from no tables. */
-export function parseSchemaSource(source: string, schemaPath: string, module: string | null): SchemaTable[] | undefined {
+export function parseSchemaSource(source: string, schemaPath: string, module: string | null, options: SchemaParseOptions = {}): SchemaTable[] | undefined {
   const ast = parseSourceFile(source, schemaPath)
   if (!ast) return undefined
 
@@ -714,7 +732,7 @@ export function parseSchemaSource(source: string, schemaPath: string, module: st
     tables.push({
       identifier,
       tableName: literalString(call.arguments[0]) ?? undefined,
-      columns: columnsFromObject(columnsArg, source, imports),
+      columns: columnsFromObject(columnsArg, source, imports, options),
       module,
       dialect,
       ...readConstraints(call.arguments[columnsIndex + 1], identifier, imports),
@@ -729,10 +747,10 @@ export function parseSchemaSource(source: string, schemaPath: string, module: st
  * Every Drizzle table declared in the project's and each module's `db/schema.ts` (parsed
  * via Babel AST — never executed). Missing or unparsable files contribute nothing.
  */
-export async function parseSchemaTables(cwd: string): Promise<SchemaTable[]> {
+export async function parseSchemaTables(cwd: string, options: SchemaParseOptions = {}): Promise<SchemaTable[]> {
   const roots = await listAppRoots(cwd)
   const groups = await Promise.all(
-    roots.map((root) => parseSchemaFile(resolve(root.dir, 'db/schema.ts'), root.module)),
+    roots.map((root) => parseSchemaFile(resolve(root.dir, 'db/schema.ts'), root.module, options)),
   )
   return groups.flat()
 }

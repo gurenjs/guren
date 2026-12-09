@@ -22,6 +22,7 @@ import { planScaffoldEntriesWork, planScaffoldTargets, planScreensPromotion, typ
 import { planStatusFile } from './plan-status'
 import { loadPlanAppState, type PlanAppState } from './plan/app-state'
 import { approvedAcceptance, requirePlanApproval, type PlanApprovedStanding } from './plan/approvals'
+import { behaviourSetup } from './plan/seed-rows'
 import { planBesideExclusions } from './plan/beside'
 import { describeCloseBlockers, formatCloseBlocker, type CloseBlocker } from './plan/close-remedy'
 import { PLAN_COMMAND_FORM, refusedPlanCommands } from './plan/command-allowlist'
@@ -763,7 +764,7 @@ export function formatPlanNext(report: PlanNextReport, planArgument: string): st
       lines.push('', `Behaviours${heading}:`)
       for (const behaviour of step.acceptance) {
         lines.push(`  [${behaviour.id}] ${behaviour.description}`)
-        lines.push(`      ${behaviour.kind}${behaviour.alreadyHolds ? ' (holds already)' : ''}; actor ${behaviour.actor}; ${behaviour.command === undefined ? `route ${behaviour.route}` : `command ${behaviour.command}`}${behaviour.given.length ? `; given ${behaviour.given.join(', ')}` : ''}; expect ${describeExpectation(behaviour)}`)
+        lines.push(`      ${behaviour.kind}${behaviour.alreadyHolds ? ' (holds already)' : ''}; actor ${behaviour.actor}; ${behaviour.command === undefined ? `route ${behaviour.route}` : `command ${behaviour.command}`}${behaviourSetup(behaviour).length ? `; given ${behaviourSetup(behaviour).join(', ')}` : ''}; expect ${describeExpectation(behaviour)}`)
       }
       if (step.kind === 'tests') {
         if (step.acceptance.some((behaviour) => behaviour.route !== undefined)) {
