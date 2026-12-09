@@ -87,7 +87,7 @@ describe('the unique sets a seeded model is written with', () => {
       const post = input.models.find((model: { id: string }) => model.id === 'model.post')
       post.columns.push(
         { id: 'column.post.headline', name: 'headline', change: { kind: 'rename', from: 'title' }, type: 'string', nullable: false, unique: false, index: false },
-        { id: 'column.post.code', name: 'code', change: { kind: 'drop' }, type: 'string', nullable: true, unique: false, index: false },
+        { id: 'column.post.code', name: 'code', change: { kind: 'drop', reason: 'codes are retired' }, type: 'string', nullable: true, unique: false, index: false },
         { id: 'column.post.slug', name: 'slug', change: { kind: 'alter' }, type: 'string', nullable: false, unique: false, index: false },
         { id: 'column.post.ref', name: 'ref', change: { kind: 'add' }, type: 'string', nullable: true, unique: true, index: false },
       )
