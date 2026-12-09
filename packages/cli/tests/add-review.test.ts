@@ -117,6 +117,14 @@ describe('guren add review', () => {
     expect((await addReview({ cwd: await createApp() })).duplicateGate).toBe(false)
   })
 
+  test('should give the evidence step a key made for the run, since the tests boot the app and .env is not committed', () => {
+    const workflow = reviewFileEntries().find((entry) => entry.path === '.github/workflows/change.yml')!.contents
+    const key = workflow.indexOf('run: echo "APP_KEY=base64:$(openssl rand -base64 32)" >> "$GITHUB_ENV"')
+
+    expect(key).toBeGreaterThan(0)
+    expect(key).toBeLessThan(workflow.indexOf('- name: Change evidence'))
+  })
+
   test('should check out the head with its history, and keep the summary and the record past a failed gate', async () => {
     const workflow = reviewFileEntries().find((entry) => entry.path === '.github/workflows/change.yml')!.contents
 

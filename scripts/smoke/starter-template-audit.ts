@@ -46,6 +46,11 @@ export async function auditBlueprintTemplates(root: string): Promise<void> {
       contents.includes('guren gate --deps'),
       `templates/${template}/.github/workflows/ci.yml is missing from the create-guren-app tarball (or lost its gate step).`,
     )
+    // The gate's tests boot the app, which reads APP_KEY; a scaffolded repository commits no .env.
+    assert(
+      contents.indexOf('APP_KEY=base64:$(openssl rand -base64 32)') !== -1 && contents.indexOf('APP_KEY=base64:') < contents.indexOf('guren gate --deps'),
+      `templates/${template}/.github/workflows/ci.yml must set APP_KEY before the gate step.`,
+    )
   }
 }
 

@@ -73,6 +73,11 @@ jobs:
             exit 0
           }
 
+      # The tests boot the app, which reads APP_KEY, and .env is not committed. The key
+      # made here exists only for this run and encrypts nothing that outlives it.
+      - name: Test key
+        run: echo "APP_KEY=base64:$(openssl rand -base64 32)" >> "$GITHUB_ENV"
+
       # Runs the gate as `bunx guren gate --deps` does and fails exactly when it does. Everything
       # else it could not establish is a hold in the evidence, never a failed build. Add --no-deps
       # if this runner cannot reach the npm registry.
