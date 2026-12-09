@@ -1,5 +1,5 @@
-import { readFileSync, writeFileSync, existsSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { readFileSync, writeFileSync, existsSync, readdirSync, statSync } from 'node:fs'
+import { join, resolve } from 'node:path'
 import { execSync } from 'node:child_process'
 
 const ROOT = resolve(import.meta.dir, '../..')
@@ -62,10 +62,25 @@ function measureBuildSize(): { blogSizeKb: number; webSizeKb: number } {
   const blogDist = resolve(ROOT, 'examples/blog/public/assets')
   const webDist = resolve(ROOT, 'web/public/assets')
 
+  // The Vite plugin writes `.br`/`.gz` copies beside the larger files; a copy
+  // whose original sits beside it is not more code shipped. Symlinks are not
+  // followed, as `du` does not follow them.
+  function dirBytes(dir: string): number {
+    const entries = readdirSync(dir, { withFileTypes: true })
+    const files = new Set(entries.filter((entry) => entry.isFile()).map((entry) => entry.name))
+    let bytes = 0
+    for (const entry of entries) {
+      if (entry.isDirectory()) bytes += dirBytes(join(dir, entry.name))
+      if (!entry.isFile()) continue
+      const original = entry.name.replace(/\.(br|gz)$/, '')
+      if (original !== entry.name && files.has(original)) continue
+      bytes += statSync(join(dir, entry.name)).size
+    }
+    return bytes
+  }
+
   function dirSizeKb(dir: string): number {
-    if (!existsSync(dir)) return 0
-    const output = execSync(`du -sk "${dir}"`, { encoding: 'utf-8' })
-    return parseInt(output.split('\t')[0], 10)
+    return existsSync(dir) ? Math.ceil(dirBytes(dir) / 1024) : 0
   }
 
   return {
