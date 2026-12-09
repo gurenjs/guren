@@ -884,10 +884,13 @@ or MySQL first.
    was not tried~~ **narrowed afterwards (Appendix B):** a fresh app in
    us-east-2 with its own connected Git connection started no deployment
    from two pushes either, while a deployment of the same branch requested by
-   Git ref through the API built the pushed commit. The Region is not the
-   cause, and Amplify can read the repository through the GitHub App; what
-   fails is a push turning into a deployment, which only the service's side
-   can show. The guide keeps describing the two CLI paths only.
+   Git ref through the API built the pushed commit. An app created in the
+   console behaved the same, and so did both apps after the GitHub App was
+   uninstalled and installed again. The Region, the CLI and the App
+   installation are not the cause, and Amplify can read the repository
+   through the GitHub App; what fails is a push turning into a deployment,
+   which only the service's side can show. The guide keeps describing the two
+   CLI paths only.
 
 ## Appendix A: Spike results (PR 1)
 
@@ -1026,6 +1029,8 @@ repository, to tell the Region apart from the rest:
 | Environment branches | set by `create --git <url> --git-branch main`: production tracks `main` with deploy on push enabled |
 | Pushes to `main` | two (the generated `amplify.jsonc`, then an `index.html` change): no deployment in the 10 and 6 minutes watched, and no check run or commit status on either commit |
 | `CreateDeployment` with `SourceConfig.GitSource.GitRef` `main` (an API field the CLI does not expose) | built and deployed the second pushed commit in about 8 s |
+| App created in the console (same repository, after the CLI app was deleted) | the deployment the console starts on creation built `main`. Its environment read back the same as the CLI app's (production on `main`, deploy on push enabled). A push to `main`: no deployment in 10 minutes, no check run. The console could not create its own service role (the permission set lacks `iam:GetRoleTemplateVersion`), so it was given one made beforehand with a trust policy like the one the CLI writes |
+| GitHub App uninstalled and installed again, with only this repository selected | a push to the console app's `main`, and a push after a second console app was created on the same repository: no deployment in 10 minutes each, no check run. The second app's creation deployment built `main` |
 
 ### Request identity and hosts (Open Question 5)
 
