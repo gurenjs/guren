@@ -66,6 +66,7 @@ import {
 import { scaffoldRoutesFile } from './plan/scaffold-controller'
 import { emitPlanTests, planTestsFilePath, type PlanTestsOutput } from './plan/scaffold-tests'
 import type { Plan, PlanDraft, PlanEnv, PlanProvider } from './plan/schema'
+import { readModelCreateOptions } from './plan/model-create-options'
 import { seedModelFacts } from './plan/seed-attributes'
 import { planSlug, readPlanState } from './plan/state'
 import { composeScreensFixture, PROTOTYPE_UNWRITTEN_FILE, PROTOTYPE_UNWRITTEN_SOURCE, readRouteManifest, screensDataTypeFile, screensDataTypeName } from './plan/screens-fixture'
@@ -405,7 +406,7 @@ async function planScaffoldTests(
     modelFiles: await rootModelFiles(root, new ParseCache()),
     sideEffectFiles: await rootSideEffectFiles(root),
     ...(consoleEntry === undefined ? {} : { consoleEntry }),
-    ...(seeds ? { seedModels: seedModelFacts(plan, await readPlanTables(root)) } : {}),
+    ...(seeds ? { seedModels: seedModelFacts(plan, await readPlanTables(root), await readModelCreateOptions(root, new ParseCache())) } : {}),
   })
   refusals.push(...output.refusals)
   if (await pathExists(resolve(root, output.file.path))) refusals.push(`${output.file.path} already exists.`)

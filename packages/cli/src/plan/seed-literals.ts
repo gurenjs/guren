@@ -29,7 +29,7 @@ const DATE_DEFAULT: Record<SchemaDialect, Record<string, SeedLiteral>> = {
 /** The literal a schema column takes; `undefined` where the builder, its options or its mode cannot be read. */
 export function schemaColumnLiteral(dialect: SchemaDialect, column: SchemaColumn): SeedLiteral | undefined {
   const builder = column.builder ?? column.type
-  if (builder === undefined || column.opaqueBuilder || column.opaqueOptions || column.type?.endsWith('[]')) return undefined
+  if (builder === undefined || column.opaqueBuilder || column.opaqueOptions || column.narrowed || column.type?.endsWith('[]')) return undefined
   const mode = column.mode
   if (dialect === 'sqlite') {
     if (builder === 'integer' || builder === 'int') {

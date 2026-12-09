@@ -458,7 +458,7 @@ describe('plan:scaffold on a tests step', () => {
     expect(report.created).toEqual([TEST_FILE])
     const contents = await readFile(join(dir, TEST_FILE), 'utf8')
     expect(contents).toContain("const post = await Post.forceCreate({ title: 'First', body: unwritten('seed post.body: the seed gives Post.body no value, and an insert needs one') })")
-    expect(contents).toContain("const note = await Comment.forceCreate({ body: 'Hello', createdAt: new Date('2099-03-01T00:00:00.000Z'), postId: post.id })")
+    expect(contents).toContain("await Comment.forceCreate({ body: 'Hello', createdAt: new Date('2099-03-01T00:00:00.000Z'), postId: post.id })")
     const files = [TEST_FILE, 'src/app.ts', 'routes/web.ts', 'db/schema.ts', 'app/Models/Comment.ts', 'app/Models/Post.ts'].map((file) => join(dir, file))
     const options = templateCompilerOptions({
       '@/*': [join(dir, '*')],

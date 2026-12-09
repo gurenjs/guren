@@ -136,7 +136,7 @@ export const tags = pgTable('tags', {
 
     expect(state.tables).toEqual([
       { identifier: 'posts', tableName: 'posts', module: null, columns: ['id', 'title'], required: ['title'], dialect: 'pg', literals: { id: 'number' } },
-      { identifier: 'tags', tableName: 'tags', module: null, columns: ['tenantId', 'code', 'label'], required: ['tenantId', 'code'], dialect: 'pg', literals: { tenantId: 'number', code: 'number' } },
+      { identifier: 'tags', tableName: 'tags', module: null, columns: ['tenantId', 'code', 'label'], required: ['tenantId', 'code'], dialect: 'pg', literals: { tenantId: 'number', code: 'number' }, nullable: ['label'] },
     ])
   })
 
@@ -158,7 +158,7 @@ export const items = sqliteTable('items', {
 
   test('should read the literal each column takes from its builder and mode, and none where either does not read', async () => {
     await writeWorkspaceFiles(cwd, {
-      'db/schema.ts': `import { pgTable, bigint, boolean, date, integer, jsonb, numeric, text, timestamp } from 'drizzle-orm/pg-core'
+      'db/schema.ts': `import { pgTable, bigint, boolean, date, integer, jsonb, numeric, text, timestamp, varchar } from 'drizzle-orm/pg-core'
 
 const opts = { mode: 'string' as const }
 
@@ -174,6 +174,9 @@ export const events = pgTable('events', {
   data: jsonb('data'),
   hidden: timestamp('hidden', opts),
   note: text('note'),
+  status: varchar('status', { enum: ['draft', 'published'] }),
+  kind: text('kind').$type<'a' | 'b'>(),
+  stamp: timestamp('stamp', { ['mode']: 'string' }),
 })
 `,
     })
@@ -186,6 +189,8 @@ export const events = pgTable('events', {
     }])
     expect(Object.keys((state.tables as Array<{ literals: object }>)[0]!.literals)).not.toContain('big')
     expect(Object.keys((state.tables as Array<{ literals: object }>)[0]!.literals)).not.toContain('hidden')
+    // An enum, a $type<…>() or a computed option key may narrow the type a value is written as.
+    for (const name of ['status', 'kind', 'stamp']) expect(Object.keys((state.tables as Array<{ literals: object }>)[0]!.literals)).not.toContain(name)
   })
 
   test("should tag a module's table with the module that declares it", async () => {

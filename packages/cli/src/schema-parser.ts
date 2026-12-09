@@ -335,6 +335,8 @@ export interface SchemaColumn {
   mode?: string
   /** The drizzle export the builder is imported as under `{ insertValues: true }`, where it differs from `type` (`serial as autoId`). */
   builder?: string
+  /** Set under `{ insertValues: true }` when `.$type<…>()`, an `enum` option or a computed option key may narrow what a value is written as. */
+  narrowed?: true
 }
 
 /** What a reader asks of `parseSchemaTables()` beyond the columns every caller compares. */
@@ -477,6 +479,10 @@ function stringOption(builder: CallExpression | undefined, option: string): stri
   return value.type === 'StringLiteral' ? value.value : null
 }
 
+function narrowsOptions(builder: CallExpression | undefined): boolean {
+  return firstObjectArgument(builder)?.properties.some((property) => property.type !== 'SpreadElement' && (property.computed || memberKeyName(property) === 'enum')) ?? false
+}
+
 function booleanOption(builder: CallExpression | undefined, option: string): boolean | undefined {
   const options = firstObjectArgument(builder)
   if (!options) return undefined
@@ -552,6 +558,8 @@ function columnsFromObject(columnsArg: ObjectExpression, source: string, imports
     const columnDefault = extractDefault(methods, source, imports)
     const mode = options.insertValues ? stringOption(builder, 'mode') : undefined
     const canonical = builder ? drizzleName(builder.callee, imports) : undefined
+    // `.$type<…>()`, an `enum` option or a computed key narrows or hides the type a value is written as.
+    const narrowed = options.insertValues === true && (methods.has('$type') || narrowsOptions(builder))
     const runtimeDefault = (methods.get('$defaultFn') ?? methods.get('$default'))?.arguments[0]
 
     columns.push({
@@ -564,6 +572,7 @@ function columnsFromObject(columnsArg: ObjectExpression, source: string, imports
       withTimezone: booleanOption(builder, 'withTimezone'),
       ...(hasOpaqueOptions(builder) || mode === null ? { opaqueOptions: true as const } : {}),
       ...(typeof mode === 'string' ? { mode } : {}),
+      ...(narrowed ? { narrowed: true as const } : {}),
       unique: methods.has('unique'),
       ...(columnDefault ? { default: columnDefault } : {}),
       ...(runtimeDefault ? { runtimeDefault: nodeText(source, runtimeDefault) } : {}),

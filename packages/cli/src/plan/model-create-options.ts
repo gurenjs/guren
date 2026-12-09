@@ -1,0 +1,38 @@
+/**
+ * How a root model's `defineModel()` options reshape its create payload (`optionalOnCreate`,
+ * `requireOnCreate`), which the tests scaffold writes a seeded row's `forceCreate()` against
+ * (RFC 0048 §3). A base other than `AuthenticatableModel` may require fields of its own.
+ */
+
+import { discoverModelClasses, findDefineModelOption, findStaticClassProperty, stringArrayEntries } from '../model-parser'
+import type { ParseCache } from '../parse-cache'
+
+/** A model's create options, or why they do not read. */
+export type ModelCreateOptions = { optional: string[]; require: string[] } | { unreadable: string }
+
+const KNOWN_BASES = new Set(['AuthenticatableModel'])
+
+/** Each root model's create options, by class name. */
+export async function readModelCreateOptions(cwd: string, cache: ParseCache): Promise<Record<string, ModelCreateOptions>> {
+  const options: Record<string, ModelCreateOptions> = {}
+  for (const model of await discoverModelClasses(cwd, cache)) {
+    if (model.module !== null) continue
+    const decl = model.classDecl
+    if (decl === null) {
+      options[model.className] = { unreadable: `${model.className}'s class does not read` }
+      continue
+    }
+    const list = (name: string): string[] | undefined => {
+      if (findStaticClassProperty(decl, name)) return undefined
+      const property = findDefineModelOption(decl, name)
+      return property === null ? [] : stringArrayEntries(property.value)
+    }
+    const base = findDefineModelOption(decl, 'base')?.value
+    const optional = list('optionalOnCreate')
+    const require = list('requireOnCreate')
+    if (base !== undefined && !(base.type === 'Identifier' && KNOWN_BASES.has(base.name))) options[model.className] = { unreadable: `${model.className}'s base may require fields of its own` }
+    else if (optional === undefined || require === undefined) options[model.className] = { unreadable: `${model.className}'s optionalOnCreate or requireOnCreate does not read` }
+    else options[model.className] = { optional, require }
+  }
+  return options
+}

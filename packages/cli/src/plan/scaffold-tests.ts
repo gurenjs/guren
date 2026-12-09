@@ -87,6 +87,15 @@ const FILE_NAMES: ReadonlySet<string> = new Set([
   'actor', 'response', 'body', 'kernel', 'result', 'http', 'events', 'queue', 'notifications',
 ])
 
+/** Globals the file reads (`new Date()`, `Object.keys()`), and names a module cannot bind, which a variable must not take. */
+const GLOBAL_NAMES: ReadonlySet<string> = new Set(['Date', 'Object', 'Error', 'String', 'Number', 'JSON', 'Promise', 'console', 'import', 'eval', 'arguments', 'undefined', 'NaN', 'Infinity'])
+
+/** A seeded row's variable, and what its model's insert was written from; no facts for a row left to `given()`. */
+interface SeededRow {
+  variable: string
+  facts?: SeedModelFacts
+}
+
 /** The `TestApp` fake an expected side effect is asserted on (RFC 0044 §4), and its assertions by what the plan expects. */
 const FAKES: Partial<Record<PlanSideEffect['kind'], { binding: string; member: string; happens: string; times: string; never: string }>> = {
   event: { binding: 'events', member: 'fakeEvents', happens: 'assertDispatched', times: 'assertDispatchedTimes', never: 'assertNotDispatched' },
@@ -253,7 +262,7 @@ class TestsEmitter {
     /** Whether the task writing these tests generates the command, after its `tests` step (RFC 0046 §3). */
     private readonly generatesHere: (command: string) => boolean,
   ) {
-    this.taken = new Set([...FILE_NAMES, ...plan.models.map((model) => model.name)])
+    this.taken = new Set([...FILE_NAMES, ...GLOBAL_NAMES, ...plan.models.map((model) => model.name), ...plan.sideEffects.map((effect) => effect.name)])
     this.holding = alreadyHoldingIds(plan)
   }
 
@@ -305,8 +314,8 @@ class TestsEmitter {
   }
 
   /** A variable for a seeded row: its `as` where that is free, else the first free `<as>Row`, `<as>Row2`, … */
-  private seedVariable(as: string, used: ReadonlyMap<string, string>): string {
-    const free = (name: string): boolean => isBindingName(name) && !this.taken.has(name) && ![...used.values()].includes(name)
+  private seedVariable(as: string, used: ReadonlyMap<string, SeededRow>): string {
+    const free = (name: string): boolean => isBindingName(name) && !this.taken.has(name) && ![...used.values()].some((row) => row.variable === name)
     if (free(as)) return as
     for (let n = 1; ; n += 1) {
       const name = `${as}Row${n === 1 ? '' : n}`
@@ -315,36 +324,47 @@ class TestsEmitter {
   }
 
   /** A seeded value as the literal its attribute takes, a `Date` from a time's text; `undefined` when the value is no such literal or the type did not read. */
-  private seedLiteral(kind: SeedLiteral | undefined, value: unknown): string | undefined {
-    if (value === null || kind === 'json') return literal(value)
+  private seedLiteral(kind: SeedLiteral | undefined, nullable: boolean, value: unknown): string | undefined {
+    if (value === null) return nullable ? 'null' : undefined
+    if (kind === 'json') return literal(value)
     if (kind === 'Date') return typeof value === 'string' && !Number.isNaN(Date.parse(value)) ? `new Date(${quoteString(value)})` : undefined
     return kind !== undefined && typeof value === kind ? literal(value) : undefined
   }
 
   /**
-   * Each seeded row as a `forceCreate()` on its root model, in the listed order, bound to a variable
-   * (RFC 0048 §3); an attribute the insert needs and the seed leaves out is an `unwritten()` value. A
-   * row the test cannot write (no root model file yet, a name the file declares) is a `given()` call.
-   * Returns each row's variable by its `as`.
+   * Each seeded row as a `forceCreate()` on its root model, in the listed order (RFC 0048 §3), bound to a
+   * variable when a later row or the sign-in reads it; an attribute the insert needs and the seed leaves
+   * out, or a value it cannot write as its attribute's type, is an `unwritten()` value. A row the test
+   * cannot write (no root model file or readable table yet, an insert that returns no row) is a `given()`.
    */
-  private seedRows(behaviour: PlanAcceptance, lines: string[]): Map<string, string> {
-    const variables = new Map<string, string>()
-    for (const row of behaviour.seed ?? []) {
-      const variable = this.seedVariable(row.as, variables)
-      const written = this.seedInsert(behaviour, row, variables)
-      variables.set(row.as, variable)
-      lines.push(written === undefined ? this.given(seedRowText(row), { name: variable, type: 'Record<string, never>' }, true) : `    const ${variable} = await ${written}`)
+  private seedRows(behaviour: PlanAcceptance, actor: string | undefined, lines: string[]): Map<string, SeededRow> {
+    const seed = behaviour.seed ?? []
+    const read = new Map<string, Set<string>>()
+    for (const row of seed) for (const ref of row.refs ?? []) read.set(ref.row, (read.get(ref.row) ?? new Set()).add(ref.column ?? 'id'))
+    const rows = new Map<string, SeededRow>()
+    for (const row of seed) {
+      const bound = read.has(row.as) || row.as === actor
+      const variable = bound ? this.seedVariable(row.as, rows) : undefined
+      const insert = this.seedInsert(behaviour, row, rows, bound)
+      rows.set(row.as, { variable: variable ?? row.as, facts: insert?.facts })
+      if (insert === undefined) {
+        const columns = [...(read.get(row.as) ?? [])]
+        const type = columns.length === 0 ? 'object' : `{ ${columns.map((column) => `${quoteObjectKey(column)}: never`).join('; ')} }`
+        lines.push(this.given(seedRowText(row), variable === undefined ? undefined : { name: variable, type }, true))
+      } else lines.push(variable === undefined ? `    await ${insert.code}` : `    const ${variable} = await ${insert.code}`)
     }
-    return variables
+    return rows
   }
 
-  private seedInsert(behaviour: PlanAcceptance, row: PlanSeedRow, variables: ReadonlyMap<string, string>): string | undefined {
+  private seedInsert(behaviour: PlanAcceptance, row: PlanSeedRow, rows: ReadonlyMap<string, SeededRow>, bound: boolean): { code: string; facts: SeedModelFacts } | undefined {
     const model = this.plan.models.find((candidate) => candidate.id === row.model)
     if (model === undefined || model.module !== undefined || FILE_NAMES.has(model.name)) return undefined
     const file = this.app.modelFiles[model.name]
     const facts = this.app.seedModels?.[model.id]
-    if (file === undefined || facts === undefined || (row.refs ?? []).some((ref) => !variables.has(ref.row))) return undefined
+    // An insert that returns no row (MySQL has no RETURNING) gives a later row or the sign-in nothing to read.
+    if (file === undefined || facts === undefined || (bound && !facts.returnsRow) || (row.refs ?? []).some((ref) => !rows.has(ref.row))) return undefined
     this.models.set(model.name, file)
+    const nullable = new Set(facts.nullable)
     const entries: string[] = []
     const leave = (name: string, reason: string): void => {
       const detail = `seed ${row.as}.${name}`
@@ -355,16 +375,31 @@ class TestsEmitter {
     }
     for (const value of row.values ?? []) {
       const kind = facts.literals[value.name]
-      const written = this.seedLiteral(kind, parseJson(value.json))
+      const written = this.seedLiteral(kind, nullable.has(value.name), parseJson(value.json))
       if (written !== undefined) entries.push(`${quoteObjectKey(value.name)}: ${written}`)
+      else if (value.json.trim() === 'null') leave(value.name, `${model.name}.${value.name} is not known to take null`)
       else leave(value.name, kind === undefined ? `the type ${model.name}.${value.name} reads back as did not read, so ${value.json} is not written` : `${value.json} is no literal of the ${kind} ${model.name}.${value.name} reads back as`)
     }
-    for (const ref of row.refs ?? []) entries.push(`${quoteObjectKey(ref.name)}: ${variables.get(ref.row)}${memberAccess(ref.column ?? 'id')}`)
+    for (const ref of row.refs ?? []) {
+      const target = rows.get(ref.row)!
+      const column = ref.column ?? 'id'
+      const expression = `${target.variable}${memberAccess(column)}`
+      // A row left to given() types what it is read for as never, which fits any attribute.
+      if (target.facts === undefined) {
+        entries.push(`${quoteObjectKey(ref.name)}: ${expression}`)
+        continue
+      }
+      const from = target.facts.literals[column]
+      const to = facts.literals[ref.name]
+      if (from === undefined || to === undefined || from !== to) leave(ref.name, `${ref.row}.${column} is not known to read back as the type ${model.name}.${ref.name} takes`)
+      else if (target.facts.nullable.includes(column) && !nullable.has(ref.name)) leave(ref.name, `${ref.row}.${column} may be null, and ${model.name}.${ref.name} is not known to take null`)
+      else entries.push(`${quoteObjectKey(ref.name)}: ${expression}`)
+    }
     const set = new Set([...(row.values ?? []).map((value) => value.name), ...(row.refs ?? []).map((ref) => ref.name)])
     for (const name of facts.required) {
       if (!set.has(name)) leave(name, `the seed gives ${model.name}.${name} no value, and an insert needs one`)
     }
-    return `${model.name}.forceCreate(${entries.length === 0 ? '{}' : `{ ${entries.join(', ')} }`})`
+    return { code: `${model.name}.forceCreate(${entries.length === 0 ? '{}' : `{ ${entries.join(', ')} }`})`, facts }
   }
 
   /** Whether a `has` row was written, which a route that does not exist yet cannot satisfy. */
@@ -448,7 +483,7 @@ class TestsEmitter {
     }
     const lines: string[] = []
     for (const setup of behaviour.given) lines.push(this.given(setup))
-    this.seedRows(behaviour, lines)
+    this.seedRows(behaviour, undefined, lines)
     const reason = read.module !== undefined
       ? `it is written into the module ${read.module}, whose kernel a root test does not import`
       : !this.generatesHere(behaviour.command)
@@ -498,12 +533,12 @@ class TestsEmitter {
 
     this.usesClient = true
     for (const setup of behaviour.given) lines.push(this.given(setup))
-    const rows = this.seedRows(behaviour, lines)
+    const rows = this.seedRows(behaviour, behaviour.actor === 'guest' ? undefined : behaviour.actor, lines)
     // A seeded row named as the actor signs in as that row, and a guest as nobody (RFC 0048 §1).
-    const seededActor = behaviour.actor === 'guest' ? undefined : rows.get(behaviour.actor)
+    const seededActor = behaviour.actor === 'guest' ? undefined : rows.get(behaviour.actor)?.variable
     const user = seededActor ?? (behaviour.actor !== 'guest' && this.needsUser(behaviour, route) ? 'actor' : '')
     if (user === 'actor' && seededActor === undefined) lines.push(this.given(`the actor: ${behaviour.actor}`, { name: 'actor', type: 'object' }))
-    const path = new RequestPath(new Set([...this.taken, ...rows.values()]))
+    const path = new RequestPath(new Set([...this.taken, ...[...rows.values()].map((row) => row.variable)]))
     const safe = route.method === 'GET'
     const url = path.request(route.path, safe ? queryString(behaviour.input) : '')
     for (const param of path.params) lines.push(this.given(`the :${param.label} parameter`, { name: param.variable, type: 'number | string' }))

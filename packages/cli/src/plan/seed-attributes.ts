@@ -6,13 +6,14 @@
  */
 
 import { isAutoIncrementPrimaryKey } from '../schema-columns'
-import { findTable, isUnreadable, type PlanAppState } from './app-state'
+import { findTable, isUnreadable, type PlanAppState, type PlanAppTable } from './app-state'
+import type { SchemaDialect } from '../schema-parser'
 import type { PlanColumn, PlanDraft, PlanModel } from './schema'
 import { planColumnLiteral, type SeedLiteral } from './seed-literals'
 
 /** A plan model's attributes as the plan leaves them: its columns, the table's other columns under their planned names, and the ones an insert needs. */
 export type SeedAttributes =
-  | { known: Set<string>; required: string[]; opaque: boolean; planned: PlanColumn[]; literals: Record<string, SeedLiteral> }
+  | { known: Set<string>; required: string[]; opaque: boolean; planned: PlanColumn[]; literals: Record<string, SeedLiteral>; nullable: string[]; dialect?: SchemaDialect }
   | { unreadable: string }
   | { missing: string }
 
@@ -35,12 +36,15 @@ export function seedAttributes(model: PlanModel, tables: PlanAppState['tables'])
       opaque: false,
       planned,
       literals: Object.fromEntries(plannedLiterals(planned)),
+      nullable: planned.filter((column) => column.nullable).map((column) => column.name),
+      ...(dialect === undefined ? {} : { dialect }),
     }
   }
   const lookup = model.tableRenamedFrom ?? model.table
   if (isUnreadable(tables)) return { unreadable: tables.unreadable }
-  // A rename an implementation already applied leaves the table under its new name.
-  const table = findTable(tables, lookup, null) ?? (model.tableRenamedFrom === undefined ? undefined : findTable(tables, model.table, null))
+  // A rename an implementation already applied leaves the table under its new name; a SQL name wins over an unrelated export's identifier.
+  const named = (name: string): PlanAppTable | undefined => tables.find((candidate) => candidate.module === null && candidate.tableName === name) ?? findTable(tables, name, null)
+  const table = named(lookup) ?? (model.tableRenamedFrom === undefined ? undefined : named(model.table))
   if (table === undefined) return { missing: lookup }
   const gone = new Set(model.columns.flatMap((column) => column.change.kind === 'drop' ? [column.name] : column.change.kind === 'rename' ? [column.change.from] : []))
   const renamed = new Map(planned.flatMap((column) => column.change.kind === 'rename' ? [[column.change.from, column.name] as const] : []))
@@ -54,15 +58,23 @@ export function seedAttributes(model: PlanModel, tables: PlanAppState['tables'])
     // An altered key may be filled on insert (serial, identity), which the plan's column does not say.
     else if (column.change.kind === 'add' ? needs(column, 0) : !column.primaryKey) required.add(column.name)
   }
+  const changed = planned.filter((column) => column.change.kind === 'add' || column.change.kind === 'alter')
+  const changedLiterals = new Set(plannedLiterals(changed).map(([name]) => name))
   return {
     known: new Set([...planned.map((column) => column.name), ...table.columns.filter((name) => !gone.has(name))]),
     required: [...required],
     opaque: table.opaqueColumns === true,
     planned,
+    // An added or altered column takes the plan's type; any other keeps its builder, so its mode, as the table reads it, decides the literal.
     literals: Object.fromEntries([
       ...Object.entries(table.literals ?? {}).filter(([name]) => !dropped.has(name)).map(([name, literal]) => [renamed.get(name) ?? name, literal] as const),
-      ...plannedLiterals(planned.filter((column) => column.change.kind !== 'existing')),
-    ]),
+      ...plannedLiterals(changed),
+    ].filter(([name]) => !changed.some((column) => column.name === name) || changedLiterals.has(name))),
+    nullable: [
+      ...(table.nullable ?? []).filter((name) => !dropped.has(name)).map((name) => renamed.get(name) ?? name).filter((name) => !changed.some((column) => column.name === name)),
+      ...changed.filter((column) => column.nullable).map((column) => column.name),
+    ],
+    ...(table.dialect === undefined ? {} : { dialect: table.dialect }),
   }
 }
 
@@ -72,16 +84,29 @@ export interface SeedModelFacts {
   required: readonly string[]
   /** The literal each attribute whose type reads takes; a value of any other is left to write by hand. */
   literals: Readonly<Record<string, SeedLiteral>>
+  /** The attributes a seeded `null` may be written for. */
+  nullable: readonly string[]
+  /** Whether the insert returns the row, which a later row's reference or the sign-in reads; MySQL has no RETURNING, so `forceCreate()` gives the driver's result. */
+  returnsRow: boolean
 }
 
-/** The facts of each root model a seed names, by model id; a model whose attributes cannot be read is absent, and its rows are left to write by hand. */
-export function seedModelFacts(plan: PlanDraft, tables: PlanAppState['tables']): Record<string, SeedModelFacts> {
+/**
+ * The facts of each root model a seed names, by model id; a model whose attributes cannot be read is
+ * absent, and its rows are left to write by hand. An existing model's create options reshape what an
+ * insert needs; one whose options do not read, or that the reading has no entry for, is absent too.
+ */
+export function seedModelFacts(plan: PlanDraft, tables: PlanAppState['tables'], create: PlanAppState['modelCreate']): Record<string, SeedModelFacts> {
   const seeded = new Set(plan.tasks.flatMap((task) => task.acceptance.flatMap((behaviour) => (behaviour.seed ?? []).map((row) => row.model))))
   const facts: Record<string, SeedModelFacts> = {}
   for (const model of plan.models) {
     if (!seeded.has(model.id) || model.module !== undefined) continue
     const read = seedAttributes(model, tables)
-    if ('required' in read) facts[model.id] = { required: read.required, literals: read.literals }
+    if (!('required' in read)) continue
+    // The scaffold writes an added model with no create options; the model file an existing one has may carry them.
+    const options = model.change.kind === 'add' ? { optional: [], require: [] } : create?.[model.change.kind === 'rename' ? model.change.from : model.name]
+    if (options === undefined || 'unreadable' in options) continue
+    const required = [...new Set([...read.required.filter((name) => !options.optional.includes(name)), ...options.require])]
+    facts[model.id] = { required, literals: read.literals, nullable: read.nullable, returnsRow: read.dialect !== undefined && read.dialect !== 'mysql' }
   }
   return facts
 }

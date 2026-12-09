@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test'
 
 import { listPlanReferences } from '../src/plan/references'
 import { emitPlanTests, planMayPassNow, type PlanTestsApp } from '../src/plan/scaffold-tests'
+import { seedModelFacts, type SeedModelFacts } from '../src/plan/seed-attributes'
 import { PlanDraftSchema, type PlanDraft } from '../src/plan/schema'
 import { derivePlanTasks, listPlanSteps } from '../src/plan/tasks'
 import { validatePlan } from '../src/plan/validate'
@@ -350,10 +351,9 @@ describe('plan:rows-missing with a seed', () => {
 
 describe('the tests skeleton of a seeded behaviour', () => {
   const MODEL_FILES = { Comment: 'app/Models/Comment.ts', Post: 'app/Models/Post.ts' }
-  const FACTS = {
-    'model.post': { required: [], literals: { title: 'string' } },
-    'model.comment': { required: [], literals: { body: 'string', createdAt: 'Date' } },
-  } as const
+  const POST_FACTS: SeedModelFacts = { required: [], literals: { id: 'number', title: 'string', slug: 'string' }, nullable: [], returnsRow: true }
+  const COMMENT_FACTS: SeedModelFacts = { required: [], literals: { body: 'string', createdAt: 'Date', postId: 'number', note: 'string' }, nullable: ['note'], returnsRow: true }
+  const FACTS: Record<string, SeedModelFacts> = { 'model.post': POST_FACTS, 'model.comment': COMMENT_FACTS }
   const skeleton = (input: Record<string, unknown>, app: Partial<PlanTestsApp> = {}, id = 'AC-comments-1') => {
     const plan = parse(input)
     const derivation = derivePlanTasks(plan)
@@ -364,22 +364,24 @@ describe('the tests skeleton of a seeded behaviour', () => {
   test('should insert each seeded row through its model in the listed order, a reference read from the earlier row', () => {
     const contents = skeleton(document(7)).file.contents
     const post = contents.indexOf("const post = await Post.forceCreate({ title: 'First' })")
-    const note = contents.indexOf("const note = await Comment.forceCreate({ body: 'Hello', postId: post.id })")
+    const note = contents.indexOf("await Comment.forceCreate({ body: 'Hello', postId: post.id })")
     expect(post).toBeGreaterThan(-1)
     expect(note).toBeGreaterThan(post)
     expect(contents).toContain("import { Post } from '../../../app/Models/Post.js'")
     expect(contents).not.toContain('the model.post row')
+    // Nothing reads the comment row, so it is inserted without a variable.
+    expect(contents).not.toContain('const note =')
   })
 
   test('should write a time the model types as a Date as one, and other values as their JSON literal', () => {
     const note = { ...COMMENT, values: [value('body', '"A  [B]"'), value('createdAt', '"2099-03-01T00:00:00.000Z"')] }
     expect(skeleton(document(7, [POST, note])).file.contents).toContain(
-      "const note = await Comment.forceCreate({ body: 'A  [B]', createdAt: new Date('2099-03-01T00:00:00.000Z'), postId: post.id })",
+      "await Comment.forceCreate({ body: 'A  [B]', createdAt: new Date('2099-03-01T00:00:00.000Z'), postId: post.id })",
     )
   })
 
   test('should leave an attribute the insert needs and the seed leaves out to an unwritten() value', () => {
-    const output = skeleton(document(7), { seedModels: { ...FACTS, 'model.post': { required: ['title', 'slug'], literals: { title: 'string' } } } })
+    const output = skeleton(document(7), { seedModels: { ...FACTS, 'model.post': { ...POST_FACTS, required: ['title', 'slug'] } } })
     expect(output.file.contents).toContain("const post = await Post.forceCreate({ title: 'First', slug: unwritten('seed post.slug: the seed gives Post.slug no value, and an insert needs one') })")
     expect(output.file.contents).toContain('function unwritten(expectation: string): never {')
     expect(output.unwritten).toEqual([{ element: 'AC-comments-1', detail: 'seed post.slug', reason: 'the seed gives Post.slug no value, and an insert needs one' }])
@@ -388,28 +390,60 @@ describe('the tests skeleton of a seeded behaviour', () => {
   test('should sign in as the seeded row the actor names, and keep a given() for an actor no row names', () => {
     const contents = skeleton(document(7, [POST, COMMENT], (plan) => { plan.tasks[0].acceptance[0].actor = 'note' })).file.contents
     const signedIn = contents.slice(contents.indexOf('[AC-comments-1]'), contents.indexOf('\n  })', contents.indexOf('[AC-comments-1]')))
+    expect(signedIn).toContain("const note = await Comment.forceCreate({ body: 'Hello', postId: post.id })")
     expect(signedIn).toContain('await client(note)')
     expect(signedIn).not.toContain('the actor:')
     expect(skeleton(document(7)).file.contents).toContain("const actor = given<object>('the actor: user')")
   })
 
   test('should leave a value whose type did not read, or that is no literal of it, to an unwritten() value', () => {
-    const post = { ...POST, values: [value('title', '42'), value('subtitle', '"x"')] }
+    const post = { ...POST, values: [value('title', '42'), value('subtitle', '"x"'), value('slug', 'null')] }
     const output = skeleton(document(7, [post]))
-    expect(output.file.contents).toContain("const post = await Post.forceCreate({ title: unwritten('seed post.title: 42 is no literal of the string Post.title reads back as'), subtitle: unwritten('seed post.subtitle: the type Post.subtitle reads back as did not read, so \"x\" is not written') })")
-    expect(output.unwritten.map((entry) => entry.detail)).toEqual(['seed post.title', 'seed post.subtitle'])
+    expect(output.file.contents).toContain("await Post.forceCreate({ title: unwritten('seed post.title: 42 is no literal of the string Post.title reads back as'), subtitle: unwritten('seed post.subtitle: the type Post.subtitle reads back as did not read, so \"x\" is not written'), slug: unwritten('seed post.slug: Post.slug is not known to take null') })")
+    expect(output.unwritten.map((entry) => entry.detail)).toEqual(['seed post.title', 'seed post.subtitle', 'seed post.slug'])
+    const note = { ...COMMENT, values: [value('body', '"Hello"'), value('note', 'null')] }
+    expect(skeleton(document(7, [POST, note])).file.contents).toContain("await Comment.forceCreate({ body: 'Hello', note: null, postId: post.id })")
   })
 
   test('should give a row of a model whose attributes did not read to a given() call', () => {
-    const contents = skeleton(document(7), { seedModels: { 'model.comment': FACTS['model.comment'] } }).file.contents
-    expect(contents).toContain("const post = given<Record<string, never>>('the model.post row \"post\" with title = \"First\"')")
-    expect(contents).toContain("const note = await Comment.forceCreate({ body: 'Hello', postId: post.id })")
+    const contents = skeleton(document(7), { seedModels: { 'model.comment': COMMENT_FACTS } }).file.contents
+    expect(contents).toContain("const post = given<{ id: never }>('the model.post row \"post\" with title = \"First\"')")
+    expect(contents).toContain("await Comment.forceCreate({ body: 'Hello', postId: post.id })")
+  })
+
+  test('should give a row a later row or the sign-in reads to a given() call where the insert returns no row', () => {
+    const mysql = { 'model.post': { ...POST_FACTS, returnsRow: false }, 'model.comment': { ...COMMENT_FACTS, returnsRow: false } }
+    const contents = skeleton(document(7, [POST, COMMENT], (plan) => { plan.tasks[0].acceptance[0].actor = 'guest' }), { seedModels: mysql }).file.contents
+    expect(contents).toContain("const post = given<{ id: never }>('the model.post row \"post\" with title = \"First\"')")
+    expect(contents).toContain("await Comment.forceCreate({ body: 'Hello', postId: post.id })")
+  })
+
+  test('should leave a reference to a column of another type, or one that may be null, to an unwritten() value', () => {
+    const slug = { ...COMMENT, refs: [{ name: 'postId', row: 'post', column: 'slug' }] }
+    expect(skeleton(document(7, [POST, slug])).file.contents).toContain("postId: unwritten('seed note.postId: post.slug is not known to read back as the type Comment.postId takes')")
+    const nullable = { 'model.post': { ...POST_FACTS, nullable: ['id'] }, 'model.comment': COMMENT_FACTS }
+    expect(skeleton(document(7), { seedModels: nullable }).file.contents).toContain("postId: unwritten('seed note.postId: post.id may be null, and Comment.postId is not known to take null')")
+  })
+
+  test('should not name a row as a global or a side effect class the file reads', () => {
+    const contents = skeleton(document(7, [{ ...POST, as: 'Date' }, { ...COMMENT, refs: [{ name: 'postId', row: 'Date' }] }])).file.contents
+    expect(contents).toContain("const DateRow = await Post.forceCreate({ title: 'First' })")
+    expect(contents).toContain('postId: DateRow.id')
   })
 
   test('should give a row whose model the root lacks to a given() call, and rename a row named as the file names a variable', () => {
     const contents = skeleton(document(7, [{ ...POST, as: 'http' }, { ...COMMENT, refs: [{ name: 'postId', row: 'http' }] }]), { modelFiles: { Comment: 'app/Models/Comment.ts' } }).file.contents
-    expect(contents).toContain("const httpRow = given<Record<string, never>>('the model.post row \"http\" with title = \"First\"')")
-    expect(contents).toContain("const note = await Comment.forceCreate({ body: 'Hello', postId: httpRow.id })")
+    expect(contents).toContain("const httpRow = given<{ id: never }>('the model.post row \"http\" with title = \"First\"')")
+    expect(contents).toContain("await Comment.forceCreate({ body: 'Hello', postId: httpRow.id })")
+  })
+
+  test('should read what an insert needs through an existing model\'s create options, and no facts where they do not read', () => {
+    const plan = parse(document(7))
+    const tables = [{ identifier: 'posts', tableName: 'posts', module: null, columns: ['id', 'title', 'passwordHash'], required: ['title', 'passwordHash'], dialect: 'mysql' as const, literals: { id: 'number' as const, title: 'string' as const } }]
+    const facts = seedModelFacts(plan, tables, { Post: { optional: ['passwordHash'], require: ['password'] } })
+    expect(facts['model.post']).toEqual({ required: ['title', 'password'], literals: { id: 'number', title: 'string' }, nullable: [], returnsRow: false })
+    expect(seedModelFacts(plan, tables, { Post: { unreadable: "Post's base may require fields of its own" } })['model.post']).toBeUndefined()
+    expect(seedModelFacts(plan, tables, undefined)['model.post']).toBeUndefined()
   })
 
   test('should list a seeded behaviour on a route that answers already as one that may pass now, unless an insert is left unwritten', () => {
@@ -421,7 +455,7 @@ describe('the tests skeleton of a seeded behaviour', () => {
     const plan = parse(input)
     const derivation = derivePlanTasks(plan)
     expect(planMayPassNow(plan, derivation, ['Post', 'Comment'], FACTS).map((entry) => entry.id)).toContain('AC-comments-1')
-    const slug = { ...FACTS, 'model.post': { required: ['slug'], literals: { title: 'string' } } } as const
+    const slug = { ...FACTS, 'model.post': { ...POST_FACTS, required: ['slug'] } }
     expect(planMayPassNow(plan, derivation, ['Post', 'Comment'], slug).map((entry) => entry.id)).not.toContain('AC-comments-1')
   })
 })
