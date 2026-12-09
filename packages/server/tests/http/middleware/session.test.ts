@@ -94,6 +94,67 @@ describe('MemorySessionStore', () => {
   })
 })
 
+describe('MemorySessionStore sweep of abandoned sessions', () => {
+  const SEED = 4_000_000_000_000
+  const SWEEP_INTERVAL_MS = 60_000
+
+  class CountingStore extends MemorySessionStore {
+    get count(): number {
+      return this.entryCount
+    }
+  }
+
+  it('removes an expired entry nobody reads again on a write after the interval', async () => {
+    let clock = SEED
+    const store = new CountingStore(() => clock)
+
+    await store.write('abandoned', { user: 'Alice' }, 5)
+    clock = SEED + SWEEP_INTERVAL_MS
+    await store.write('fresh', { user: 'Bob' }, 3600)
+
+    expect(store.count).toBe(1)
+    expect(await store.read('fresh')).toEqual({ user: 'Bob' })
+  })
+
+  it('keeps a live entry through the sweep', async () => {
+    let clock = SEED
+    const store = new CountingStore(() => clock)
+
+    await store.write('live', { user: 'Alice' }, 3600)
+    await store.write('abandoned', { user: 'Carol' }, 5)
+    clock = SEED + SWEEP_INTERVAL_MS
+    await store.write('fresh', { user: 'Bob' }, 3600)
+
+    expect(store.count).toBe(2)
+    expect(await store.read('live')).toEqual({ user: 'Alice' })
+  })
+
+  it('does not walk the map on a write before the interval has passed', async () => {
+    let clock = SEED
+    const store = new CountingStore(() => clock)
+
+    await store.write('abandoned', { user: 'Alice' }, 5)
+    clock = SEED + SWEEP_INTERVAL_MS - 1
+    await store.write('fresh', { user: 'Bob' }, 3600)
+
+    expect(store.count).toBe(2)
+  })
+
+  it('sweeps from touch too, leaving the touched entry as touch alone would', async () => {
+    let clock = SEED
+    const store = new CountingStore(() => clock)
+
+    await store.write('live', { user: 'Alice' }, 3600)
+    await store.write('abandoned', { user: 'Carol' }, 5)
+    clock = SEED + SWEEP_INTERVAL_MS
+    await store.touch('live', 3600)
+
+    expect(store.count).toBe(1)
+    clock = SEED + 3600 * 1000 + 1
+    expect(await store.read('live')).toEqual({ user: 'Alice' })
+  })
+})
+
 describe('createSessionMiddleware', () => {
   function createTestApp(options?: Parameters<typeof createSessionMiddleware>[0]) {
     const app = new Hono()
