@@ -167,6 +167,47 @@ describe('MemoryApiTokenStore', () => {
   })
 })
 
+describe('MemoryApiTokenStore.deleteExpired', () => {
+  const SEED = 4_000_000_000_000
+
+  const token = (id: string, expiresAt: Date | null) => ({
+    id,
+    name: id,
+    hashedToken: `hash-${id}`,
+    userId: 1,
+    abilities: ['*'],
+    lastUsedAt: null,
+    expiresAt,
+    createdAt: new Date(SEED),
+  })
+
+  it('removes expired tokens and their hash entries, keeping live and non-expiring ones', async () => {
+    const store = new MemoryApiTokenStore()
+    await store.store(token('expired', new Date(SEED - 1)))
+    await store.store(token('live', new Date(SEED + 60_000)))
+    await store.store(token('forever', null))
+
+    const result = await store.deleteExpired(new Date(SEED))
+
+    expect(result).toBeUndefined()
+    expect(store.size).toBe(2)
+    expect(await store.findByHashedToken('hash-expired')).toBeNull()
+    expect(await store.findByHashedToken('hash-live')).not.toBeNull()
+    expect(await store.findByHashedToken('hash-forever')).not.toBeNull()
+    expect((await store.findByUserId(1)).map((t) => t.id).sort()).toEqual(['forever', 'live'])
+  })
+
+  it('lists expired tokens until it is called, then defaults to the current time', async () => {
+    const store = new MemoryApiTokenStore()
+    await store.store(token('expired', new Date(Date.now() - 60_000)))
+    await store.store(token('live', new Date(Date.now() + 3_600_000)))
+
+    expect((await store.findByUserId(1)).map((t) => t.id).sort()).toEqual(['expired', 'live'])
+    await store.deleteExpired()
+    expect((await store.findByUserId(1)).map((t) => t.id)).toEqual(['live'])
+  })
+})
+
 describe('createApiToken', () => {
   let store: MemoryApiTokenStore
 

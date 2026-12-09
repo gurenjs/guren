@@ -46,11 +46,39 @@ export interface EmailVerificationTokenStore {
 export class MemoryEmailVerificationStore implements EmailVerificationTokenStore {
   private tokens: Map<string, EmailVerificationToken> = new Map()
 
+  /** Least time between two passes over the map; a pass is O(entries). */
+  private static readonly SWEEP_INTERVAL_MS = 60_000
+
+  // The signed `exp` is floored to whole seconds from a clock read after
+  // `expiresAt` was stamped, so the claim can verify for about a second past
+  // `expiresAt`. A record is swept only once this much longer has passed.
+  private static readonly CLAIM_GRACE_MS = 60_000
+
+  private sweptAt: number
+
+  constructor(private readonly now: () => number = () => Date.now()) {
+    this.sweptAt = now()
+  }
+
+  // Swept from store() and replace() rather than a timer: a timer outlives a
+  // hot reload and can hold the process open, and only those two add entries.
+  private sweepIfDue(now: number): void {
+    if (now - this.sweptAt < MemoryEmailVerificationStore.SWEEP_INTERVAL_MS) return
+    this.sweptAt = now
+    for (const [id, record] of this.tokens) {
+      if (record.expiresAt.getTime() + MemoryEmailVerificationStore.CLAIM_GRACE_MS <= now) {
+        this.tokens.delete(id)
+      }
+    }
+  }
+
   async store(token: EmailVerificationToken): Promise<void> {
+    this.sweepIfDue(this.now())
     this.tokens.set(token.tokenId, token)
   }
 
   async replace(token: EmailVerificationToken): Promise<void> {
+    this.sweepIfDue(this.now())
     const email = token.email.toLowerCase()
     for (const [id, record] of this.tokens) {
       if (record.email.toLowerCase() === email) this.tokens.delete(id)
@@ -87,7 +115,7 @@ export class MemoryEmailVerificationStore implements EmailVerificationTokenStore
     this.tokens.clear()
   }
 
-  /** Count of stored tokens (useful for testing). */
+  /** Count of stored tokens, expired ones not yet swept included (useful for testing). */
   get size(): number {
     return this.tokens.size
   }

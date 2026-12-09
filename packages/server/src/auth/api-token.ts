@@ -96,6 +96,22 @@ export class MemoryApiTokenStore implements ApiTokenStore {
     }
   }
 
+  /**
+   * Delete tokens whose expiration has passed, as `DatabaseApiTokenStore`
+   * does; tokens with no expiry stay. `verifyApiToken` already rejects them.
+   * Expiry is `verifyApiToken`'s rule, so a token expiring exactly at `now`,
+   * or with an unparseable expiry, goes too.
+   */
+  async deleteExpired(now: Date = new Date()): Promise<void> {
+    const cutoff = now.getTime()
+    for (const [id, token] of this.tokens) {
+      if (isOptionalExpiryPast(token.expiresAt, cutoff)) {
+        this.byHash.delete(token.hashedToken)
+        this.tokens.delete(id)
+      }
+    }
+  }
+
   clear(): void {
     this.tokens.clear()
     this.byHash.clear()

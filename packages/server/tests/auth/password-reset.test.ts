@@ -368,3 +368,93 @@ describe('expiry is decided by the signed token, not the store record', () => {
     expect(store.records.has(expired.tokenId)).toBe(false)
   })
 })
+
+describe('MemoryPasswordResetStore sweep of abandoned tokens', () => {
+  const SEED = 4_000_000_000_000
+  const SWEEP_INTERVAL_MS = 60_000
+
+  class CountingStore extends MemoryPasswordResetStore {
+    get count(): number {
+      return this.entryCount
+    }
+  }
+
+  it('removes an expired token nobody looks up again on a store() after the interval', async () => {
+    let clock = SEED
+    const store = new CountingStore(() => clock)
+
+    await store.store('abandoned', 'alice@example.com', new Date(SEED + 5_000))
+    clock = SEED + SWEEP_INTERVAL_MS
+    await store.store('fresh', 'bob@example.com', new Date(clock + 3_600_000))
+
+    expect(store.count).toBe(1)
+    expect(await store.find('fresh')).not.toBeNull()
+  })
+
+  it('sweeps from replace() too and keeps a live token', async () => {
+    let clock = SEED
+    const store = new CountingStore(() => clock)
+
+    await store.replace('live', 'alice@example.com', new Date(SEED + 3_600_000))
+    await store.replace('abandoned', 'carol@example.com', new Date(SEED + 5_000))
+    clock = SEED + SWEEP_INTERVAL_MS
+    await store.replace('fresh', 'bob@example.com', new Date(clock + 3_600_000))
+
+    expect(store.count).toBe(2)
+    expect((await store.find('live'))?.email).toBe('alice@example.com')
+  })
+
+  it('does not walk the map before the interval has passed', async () => {
+    let clock = SEED
+    const store = new CountingStore(() => clock)
+
+    await store.store('abandoned', 'alice@example.com', new Date(SEED + 5_000))
+    clock = SEED + SWEEP_INTERVAL_MS - 1
+    await store.store('fresh', 'bob@example.com', new Date(clock + 3_600_000))
+
+    expect(store.count).toBe(2)
+  })
+
+  it('decides find() expiry by the same clock', async () => {
+    let clock = SEED
+    const store = new CountingStore(() => clock)
+
+    await store.store('token', 'alice@example.com', new Date(SEED + 5_000))
+    expect(await store.find('token')).not.toBeNull()
+    clock = SEED + 5_001
+    expect(await store.find('token')).toBeNull()
+  })
+})
+
+describe('password reset results across a sweep', () => {
+  const SWEEP_INTERVAL_MS = 60_000
+
+  let offset: number
+  let store: MemoryPasswordResetStore
+  let provider: UserProvider<MockUser>
+  const updatePassword = async () => {}
+
+  beforeEach(() => {
+    offset = 0
+    store = new MemoryPasswordResetStore(() => Date.now() + offset)
+    provider = createMockProvider([
+      createMockUser({ id: 7, email: 'live@example.com', password: 'old-password' }),
+    ])
+  })
+
+  it('verifies a live token and refuses an expired or unknown one once the sweep removed the expired record', async () => {
+    const live = await createPasswordResetToken('live@example.com', store)
+    const expired = await createPasswordResetToken('gone@example.com', store, { expiresIn: -2_000 })
+    offset = SWEEP_INTERVAL_MS
+    await createPasswordResetToken('other@example.com', store)
+
+    expect(await store.find(expired.tokenId)).toBeNull()
+    expect(await verifyPasswordResetToken(live.token, store)).toBe('live@example.com')
+    expect(await verifyPasswordResetToken(expired.token, store)).toBeNull()
+    expect(await verifyPasswordResetToken('not-a-token', store)).toBeNull()
+
+    expect(await completePasswordReset(expired.token, 'pw', store, provider, updatePassword)).toBeNull()
+    expect(await completePasswordReset('not-a-token', 'pw', store, provider, updatePassword)).toBeNull()
+    expect((await completePasswordReset(live.token, 'pw', store, provider, updatePassword))?.id).toBe(7)
+  })
+})
