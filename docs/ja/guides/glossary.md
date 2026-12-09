@@ -14,7 +14,7 @@ Guren のドキュメントによく出てくる言葉を、初めての人向�
 - **MVC**: Model / View / Controller に役割を分ける設計。Guren の基本構造です。
 - **Route（ルート）**: パスと HTTP メソッドを、処理（コントローラーや関数）に結びつける定義。
 - **Controller（コントローラー）**: リクエストを受け取り、モデルでデータを扱い、レスポンスを返すクラス。
-- **Model（モデル）**: DB テーブルと紐づくクラス。`static table` で Drizzle スキーマに接続します。
+- **Model（モデル）**: DB テーブルと紐づくクラス。`defineModel(table)` で Drizzle のテーブルから作ります。
 - **View（ビュー）**: `resources/js/pages/` に置く React ページ。`this.inertia()` で指定します。
 - **Middleware（ミドルウェア）**: リクエストの前後に挟む処理（認証、ログ、検証など）。
 - **Provider（プロバイダー）**: アプリ起動時に設定やサービスを登録する仕組み。
@@ -62,5 +62,6 @@ Guren のドキュメントによく出てくる言葉を、初めての人向�
 - **advisory**: 表示はされるものの、`--ci` や `guren gate` を失敗させない参考扱いの結果。
 
 ## まずはここから
-- [はじめの一歩](./first-steps.md)
-- [Getting Started](./getting-started.md)
+- [はじめる](./getting-started.md)
+- [ファーストステップ](./first-steps.md)
+- [Guren チュートリアル](../tutorials/00-overview.md)

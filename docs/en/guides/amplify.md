@@ -27,10 +27,9 @@ Some features need something Amplify hosting does not run:
 
 ```bash
 bunx guren plugin @guren/plugin-amplify
-bun add @guren/plugin-amplify
 ```
 
-The plugin registers `amplifyPlugin()` in `createApp()`, adds `.amplify` to `.gitignore`, scaffolds `src/amplify.ts`, and registers the `amplify:build` command. The entry boots the app once and serves it on the port Amplify assigns:
+The command installs the package, registers `amplifyPlugin()` in `createApp()`, adds `.amplify` to `.gitignore`, scaffolds `src/amplify.ts`, and registers the `amplify:build` command. The entry boots the app once and serves it on the port Amplify assigns:
 
 ```ts
 import app from './app.js'
@@ -126,10 +125,17 @@ Never set `GUREN_ALLOW_UNVERIFIED_PEER` on Amplify. With no peer address, the de
 
 ## Hosts and HTTPS
 
-Production host authorization in `config/http.ts` admits only `APP_URL`'s hostname and answers any other `Host` with 403 (`/health` is exempt). An environment also answers on any custom domain you add, and every deployment gets its own URL (`https://<deployment-id>--<app>.amplify.app`, shown by `aws amplifygen3 deployment get`). The CDN replaces a client's `X-Forwarded-Host` with the hostname it was reached on, so a hostname you have not listed answers 403. A deployment URL changes with every deployment, so leave it unlisted, and list each custom domain the app should serve explicitly:
+Production host authorization in `config/http.ts` admits only `APP_URL`'s hostname and answers any other `Host` with 403 (`/health` is exempt). An Amplify environment answers on more hostnames than that:
+
+- each custom domain you add;
+- one URL per deployment (`https://<deployment-id>--<app>.amplify.app`, shown by `aws amplifygen3 deployment get`), which changes with every deployment.
+
+The CDN replaces a client's `X-Forwarded-Host` with the hostname it was reached on, so an unlisted hostname answers 403. Leave deployment URLs unlisted, and add each custom domain the app should serve to the production branch of `config/http.ts`:
 
 ```ts
-: { allowedHosts: [`${new URL(env.APP_URL).hostname}:*`, 'www.example.com:*'], exclude }
+    : env.APP_URL
+      ? { allowedHosts: [`${new URL(env.APP_URL).hostname}:*`, 'www.example.com:*'], exclude }
+      : false,
 ```
 
 Do not add a wildcard such as `*.amplify.app`: it admits every other Amplify app. Give an OAuth provider one redirect URI per environment.

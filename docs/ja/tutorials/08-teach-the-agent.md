@@ -30,7 +30,7 @@ bunx guren guidelines -o .claude/rules/project-guidelines.md
 
 ファイルを開くと、モデルとそのリレーションシップ、バリデーター、ポリシー(`PostPolicy` も見つかっています)、`audit` が強制するセキュリティルール、新しい機能を追加する手順が並んでいます。どれもアプリを読んで得た内容なので、再生成すれば常に最新の状態になります。もう 1 つ言えるのは、**このファイルに載っていることは自分で書かなくてよい**ということです。自分で書くルールは、コードからは読み取れないことのために使います。
 
-`.claude/rules/` は、ハーネスがファイル名で管理するディレクトリです。`agent:sync` はフレームワークが同梱する 6 つのファイルを更新し、それ以外のファイルには触れません。`project-guidelines.md` と、これから書くファイルは読者のものです。
+`.claude/rules/` は、ハーネスがファイル名で管理するディレクトリです。`agent:sync` はフレームワークが同梱する 7 つのファイルを更新し、それ以外のファイルには触れません。`project-guidelines.md` と、これから書くファイルは読者のものです。
 
 ## 2. ルール
 
@@ -122,7 +122,7 @@ bunx guren agent:sync --dry-run
 
 出力には更新対象のファイルが並びます(ハーネスが最新なら何も出ません)。いま書いた 3 つのファイルは一度も出てきません。
 
-「Skipped 3 existing file(s): .claude/settings.json, .mcp.json, CLAUDE.md」と表示される 3 つのファイルは、それとは別のものです。これらは雛形が書き出したファイルで、読者が編集してよいものなので、sync はファイルが存在しないときにしか書き込みません。これがファイル名で持ち主を決めるルールです。sync が管理するのはフレームワークが同梱するファイル名だけで、`ownership.md`、`owned-resource`、`ownership-review` はそこに含まれません。
+代わりに、別の 3 つのファイルが「Skipped 3 existing file(s): .claude/settings.json, .mcp.json, CLAUDE.md」として表示されます。これらは雛形が書き出したファイルで、読者が編集してよいものなので、sync はファイルが存在しないときにしか書き込みません。これがファイル名で持ち主を決めるルールです。sync が管理するのはフレームワークが同梱するファイル名だけで、`ownership.md`、`owned-resource`、`ownership-review` はそこに含まれません。
 
 ハーネスには、まだ使っていない部品がもう 1 つあります。`.mcp.json` は、`bun run dev` がマウントする開発用の MCP エンドポイントをエージェントに教えるファイルです。これがあると、エージェントはシェルでコマンドを実行する代わりに、`guren_check`、`guren_get_context`、`guren_entity_context`、`guren_gate` をツールとして呼び出せます。`guren_make_feature` でジェネレーターを実行することもできます。
 
@@ -551,7 +551,7 @@ Only this rule states the convention.
 
 `agent:sync` は、書き込む予定のファイルを 2 種類に分けます。フレームワークが自分の名前で配布し、同期のたびに更新する管理対象のファイルと、存在しないときにだけ書く利用者のファイルです。
 
-ハーネスが最新なら、何も書き込みません。管理対象のファイル(`.claude/rules/` の 6 つのルール、`.claude/skills/` に配布されるスキルのディレクトリ、`.claude/agents/` の `code-review.md` と `test-writer.md`、`.claude/hooks/` の 2 つのフック)は、「already up to date」の 1 行にまとめて数えられます。フレームワークのテンプレートと内容が違う管理対象のファイルがあれば「Would write」に並び、置き換えるという警告が出ます。
+ハーネスが最新なら、何も書き込みません。管理対象のファイル(`.claude/rules/` の 7 つのルール、`.claude/skills/` に配布されるスキルのディレクトリ、`.claude/agents/` の `code-review.md` と `test-writer.md`、`.claude/hooks/` の 2 つのフック)は、「already up to date」の 1 行にまとめて数えられます。フレームワークのテンプレートと内容が違う管理対象のファイルがあれば「Would write」に並び、置き換えるという警告が出ます。
 
 `.claude/settings.json`、`.mcp.json`、`CLAUDE.md` はスキップされたと報告されます。一度書いたあとは読者のファイルだからです。
 

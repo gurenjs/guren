@@ -1,6 +1,6 @@
 # 本番運用ランブック
 
-GA（正式リリース）までに整えておきたい、最低限の運用基準をまとめます。
+本番のトラフィックを受ける前に整えておきたい、最低限の運用をまとめます。
 
 ## SLO 基準
 
@@ -81,7 +81,7 @@ minimumReleaseAgeExcludes = [
 
 インストール済みのパッケージに脆弱性情報があるかどうかは、`guren audit` を実行すると `bun audit` の結果として表示されます。指摘されたパッケージがどの直接の依存から入っていて、本番の install でも入るかどうかは、`guren deps:why <パッケージ名>` で確かめられます。どのルートから届くのか、サーバーとブラウザのどちらで動くのかは、`guren deps:exposure --package <パッケージ名>` で分かります。
 
-サーバーの入口（`src/main.ts`、`bin/serve.ts`）が起動時に読み込むファイル、たとえば `src/app.ts`、ルートのファイル、`config/`、ミドルウェアのファイルはどのルートでも動くので、そこで import しているパッケージはすべてのルートに届くものとして扱います。シーダー、コンソールコマンド、`resources/js/dev-entry.ts` は CLI か Vite の開発サーバーからしか動かないので、置き場所は `build` になります。ルートのファイルの中で組み立てるミドルウェア（`requireGuest({ … })`）はグラフ上で名前を持ちませんが、実際に動くコードはパッケージか起動時に読むファイルにあるので、これだけで結果が不完全にはなりません。ただし、コントローラーやモデルのファイルから export したミドルウェアは、そのファイルのルートにしか届かないものとして扱われます。
+サーバーが起動時に読み込むファイル（`src/app.ts`、ルートのファイル、`config/`、ミドルウェア）で import しているパッケージは、すべてのルートに届くものとして扱います。シーダー、コンソールコマンド、Vite の開発用の入口からしか import していないパッケージは、置き場所が `build` になります。
 
 `guren audit` は、脆弱性情報ごとに、影響する範囲に入るインストール済みの版と、それぞれに届くルートを表示します。内容は `deps:exposure` と同じ文書から読んでいます。`@guren` のパッケージを通してだけ入っている版には「reaches every route through @guren packages」と表示されます。どのルートから届くかを読み切れなかった版には「routes unknown」と表示され、レポートの最後の節に、どの読み取りが途中までだったかが出ます。範囲に入る版が見つからない脆弱性情報には、空のままにせず理由を表示します。`--json` では、`deps:*` の指摘ごとに `advisory`（GHSA と影響するすべての範囲）、`exposures`、一覧が空のときは `exposureReason` が付きます。
 
@@ -89,15 +89,7 @@ minimumReleaseAgeExcludes = [
 
 `bun audit` が見るのは npm のパッケージで、Bun 本体は対象外です。そこで `guren audit` は、アプリが動く Bun の版も確かめます。対象は、コマンドを実行している Bun、`package.json` の `engines.bun` と `packageManager`、アプリのルートにある Dockerfile の `oven/bun` のイメージです。それぞれを `oven-sh/bun` のリポジトリにある脆弱性情報と突き合わせます。`bun audit` が読むデータベースには、このリポジトリの情報が載っていないことがあるためです。あわせて、GitHub の脆弱性データベースで npm の `bun` に付いている情報とも突き合わせます。こちらには、リポジトリに無い情報が載っていたこともあります。範囲に入る版があれば、修正済みの版を添えた `deps:runtime:<GHSA>` の指摘になります。canary は、その次に出るリリースより前の版として扱います。版を 1 つに決めないイメージの指定（`oven/bun:1`）や、digest の付いていない指定は、作り直すたびに別の Bun になりうるので、`deps:runtime-unpinned` の警告になります。`guren deploy` が書くのは `oven/bun:<version>@sha256:…` の形です。脆弱性情報は `api.github.com` から読み、トークンなしでは 1 時間に 60 回までしか読めないので、CI では `GITHUB_TOKEN` を渡してください。どちらかが読めなかったときは、問題なしとはせず `deps:runtime-scan` を報告します。`guren deps:exposure` も、同じ版を「Bun runtime」の下に表示します。
 
-`guren audit` と `guren deps:exposure` は、どちらも最後に「What these results rest on without checking」という節を出します。結果が確かめないまま頼っているものの一覧で、その実行で実際に読んだものから組み立てるので、実行しなかった確認を済んだことにはしません。`--no-deps` で実行したときは、Bun 本体を確かめていないと書かれます。並ぶのは次のものです。
-
-- Bun 本体の脆弱性情報の出どころ（`oven-sh/bun` のリポジトリと GitHub の脆弱性データベース。片方しか読めなかったときはその片方）と、版を 1 つに決めない版の指定やイメージのタグ
-- アプリの import からは `@guren` のパッケージを通してしか届かず、どのルートにも結び付けていないパッケージの数
-- その実行で途中までしか読めなかった読み取り（どのファイルにも解決しない import、解決できなかったグラフの項目（関係と行き先つき）、列のルールが追えなかったレスポンスの値など）
-- `candidate` のままの直し方と、その理由
-- lockfile の integrity ハッシュ（確かめるのは install 時の Bun で、Guren は確かめません）
-
-`--json` では、同じ項目が `trustBoundary` に入ります。各項目には、どの読み取りや手順の話かを示す `from` と、`message` が付きます。
+`guren audit` と `guren deps:exposure` は、どちらも最後に「What these results rest on without checking」という節を出します。並ぶのは、Bun 本体の脆弱性情報の出どころ、その実行で途中までしか読めなかった読み取り、`candidate` のままの直し方、lockfile の integrity ハッシュ（確かめるのは install 時の Bun で、Guren は確かめません）です。`--json` では、同じ項目が `trustBoundary` に入り、各項目に `from`（どの読み取りや手順か）と `message` が付きます。
 
 ### 新しい脆弱性情報に気づく
 

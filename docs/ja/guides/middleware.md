@@ -50,7 +50,7 @@ export function registerWebRoutes(router: Router): void {
 
 ```ts
 import { Router, requireAuthenticated } from '@guren/core'
-import { requireAdmin } from '@/app/Http/middleware/admin'
+import { requireAdmin } from '@/app/Http/Middleware/admin'
 
 export function registerWebRoutes(baseRouter: Router): void {
   const router = baseRouter
@@ -170,7 +170,7 @@ app.use('*', createSessionMiddleware())
 
 セッションは `getSessionFromContext(ctx)` か `ctx.get('guren:session')` で取り出します。
 
-`store` には `SessionStore` そのものか、それを返す関数を渡します。関数はリクエストのたびに呼ばれるので、ランタイムのバインディング（Workers）や接続（Redis）が必要なストアを起動時に組み立てずに済みます。組み立てが重い場合は自分でメモ化してください。複数のストアを宣言して環境ごとに切り替えるには `SessionManager` を使います（[認証](./sessions.md#sessionmanager-でストアを選ぶ)を参照）。
+`store` には `SessionStore` そのものか、それを返す関数を渡します。関数はリクエストのたびに呼ばれるので、ランタイムのバインディング（Workers）や接続（Redis）が必要なストアを起動時に組み立てずに済みます。組み立てが重い場合は自分でメモ化してください。複数のストアを宣言して環境ごとに切り替えるには `SessionManager` を使います（[セッション](./sessions.md#sessionmanager-でストアを選ぶ)を参照）。
 
 ### 認証ガード
 
@@ -241,11 +241,11 @@ export const requireSubscription = defineMiddleware(async (ctx, next) => {
 })
 ```
 
-`app/Http/middleware/` に置いてエイリアスとして登録すれば、名前で使えます。
+`app/Http/Middleware/` に置いてエイリアスとして登録すれば、名前で使えます。
 
 ```ts
 import { Router } from '@guren/core'
-import { requireSubscription } from '@/app/Http/middleware/subscription'
+import { requireSubscription } from '@/app/Http/Middleware/subscription'
 
 const router = new Router().aliasMiddleware('subscribed', requireSubscription)
 

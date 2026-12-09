@@ -126,7 +126,21 @@ export default defineCacheConfig((env) => ({
 | `defineOAuthConfig` | `oauth` | `providers` and an optional `stateStore` |
 | `defineNavigation(entries)` | `navigation` | the layout's links (see [Navigation](./navigation.md)) |
 
-`createApp()` registers a `ConfigServiceProvider` ahead of your providers. In its `register()` it validates the env and binds every definition's manager; in its `boot()` it runs the definitions' boot work (the database connection) before any other provider boots. So a provider can resolve `cache` or `mail` in its own `register()`, and the order of the `config` array does not matter.
+`createApp()` registers a `ConfigServiceProvider` ahead of your providers, so the boot runs in this order:
+
+```mermaid
+flowchart LR
+  Env[".env and<br/>process.env"]
+  Validate["validate against<br/>config/env.ts"]
+  Bind["bind each<br/>definition's manager"]
+  Register["your providers<br/>register()"]
+  Connect["definitions boot<br/>(database connects)"]
+  Boot["your providers<br/>boot()"]
+
+  Env --> Validate --> Bind --> Register --> Connect --> Boot
+```
+
+A provider can therefore resolve `cache` or `mail` in its own `register()`, and the order of the `config` array does not matter.
 
 **A key is configured once.** If a definition and a provider both bind `cache`, the boot fails and names both, rather than one silently winning. When you move a service to a definition, delete its provider.
 
@@ -190,7 +204,9 @@ export const authModule = defineModule({
 })
 ```
 
-The app still has one container, so a module's definition binds the same app-wide key (`oauth` above) that a `createApp({ config })` entry would. `ConfigServiceProvider` binds the app's definitions first, then each module's in `createApp({ modules })` order. A key that the app and a module both define, or that two modules define, fails the boot and names both places. `guren check` reports that collision before you boot, and counts a module's `config` as wiring only while `createApp({ modules })` lists the module.
+The app still has one container, so a module's definition binds the same app-wide key (`oauth` above) that a `createApp({ config })` entry would. `ConfigServiceProvider` binds the app's definitions first, then each module's in `createApp({ modules })` order.
+
+A key that the app and a module both define, or that two modules define, fails the boot and names both places. `guren check` reports that collision before you boot. It counts a module's `config` as wired only while `createApp({ modules })` lists the module.
 
 ## The database connection
 

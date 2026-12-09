@@ -91,16 +91,11 @@ health.register(new CacheCheck(cache.store(), {
 }))
 ```
 
-An object written against the old `get` / `put` / `forget` shape no longer
-compiles against the constructor, and the check reports it unhealthy: the
-methods it calls are not there. `StorageCheck` takes a `StorageDriver` the same
-way, and its `put` must resolve the stored path.
-
 ### Storage Check
 
 Writes, reads back, and deletes one file on a `StorageDriver`. Pass the disk
 itself (`storage.disk()` from the `StorageManager`, or any driver you built),
-not the manager:
+not the manager. A driver you build must resolve the stored path from `put`:
 
 ```typescript
 import { StorageCheck } from '@guren/core'
@@ -255,7 +250,7 @@ const dbResult = await health.getCheck('database')
 
 ## HTTP Middleware
 
-Use the built-in middleware to expose a health endpoint:
+Use the built-in middleware to expose a health endpoint. The scaffold's routes file (`routes/web.ts`, or `routes/api.ts` in an API-only app) already answers `/health` with a fixed `{ status: 'ok' }`; replace that route with `health.middleware()`:
 
 ```typescript
 import { createHealthManager } from '@guren/core'
@@ -320,7 +315,7 @@ router.get('/health/simple', health.middleware({ detailed: false }))
 
 ### Run Health Checks
 
-Execute health checks from the command line:
+Execute health checks from the command line. The command loads the manager that `app/health.ts` exports (or `src/health.ts`, then `config/health.ts`) as `health`, `healthManager` or its default export, like the one in the [Integration Example](#integration-example). `--health <path>` names another file:
 
 ```bash
 # Run all health checks

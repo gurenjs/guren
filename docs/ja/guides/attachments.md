@@ -32,6 +32,7 @@ async store() {
 
 ## セットアップ
 
+> [!TIP]
 > この節の作業は、`bunx guren add attachments` を実行すればすべて自動で済みます。使っているダイアレクトに合わせて `db/schema.ts` にテーブルを追加し、`config/attachments.ts` を書き出し、`AttachmentsProvider` を組み込み、[`attachments:prune`](#孤児の掃除-attachmentsprune) コマンドを登録します(StorageProvider がないアプリには storage ブループリントも導入します)。以下は、同じことを手作業で行う手順です。
 
 ### 1. `attachments` テーブルを追加する
@@ -122,9 +123,13 @@ import { attachments } from '@/db/schema'
 export const { Attachment, engine: attachmentEngine } = configureAttachments({
   table: attachments,
   storage: (container) => container.make('storage'),
-  disk: 'media',            // 新規アタッチメントのデフォルトディスク
+  disk: 'local',                                 // 新規アタッチメントのデフォルトディスク
+  disks: { local: 'private', public: 'public' }, // ディスクごとの可視性
+  delivery: {},                                  // private ディスクを署名ルートで配信する
 })
 ```
+
+新しいアップロードは `local` に保存されます。`./storage/app` を root にした、静的には配信されないディスクで、ブラウザには[署名配信ルート](#署名配信ルート推奨)からだけ渡されます。
 
 戻り値の `Attachment` は、テーブルに束縛済みで `morphTo('attachable', 'attachable')` も宣言してあるモデルです。morph リレーションや込み入ったクエリに使えます。フレームワーク自体は、あえて `Attachment` クラスをエクスポートしていません。アプリの中で使う名前は、この呼び出しの戻り値から取り出します。
 
@@ -146,9 +151,7 @@ export default class AttachmentsProvider extends ServiceProvider {
 
 `bindTo()` は、アプリのコンテナをエンジンに渡します。署名配信ルートはリクエストを受けたアプリのエンジンから配信し、上の `storage` ファクトリにも同じコンテナが渡されます。
 
-束縛がなければ、ルートと storage ファクトリは最後にアタッチメントを設定したアプリを使います。そのため、アプリを 1 つしか動かさないプロセスではこの違いは表に出ず、1 つのプロセスで 2 つのアプリを動かすと違いが出ます。
-
-エンジンは `configureAttachments()` の呼び出しごとに 1 つ作られ、`Application` ごとではありません。同じ config モジュールから作った 2 つのアプリは 1 つのエンジンを共有するので、storage のコンテナは最後に呼んだ `bindTo()` のものになります。アプリごとに分けたい場合は、それぞれに config モジュールを用意してください。
+1 つのプロセスで 2 つのアプリを動かす場合は、アプリごとに config モジュールを用意してください。同じモジュールから作った 2 つのアプリは 1 つのエンジンを共有し、最後に呼んだ `bindTo()` が勝ちます。
 
 そのほかのオプションは次のとおりです。
 
@@ -355,18 +358,32 @@ export function registerWebRoutes(router: Router): void {
 }
 ```
 
-すると、private ディスクの `attachmentUrl()` は**パス相対の署名付き URL**(`/attachments/{id}/{filename}?expires=…&signature=…`)を返すようになります。署名にはアタッチメント配信専用に導出した鍵による HMAC を使い、URL は `urlExpiresIn` が過ぎると失効します(URL ごとに上書きするには `{ expiresIn }`、ダウンロードを強制するには `{ disposition: 'attachment' }` を渡します。ただし強制が保証されるのは proxy の応答だけで、リダイレクトするディスクでは、バックエンドが presigned URL の response override に従うかどうかで決まります。R2 は従いません: [Cloudflare ガイド](./cloudflare.md#workers-でのアタッチメント)参照)。
+```mermaid
+flowchart LR
+  Url["attachmentUrl()<br/>private ディスク"]
+  Signed["署名付き URL<br/>expires + signature"]
+  Verify["ルートが<br/>署名を検証"]
+  NotFound["404"]
+  Presign{"ドライバが<br/>presign できる?"}
+  Redirect["短命の presigned URL<br/>へ 302"]
+  Proxy["強化したヘッダで<br/>プロキシ配信"]
 
-ルートはまず署名を検証します(検証に失敗した場合はどれも同じ 404 を返します)。次に、配信のタイミングでバリアントを解決します(宣言済みでまだ生成されていないバリアントにはオリジナルを返し、生成が終わると同じ URL でバリアントを返すようになります)。そのうえで、次のどちらかの方法で配信します。
+  Url --> Signed --> Verify
+  Verify -- "失敗はすべて" --> NotFound
+  Verify --> Presign
+  Presign -- "できる: S3、presign 付き R2" --> Redirect
+  Presign -- "できない" --> Proxy
+```
 
-- ドライバが `capabilities.presignedGet` を宣言しているディスク(S3、`presign` 付きの R2)では、有効期間の短い presigned URL に **302 でリダイレクト**します。バイト列はバケットが配信するので、アプリの帯域は使いません。
-- それ以外のディスクでは、強化したヘッダ(inline の allowlist、`nosniff`、`Content-Security-Policy: sandbox`、`Referrer-Policy: no-referrer`、ETag/304)を付けて**プロキシで配信**します。この方法なら、**local ディスクの private が本当に非公開になり**、**R2 の private ディスクも `presign` のクレデンシャルなしにバインディングだけで動きます**。
+private ディスクの `attachmentUrl()` は、**パス相対の署名付き URL**(`/attachments/{id}/{filename}?expires=…&signature=…`)を返します。署名にはアタッチメント配信専用の鍵による HMAC を使い、URL は `urlExpiresIn` が過ぎると失効します。有効期間は URL ごとに `{ expiresIn }` で上書きでき、`{ disposition: 'attachment' }` を渡すとダウンロードを強制できます。プロキシの応答では必ず強制されますが、リダイレクトでは、バックエンドが presigned URL の response override に従うかどうかで決まります。R2 は従いません([Cloudflare ガイド](./cloudflare.md#workers-でのアタッチメント)参照)。
+
+バリアントは配信のタイミングで解決されます。宣言済みでまだ生成されていないバリアントにはオリジナルを返し、生成が終わると同じ URL でバリアントを返すようになります。リダイレクトではバケットがバイト列を配信するので、アプリの帯域は使いません。プロキシが付けるヘッダは inline の allowlist、`nosniff`、`Content-Security-Policy: sandbox`、`Referrer-Policy: no-referrer`、ETag/304 です。これで**local ディスクの private が本当に非公開になり**、**R2 の private ディスクも `presign` のクレデンシャルなしにバインディングだけで動きます**。
 
 ディスクごとに上書きしたい場合は、`disks` をオブジェクト形式で書きます: `{ docs: { visibility: 'private', serve: 'proxy' } }`。`serve` に指定できるのは `'auto'`(既定)、`'redirect'`、`'proxy'`、`'direct'`(ルートを使わず、従来どおり `temporaryUrl()` の URL を返す)です。
 
 `guren check` は、`delivery` を設定しているときにルートがマウントされているかを確かめ、presign できないドライバのディスクに `serve: 'redirect'` を指定していないかも検出します。
 
-**配信 prefix は 1 プロセスにつき 1 つです。** マウントされるルートの `prefix` と `routeName` には、ルートを登録するアプリの設定ではなく、プロセス内で最後に実行された `configureAttachments()` の設定が使われます。異なる prefix を設定した 2 つの `Application` が同じプロセスにあると、どちらも同じ prefix でマウントされ、どちらの prefix になるかはモジュールの読み込み順で決まります。1 プロセスに 1 アプリという通常のデプロイや、prefix が同じ 2 つのアプリでは、この問題は起きません。
+**配信 prefix は 1 プロセスにつき 1 つです。** マウントされるルートの `prefix` と `routeName` には、プロセス内で最後に実行された `configureAttachments()` の設定が使われるので、同じプロセスの 2 つのアプリで別々の prefix は使えません。
 
 このルートがやらないことも 2 つあります。1 つ目に、これは capability URL で、リクエストごとの認可は行いません(失効前の URL を持っていれば誰でも読めます。アクセスを取り消せるようにしたい場合は、`attachmentUrl()` を自分のコントローラーで包んでください)。2 つ目に、裏側のストア自体が公開されている場合、それを非公開にはできません。local ディスクなら、private ディスクのディレクトリを静的配信している設定も止めてください。公開のマウントを閉じずにルートだけ登録しても、開いたドアに鍵を付けるようなものです。
 

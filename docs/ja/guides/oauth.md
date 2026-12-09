@@ -278,7 +278,7 @@ await this.oauth().handleCallback('github', { code, state, session: this.auth.se
 束縛したstateには短いマーカーが付きます。束縛されていることがストアだけでなくstate自体にも記録されるので、`binding` を保存できないストアを使っている場合は、ほかのブラウザでも使えるstateを黙って受け入れず、コールバックを拒否します。stateを自分で指定した場合も含めて、`authorize()` が返した `state` をそのまま使ってください。
 
 > [!WARNING]
-> `session` も `bindTo` も渡さずに `authorize()` を呼んでも、これまでどおり動きます。以前のAPIで書いたアプリが壊れることはありませんが、プロセスごとに一度警告が出ます。また、束縛を使い始めるまでは上の攻撃を受ける状態のままです。`make:auth` と `oauth` ブループリントは、束縛を使うコードを生成します。
+> `session` も `bindTo` も渡さずに `authorize()` を呼んでも動きますが、プロセスごとに一度警告が出て、フローは上の攻撃を受ける状態のままになります。`make:auth` と `oauth` ブループリントは、束縛を使うコードを生成します。
 
 ## ログイン後のリダイレクト
 
@@ -413,7 +413,7 @@ export const oauthStates = sqliteTable('oauth_states', {
 })
 ```
 
-`binding` 列には、[stateをブラウザに束縛する](#stateをブラウザに束縛する)で使うハッシュが入ります。この列が無いと、ストアは束縛を保存できません。束縛したstateがすべて束縛の無い状態で戻ってくるので、`handleCallback` は「Invalid or expired OAuth state」として拒否します。どのストアが原因かは、コンソールの警告に出ます。`session` / `bindTo` を使う前に、この列を追加してください。
+`binding` 列には、[stateをブラウザに束縛する](#stateをブラウザに束縛する)で使うハッシュが入ります。この列が無いと、ストアは束縛を保存できません。束縛したstateがすべて束縛の無い状態で戻ってくるので、`handleCallback` は「Invalid or expired OAuth state」として拒否します。どのストアが原因かは、コンソールの警告に出ます。
 
 stateの行が消えるのはコールバックが届いたときなので、途中でやめたサインインの行は残ったままになります。`guren add oauth` が登録するコンソールコマンド `oauth-states:prune` を定期実行すれば、期限切れの行をまとめて削除できます。このコマンドは、`oauth` に束縛されたストアに対して `OAuthManager.pruneExpiredStates()` を呼びます。
 

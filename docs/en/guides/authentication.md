@@ -63,6 +63,25 @@ An app that already sets up mail, through `guren add mail` or a provider of its 
 
 ## Generated Flows
 
+The generated sign-in runs through the pieces this page describes, in this order:
+
+<!-- interactive: sign-in -->
+
+```mermaid
+flowchart LR
+  Show["GET /login<br/>guests only"]
+  Post["POST /login"]
+  Mw["CSRF, throttleLogin,<br/>LoginSchema"]
+  Attempt["auth.attempt()<br/>look up, verify"]
+  Login["login()<br/>new session ID"]
+  Dash["redirect to<br/>/dashboard"]
+  Next["later requests<br/>read the session"]
+  Fail["wrong password:<br/>back to the form"]
+
+  Show --> Post --> Mw --> Attempt --> Login --> Dash --> Next
+  Attempt --> Fail
+```
+
 ### Throttling
 
 `POST /login`, `POST /register` and `POST /forgot-password` go through the throttles in the generated `app/Http/Middleware/AuthThrottle.ts`. Each counts requests per client IP and submitted email address: five logins or registrations a minute, three reset requests every 15 minutes. Past the limit, an Inertia form gets the message as a validation error under `errors.message`, and any other client gets a `429` with a `Retry-After` header. The message comes from `auth.throttle` (logins) or `auth.too_many_requests` in `lang/en/auth.json`, which the command writes unless the app already has one.
@@ -140,9 +159,9 @@ Sharing `auth.user()` this way is safe by default: the record is sanitized befor
 
 Augment `InertiaSharedProps` (see the [Controllers guide](./controllers.md)) to type this `auth` payload for React pages.
 
-> `shareInertiaProps` merges its props over whatever was registered before, so
-> several parts of your app (auth, i18n, flash, …) can each contribute without
-> clobbering one another:
+> [!NOTE]
+> `shareInertiaProps` merges its props over those registered before, so auth,
+> i18n and flash can each add their own:
 >
 > ```ts
 > shareInertiaProps((ctx) => ({ i18n: { locale: detectLocale(ctx) } }), this.container)
@@ -150,10 +169,8 @@ Augment `InertiaSharedProps` (see the [Controllers guide](./controllers.md)) to 
 >
 > Pass `this.container` to scope the props to one application; without it they
 > are process-wide and leak into a second application booted alongside.
->
-> `setInertiaSharedProps` replaces the process-wide resolver rather than
-> merging, dropping whatever is registered at the moment it runs. Reach for it
-> only when you mean to replace the whole thing.
+> `setInertiaSharedProps` replaces the process-wide resolver instead of merging,
+> so use it only to replace everything registered so far.
 
 Route middleware makes protecting endpoints straightforward:
 
@@ -241,11 +258,31 @@ The runtime strips exactly the columns your provider is configured with plus the
 
 The generated setup is built from these parts, which the rest of the page configures:
 
-- **AuthManager** – central registry for guards and user providers. Resolved from the service container via `this.container.make<AuthManager>('auth')`.
-- **Guards** – runtime objects responsible for authenticating a request. The default `SessionGuard` persists the logged-in user's identifier inside the session and supports optional "remember me" tokens.
-- **User Providers** – data access adapters used by guards to load and validate users. `ModelUserProvider` integrates with Guren's `Model` abstraction so you can back authentication with Drizzle ORM tables.
-- **Auth Context** – per-request facade that surfaces guard helpers (`auth.check()`, `auth.user()`, `auth.login()`, etc.). The context is attached automatically by `AuthServiceProvider`; it is available in controllers via the `this.auth` helper and in middleware through `attachAuthContext`.
-- **OAuthManager** – social login helper that manages provider configs, CSRF-safe OAuth state, code exchange, and user profile fetch.
+```mermaid
+flowchart LR
+  Req["Request"]
+  Ctx["this.auth<br/>(auth context)"]
+  Guard["SessionGuard"]
+  Session["Session"]
+  Provider["ModelUserProvider"]
+  Model["User model"]
+  Hasher["Hasher"]
+  Manager["AuthManager"]
+
+  Req --> Ctx --> Guard
+  Guard -->|"user id"| Session
+  Guard -->|"load, validate"| Provider --> Model
+  Provider -->|"verify password"| Hasher
+  Manager -.->|"registers"| Guard
+  Manager -.->|"registers"| Provider
+```
+
+- **AuthManager** holds the guards and user providers. Resolve it with `this.container.make<AuthManager>('auth')`.
+- **A guard** authenticates the request. The default `SessionGuard` keeps the user's id in the session and supports "remember me" tokens.
+- **A user provider** loads users and checks their credentials. `ModelUserProvider` reads them through a Guren `Model`.
+- **The auth context** carries the guard helpers (`auth.check()`, `auth.user()`, `auth.login()`, …). `AuthServiceProvider` attaches it to every request; controllers read it as `this.auth`, middleware through `attachAuthContext`.
+
+Social sign-in goes through a separate `OAuthManager`, described in [OAuth](./oauth.md).
 
 ## Sessions
 
@@ -264,7 +301,7 @@ if (refreshed) {
 }
 ```
 
-The generated profile controller does this, and only when the request changed the password. `login()` binds the session to the hash stored at that moment, so after any other update it could carry a session past a password reset that landed during the request. Two other events sign sessions out the same way: a session opened before the app ran a version with this check carries no digest, and a login or a `validate()` call that rehashes the stored password (see [Password hasher](#password-hasher)) changes the hash for that account's other sessions.
+The generated profile controller does this, and only when the request changed the password. `login()` binds the session to the hash stored at that moment, so after any other update it could carry a session past a password reset that landed during the request. A login or a `validate()` call that rehashes the stored password (see [Password hasher](#password-hasher)) signs the account's other sessions out the same way, since it changes the hash.
 
 A custom user provider opts in by implementing `credentialFingerprint(user)`. Without it, the guard does not bind sessions to a credential.
 
@@ -378,7 +415,7 @@ Pass `AuthenticatableModel` as the `base` and reshape the create payload in the 
 
 Optional means optional: a caller may still pass `passwordHash` and it will type-check. At runtime, `AuthenticatableModel` denies the hash column (and the remember token) from mass assignment entirely: a request body carrying it throws a `MassAssignmentException`, whatever the model's `fillable` says. Use `forceCreate()` / `forceUpdate()` for trusted server-side values such as `passwordHash: 'oauth:...'`.
 
-Leave `requireOnCreate` off when accounts can also arrive without a password — an OAuth-only sign-up, for instance — so `password` stays optional.
+Leave `requireOnCreate` off when accounts can also arrive without a password (an OAuth-only sign-up, for instance), so `password` stays optional.
 
 A credential column holding something that is not a password hash means the account cannot authenticate with one. `ModelUserProvider` treats a null column, an empty string, and a sentinel such as `'oauth:...'` alike: the login is denied, and the same hashing work is spent as on a real verification so the response is not distinguishable by time. A value that *claims* a hash format and fails to satisfy it still throws. That is a corrupt or truncated column, and denying it in silence would leave nothing to notice it by. A nullable column is the clearer choice for a passwordless account; `make:auth --oauth` scaffolds one.
 
@@ -392,28 +429,11 @@ A login for an address no account holds costs the same verification: `ModelUserP
 
 ## Custom One-Time Token Stores
 
-Password reset and email verification store one-time tokens. The memory and Redis stores need nothing from you; this section is for writing your own store, or upgrading an older scaffold.
+Password reset and email verification store one-time tokens. The memory and Redis stores need nothing from you; this section is for writing your own store.
 
 The helpers rely on two atomic store operations. `replace()` revokes the email's previous tokens and stores the new one in a single operation. `consume(tokenId, email)` compares the stored email and deletes the token atomically, returning `true` to exactly one caller. The memory and Redis stores implement both methods. Issuance normalizes email addresses to lowercase before replacement.
 
-Custom `PasswordResetTokenStore` and `EmailVerificationTokenStore` implementations must add these methods before using the issuance and completion helpers. Password reset stores accept `replace(tokenId, email, expiresAt)`; email verification stores accept `replace(token)`. The methods are optional in the interfaces for source compatibility, but the helpers reject stores that lack the required operation. A process-local lock around separate reads and deletes does not protect a store shared by several workers; use a transaction or an atomic database command.
+A custom `PasswordResetTokenStore` or `EmailVerificationTokenStore` needs both methods, since each helper rejects a store that lacks the one it uses. Password reset stores take `replace(tokenId, email, expiresAt)`; email verification stores take `replace(token)`. A process-local lock around separate reads and deletes does not protect a store shared by several workers; use a transaction or an atomic database command.
 
-`completePasswordReset()` and `completeEmailVerification()` consume the token before calling application code. If the update fails, request a new token; the consumed token is not restored. `verifyPasswordResetToken()` and `verifyEmailToken()` only inspect validity and do not reserve or consume a token. Use the completion helpers for updates. Existing scaffolded password reset controllers should migrate their separate verify/update/delete sequence to `completePasswordReset()`. Upgrade `@guren/core` and `@guren/cli` together, and restart all instances that issue or complete tokens; older instances still run the non-atomic sequence.
+`completePasswordReset()` and `completeEmailVerification()` consume the token before calling application code. If the update fails, request a new token; the consumed token is not restored. `verifyPasswordResetToken()` and `verifyEmailToken()` only inspect validity and do not reserve or consume a token. Use the completion helpers for updates.
 
-## Example Application
-
-The blog example includes the full authentication stack:
-
-- `AuthProvider` for guard/provider setup, with `config/session.ts` and `config/oauth.ts` definitions
-- Login, registration, password reset, and email verification controllers, plus `DashboardController`
-- Inertia pages under `resources/js/pages/auth/` (`Login`, `Register`, `ForgotPassword`, `ResetPassword`, `VerifyEmail`) and `resources/js/pages/dashboard/Index.tsx`
-- OAuth login buttons for GitHub and Google
-- Database schema, migration, and seeder for `users`
-
-Run the demo with:
-
-```bash
-bun run dev
-```
-
-Visit `http://localhost:3333/login` and sign in using the seeded credentials `demo@guren.dev` / `secret`, or visit `/register` to create a new account.

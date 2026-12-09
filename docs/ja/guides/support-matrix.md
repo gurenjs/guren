@@ -6,7 +6,8 @@
 |-----------|-----------|-----------|
 | Bun       | 1.4.x     | サポート（CI テスト済み、主対象） |
 | Bun       | 1.3.x     | ベストエフォート（CI ではテストしない） |
-| Node.js   | 22.x      | Lambda のみ（`createLambdaHandler` 経由） |
+| Node.js   | 22.x      | デプロイ専用（AWS Lambda、AWS Amplify、Vercel 向けのビルド） |
+| Cloudflare Workers | | デプロイ専用（Cloudflare プラグイン経由） |
 
 ## データベース
 
@@ -33,7 +34,7 @@
 
 | モード | ステータス |
 |-------|-----------|
-| SSR   | サポート（blog サンプルのデフォルト） |
+| SSR   | サポート（`create-guren-app` のデフォルト） |
 | SPA   | サポート |
 
 ## CI カバレッジ

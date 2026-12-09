@@ -1,6 +1,6 @@
 # Password Reset Guide
 
-Guren provides a secure password reset system with token generation, verification, and expiration. The token is signed rather than stored: only an opaque token id reaches the store.
+`bunx guren make:auth` already generates a working reset flow (`ForgotPasswordController`, `ResetPasswordController` and their pages; see [Password reset](./authentication.md#password-reset)). This page covers the helpers those controllers call, for when you change the flow or write your own. The token is signed rather than stored: only an opaque token id reaches the store.
 
 ## Core Concepts
 
@@ -56,9 +56,8 @@ const user = await completePasswordReset(
   store,
   userProvider,
   async (user, password) => {
-    // Hash and update the password
-    user.password = await hashPassword(password)
-    await user.save()
+    // AuthenticatableModel hashes the plain password before saving it
+    await User.update({ id: user.id }, { password })
   }
 )
 
@@ -89,8 +88,8 @@ export function registerWebRoutes(router: Router): void {
 ### Controller
 
 ```ts
- import { Controller } from '@guren/core'
- import { z } from 'zod'
+import { Controller, ModelUserProvider } from '@guren/core'
+import { z } from 'zod'
 import {
   createPasswordResetToken,
   verifyPasswordResetToken,
@@ -98,6 +97,7 @@ import {
   buildPasswordResetUrl,
 } from '@guren/core'
 import { User } from '@/app/Models/User'
+import { DatabasePasswordResetStore } from '@/app/Auth/DatabasePasswordResetStore'
 import { pages } from '@/.guren/pages.gen'
 
 const ForgotPasswordSchema = z.object({
@@ -111,7 +111,7 @@ const ResetPasswordSchema = z.object({
 
 export class PasswordResetController extends Controller {
   private store = new DatabasePasswordResetStore()
-  private userProvider = new EloquentUserProvider(User)
+  private userProvider = new ModelUserProvider(User)
 
   async sendResetLink() {
     const { email } = await this.validateBody(ForgotPasswordSchema)
@@ -160,8 +160,8 @@ export class PasswordResetController extends Controller {
       this.store,
       this.userProvider,
       async (user, newPassword) => {
-        user.password = await Bun.password.hash(newPassword)
-        await user.save()
+        // AuthenticatableModel hashes the plain password before saving it
+        await User.update({ id: user.id }, { password: newPassword })
       }
     )
 
@@ -225,10 +225,12 @@ console.log(email) // 'user@example.com'
 
 ### Implementing PasswordResetTokenStore
 
+For Redis, use `RedisPasswordResetStore` from `@guren/core/redis`. For a database table, implement the store yourself. `replace()` and `consume()` are optional in the interface's type, but token issuance and completion throw without them:
+
 ```ts
 import type { PasswordResetTokenStore } from '@guren/core'
 import { passwordResets } from '@/db/schema'
-import { eq, lt } from 'drizzle-orm'
+import { and, eq, lt } from 'drizzle-orm'
 
 export class DatabasePasswordResetStore implements PasswordResetTokenStore {
   async store(tokenId: string, email: string, expiresAt: Date): Promise<void> {
@@ -238,6 +240,24 @@ export class DatabasePasswordResetStore implements PasswordResetTokenStore {
       expiresAt,
       createdAt: new Date(),
     })
+  }
+
+  // Required by createPasswordResetToken: drop the email's old tokens and
+  // store the new one in one step.
+  async replace(tokenId: string, email: string, expiresAt: Date): Promise<void> {
+    await db.transaction(async (tx) => {
+      await tx.delete(passwordResets).where(eq(passwordResets.email, email))
+      await tx.insert(passwordResets).values({ tokenId, email, expiresAt, createdAt: new Date() })
+    })
+  }
+
+  // Required by completePasswordReset: delete the token only if its email
+  // matches, and report whether a row was deleted.
+  async consume(tokenId: string, email: string): Promise<boolean> {
+    const deleted = await db.delete(passwordResets)
+      .where(and(eq(passwordResets.tokenId, tokenId), eq(passwordResets.email, email)))
+      .returning({ tokenId: passwordResets.tokenId })
+    return deleted.length > 0
   }
 
   async find(tokenId: string): Promise<{ email: string; expiresAt: Date } | null> {
@@ -293,7 +313,7 @@ export const passwordResets = pgTable('password_resets', {
 })
 ```
 
-The physical column name is yours to choose; only the store's method signatures are fixed. An earlier version of this guide called it `token_hash`, from when the store held a hash of the token. If you already have that column, keep it and map it to `tokenId` rather than migrating.
+The physical column name is yours to choose; only the store's method signatures are fixed.
 
 ## Configuration
 

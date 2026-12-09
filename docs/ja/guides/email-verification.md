@@ -1,6 +1,6 @@
 # メール確認ガイド
 
-Guren のメール確認機能は、トークンの生成、検証、有効期限をまとめて扱います。トークン自体は保存せずに署名し、ストアには中身の読めないトークン ID だけを渡します。
+`bunx guren make:auth --verify` を実行すると、この流れ（案内ページ、再送のアクション、確認リンク）が生成されます（[メール確認](./authentication.md#メール確認)）。このページでは、流れを変えたり自分で書いたりするときのために、その裏で使われているヘルパーを説明します。トークン自体は保存せずに署名し、ストアには中身の読めないトークン ID だけを渡します。
 
 ## コアコンセプト
 
@@ -55,12 +55,11 @@ const user = await completeEmailVerification(
   token,
   store,
   async (email) => {
-    // ユーザーのメールを確認済みとしてマーク
-    await User.forceUpdate(
+    // ユーザーを確認済みにして、更新後のレコードを返す
+    return User.forceUpdate(
       { email },
       { emailVerifiedAt: new Date() }
     )
-    return User.findByEmail(email)
   }
 )
 
@@ -85,7 +84,7 @@ export function registerWebRoutes(router: Router): void {
     auth.post('/email/resend', [VerificationController, 'resend'])
   })
 
-  router.get('/email/verify/:token', [VerificationController, 'verify'])
+  router.get('/email/verify/confirm', [VerificationController, 'verify'])
 }
 ```
 
@@ -131,8 +130,9 @@ export class VerificationController extends Controller {
     )
 
     const verifyUrl = buildVerificationUrl(
-      `${process.env.APP_URL}/email/verify`,
-      token
+      `${process.env.APP_URL}/email/verify/confirm`,
+      token,
+      user.email
     )
 
     await this.sendVerificationEmail(user, verifyUrl)
@@ -141,7 +141,7 @@ export class VerificationController extends Controller {
   }
 
   async verify() {
-    const token = this.request.param('token')
+    const token = this.request.query('token') ?? ''
 
     const user = await completeEmailVerification(
       token,
@@ -263,10 +263,12 @@ console.log(email) // 'user@example.com'
 
 ### EmailVerificationTokenStoreの実装
 
+Redis を使うなら `@guren/core/redis` の `RedisEmailVerificationStore` があります。データベースのテーブルに保存する場合は、ストアを自分で実装します。`replace()` と `consume()` は型の上では省略できますが、ないとトークンの発行と完了で例外が投げられます。
+
 ```ts
 import type { EmailVerificationTokenStore, EmailVerificationToken } from '@guren/core'
 import { emailVerifications } from '@/db/schema'
-import { eq } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
 
 export class DatabaseEmailVerificationStore implements EmailVerificationTokenStore {
   async store(token: EmailVerificationToken): Promise<void> {
@@ -276,6 +278,30 @@ export class DatabaseEmailVerificationStore implements EmailVerificationTokenSto
       expiresAt: token.expiresAt,
       createdAt: token.createdAt,
     })
+  }
+
+  // createEmailVerificationToken が使う: そのメールアドレスの古いトークンを消し、
+  // 新しいトークンを 1 回で保存する。
+  async replace(token: EmailVerificationToken): Promise<void> {
+    const email = token.email.toLowerCase()
+    await db.transaction(async (tx) => {
+      await tx.delete(emailVerifications).where(eq(emailVerifications.email, email))
+      await tx.insert(emailVerifications).values({
+        tokenId: token.tokenId,
+        email,
+        expiresAt: token.expiresAt,
+        createdAt: token.createdAt,
+      })
+    })
+  }
+
+  // completeEmailVerification が使う: メールアドレスが一致するときだけトークンを消し、
+  // 行を消したかどうかを返す。
+  async consume(tokenId: string, email: string): Promise<boolean> {
+    const deleted = await db.delete(emailVerifications)
+      .where(and(eq(emailVerifications.tokenId, tokenId), eq(emailVerifications.email, email)))
+      .returning({ tokenId: emailVerifications.tokenId })
+    return deleted.length > 0
   }
 
   async findByTokenId(tokenId: string): Promise<EmailVerificationToken | null> {
@@ -328,7 +354,7 @@ export const users = pgTable('users', {
 })
 ```
 
-物理カラム名は自由に決めて構いません。決まっているのは、ストアのメソッドのシグネチャだけです。このガイドでも以前は、ストアがトークンのハッシュを保持していた頃の `hashed_token` という名前を使っていました。すでにそのカラムがある場合は、移行せずにそのまま `tokenId` に対応付けてください。
+物理カラム名は自由に決めて構いません。決まっているのは、ストアのメソッドのシグネチャだけです。
 
 ## 設定
 
@@ -437,8 +463,7 @@ async register() {
   const user = await User.create({
     name,
     email,
-    password: await Bun.password.hash(password),
-    emailVerifiedAt: null,
+    password, // AuthenticatableModel が保存前にハッシュ化する
   })
 
   // 確認トークンを作成
@@ -446,8 +471,9 @@ async register() {
 
   // 確認メールを送信
   const verifyUrl = buildVerificationUrl(
-    `${process.env.APP_URL}/email/verify`,
-    token
+    `${process.env.APP_URL}/email/verify/confirm`,
+    token,
+    email
   )
   await this.sendVerificationEmail(user, verifyUrl)
 

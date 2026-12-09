@@ -50,7 +50,7 @@ Register a short name for a middleware function, then refer to it by name in you
 
 ```ts
 import { Router, requireAuthenticated } from '@guren/core'
-import { requireAdmin } from '@/app/Http/middleware/admin'
+import { requireAdmin } from '@/app/Http/Middleware/admin'
 
 export function registerWebRoutes(baseRouter: Router): void {
   const router = baseRouter
@@ -170,7 +170,7 @@ app.use('*', createSessionMiddleware())
 
 Read the session with `getSessionFromContext(ctx)` or `ctx.get('guren:session')`.
 
-`store` accepts a `SessionStore` or a function returning one. The function runs on every request, so a store that needs a runtime binding (Workers) or a connection (Redis) is not built at boot; memoize it yourself if building is expensive. To declare several stores and pick one per environment, use a `SessionManager` (see [Authentication](./sessions.md#selecting-a-store-with-sessionmanager)).
+`store` accepts a `SessionStore` or a function returning one. The function runs on every request, so a store that needs a runtime binding (Workers) or a connection (Redis) is not built at boot; memoize it yourself if building is expensive. To declare several stores and pick one per environment, use a `SessionManager` (see [Sessions](./sessions.md#selecting-a-store-with-sessionmanager)).
 
 ### Auth Guards
 
@@ -241,11 +241,11 @@ export const requireSubscription = defineMiddleware(async (ctx, next) => {
 })
 ```
 
-Save it under `app/Http/middleware/` and register it as an alias to use it by name:
+Save it under `app/Http/Middleware/` and register it as an alias to use it by name:
 
 ```ts
 import { Router } from '@guren/core'
-import { requireSubscription } from '@/app/Http/middleware/subscription'
+import { requireSubscription } from '@/app/Http/Middleware/subscription'
 
 const router = new Router().aliasMiddleware('subscribed', requireSubscription)
 

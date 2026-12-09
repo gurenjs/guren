@@ -1,6 +1,6 @@
 # Notifications Guide
 
-Guren provides a unified API for sending notifications across multiple channels like email, database, Slack, and more. Notifications are class-based, making them reusable and easy to test.
+A notification is a class that says what to tell someone and through which channels: mail, the database, Slack, or a channel you write. Because it is a class, the same notification is reused wherever its event happens and is easy to test.
 
 ## Core Concepts
 
@@ -84,6 +84,8 @@ overrides `type` itself.
 
 ### Setup
 
+`bunx guren add notifications` registers `NotificationServiceProvider`, which binds a `NotificationManager` as `notifications`, and writes `app/Providers/NotificationProvider.ts`, whose `boot()` registers the `mail` and `database` channels on it. It also adds a sample notification. Outside that scaffold, build a manager and register its channels yourself:
+
 ```ts
 import {
   NotificationManager,
@@ -101,7 +103,7 @@ notifications
 
 ### Container Integration
 
-The notification subsystem is registered as a singleton via a `ServiceProvider`. You can resolve it from the container:
+`NotificationServiceProvider` binds the manager as a singleton under `notifications`. You can resolve it from the container:
 
 ```ts
 // Access via app.container or this.container in providers
@@ -282,7 +284,7 @@ defaults to the constructor name. That name is lost in two places: a bundler can
 mangle it, and a notifiable rebuilt from a queued payload is a plain object, so
 its constructor name is `Object`.
 
-Declare `notifiableType` to pin it — the mirror of `Notification.type` on the
+Declare `notifiableType` to pin it, the mirror of `Notification.type` on the
 notification side:
 
 ```ts
@@ -328,18 +330,9 @@ export class WelcomeNotification extends Notification {
 
 ### Queue Setup
 
+A queued notification is pushed with `Job.dispatch()`, so the app needs the queue manager that `config/queue.ts` binds as `queue` (see the [queue guide](./queue.md#manual-setup)). With that in place, sending is unchanged:
+
 ```ts
-import { createQueueManager, MemoryDriver } from '@guren/core'
-
-const queue = createQueueManager({
-  default: 'memory',
-  drivers: {
-    memory: () => new MemoryDriver(),
-  },
-})
-
-queue.driver()
-
 // Notifications with shouldQueue = true will be queued
 await notifications.send(user, new WelcomeNotification())
 
@@ -352,16 +345,20 @@ await notifications.send(user, new WelcomeNotification())
 A queued notification is stored as data, so the worker rebuilds the class to
 deliver it. When the worker shares the process that sent the notification, this
 happens automatically. When you run `queue:work` as its own process, register
-the notification classes it needs from a provider:
+the notification classes it needs from a provider, such as the scaffolded
+`NotificationProvider`:
 
 ```ts
+// app/Providers/NotificationProvider.ts
 import { ServiceProvider, registerNotification } from '@guren/core'
 import { WelcomeNotification } from '@/app/Notifications/WelcomeNotification'
 
-export class NotificationServiceProvider extends ServiceProvider {
+export default class NotificationProvider extends ServiceProvider {
   register(): void {
     registerNotification(WelcomeNotification)
   }
+
+  // boot() registers the mail and database channels, as scaffolded
 }
 ```
 
@@ -379,8 +376,9 @@ warning.
 Two things do not survive the queue, because only a notification's own
 properties are stored:
 
-- **Constructor arguments.** Keep anything a channel needs in a property, as
-  `WelcomeNotification` does above — the constructor is not re-run.
+- **Constructor arguments.** The constructor is not re-run, so keep anything a
+  channel needs in a property, as `OrderShipped` does with its `order` and
+  `trackingNumber` parameter properties.
 - **Values JSON cannot represent**, such as `Map`, `Set`, or `#private` fields.
   Prefer plain values.
 
@@ -478,6 +476,8 @@ class OrderConfirmation extends Notification {
 ```
 
 ## Testing
+
+To check that a request sends a notification, `http.fakeNotifications()` on a `TestApp` records every send without calling a channel; see [Faking Services](./testing.md#faking-services). The sections below test against a manager directly.
 
 ### Using `container.fake()`
 

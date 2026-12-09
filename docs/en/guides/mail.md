@@ -1,6 +1,6 @@
 # Mail Guide
 
-Guren provides a fluent API for sending emails with support for multiple transport backends. The mail system integrates with the queue system for async sending and supports HTML templates, attachments, and more.
+You compose an email by chaining methods on a builder, then send it through a transport (SMTP, Resend, a log, or memory for tests) or hand it to the queue to send later. HTML bodies and attachments work with every transport.
 
 The standard path is: import mail APIs from `@guren/core`, configure the mail manager in `config/mail.ts`, and keep controllers focused on composing and dispatching mail work.
 
@@ -57,6 +57,8 @@ await mail(mailManager)
 ```
 
 ### Fluent API
+
+The rest of this guide calls the manager `mailManager`. In an app it is the one `config/mail.ts` binds as `mail`: `this.make('mail')` in a controller or job, `resolve<MailManager>('mail')` anywhere else.
 
 ```ts
 const builder = mail(mailManager)
@@ -328,7 +330,7 @@ await mail(mailManager)
 
 ## Mailable Classes
 
-Generate mailable classes for reusable email templates:
+A mailable is a `Mail` subclass that composes one reusable email in `build()`. `send()` and `queue()` call `build()` for you. Generate one with:
 
 ```bash
 bunx guren make:mail WelcomeMail
@@ -336,38 +338,25 @@ bunx guren make:mail WelcomeMail
 
 ```ts
 // app/Mail/WelcomeMail.ts
-import { Mail, MailManager } from '@guren/core'
+import { Mail, type MailManager } from '@guren/core'
 
 interface WelcomeMailData {
   user: { name: string; email: string }
   loginUrl: string
 }
 
-export class WelcomeMail {
+export class WelcomeMail extends Mail {
   constructor(
-    private readonly manager: MailManager,
-    private readonly data: WelcomeMailData
-  ) {}
-
-  async send(): Promise<void> {
-    const { user, loginUrl } = this.data
-
-    await new Mail(this.manager)
-      .to(user.email)
-      .subject(`Welcome, ${user.name}!`)
-      .html(`
-        <h1>Welcome to MyApp!</h1>
-        <p>Hi ${user.name},</p>
-        <p>Thank you for joining us.</p>
-        <a href="${loginUrl}">Get Started</a>
-      `)
-      .send()
+    manager: MailManager,
+    private readonly data: WelcomeMailData,
+  ) {
+    super(manager)
   }
 
-  async queue(queueName: string = 'emails'): Promise<string> {
+  build(): this {
     const { user, loginUrl } = this.data
 
-    return new Mail(this.manager)
+    return this
       .to(user.email)
       .subject(`Welcome, ${user.name}!`)
       .html(`
@@ -376,7 +365,6 @@ export class WelcomeMail {
         <p>Thank you for joining us.</p>
         <a href="${loginUrl}">Get Started</a>
       `)
-      .queue(queueName)
   }
 }
 

@@ -169,7 +169,7 @@ A failed `assertRows()` ends its message with a `guren:rows` line, read the same
 
 ## Files and lines per step
 
-Each record also carries the work that implemented the step, printed as its `work:` line: the files touched and the lines added and removed since the commit `HEAD` named when `plan:next` marked the step, commits and uncommitted changes alike. The plan and its records, `.guren/`, lockfiles and drizzle-kit snapshots are left out, and a migration's SQL counts. The first run that verifies the step settles the numbers, so a later re-check keeps them. A step `plan:next` did not mark, such as one a whole-plan `plan:verify` ran, reads `not measured` with the reason, and so does a start commit a rebase took out of the history. `plan:status --json` lists the numbers by step id under `verification.work`. Nothing refuses or waits on them: they are what the default step width will be retuned from.
+Each record also carries the work that implemented the step, printed as its `work:` line: the files touched and the lines added and removed since the commit `HEAD` named when `plan:next` marked the step, commits and uncommitted changes alike. The plan and its records, `.guren/`, lockfiles and drizzle-kit snapshots are left out, and a migration's SQL counts. The first run that verifies the step settles the numbers, so a later re-check keeps them. A step `plan:next` did not mark, such as one a whole-plan `plan:verify` ran, reads `not measured` with the reason, and so does a start commit a rebase took out of the history. `plan:status --json` lists the numbers by step id under `verification.work`. Nothing refuses or waits on them.
 
 ## When an element counts as complete
 
@@ -179,13 +179,30 @@ A route is mounted but not reached when a route registered before it, with the s
 
 A side effect is mounted when the application's source, outside tests and the class's own file, uses the class through the framework's API: a job dispatched or scheduled, an event emitted, a listener registered, a mail sent or queued, a notification sent. Its step is `incomplete` until that use exists. Once it does, the step can verify, and the element becomes `accepted` rather than `verified` (below). Which action uses it is not checked against the plan's `trigger`.
 
-A verified step does not by itself complete an element none of whose planned properties matched beyond its existence. (A key a validator or resource declares, and an ability a policy declares, count as such a match: they show only that the name exists.) Such an element becomes `verified` only while a passing behaviour *reaches* it, following the plan's own references:
+A verified step does not by itself complete an element none of whose planned properties matched beyond its existence. (A key a validator or resource declares, and an ability a policy declares, count as such a match: they show only that the name exists.) Such an element becomes `verified` only while a passing behaviour *reaches* it, following the plan's own references along these arrows:
 
-- a behaviour reaches its route and its expected page;
-- a route reaches its action and bound models;
-- an action reaches its validators, policy, and response page or resource;
-- a page reaches its prop resources;
-- a reached resource or policy reaches its model, and a reached action its controller.
+```mermaid
+flowchart LR
+  B["behaviour"]
+  R["route"]
+  A["action"]
+  P["page"]
+  V["validator"]
+  Po["policy"]
+  Res["resource"]
+  M["model"]
+  C["controller"]
+
+  B --> R --> A
+  B -->|expected| P
+  R -->|bound| M
+  A --> V
+  A --> C
+  A --> Po --> M
+  A -->|response| P
+  A -->|response| Res --> M
+  P -->|props| Res
+```
 
 A form's validator, the route a form submits to and the routes a page's buttons call do not carry reach, since a request to a route shows nothing of the page that links to it. Only behaviours of steps that must see them pass count; the `tests` step, which verifies by seeing them fail, never carries reach.
 

@@ -8,7 +8,6 @@ To host the app's HTTP side on AWS without managing the stack yourself, use [AWS
 
 ```bash
 bunx guren plugin @guren/plugin-lambda
-bun add @guren/plugin-lambda
 ```
 
 Installing registers `lambdaPlugin()` in `src/app.ts` and scaffolds `src/lambda.ts`, the module whose exports become your Lambda handlers:
@@ -36,7 +35,7 @@ Uncomment the `schedule` and `console` exports in the scaffold once your app def
 bunx guren lambda:build
 ```
 
-The command runs the deploy-runtime checks `guren doctor` reports (a warning, never a failure, on an in-memory session or OAuth store, a [Bun-only password hasher](/docs/guides/authentication#password-hasher), or filesystem provider discovery, each of which works locally and breaks on Lambda), then your app's `build` script, then assembles a `.lambda/` directory:
+The command runs the deploy-runtime checks `guren doctor` reports (a warning, never a failure, on an in-memory session or OAuth store, a [Bun-only password hasher](./authentication.md#password-hasher), or filesystem provider discovery, each of which works locally and breaks on Lambda), then your app's `build` script, then assembles a `.lambda/` directory:
 
 | Path | Contents |
 |------|----------|
@@ -60,9 +59,14 @@ Wraps the app's fetch handler for API Gateway v1/v2 and ALB. Routes, controllers
 
 Processes SQS messages as Guren jobs. Enable `ReportBatchItemFailures` on the Lambda event source mapping (the bundled CDK construct does this). Standard queue batches run concurrently and report individual failures. FIFO queues, identified by their `.fifo` ARN, run sequentially; after the first failure, the response includes that record and every unprocessed record so SQS preserves order.
 
-Attempts are the count already in the job body plus AWS `ApproximateReceiveCount`. Records without a positive receive count are reported as failures. When an attempt fails at the job's `maxAttempts`, the handler calls `failed()` once, with that attempt's error, as the queue worker does. Later deliveries run neither `handle()` nor `failed()`. Terminal messages remain in `batchItemFailures` so the queue's redrive policy can move them to its dead-letter queue. Configure that policy; `maxAttempts` does not delete messages or create a dead-letter queue.
+How retries count:
 
-`handle()` must tolerate redelivery. The limit counts AWS deliveries, which can include FIFO records left unprocessed after an earlier failure, so a record can reach the limit having never run: it goes to the dead-letter queue and `failed()` never sees it. Set the queue's `maxReceiveCount` with that behavior in mind; a lower redrive threshold can move a job before its `maxAttempts` callback runs. Every record the handler runs logs its job name, attempt and error as JSON when it fails, and a FIFO batch that stops logs the records it left unprocessed.
+- A record's attempt number is the count already in the job body plus AWS `ApproximateReceiveCount`. A record without a positive receive count is reported as a failure.
+- When an attempt fails at the job's `maxAttempts`, the handler calls `failed()` once with that attempt's error, as the queue worker does. Later deliveries run neither `handle()` nor `failed()`.
+- A message that has reached `maxAttempts` stays in `batchItemFailures`, so the queue's redrive policy can move it to a dead-letter queue. Configure that policy yourself: `maxAttempts` neither deletes messages nor creates a dead-letter queue.
+- The count includes every AWS delivery, so a FIFO record left unprocessed after earlier failures can reach the limit without ever running. It then goes to the dead-letter queue and `failed()` never sees it. Write `handle()` to tolerate redelivery, and remember that a `maxReceiveCount` below `maxAttempts` moves a job before `failed()` runs.
+
+Each failed record logs its job name, attempt and error as JSON, and a FIFO batch that stops logs the records it left unprocessed.
 
 Configure the SQS driver in the `config/queue.ts` that `guren add queue` scaffolds, and list it in `createApp({ config })`:
 
@@ -189,29 +193,13 @@ The resolver reads the validated environment when the app boots, and parses the 
 
 ### Only the client you use is bundled
 
-The ORM reaches every dialect's client through a dynamic import, and bundlers
-follow those whether or not the branch can be taken, so a Postgres app would
-otherwise fail to build on `mysql2`, a database it never chose. The build reads
-which factories `config/database.ts` calls and replaces the clients for every
-other dialect with a stub that throws if it is ever reached.
-
-Only `config/database.ts` (or `db/config.ts`) is read, so an app that opens a
-second connection elsewhere should name its databases explicitly. So should
-one whose config reaches a factory without naming it (through a re-export, or
-an indirection into another module), which the build reports as not being able
-to tell, and stubs nothing:
+The build reads which database factories `config/database.ts` (or `db/config.ts`) calls and replaces every other dialect's client with a stub that throws if reached, so a Postgres app never needs `mysql2` to build. When the app opens a second connection elsewhere, or reaches a factory through a re-export the build cannot follow, name the dialects yourself:
 
 ```bash
 bunx guren lambda:build --database postgres,sqlite
 ```
 
-A stub exports the names the framework lists for its client. The stubs for
-`mysql2` and `mysql2/promise` carry the whole public API of those modules, so
-application code that imports `createConnection` from either one builds, and
-throws only if that code runs. Importing a name a stub does not list fails the
-build with `No matching export in "guren-lambda-stub:…"`. The build then adds
-a line naming the dialects it detected and the `--database` value that keeps
-the real client in the bundle.
+A build that fails with `No matching export in "guren-lambda-stub:…"` imported a name from a stubbed client; the error names the `--database` value that keeps the real client.
 
 ## Runtime Detection
 
@@ -235,7 +223,7 @@ if (isLambda()) {
 The default hasher writes `node:crypto` scrypt on every runtime, so a column seeded locally under Bun verifies on Lambda. No configuration is needed for new apps.
 
 > [!WARNING]
-> Rows written as Argon2id verify only where `Bun.password` exists: an app that selected `hasher: 'argon2'`, or a column seeded by a release before scrypt became the default. Migrate them before moving to Lambda, as [Password hasher](/docs/guides/authentication#password-hasher) describes.
+> Rows written as Argon2id verify only where `Bun.password` exists: an app that selected `hasher: 'argon2'`, or a column seeded by a release before scrypt became the default. Migrate them before moving to Lambda, as [Password hasher](./authentication.md#password-hasher) describes.
 
 ## Logging
 
@@ -256,7 +244,7 @@ const log = new LogManager({
 
 Lambda is not suited for serving static files. `lambda:build` stages `public/` into `.lambda/assets`, ready for S3, and the CDK construct (below) provisions the bucket and a CloudFront distribution in front of it, with the app as the default origin. The distribution sends `/public/*` to the bucket, which is where the built client assets are served from (`/public/assets/`), plus one behavior per entry at the root of `.lambda/assets`, such as `/robots.txt`.
 
-The distribution answers for those files before the function runs, so the guard the framework applies when it serves `public/` itself never sees them. The construct restores it with a viewer-response CloudFront function on the asset behaviors: the types a browser renders as a document (`.html`, `.htm`, `.svg`, `.xhtml`, `.xml`) come back with `Content-Disposition: attachment` and `X-Content-Type-Options: nosniff`, at any depth and whatever the extension's case. Images, scripts, stylesheets and fonts are untouched, and the default behavior — your app — is left to its own headers.
+The distribution answers for those files before the function runs, so the guard the framework applies when it serves `public/` itself never sees them. The construct restores it with a viewer-response CloudFront function on the asset behaviors: the types a browser renders as a document (`.html`, `.htm`, `.svg`, `.xhtml`, `.xml`) come back with `Content-Disposition: attachment` and `X-Content-Type-Options: nosniff`, at any depth and whatever the extension's case. Images, scripts, stylesheets and fonts are untouched, and the default behavior (your app) keeps its own headers.
 
 Deploying assets by hand instead? Sync `.lambda/assets` to a bucket and set `GUREN_INERTIA_ENTRY` / `GUREN_INERTIA_STYLES` on the function to the CDN URLs (the values are listed in `.lambda/env.json`). Note that the document rule above comes with the CDK construct, not with the staged directory: a hand-rolled distribution serves an `.svg` under `public/` inline, on your app's origin.
 
@@ -399,6 +387,12 @@ bunx cdk deploy
 ```
 
 > [!WARNING]
-> If you replace `lambda:build` with your own bundler, disable identifier mangling. Guren stores class names inside durable records: queued jobs carry the job's wire name, which defaults to its class name, persisted notifications carry their notification type, and HTTP exceptions report their own name. A mangled build therefore cannot resolve records written by the previous deploy. With `bun build`, use `--minify-whitespace --minify-syntax --keep-names` instead of `--minify`: syntax minification drops the name of a named class expression such as `register(class SendWelcomeMail extends Job {})`, and `--keep-names` keeps it. With `esbuild`, set `keepNames: true`, which keeps every name even under `minify: true`; `minifyIdentifiers: false` alone still loses the same names Bun's syntax minification does. With `tsdown` or `rolldown`, `mangle: false` alone is not enough: the compressor inlines a single-use class as an anonymous class expression, so its `name` becomes `""`. Set `minify: { compress: { keepNames: { class: true, function: true } }, mangle: false }` instead of `minify: true`. On Bun, `--keep-names` / `minify.keepNames` does not make `--minify` safe: on 1.3.14 and 1.4.2, identifier minification mangles class names even with it. No flag stops Bun renaming a class when another module declares the same top-level name: one of two `OrderShipped` classes is bundled as `OrderShipped2`, and import order decides which. Give such classes distinct names or pin them as described below. Update `@guren/plugin-lambda` to a release that sets `keepNames` and `lambda:build` does all of this for you, including a warning when it renames a job, event, notification, agent or model. A renamed model needs a new class name: attachments and polymorphic relations store it under the bundled name, which `Model.morphMap` does not know.
+> If you replace `lambda:build` with your own bundler, keep class names intact. Guren stores class names in durable records (a queued job's wire name, a persisted notification's type, an HTTP exception's name), so a build that renames classes cannot read the records the previous deploy wrote. `lambda:build` handles this and warns when it renames a job, event, notification, agent or model. For your own bundler:
+>
+> - `bun build`: use `--minify-whitespace --minify-syntax --keep-names`, never `--minify`, which mangles class names even with `--keep-names`.
+> - esbuild: set `keepNames: true`.
+> - tsdown or rolldown: set `minify: { compress: { keepNames: { class: true, function: true } }, mangle: false }`.
+>
+> Bun also renames one of two top-level classes that share a name (`OrderShipped` becomes `OrderShipped2`). Give such classes distinct names, or pin them as described below; a model cannot be pinned, because attachments and polymorphic relations store its class name, so rename it.
 >
 > If you must mangle, every job has to declare a `jobName` and every notification an explicit `type`, so their durable identities no longer depend on class names (see [Pinning a Job's Wire Identity](./queue.md#pinning-a-jobs-wire-identity)). Both default to the class name when not declared, and exception names are always class-name derived, so leaving identifiers intact remains the safer default.

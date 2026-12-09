@@ -192,7 +192,28 @@ Class instances (objects created with `new`) resolve their policy automatically 
 const canView = await gate.allows('view', somePostInstance)
 ```
 
-A plain record passed without the tuple resolves no policy. When no gate is defined for the ability either, the check throws an `Error` that names the ability and the `[Model, record]` fix, so the mistake surfaces as a 500 instead of a 403 for the record's own owner. A `before()` callback and a gate defined for the ability still receive the plain record. A class instance whose class has no policy, and a tuple whose model has none, are denied. Any other array (a record alone in brackets, three elements, a list of records) names no policy either, and throws in the same way unless a gate defined for the ability takes it.
+The gate tries each step in turn, and the first one that returns an answer decides:
+
+```mermaid
+flowchart LR
+  Check["authorize(ability, subject)"]
+  Before["gate.before()"]
+  Policy["subject's policy:<br/>before(), then method"]
+  Define["gate.define()<br/>for the ability"]
+  Throw["throw Error"]
+  Result["after callbacks,<br/>then the answer"]
+
+  Check --> Before
+  Before -->|"answered"| Result
+  Before -->|"undefined"| Policy
+  Policy -->|"answered"| Result
+  Policy -->|"no policy or method"| Define
+  Define -->|"defined"| Result
+  Define -->|"none: deny"| Result
+  Define -->|"none, plain record"| Throw
+```
+
+A plain record passed without the tuple resolves no policy, so with no gate defined for the ability the check throws an `Error` naming the `[Model, record]` fix. The mistake surfaces as a 500 instead of a 403 for the record's own owner. Any other array (a record alone in brackets, three elements, a list of records) names no policy either and throws the same way.
 
 `gate.any()` and `authorizeMiddleware()` given an array check the abilities in order, so a plain record throws at the first ability that resolves nothing, even when a later one would allow. Pass the tuple there too, and have a `modelResolver` given to `authorizeMiddleware()` or `authorizeResourceMiddleware()` return `[Model, record]` rather than the record.
 
@@ -261,7 +282,8 @@ export default class PostController extends Controller {
 }
 ```
 
-> **Tip:** `bunx guren make:feature Post --policy` scaffolds the policy and wires `authorize()` calls into `store`/`update`/`destroy` for you.
+> [!TIP]
+> `bunx guren make:feature Post --policy` scaffolds the policy and wires `authorize()` calls into `store`/`update`/`destroy` for you.
 
 ## Middleware
 

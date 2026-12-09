@@ -234,9 +234,11 @@ When the principal carries `abilities`, the tools the agent gets are the tools b
 `this.appTools(names)` hands the model tools built from your `.agent()` routes. Every call goes through the same invocation pipeline as the MCP endpoint, the `guren tool:call` command and durable agents:
 
 1. The scope gate checks the tool against the agent's `scopes`.
-2. The call becomes a request to the route, carrying the principal, so `requireAuthenticated()`, `this.auth` and your policies answer for that user.
-3. The approval gate holds a tool declared `approval: 'required'`.
-4. The call is recorded in the audit trail with `surface: 'in-process'` and its arguments redacted.
+2. The call budget refuses a bound agent past 60 tool calls a minute, so a model looping on a failing tool stops instead of running up the route.
+3. A tool whose route declares `confirm` waits for the user's answer ([Asking in a conversation](./agent-tool-governance.md#asking-in-a-conversation)).
+4. The approval gate holds a tool declared `approval: 'required'`.
+5. The call becomes a request to the route, carrying the principal, so `requireAuthenticated()`, `this.auth` and your policies answer for that user.
+6. The call is recorded in the audit trail with `surface: 'in-process'` and its arguments redacted.
 
 Nothing here writes a second schema or a second authorization rule. The tool's description, input schema and output come from the route, as [Agent Interface](./agent-interface.md#metadata-fields) describes.
 
@@ -293,8 +295,6 @@ aiPlugin({
 ```
 
 Without its own `audit`, the plugin records into the trail `mcpPlugin({ audit })` configures, and with neither it only emits the audit events. Configuring both is an error at the first `appTools()` call. Without `approvals`, an approval-gated tool is refused and nothing runs. [Approval-gated tools](./agent-tool-governance.md#approval-gated-tools) covers the store and the approval routes.
-
-Each bound agent may make 60 tool calls per minute. A model looping on a failing tool gets a refusal after that instead of running up the route.
 
 ### Local tools are not gated
 

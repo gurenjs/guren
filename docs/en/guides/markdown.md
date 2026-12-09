@@ -6,8 +6,9 @@
 
 ```bash
 bunx guren plugin @guren/plugin-markdown
-bun add @guren/plugin-markdown
 ```
+
+The command installs the package and checks its compatibility. There is no provider to register: the renderer is a library you call where you need it.
 
 ## Rendering
 

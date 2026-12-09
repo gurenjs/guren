@@ -397,7 +397,11 @@ export default class PostController extends Controller {
 }
 ```
 
-The second argument to `create` is worth a moment. `fillable` on the model lists `title` and `body`, and `authorId` is not on it: a request must never be able to say who wrote a post. `Post.create({ ...data, authorId: author.id })` would therefore throw a `MassAssignmentException` naming `authorId`. `set` holds the columns the server chose. `data` still goes through `fillable`, and `authorId` is written beside it from the session. `set` throws on a key that is in `fillable` or that `data` also carries, so if the validator ever gains an `authorId` field, the request still cannot choose the author: the write fails instead.
+The second argument to `create` is worth a moment. `fillable` on the model lists `title` and `body`, and `authorId` is not on it: a request must never be able to say who wrote a post. `Post.create({ ...data, authorId: author.id })` would therefore throw a `MassAssignmentException` naming `authorId`.
+
+`set` holds the columns the server chose. `data` still goes through `fillable`, and `authorId` is written beside it from the session.
+
+`set` throws on a key that is in `fillable` or that `data` also carries. If the validator ever gains an `authorId` field, the request still cannot choose the author: the write fails instead.
 
 `forceCreate` would also write this row, but it skips `fillable` for the whole object, the request data included. Keep force writes for writes that carry no request data at all, like the backfill script in the next section and the rows your tests create.
 
@@ -901,13 +905,13 @@ git branch -D scratch/add-auth
 bun run db:status
 ```
 
-Stopping the server comes first because `add auth` edits `src/app.ts`, and a running dev server reloads on that edit. The reload boots the app, which applies the migration `add auth` has just written and runs its demo-user seeder, all before you have read the diff. No git command takes that back out of the database.
+`git status` rather than `git diff`: `add auth` creates files as well as changing them, and a diff against `main` leaves the new, untracked ones out. Most of that list is what you wrote, in the same shape: the model, the provider, the two controllers, the validators. The rest is what you did not: forgot-password and reset-password pages with the email that links them, a "remember me" token, a seeder with a demo user, a dashboard. Email verification is not in it; `bunx guren make:auth --verify` is the generator that adds it. From now on, when the course needs one of those, you will reach for the generator, and you will be able to read what it wrote.
 
-The `reset` and the `clean` are not tidiness either. `git switch main` and `git branch -D` move a reference, and neither undoes work you never committed. Without them, everything `add auth` wrote is still in your working tree on `main`, a migration folder under `db/migrations/` included, and the next boot applies it. Eight chapters from here, chapter 14 creates the `sessions` table itself, and its migration fails on a table that is already there.
+The cleanup steps each have a reason. Stop the server first: `add auth` edits `src/app.ts`, and the reload that edit triggers applies the new migration and seeds a demo user before you have read the diff, which no git command takes back out of the database.
+
+The `reset` and the `clean` remove what `add auth` wrote, as in chapter 1's exercises; a migration folder left under `db/migrations/` would be applied on the next boot, and chapter 14's own `sessions` migration would then fail on a table that is already there.
 
 One file survives `git clean` on purpose: `.env` is ignored, and `add auth` appended two blocks to its end: one that starts with a comment about the mail transport and sets `MAIL_MAILER` and the `SMTP_*` keys, and one that starts with a comment about `config/session.ts` and sets `SESSION_DRIVER`. Delete both. `db:status` should then list every migration as applied and none as orphaned. If one is orphaned, the server reloaded before you stopped it; `bun run db:reset` rebuilds the database from the migrations you have and drops every row with it. Start `bun run dev` again.
-
-`git status` rather than `git diff`: `add auth` creates files as well as changing them, and a diff against `main` leaves the new, untracked ones out. Most of that list is what you wrote, in the same shape: the model, the provider, the two controllers, the validators. The rest is what you did not: forgot-password and reset-password pages with the email that links them, a "remember me" token, a seeder with a demo user, a dashboard. Email verification is not in it; `bunx guren make:auth --verify` is the generator that adds it. From now on, when the course needs one of those, you will reach for the generator, and you will be able to read what it wrote.
 
 ## Where you are
 

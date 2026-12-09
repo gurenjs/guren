@@ -1,6 +1,6 @@
 # Logging Guide
 
-Guren provides a flexible logging system with multiple channels, log levels following RFC 5424, and contextual logging support.
+Guren's logger writes to one or more channels (console, files, your own), with the RFC 5424 levels and per-request context.
 
 ## Core Concepts
 
@@ -13,7 +13,7 @@ Guren provides a flexible logging system with multiple channels, log levels foll
 
 ### Quick Start (Facade)
 
-The simplest way to log is through the `LogManager`, which resolves the `LogManager` from the container lazily:
+The container has no `log` binding until you add one. List `LogServiceProvider` in `createApp({ providers })` (`createApp()` does not register it for you); it binds a `LogManager` that writes to the console. Then resolve the manager from the container:
 
 ```ts
 // Resolve the logger from the container
@@ -21,8 +21,9 @@ const Log = app.container.make('log')
 
 Log.info('Application started')
 Log.error('Something went wrong', { error: 'Connection failed' })
-Log.channel('daily').warning('Disk space low')
 ```
+
+For other channels, bind a manager of your own instead (see [Binding Your Own LogManager](#binding-your-own-logmanager)).
 
 ### Direct Instantiation
 
@@ -225,7 +226,7 @@ const log = new LogManager({
 
 ## Container Integration
 
-The logging subsystem is registered as a singleton via a `ServiceProvider`. You can resolve it from the container:
+Once `LogServiceProvider` or a provider of your own binds `log`, resolve it from the container:
 
 ```ts
 // Access via app.container or this.container in providers
@@ -236,7 +237,7 @@ log.info('Using container-resolved logger')
 
 ## Binding Your Own LogManager
 
-`LogServiceProvider` binds a manager built from `createApp({ logging })`. To build one yourself, bind it from a provider of your own:
+`LogServiceProvider` binds a manager with one console channel. To configure channels, bind a manager from a provider of your own and list that provider in `createApp({ providers })` in place of `LogServiceProvider`:
 
 ```ts
 import { ServiceProvider, LogManager } from '@guren/core'
@@ -252,7 +253,7 @@ export default class LoggingProvider extends ServiceProvider {
 ```
 
 > [!NOTE]
-> `setLogManager()` and `getLogManager()` are deprecated as of 2.23.0 and removed in 3.0.0. They wrote and read one manager per process, which two applications in one process shared. `bunx guren upgrade` rewrites a call inside a provider or a job; one at module scope is reported instead, and the binding above is what replaces it.
+> `setLogManager()` and `getLogManager()` are deprecated; the binding above replaces them.
 
 ## Custom Channels
 
@@ -308,6 +309,8 @@ log.registerDriver('slack', (config) => {
 
 ## Request Logging
 
+For one JSON line per request on stdout, mount `requestLoggingMiddleware()` from `@guren/core`. It writes with `console.log` rather than through a channel, and includes the `requestId` that `requestIdMiddleware()` sets. To log through your channels instead, write a middleware like this one:
+
 ### Middleware Example
 
 ```ts
@@ -360,6 +363,9 @@ test('logs error on failure', async () => {
     default: 'memory',
     channels: { memory: { driver: 'memory' } },
   })
+  // 'memory' is not a built-in driver: register a channel for it, as below
+  const channel = new MemoryChannel()
+  fakeLog.registerDriver('memory', () => channel)
 
   using _ = container.fake('log', fakeLog)
 

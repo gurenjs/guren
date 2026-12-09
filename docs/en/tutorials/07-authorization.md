@@ -354,7 +354,7 @@ Now the audit:
 bunx guren audit
 ```
 
-In `bunx guren audit --json`, every post route is "Protected by an authentication guard", exactly as it was before you wrote the policy. Run `bunx guren check` and it is equally content, before and after. Neither tool knows that Grace could edit Ada's post an hour ago, because neither tool looks for it. `audit` checks that a mutating route requires *a* user. `check` checks that the wiring is consistent. Whether *this* user may touch *this* record is a rule of your application, and no static tool can know the rule without being told it.
+In `bunx guren audit --json`, every post route is "Protected by an authentication guard", exactly as it was before you wrote the policy. Run `bunx guren check` and it is equally content, before and after. Neither tool knows that Grace could edit Ada's post an hour ago, because neither tool looks for it. `audit` checks that a mutating route requires *a* user. Now that `app/Policies/PostPolicy.ts` exists, it also warns about a mutating action that uses `Post` with no authorization call, but that warning is advisory: the gate stays green. `check` checks that the wiring is consistent. Whether *this* user may touch *this* record is a rule of your application, and no static tool can know the rule without being told it.
 
 Three things follow, and the rest of the course rests on them:
 
@@ -582,9 +582,9 @@ Add publishing to posts. Give the `posts` table a nullable `publishedAt` text co
 Then watch which of these happens:
 
 - **The agent adds an `authorize` call and a `publish` ability to the policy.** Something told it to: the `controllers-http.md` rule it loaded when it opened the controller, the two existing `authorize` calls beside the new actions, or the test named "refuses to let anyone else publish". Good. Note which one it was, because chapter 8 is about making sure it is never left to chance.
-- **The agent forgets.** The `PostToolUse` hook runs `guren check`: green. The Stop hook runs `guren gate`: audit green, and then the test stage fails on one test, "refuses to let anyone else publish a post", and the stop is blocked. The agent reads the failure and adds the call. The only reason it did is the test you wrote in section 4.
+- **The agent forgets.** The `PostToolUse` hook runs `guren check`: green. The Stop hook runs `guren gate`, and the test stage fails on one test, "refuses to let anyone else publish a post". The hook blocks the stop and hands the agent that failure together with audit's warning that `publish` uses `Post` with no authorization call; it shows the warning only because this turn touched the controller. The agent reads them and adds the call.
 
-Either way, the thing to take from this section is the second branch. Everything else in the harness is green in it.
+Either way, the thing to take from this section is the second branch. The audit warning never fails `guren gate`, so in CI the test you wrote in section 4 is the only thing that fails.
 
 **No agent handy?** The schema gains a column:
 

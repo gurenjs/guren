@@ -18,7 +18,7 @@ Guren では、Drizzle のテーブルから作ったモデルを通してデー
 | Aurora Serverless（AWS Data API） | なし（手で書く） | `createAwsDataApiDatabase` |
 | Cloudflare D1 | なし（[Cloudflare ガイド](./cloudflare.md)を参照） | D1 用のファクトリー |
 
-各ファクトリーは、接続の設定をリゾルバーで `config/env.ts` から読みます。リゾルバーが受け取る `context` 引数については[設定](./configuration.md#データベース接続)で説明しています。
+各ファクトリーは、接続の設定をリゾルバーで `config/env.ts` から読みます。リゾルバーが受け取る `context` 引数については[設定](./configuration.md#データベース接続)で説明しています。雛形のファイルは `destructiveMigrations: 'refuse'` も指定していますが、以下の例では省いています。このオプションは[破壊的マイグレーション](#破壊的マイグレーション)で説明します。
 
 ### SQLite
 
@@ -52,7 +52,7 @@ export default defineDatabaseConfig(database, {
 
 `seedOnBoot` が true のときは、マイグレーションフォルダにマイグレーションがあれば、起動時にシーダーが実行されます。雛形では、`NODE_ENV` が `development`（`bun run dev` が設定します）か `test`（`bun test` が設定します）のときだけ有効にしています。`NODE_ENV` が未設定の場合を含め、それ以外の値ではシードしないので、`NODE_ENV` を付けずに起動したサーバーがシーダーのデモ用アカウントを作ることはありません。その環境では `bunx guren db:seed` を明示的に実行してください。テストでは別のファイルを使います（[テストガイド](./testing.md#テストデータベースの分離)を参照）。
 
-以前に作ったアプリは `seedOnBoot: process.env.NODE_ENV !== 'production'` を渡していて、`NODE_ENV` が未設定のときにもシードします。`bunx guren doctor` はこれを警告して直し方を示しますが、ファイルは書き換えないので、手で直してください。比較の部分を `(process.env.NODE_ENV === 'development' || process.env.NODE_ENV === 'test')` に置き換え、式の残りはそのまま残します。あわせて、`bun run dev` が `bin/serve.ts` を起動するスクリプトに `NODE_ENV=development` を付けてください（`"dev:server": "NODE_ENV=development bun --hot bin/serve.ts"`）。付けないと、`bun run dev` でシードされなくなります。
+古いアプリは `seedOnBoot: process.env.NODE_ENV !== 'production'` を渡していることがあり、その場合は `NODE_ENV` が未設定のときにもシードします。`bunx guren doctor` がこれを警告し、手で直す内容を示します。
 
 > [!TIP]
 > 開発とテストでは SQLite を使い、本番では PostgreSQL に切り替える構成がおすすめです。モデルやクエリはそのまま動きます。
@@ -249,7 +249,7 @@ bunx guren make:migration --dialect postgresql
 
 何かを適用した起動では、適用したものとその出どころが 1 行で表示されます。データベースが最新の状態なら、何も表示せずに立ち上がります。
 
-この仕組みは便利な反面、残すつもりのなかったマイグレーションまでデータベースに適用されてしまいます。ジェネレーターは `db/migrations/` の下に新しいフォルダを未追跡のまま作りますが、`git switch` でも `git branch -D` でも未追跡のファイルは消えません。そのため、捨てたつもりのブランチで生成したマイグレーションが、ディスクに残ったまま適用される時を待つことになります。
+この仕組みは便利な反面、残すつもりのなかったマイグレーションまでデータベースに適用されてしまいます。ジェネレーターは `db/migrations/` の下に新しいフォルダを未追跡のまま作りますが、`git switch` でも `git branch -D` でも未追跡のファイルは消えません。そのため、捨てたつもりのブランチで生成したマイグレーションもディスクに残り、次の起動で適用されます。
 
 ブランチと一緒に消えることは期待せず、`git clean -fd` で削除してください。何が消えるかは、先に `git clean -fdn` で確認できます。
 
@@ -336,7 +336,7 @@ export default defineSeeder(async ({ db }: AppSeederContext) => {
 })
 ```
 
-型引数なしの `SeederContext` は PostgreSQL 用なので、MySQL や SQLite ではアプリのスキーマが型エラーになります。このリリース以降に生成したアプリでは、`config/database.ts` が `AppSeederContext` を export しています。それより前に作ったアプリでは、ダイアレクトごとの別名(`PostgresSeederContext` / `MySqlSeederContext` / `SqliteSeederContext` / `AwsDataApiSeederContext`)を `@guren/core` から直接 import してください。
+型引数なしの `SeederContext` は PostgreSQL 用なので、MySQL や SQLite ではアプリのスキーマが型エラーになります。`config/database.ts` が `AppSeederContext` を export していない場合は、ダイアレクトごとの別名(`PostgresSeederContext` / `MySqlSeederContext` / `SqliteSeederContext` / `AwsDataApiSeederContext`)を `@guren/core` から直接 import してください。
 
 ```ts
 import { defineSeeder, type MySqlSeederContext } from '@guren/core'
@@ -344,6 +344,7 @@ import { defineSeeder, type MySqlSeederContext } from '@guren/core'
 
 > [!NOTE]
 > D1 にはシーダーコンテキストがありません。`seedDatabase()` はシーダーを実行しないため、D1 のシードは `wrangler d1 execute <database> --file <seed.sql>` で行ってください。
+
 ## 次のステップ
 
 - [モデル](./models.md): テーブルにモデルを定義し、行の取得・作成・更新を行う

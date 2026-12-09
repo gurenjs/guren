@@ -49,7 +49,7 @@ A crimson ASCII banner in the terminal with the Guren version and URLs, and the 
 ![The welcome page in the browser: a "Welcome to My Blog!" heading above six cards — Routing & Controllers, Eloquent-style ORM, Inertia + React, Auth & Sessions, Queue & Mail, and Zero-config SQLite](../../images/welcome-page.png)
 
 > [!TIP]
-> The dev server spawns Vite automatically for frontend assets, so edits to your React pages appear instantly. Backend changes (controllers, routes, models) are picked up too, without a restart, since the dev server runs under `bun --hot`. Set `GUREN_DEV_VITE=0` to run Vite yourself, `GUREN_VITE_PORT` to start it on another port than 5173, or `GUREN_DEV_BANNER=0` to silence the banner in scripts.
+> The dev server spawns Vite for frontend assets, so edits to your React pages appear instantly. It runs under `bun --hot`, so backend changes (controllers, routes, models) are picked up without a restart too. Set `GUREN_DEV_VITE=0` to run Vite yourself, or `GUREN_VITE_PORT` to move it off port 5173. In scripts, `GUREN_DEV_BANNER=0` silences the banner.
 
 ### 4. Explore the project knowledge graph
 
@@ -61,7 +61,13 @@ The viewer is read-only, enabled by `GUREN_DOCS=1` in the scaffold's `dev` scrip
 
 ### Add your first feature
 
-You have a running app — now build something with it. **[The Guren Tutorial](../tutorials/00-overview.md)** is the recommended next step: a fourteen-chapter course that turns it into a blog, and hands one slice of every chapter to a coding agent.
+You have a running app, so build something next. **[The Guren Tutorial](../tutorials/00-overview.md)** is the recommended next step: a fourteen-chapter course that builds a blog in a new app and hands one slice of every chapter to a coding agent.
+
+To see how the layers fit together before you start it, generate one resource in this app and take the ten-minute [First Steps](./first-steps.md) tour:
+
+```bash
+bunx guren add resource posts --fields "title:string,body:text,published:boolean"
+```
 
 ## Part B: Full Setup
 
@@ -92,7 +98,8 @@ The scaffolder creates `.env` from `.env.example` and fills in a fresh `APP_KEY`
 - `APP_URL`: Base URL reported to Inertia (default `http://localhost:3333`).
 - `DATABASE_URL`: Connection string (a file path for SQLite, a URL for Postgres/MySQL).
 - `PORT`: HTTP port for the dev server (default `3333`).
-- `CACHE_STORE`, `QUEUE_CONNECTION`, `MAIL_MAILER`: added by `guren add cache` / `guren add queue` / `guren add mail`, and read by the `config/cache.ts`, `config/queue.ts` and `config/mail.ts` they write. Each value has to name a store that file declares: an unknown `CACHE_STORE`, `QUEUE_CONNECTION` or `MAIL_MAILER` fails the boot. `SESSION_DRIVER` appears once `guren add auth` (or `guren add session`) writes `config/session.ts`, which reads it; until then sessions live in process memory.
+- `CACHE_STORE`, `QUEUE_CONNECTION`, `MAIL_MAILER`: added by `guren add cache`, `guren add queue` and `guren add mail`, and read by the `config/cache.ts`, `config/queue.ts` and `config/mail.ts` they write. A value that names no store in that file fails the boot.
+- `SESSION_DRIVER`: appears once `guren add auth` (or `guren add session`) writes `config/session.ts`, which reads it. Until then sessions live in process memory.
 
 > [!CAUTION]
 > Keep `.env` out of version control. If credentials leak in a commit, rotate the database user and regenerate any API keys referenced in the file.
@@ -106,7 +113,7 @@ bunx guren add auth
 bunx guren add resource posts --fields "title:string,body:text,published:boolean"
 ```
 
-`add auth` sets up registration, login, logout, and session middleware. `add resource` creates a model, migration, controller, validator, resource, and Inertia pages for the given fields. Run `bunx guren add --help` for all available generators (queue, mail, events, storage, and more).
+`add auth` sets up registration, login, logout, and session middleware. `add resource` creates a model, migration, controller, validator, resource, and Inertia pages for the given fields. Run `bunx guren add --help` for all available generators (queue, mail, events, storage, and more). If you already generated posts for First Steps, skip the second command.
 
 ### Generate typed manifests
 
@@ -147,8 +154,8 @@ bun run preview
 
 ## Where to go next
 
+- **[First Steps](./first-steps.md)** (optional, after `bunx guren add resource posts`): a ten-minute tour of how one request flows through the framework.
 - **[The Guren Tutorial](../tutorials/00-overview.md)**: the recommended hands-on course for newcomers, a blog with users, authorization, relationships, uploads, mail and agent tools.
-- **[First Steps](./first-steps.md)**: a ten-minute tour of how one request flows through the framework.
 
 Then continue through the guides in this order:
 

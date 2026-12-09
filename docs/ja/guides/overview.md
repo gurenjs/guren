@@ -83,8 +83,8 @@ export default function TasksIndex({ data, pagination }: Props) {
 ```ts
 const app = await TestApp.create({ boot })
 
-await app.get('/tasks').assertOk().assertJsonCount(3, 'tasks')
-await app.post('/tasks', { title: 'Ship it' }).assertRedirect('/tasks')
+await app.json().get('/tasks').assertOk().assertInertia('tasks/Index')
+await app.post('/tasks', { title: 'Ship it' }).assertRedirect()
 await app.actingAs(user).get('/dashboard').assertOk()
 ```
 
@@ -135,8 +135,9 @@ bun run dev                    # start the dev server
 次の順番で進めるのがおすすめです。
 
 1. **[クイックスタート](./getting-started.md)**: プロジェクトを雛形生成し、5 分程度で動かします。
-2. **[Guren チュートリアル](../tutorials/00-overview.md)**: **初めての方に最もおすすめ。** 空のディレクトリから始めてデプロイまで、ブログを作りながら進める全 14 章のハンズオンです。各章では機能のひと区切りをコーディングエージェントに任せ、その結果をテストと `guren gate` で確かめます。最後まで進めると、主要な概念をひと通り押さえられるうえに、次の機能をエージェントに任せる手順も身につきます。
-3. **トピック別ガイド**: 全体像を掴んだあと、機能ごとに詳しく読むためのガイドです。
+2. **[ファーストステップ](./first-steps.md)**（任意）: `bunx guren add resource posts` でリソースを 1 つ生成し、1 つのリクエストが各レイヤーをどう通るかを 10 分で追います。
+3. **[Guren チュートリアル](../tutorials/00-overview.md)**: **初めての方に最もおすすめ。** 空のディレクトリから始めてデプロイまで、ブログを作りながら進める全 14 章のハンズオンです。各章では機能のひと区切りをコーディングエージェントに任せ、その結果をテストと `guren gate` で確かめます。最後まで進めると、主要な概念をひと通り押さえられるうえに、次の機能をエージェントに任せる手順も身につきます。
+4. **トピック別ガイド**: 全体像を掴んだあと、機能ごとに詳しく読むためのガイドです。
    - [ルーティング](./routing.md): ルートグループ、ミドルウェア、リソースルート。
    - [コントローラー](./controllers.md): リクエスト処理、入力ヘルパー、バリデーション。
    - [データベース](./database.md): 接続、Drizzle スキーマ、マイグレーション、シード。
@@ -144,7 +145,5 @@ bun run dev                    # start the dev server
    - [フロントエンド](./frontend.md): Inertia による React ページと SSR。
    - [テスト](./testing.md): TestApp、fluent なアサーション、テストユーティリティ。
    - [スペックアンカード開発](./spec-anchored.md): 生成図、アーキテクチャ上の意思決定、検証済みリンク、Docs Graph。
-
-チュートリアルの前に全体を軽く見ておきたい場合は、[ファーストステップ](./first-steps.md) を読んでください。1 つのリクエストが各レイヤーをどう通っていくかを、10 分で追えます。
 
 CLI コマンドの一覧は [CLI リファレンス](./cli.md) を参照してください。見慣れない用語があれば [用語集](./glossary.md) で確認できます。

@@ -160,9 +160,37 @@ until the backlog clears.
 
 ## Dispatching Jobs
 
+Dispatch a job from anywhere in your application. `Job.dispatch()` finds the queue manager that `config/queue.ts` binds (see [Manual Setup](#manual-setup) for that file):
+
+```ts
+import { SendWelcomeEmailJob } from '@/app/Jobs/SendWelcomeEmailJob'
+
+// Dispatch immediately
+await SendWelcomeEmailJob.dispatch({
+  userId: '123',
+  email: 'user@example.com',
+})
+
+// Dispatch with delay (5 minutes)
+await SendWelcomeEmailJob.dispatchAfter(5 * 60 * 1000, {
+  userId: '123',
+  email: 'user@example.com',
+})
+
+// Dispatch with options
+await SendWelcomeEmailJob.dispatch(
+  { userId: '123', email: 'user@example.com' },
+  {
+    queue: 'high-priority',
+    maxAttempts: 10,
+    delay: 30000, // 30 seconds
+  }
+)
+```
+
 ### Using the Facade
 
-The `queue` binding is the `QueueManager` that `config/queue.ts` configures. `Job.dispatch()` resolves the manager's default driver from the container by itself, so binding the manager and registering a driver is all a dispatch needs. Resolve the manager when you want the driver in hand, for a worker or to inspect a queue:
+The `queue` binding is that `QueueManager`. Resolve it when you want the driver in hand, for a worker or to inspect a queue:
 
 ```ts
 // Resolve the queue manager from the container
@@ -178,7 +206,7 @@ await Queue.dispatch(SendWelcomeEmailJob, { userId: 1 })
 
 ### Manual Setup
 
-`Job.dispatch()` finds the manager through the container, where `config/queue.ts` binds it as `queue`. `bunx guren add queue` writes that definition, declares `QUEUE_CONNECTION` in `config/env.ts`, and adds the definition to `createApp({ config })`:
+`bunx guren add queue` writes `config/queue.ts`, which binds the manager as `queue`, declares `QUEUE_CONNECTION` in `config/env.ts`, and adds the definition to `createApp({ config })`:
 
 ```ts
 // config/queue.ts
@@ -241,35 +269,7 @@ const app = createApp({
 
 Apps that configure the queue in a service provider keep working; see [Apps with service providers](./configuration.md#apps-with-service-providers).
 
-`Job.dispatch()` cannot find a manager that nothing binds. Dispatch through that manager explicitly instead: `await queue.dispatch(SendWelcomeEmailJob, payload)`. `setQueueDriver()` can still pin such a manager's driver, but it is deprecated since 2.23.0 and removed in 3.0.0.
-
-Then dispatch jobs from anywhere in your application:
-
-```ts
-import { SendWelcomeEmailJob } from '@/app/Jobs/SendWelcomeEmailJob'
-
-// Dispatch immediately
-await SendWelcomeEmailJob.dispatch({
-  userId: '123',
-  email: 'user@example.com',
-})
-
-// Dispatch with delay (5 minutes)
-await SendWelcomeEmailJob.dispatchAfter(5 * 60 * 1000, {
-  userId: '123',
-  email: 'user@example.com',
-})
-
-// Dispatch with options
-await SendWelcomeEmailJob.dispatch(
-  { userId: '123', email: 'user@example.com' },
-  {
-    queue: 'high-priority',
-    maxAttempts: 10,
-    delay: 30000, // 30 seconds
-  }
-)
-```
+`Job.dispatch()` cannot find a manager that nothing binds. Dispatch through that manager explicitly instead: `await queue.dispatch(SendWelcomeEmailJob, payload)`. `setQueueDriver()` can still pin such a manager's driver, but it is deprecated since 2.23.0 and will be removed in 3.0.0.
 
 ## Running Workers
 
@@ -322,29 +322,11 @@ async handle(payload: { url: string }) {
 }
 ```
 
-The worker waits for `handle()` to settle before retrying or marking the job failed.
-A handler that ignores cancellation can therefore exceed the timeout; if it then
-completes, the job is acknowledged rather than retried. JavaScript
-cannot forcibly stop arbitrary in-process code; use a process supervisor to terminate
-a stuck worker. `stop()` requests shutdown and waits up to the worker timeout;
-`start()` settles only after every active handler has finished.
+The worker waits for `handle()` to settle before retrying or marking the job failed. A handler that ignores the signal can therefore run past the timeout, and if it then completes, the job is acknowledged rather than retried. JavaScript cannot forcibly stop in-process code, so use a process supervisor to terminate a stuck worker. `stop()` requests shutdown and waits up to the worker timeout; `start()` settles only after every active handler has finished. If `start()` rejects on a driver error, a supervisor may restart it with backoff.
 
-Redis reservations are renewed while the handler runs, including during cancellation.
-A renewal that fails with a driver error is retried at the next heartbeat. A reservation
-another worker now owns aborts the signal; once the handler settles, the worker neither
-acknowledges nor releases the job, reports it through `jobFailed`, and moves on. The
-driver recovers the job through its visibility timeout. A stale worker
-cannot acknowledge, release or fail a reservation now owned by another worker.
-Redis state transitions are atomic. Use a standalone Redis instance, or a shared
-hash tag in the prefix when using Redis Cluster so all queue keys occupy one slot.
+The Redis and SQS drivers renew a job's reservation while its handler runs. If another worker takes the reservation over, the signal aborts and the job comes back through the driver's visibility timeout. Give `SqsDriver` the queue's `visibilityTimeout` in seconds so its renewal matches the queue attribute. With Redis Cluster, put a shared hash tag in the prefix so all queue keys land in one slot. A custom driver with expiring reservations implements `heartbeatInterval` and `extendReservation(job)` to do the same.
 
-Delivery is at least once: a process can fail after an external effect but before
-acknowledging it. Use idempotency keys for payments, emails and other external writes.
-`SqsDriver` renews through `ChangeMessageVisibility`; pass the queue's `visibilityTimeout`
-in seconds so the renewal matches the queue attribute. Custom queue drivers with expiring
-reservations should implement `heartbeatInterval` and `extendReservation(job)`; otherwise
-configure their visibility timeout to cover the complete execution, including cancellation. If `start()` rejects on a driver
-error, its running state is reset; a supervisor may restart it with backoff.
+Delivery is at least once: a process can fail after an external effect but before acknowledging the job. Use idempotency keys for payments, emails and other external writes.
 
 ### Programmatic Worker
 
@@ -542,31 +524,34 @@ test('jobs are dispatched', async () => {
 
 ## Testing
 
-For testing, use the Memory driver and process jobs synchronously:
+To check that a request queues a job, `http.fakeQueue()` on a `TestApp` records every push without running it; see [Faking Services](./testing.md#faking-services).
+
+To test the job itself, push it onto a Memory driver and process it in the test. The manager here is bound nowhere, so the test dispatches through it explicitly rather than with `SendWelcomeEmailJob.dispatch()`:
 
 ```ts
 import { describe, test, expect, beforeEach } from 'bun:test'
-import { MemoryDriver, createQueueManager, registerJob, processJob, clearJobRegistry } from '@guren/core'
+import { MemoryDriver, QueueManager, createQueueManager, registerJob, processJob, clearJobRegistry } from '@guren/core'
 import { SendWelcomeEmailJob } from '@/app/Jobs/SendWelcomeEmailJob'
 
 describe('SendWelcomeEmailJob', () => {
+  let queue: QueueManager
   let driver: MemoryDriver
 
   beforeEach(() => {
-    const queue = createQueueManager({
+    queue = createQueueManager({
       default: 'memory',
       drivers: {
         memory: () => new MemoryDriver(),
       },
     })
-    driver = queue.driver()
+    driver = queue.driver() as MemoryDriver
     clearJobRegistry()
     registerJob(SendWelcomeEmailJob)
   })
 
   test('processes job successfully', async () => {
-    // Dispatch job
-    await SendWelcomeEmailJob.dispatch({
+    // Dispatch through the unbound manager
+    await queue.dispatch(SendWelcomeEmailJob, {
       userId: '123',
       email: 'test@example.com',
     })

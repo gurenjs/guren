@@ -282,7 +282,7 @@ What a run uploaded is rebuilt field by field before the page sees it: an artifa
 
 ### Line page
 
-`/_guren/line` shows each stage of the line as `guren factory:status --remote` reads it: its state, what it read, and the command that moves it on (to run in the application root the page names), so the merge stage is judged where `gh` can read the repository's rules. The inbox's line items come from the same read, which answers every tab for 30 seconds. Below the stages, the page shows the numbers of RFC 0040 §11 as `guren change:stats --remote` counts them over the last 30 days. A low change that was reverted comes first. Then come the reverts, plans closed, waivers and lessons that git and `docs/` give, and, from the change records on GitHub, the floor against the `lane:` label, the low lane and the default bar for enforcing it. The count downloads a record per pull request, so it is read apart from the stages and kept for 10 minutes; while it runs the page says so and asks again. A failed count, or one that could not reach GitHub, is kept for 30 seconds, and the first visit after that counts again.
+`/_guren/line` shows each stage of the line as `guren factory:status --remote` reads it: its state, what it read, and the command that moves it on (to run in the application root the page names), so the merge stage is judged where `gh` can read the repository's rules. The inbox's line items come from the same read, which answers every tab for 30 seconds. Below the stages, the page shows what `guren change:stats --remote` counts over the last 30 days. A low change that was reverted comes first. Then come the reverts, plans closed, waivers and lessons that git and `docs/` give, and, from the change records on GitHub, the floor against the `lane:` label, the low lane and the default bar for enforcing it. The count downloads a record per pull request, so it is read apart from the stages and kept for 10 minutes; while it runs the page says so and asks again. A failed count, or one that could not reach GitHub, is kept for 30 seconds, and the first visit after that counts again.
 
 ### When to look
 
@@ -369,8 +369,8 @@ its listener the first time a page asks for the listener's address, and a
 `bun --hot` reload replaces it with a new one and a new token. Once the
 application stops listening, the listener refuses every request and closes.
 
-It then opens a second listener, on another loopback port the system picks, and
-a check that would go through also offers **Confirm plan:approve here** (or
+With the flag, either Dev Center opens a second listener, on another loopback
+port the system picks, and a check that would go through also offers **Confirm plan:approve here** (or
 close, or waive). The link opens a confirmation on that listener: the action,
 the plan, the element, the plan's digest, and for a waiver a field for your
 reason. Clicking **Confirm** reads the plan again, refuses when it changed since
@@ -387,8 +387,10 @@ page cannot take a decision. It still cannot tell you from an agent driving a
 browser, so the flag is yours to set and no template or hook sets it. A plan
 proposed in a pull request is never approved here: approve the pull request.
 `guren browser:serve` sets the flag to `0`, so the app an agent drives for
-browser verification has no listener, whatever its `.env` says. Without the flag, nothing changes: approving, waiving and closing
-stay commands you run.
+browser verification has no listener, whatever its `.env` says.
+
+Without the flag, nothing changes: approving, waiving and closing stay commands
+you run.
 
 The same listener takes two decisions on GitHub, through your own `gh`. A pull
 request's change page offers **Review #12 here**: its confirmation shows the

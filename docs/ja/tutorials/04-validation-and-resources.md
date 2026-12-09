@@ -135,7 +135,7 @@ export function registerWebRoutes(router: Router): void {
 }
 ```
 
-`body: PostPayloadSchema` は**ルート契約**と呼ばれるもので、これを書いただけではリクエストは検証されません。コントローラーのアクションで実際に検証しているのは `validateBody()` の呼び出しで、その呼び出しが抜けていないかは `guren audit` が確認します。契約は codegen に情報を渡すためにあります。ルートのボディ型が生成される `ApiRoutes` に含まれ、次の節ではこの型を使ってフォームに型を付けます。
+`body: PostPayloadSchema` は**ルート契約**と呼ばれるもので、これを書いただけではリクエストは検証されません。コントローラーのアクションでは `validateBody()` の呼び出しが検証し、その呼び出しが抜けていないかは `guren audit` が確認します。契約は codegen に渡り、次の節でフォームの型になります。
 
 コントローラーは、スキーマをバリデーターから import するように書き換えます。
 
@@ -178,7 +178,20 @@ export default class PostController extends Controller {
 bun test
 ```
 
-テストが通りました。スキーマは 1 つだけで、それをルート契約、コントローラー、そして次の節で扱うフォームの 3 か所が使います。
+テストが通りました。スキーマは 1 つだけで、それを 3 か所が使います。
+
+```mermaid
+flowchart LR
+  Schema["PostPayloadSchema"]
+  Contract["ルート契約<br/>body:"]
+  Codegen["bun run codegen"]
+  Api["ApiRoutes"]
+  Form["RouteBody<br/>(フォーム)"]
+  Ctrl["validateBody()<br/>(コントローラー)"]
+
+  Schema --> Contract --> Codegen --> Api --> Form
+  Schema --> Ctrl
+```
 
 ## 3. メッセージを表示する
 
@@ -244,7 +257,7 @@ export default function NewPost() {
 }
 ```
 
-`RouteBody<ApiRoutes, 'posts.store'>` の中身は `{ title: string; body: string }` で、ルート契約を通じて `PostPayloadSchema` から導出されています。スキーマにフィールドを足せばフォームの型にも同じフィールドが増え、ルート名を打ち間違えれば型が `never` になります。データの形を書いたのはバリデーターの 1 か所だけで、それを書き写さずにブラウザ側まで届けられました。
+`RouteBody<ApiRoutes, 'posts.store'>` の中身は `{ title: string; body: string }` です。スキーマにフィールドを足せばフォームの型にも同じフィールドが増え、ルート名を打ち間違えれば型が `never` になります。
 
 **チェックポイント:** [http://localhost:3333/posts/create](http://localhost:3333/posts/create) を開き、何も入力せずにフォームを送信します。タイトル欄の下に「Title is required」、本文欄の下に「Body is required」と表示されるはずです。このとき返っているのは 422 ではありません。Inertia からのリクエストにはフォームへ戻る 303 リダイレクトが返り、メッセージは有効期間の短い `guren_validation_errors` cookie で引き継がれます。Inertia はこのリダイレクトをたどり、メッセージを `form.errors` に入れて同じページを描画し直しました。エラー処理のコードは 1 行も書いていません。
 
@@ -886,7 +899,7 @@ it('rejects a title of only spaces', async () => {
 
 `.trim()` がないと空白は `.min(1)` を通ってしまい、投稿が保存されてリクエストはリダイレクトされるので、テストは失敗します。`.trim()` を戻せば通ります。
 
-ルールが外れたことに気づく既存のテストは、ありません。「rejects an empty post with a message per field」が送るのは `''` で、これは `.trim()` の有無にかかわらず `.min(1)` で失敗します。つまりこのテストは、ルールがあってもなくても通ります。新しいテストを残す価値があるのはそのためです。
+ルールが外れたことに気づく既存のテストは、ありません。「rejects an empty post with a message per field」は `''` を送り、これは `.trim()` の有無にかかわらず `.min(1)` で失敗します。つまりこのテストは、ルールがあってもなくても通るので、新しいテストを残しておく価値があります。
 
 </details>
 
@@ -895,11 +908,11 @@ it('rejects a title of only spaces', async () => {
 
 `bun test` は TypeScript を型検査せずに実行します。`bun run typecheck` も実行して、結果を比べてください。
 
-失敗するのは、レスポンスの中に本文を探すテストです。「shows one post」と「serves the edit form with the post in it」がそれに当たります。一覧のテストはタイトルしか見ないので通ります。
+レスポンスの中に本文を探すテスト、つまり「shows one post」と「serves the edit form with the post in it」が失敗します。一覧のテストはタイトルしか見ないので通ります。
 
-ページが表示されるのは、実行時に props を検査するものがないからです。`post.body` は `undefined` になり、React はそこに何も描画しません。
+実行時に props を検査するものがないので、ページは表示されます。`post.body` は `undefined` になり、React はそこに何も描画しません。
 
-契約を検査しているのはコンパイル時です。`toArray()` は `body` を必須とする `PostResourceData` を返すと宣言しているので、`bun run typecheck` は `app/Http/Resources/PostResource.ts` で失敗します。インターフェースからも `body` を消すと、今度は `post.body` を読んでいるページの側で失敗します。ゲートはテストより先に typecheck を実行するので、そこで止まっていたはずです。
+契約はコンパイル時に検査されます。`toArray()` は `body` を必須とする `PostResourceData` を返すと宣言しているので、`bun run typecheck` は `app/Http/Resources/PostResource.ts` で失敗します。インターフェースからも `body` を消すと、今度は `post.body` を読んでいるページの側で失敗します。ゲートはテストより先に typecheck を実行するので、そこで止まっていたはずです。
 
 </details>
 

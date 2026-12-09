@@ -10,7 +10,7 @@ Guren では、Inertia.js と React を組み合わせてシングルページ�
 - `resources/css/app.css`: Tailwind などの CSS のエントリーポイント
 
 ## ページコンポーネント
-ページのファイル名は、`.guren/pages.gen.ts` に自動生成される page definitions と対応しています。Props は各ページコンポーネントに `interface Props` として定義し、codegen がそれを抽出します。
+ページのファイル名は、`.guren/pages.gen.ts` に自動生成される page definitions と対応しています。各ページは props を `interface Props` として宣言し、codegen がそれをページの定義に写します。
 
 ```ts
 // Controller
@@ -22,11 +22,11 @@ return this.inertia(pages.posts.Index, {
 
 ```tsx
 // resources/js/pages/posts/Index.tsx
-import type { PageProps } from '@guren/inertia-client/contracts'
+import type { PaginatedPageProps } from '@guren/core'
 import { Head, Link } from '@inertiajs/react'
-import { pages } from '@/.guren/pages.gen'
+import type { PostResourceData } from '@/app/Http/Resources/PostResource'
 
-type Props = PageProps<typeof pages.posts.Index>
+interface Props extends PaginatedPageProps<PostResourceData> {}
 
 export default function Index({ data, pagination }: Props) {
   return (
@@ -49,7 +49,7 @@ export default function Index({ data, pagination }: Props) {
 }
 ```
 
-props に TypeScript の型を付けておけば、コントローラーとの食い違いをコンパイル時に見つけられます。
+コントローラーが渡す props が `Props` と食い違うと、`this.inertia(pages.posts.Index, …)` がコンパイルエラーになります（[型安全](#型安全)を参照）。子コンポーネントなど別の場所で同じ型を使いたいときは、`@guren/inertia-client/contracts` の `PageProps<typeof pages.posts.Index>` でページの定義から読み出します。
 
 ## レイアウトと共有 UI
 ナビゲーションなどの共通 UI をページ間で使い回すには、ページをレイアウトコンポーネントで包みます。
@@ -123,13 +123,10 @@ const form = useRouteForm(postsStoreForm, { title: '', body: '' })
 Dev Center の [Components ページ](./application-diagnostics.md#コンポーネント)では、コピーを variant と状態ごとに描画し、テンプレートと違うコピーがどれかも確認できます。
 
 ## フォームとナビゲーション
-クライアント側の画面遷移とフォーム送信には、Inertia のヘルパーを使います。
-
 - `<Link href="/posts/new">Create Post</Link>` で遷移すると、ページ全体は再読み込みされません。
-- `const form = useForm({ title: '', body: '' })` でフォームの状態を管理します。
-- `form.post('/posts')` で送信します。
+- フォームの状態の管理と送信には、上の `useRouteForm()` か、Inertia の `useForm()` を使います。
 
-バリデーションエラーはコントローラーから返し、クライアント側では `form.errors` で参照します。
+バリデーションエラーをコントローラーから返す必要はありません。検証に失敗するとフレームワークがフォームへリダイレクトし、フォームは `form.errors` でエラーを読みます（[バリデーション](./validation.md#inertia-リクエストの自動ハンドリング)を参照）。
 
 ## Partial Reloads
 いま表示しているページを読み込み直すときに、props をすべて取り直す必要はありません。クライアントが visit オプションの `only` か `except` で必要な props を指定すると、サーバーはその props だけを返します。
@@ -286,9 +283,7 @@ autoConfigureInertiaAssets(app, {
 
 ユーザーがアップロードしたファイルを一切置かない public ディレクトリなら、`rootPublicAssets: { inlineDocuments: true }` と `inlineDocuments: true` で、ルートの系統ごとにこの動作を止められます。そうでない場合は、そのページをコントローラーから返してください。
 
-アプリより先にプラットフォームが `public/` を配信するデプロイ先でも、同じ方針が適用されます。Cloudflare・Vercel・Lambda の各プラグインがビルド時にこの方針をプラットフォームに宣言するので、ローカルでダウンロードになるファイルは本番でもダウンロードになります。ただし、この宣言はフレームワークが判定する content type ではなく拡張子をもとにしています。また、プラグインが読むのはビルド済みのディレクトリでルート設定ではないため、`inlineDocuments` はプラットフォームには伝わりません。
-
-意図して無効にしているアプリは、プラットフォーム側で取り消してください。具体的には、生成された `.cloudflare/assets/_headers` からルールを消す、`.vercel/output/config.json` から `handle: "hit"` のルートを消す、CDK スタックから CloudFront Function の関連付けを外す、のいずれかをビルドの後に実行します。これらのファイルはビルドのたびに作り直されるので、毎回実行する必要があります。
+Cloudflare・Vercel・Lambda の各プラグインは、ビルド時に同じ方針を拡張子ごとにプラットフォームへ宣言します。`inlineDocuments` はこの宣言には伝わりません。宣言を書き込むファイルはデプロイ先のガイド（[デプロイ](./deployment.md)、[Cloudflare](./cloudflare.md)）に載っています。そこから消したルールは次のビルドで元に戻るので、ビルドのたびに消してください。
 
 ## サーバーサイドレンダリング
 どのアプリにも既定で `resources/js/ssr.tsx` が入っていて、`@guren/inertia-client` の `renderInertiaServer()` を呼び出します。`autoConfigureInertiaAssets(app, { importMeta })` を使ってブートすると、Guren が次の処理を自動で行います。
@@ -424,8 +419,6 @@ GUREN_VITE_PORT=5180 bun run dev
 "dev:server": "NODE_ENV=development bun --hot bin/serve.ts"
 ```
 
-その場合は `@guren/cli` も最新版にしてください。古いバージョンは、codegen のたびに `.guren/` の下の生成ファイルを、内容が変わらなくても書き直します。コントローラーはそのファイルを import しているので、書き直しが次のリロードを引き起こし、リロードが止まらなくなります。
+その場合は `@guren/cli` も最新版にしてください。古いバージョンは codegen のたびに `.guren/` を書き直すので、サーバーのリロードが止まらなくなります。
 
 開発の流れを細かく調整したい場合は、`@guren/core/runtime` の `startViteDevServer()` を使って Vite を自分で制御できます。
-
-ここまでのパターンでページとコンポーネントを組み立てれば、React と Inertia だけで、ボイラープレートの少ない SPA を作れます。

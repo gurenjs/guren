@@ -188,8 +188,6 @@ Open `.claude/settings.json`. The part that matters is the three hooks:
 - **`PostToolUse`** runs after every file edit. If the file is a route, controller, model, schema or page, `.claude/hooks/check-after-edit.ts` runs `guren check` and hands any findings back to the agent with the edit's result, so the fix happens in the same turn. It never blocks the edit, because a change that spans several files looks unfinished between its edits; whether the turn may end is the `Stop` hook's call.
 - **`Stop`** runs when the agent tries to end a turn with uncommitted changes. `.claude/hooks/gate-on-stop.ts` runs `guren gate`; if any stage fails, the stop is blocked once and the findings come back. The agent cannot declare a change done while the gate is red.
 
-Claude Code runs a hook in the session's current directory, which moves whenever the agent runs `cd`. Each command therefore starts from `${CLAUDE_PROJECT_DIR}`, the directory the session opened in.
-
 See what the agent sees:
 
 ```bash run
@@ -468,7 +466,7 @@ git commit -m "chore: add the Docker recipe"
 
 ## Exercises
 
-Nothing below is needed by a later chapter. Where an exercise changes a file, do it on a branch (`git switch -c exercise/…`), and when you are done undo the work, not just the branch: `git switch main`, then `git reset --hard` and `git clean -fd` (`git clean -fdn` first shows what that would remove), then `git branch -D exercise/…`. A branch you never committed to holds nothing, so deleting it removes nothing: your edits and any new files are still in the working tree. `reset --hard` rather than `restore` because it covers what you staged along the way as well as what you only edited. That matters most for anything left under `db/migrations/`, which the next `bun run dev` applies to your database without asking.
+Nothing below is needed by a later chapter. Where an exercise changes a file, do it on a branch (`git switch -c exercise/…`), and when you are done undo the work, not just the branch: `git switch main`, then `git reset --hard` and `git clean -fd` (`git clean -fdn` first shows what that would remove), then `git branch -D exercise/…`. Deleting a branch you never committed to leaves your edits and new files in the working tree, and anything left under `db/migrations/` is applied by the next `bun run dev`.
 
 1. The workflow the scaffold wrote runs `bunx guren gate --deps`, and you have been running `bunx guren gate`. Run the longer one. What does `--deps` add, and what would it do on a machine with no network?
 2. Run `bunx guren doctor --next`. Pick one thing it reports and say what changing it would buy you. Some of its suggestions are for a production app you have not built yet; say which.

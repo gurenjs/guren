@@ -1,8 +1,8 @@
 # Task Scheduling Guide
 
-Guren provides a fluent API for defining scheduled tasks within your application. Instead of managing multiple cron entries, you can define your entire task schedule in code.
+Scheduled tasks are defined in code with a chainable API, so one schedule in your app replaces a set of cron entries.
 
-The standard vNext path is: import scheduling APIs from `@guren/core`, register schedules centrally, and keep feature code focused on the jobs or commands being scheduled.
+Import the scheduling API from `@guren/core`, register every schedule in one place, and keep feature code focused on the jobs or commands being scheduled. `bunx guren add schedule` sets that place up: `app/Console/Kernel.ts` declares the tasks, and `app/Providers/SchedulingProvider.ts` binds a `Scheduler` as `scheduler` with those tasks added.
 
 ## Core Concepts
 
@@ -32,7 +32,7 @@ scheduler.start()
 
 ### Running the Scheduler
 
-Start the scheduler in your application bootstrap:
+Start the scheduler in your application bootstrap. With the scaffold, that is `app.container.make('scheduler').start()`; the example below builds one by hand:
 
 ```ts
 // app.ts
@@ -380,9 +380,8 @@ to feed them to the scheduler it binds:
 for (const task of scheduleTasksKernel().buildTasks()) scheduler.addTask(task)
 ```
 
-Prefer the registrar in application code: it is the same `Scheduler` API the rest
-of this guide teaches, and the tasks reach the running scheduler without a second
-wiring step.
+The scaffolded `SchedulingProvider` runs exactly this loop. A registrar needs no
+such step, since it receives the scheduler itself.
 
 Either way, resolve services *inside* the task callback rather than while the
 kernel is being built. The CLI reads this file without booting your app, so a

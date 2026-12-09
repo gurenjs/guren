@@ -20,10 +20,10 @@ bun run typecheck
 bun run test
 
 # Validate route, controller, and page consistency
-bunx guren doctor
+bunx guren check --ci
 ```
 
-Fix any errors before proceeding. The `doctor` command catches mismatches between routes, controllers, and pages that could cause runtime failures.
+Fix any errors before proceeding. `guren check --ci` catches mismatches between routes, controllers, and pages that could cause runtime failures. `bunx guren gate` runs codegen, typecheck, lint, `check`, `audit` and the tests in one command, if you prefer a single step.
 
 ## 1. Configure Environment Variables
 
@@ -61,7 +61,7 @@ bunx guren deploy --target docker
 
 The file is a two-stage build. The builder stage installs every dependency and runs `bun run build`. The production stage installs only runtime dependencies, copies only what the server reads at runtime, and runs `bun bin/serve.ts` with `NODE_ENV=production`. Open the file to see the exact list.
 
-Both stages use the Bun release running the command, pinned to the image digest Docker Hub reports for it, for example `oven/bun:1.4.5@sha256:…`. A rebuild therefore gets the same runtime even if the tag is pushed again. When Docker Hub cannot be reached, the command keeps the exact tag without a digest and says so; when it has no image for that release yet (a canary build, or a release published minutes ago), it writes the floating `oven/bun:1` tag instead. To move to a newer Bun, upgrade Bun and run the command again with `--force`.
+Both stages use the Bun release running the command, pinned to the image digest Docker Hub reports for it, for example `oven/bun:1.4.5@sha256:…`. A rebuild therefore gets the same runtime even if the tag is pushed again. When Docker Hub cannot be reached or has no image for that release yet, the command writes a tag without a digest and says so. To move to a newer Bun, upgrade Bun and run the command again with `--force`.
 
 A Guren app has no `dist/` output and starts with `bun bin/serve.ts` under `NODE_ENV=production` (the `start` script runs the same command), so a Dockerfile adapted from another Bun project will not start. Pass `--port` if the app listens on a port other than 3333. The command stops when a `Dockerfile` already exists; after upgrading Guren, run it again with `--force` to pick up changes to the recipe, then reapply any edits of your own.
 
@@ -85,7 +85,7 @@ Two adapters differ: the Data API adapter migrates at boot only with `migrateOnS
 
 ## 4. Set Up a Health Check
 
-Add a health check endpoint to your routes so load balancers and container orchestrators can verify your app is running:
+Load balancers and container orchestrators need an endpoint to check that your app is running. A scaffolded app already answers `/health` from `routes/web.ts`:
 
 ```typescript
 import { Router } from '@guren/core'

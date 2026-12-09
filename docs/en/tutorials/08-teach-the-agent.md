@@ -28,7 +28,7 @@ bunx guren guidelines -o .claude/rules/project-guidelines.md
 
 Open the file. It lists your models and their relationships, your validators, your policies (it found `PostPolicy`), the security rules `audit` enforces, and the steps for a new feature. All of it comes from reading the app, which means it is never out of date after you regenerate it, and it means one thing more: **anything in that file, you do not need to write yourself.** Your rule is for what the code cannot say.
 
-`.claude/rules/` is a directory the harness manages by name: `agent:sync` refreshes the six files the framework ships and leaves every other file alone. `project-guidelines.md` and the file you are about to write are yours.
+`.claude/rules/` is a directory the harness manages by name: `agent:sync` refreshes the seven files the framework ships and leaves every other file alone. `project-guidelines.md` and the file you are about to write are yours.
 
 ## 2. The rule
 
@@ -116,7 +116,7 @@ Check that the framework's files are still the framework's:
 bunx guren agent:sync --dry-run
 ```
 
-It reports what it would refresh (nothing, on a current harness) and never mentions the three files you just wrote. The three files it does name, as "Skipped 3 existing file(s): .claude/settings.json, .mcp.json, CLAUDE.md", are different ones: the scaffold wrote them, and the sync writes them only when they are missing, because they are yours to edit. That is the claim-by-name rule: the sync owns the names it ships, and `ownership.md`, `owned-resource` and `ownership-review` are not among them.
+It reports what it would refresh (nothing, on a current harness) and never mentions the three files you just wrote. It does name three other files, under "Skipped 3 existing file(s): .claude/settings.json, .mcp.json, CLAUDE.md": the scaffold wrote them, and the sync writes them only when they are missing, because they are yours to edit. That is the claim-by-name rule: the sync owns the names it ships, and `ownership.md`, `owned-resource` and `ownership-review` are not among them.
 
 One more piece of the harness you have not used: `.mcp.json` points your agent at the development MCP endpoint that `bun run dev` mounts. Through it the agent can call `guren_check`, `guren_get_context`, `guren_entity_context` and `guren_gate` as tools rather than shelling out, and `guren_make_feature` to run the generator. Nothing in this course depends on it, but if you see `guren_check` in a transcript rather than `bunx guren check`, that is what it is.
 
@@ -539,7 +539,7 @@ Other rules work as well. What matters is a narrow `paths` list and a last parag
 
 `agent:sync` sorts every file it plans into two kinds: managed files, which it ships under names it owns and refreshes, and user-owned files, which it writes only when they are missing.
 
-On a current harness it writes nothing. The managed files (the six rules in `.claude/rules/`, the skill directories it ships under `.claude/skills/`, `code-review.md` and `test-writer.md` in `.claude/agents/`, and the two hooks in `.claude/hooks/`) are counted in one "already up to date" line. A managed file whose contents differ from the framework's template is listed under "Would write", with a warning that the sync would replace it. `.claude/settings.json`, `.mcp.json` and `CLAUDE.md` are reported as skipped, because they are yours once written. `ownership.md`, `project-guidelines.md`, `owned-resource/` and `ownership-review.md` do not appear at all: the sync only looks at the names it ships. So the framework's harness is exactly that list of names, and everything else under `.claude/` is yours.
+On a current harness it writes nothing. The managed files (the seven rules in `.claude/rules/`, the skill directories it ships under `.claude/skills/`, `code-review.md` and `test-writer.md` in `.claude/agents/`, and the two hooks in `.claude/hooks/`) are counted in one "already up to date" line. A managed file whose contents differ from the framework's template is listed under "Would write", with a warning that the sync would replace it. `.claude/settings.json`, `.mcp.json` and `CLAUDE.md` are reported as skipped, because they are yours once written. `ownership.md`, `project-guidelines.md`, `owned-resource/` and `ownership-review.md` do not appear at all: the sync only looks at the names it ships. So the framework's harness is exactly that list of names, and everything else under `.claude/` is yours.
 
 </details>
 
