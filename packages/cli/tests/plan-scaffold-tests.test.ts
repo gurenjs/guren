@@ -308,7 +308,7 @@ describe('plan:scaffold on a tests step', () => {
       { element: 'AC-comments-3', detail: 'expect', reason: 'nothing written here fails against a route that does not exist yet, so assert what the behaviour changes' },
       { element: 'AC-comments-4', detail: 'status 404', reason: 'a route that does not exist yet answers 404 as well, so assert what tells the two apart' },
     ])
-    expect(output.file.contents).toContain('function unwritten(expectation: string): void {')
+    expect(output.file.contents).toContain('function unwritten(expectation: string): never {')
     expect(output.file.contents).toContain("    expect(await Comment.where({ body: 'x' }).first()).toBeNull()\n    unwritten('expect: nothing written here fails")
   })
 

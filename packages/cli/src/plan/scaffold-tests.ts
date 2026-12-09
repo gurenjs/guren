@@ -1,17 +1,17 @@
 /**
- * The test skeletons of a plan's `tests` step (RFC 0030 §5, Part 3 item 7a), pure like `scaffold.ts`:
- * one `TestApp` test per acceptance behaviour, titled `[<id>] <description>`, with the request its
- * route names or the `console()` call its command does, and the `expect` the plan states. What the plan says only in prose (the `given` setup,
- * a signed-in actor, a path parameter's value) is a `given()` call that throws, and an expectation the
- * skeleton cannot write is an `unwritten()` call that throws, so every case fails until it is written
- * and none is skipped. Requests are spelled so `test-requests.ts` reads each one back to its route,
- * and a `console()` call and an `assertOrdered()` literal so it reads them back to the behaviour (RFC 0046 §4),
- * and an `assertRows()` literal per rows entry the same way (RFC 0047 §3).
+ * The test skeletons of a plan's `tests` step (RFC 0030 §5, Part 3 item 7a), pure like `scaffold.ts`: one `TestApp`
+ * test per behaviour, titled `[<id>] <description>`, with its route's request or its command's `console()` call.
+ * A seeded row is a `forceCreate()` on its root model, and the test signs in as the row its actor names (RFC 0048 §3).
+ * What the plan says only in prose (the `given` setup, another actor, a path parameter) is a `given()` call that throws,
+ * and an expectation the skeleton cannot write is an `unwritten()` call that throws, so every case fails until written.
+ * Requests are spelled so `test-requests.ts` reads each back to its route, and `console()`, `assertOrdered()` (RFC 0046
+ * §4) and `assertRows()` (RFC 0047 §3) literals so it reads them back to the behaviour.
  */
 
 import { MODELS_DIR, SIDE_EFFECT_DIRS } from '../discovery'
 import { collectionSlug } from '../inflect'
-import { quoteString } from '../schema-columns'
+import { COLUMN_RECORD_TYPES, quoteString } from '../schema-columns'
+import type { SchemaDialect } from '../schema-parser'
 import { escapeTemplateLiteral, importSpecifier, isBindingName, PATH_PARAM_PATTERN, quoteObjectKey } from '../utils'
 import { alreadyHoldingIds, bracketedTokens, isAcceptanceId, SKELETON_BOOT_FAILED } from './acceptance-status'
 import { rowsArgument } from './behaviour-requests'
@@ -19,7 +19,7 @@ import { readPlanConsoleCommand } from './console-command'
 import { EXPECTABLE_SIDE_EFFECTS, fakedKinds, fakedUpstream } from './expected-side-effects'
 import type { PlanScaffoldFile } from './scaffold'
 import type { PlanScaffoldUnwritten } from './scaffold-http'
-import type { PlanAcceptance, PlanColumn, PlanDraft, PlanModel, PlanRoute, PlanSideEffect } from './schema'
+import type { PlanAcceptance, PlanColumn, PlanDraft, PlanModel, PlanRoute, PlanSeedRow, PlanSideEffect } from './schema'
 import { seedRowText } from './seed-rows'
 import { planCommandPlacements, type PlanDerivedStep, type PlanDerivedTask, type PlanTaskDerivation } from './tasks'
 
@@ -32,6 +32,10 @@ export interface PlanTestsApp {
   sideEffectFiles?: Readonly<Record<string, string>>
   /** The app-relative file exporting the console kernel by the name `kernel` (`src/console.ts`), when there is one. */
   consoleEntry?: string
+  /** The attributes an insert of each seeded model needs, by model id (`seedRequiredColumns()`); a model absent here needs none the scaffold knows of. */
+  seedRequired?: Readonly<Record<string, readonly string[]>>
+  /** The root schema's dialect, which decides whether a `date` column reads back as a `Date` (RFC 0048 §3). */
+  dialect?: SchemaDialect
 }
 
 export interface PlanTestsOutput {
@@ -133,6 +137,11 @@ function literal(value: unknown): string {
   if (entries.length === 0) return '{}'
   // A literal `__proto__` key sets the prototype; a computed one is an own property, as JSON.parse makes it.
   return `{ ${entries.map(([key, entry]) => `${key === '__proto__' ? "['__proto__']" : quoteObjectKey(key)}: ${literal(entry)}`).join(', ')} }`
+}
+
+/** `.name`, or `['name']` where the name is no identifier. */
+function memberAccess(name: string): string {
+  return /^[A-Za-z_$][\w$]*$/u.test(name) ? `.${name}` : `[${quoteString(name)}]`
 }
 
 function parseJson(text: string): unknown {
@@ -296,6 +305,63 @@ class TestsEmitter {
     return { effect }
   }
 
+  /** A variable for a seeded row: its `as` where that is free, else the first free `<as>Row`, `<as>Row2`, … */
+  private seedVariable(as: string, used: ReadonlyMap<string, string>): string {
+    const free = (name: string): boolean => isBindingName(name) && !this.taken.has(name) && ![...used.values()].includes(name)
+    if (free(as)) return as
+    for (let n = 1; ; n += 1) {
+      const name = `${as}Row${n === 1 ? '' : n}`
+      if (free(name)) return name
+    }
+  }
+
+  /** A seeded value as the literal its column reads back as: a `Date` for a time the model types as one, the JSON literal otherwise. */
+  private seedLiteral(model: PlanModel, name: string, value: unknown): string {
+    const column = model.columns.find((candidate) => candidate.name === name)
+    const record = column === undefined ? undefined : COLUMN_RECORD_TYPES[this.app.dialect ?? 'pg'][column.type]
+    return record === 'Date' && typeof value === 'string' ? `new Date(${quoteString(value)})` : literal(value)
+  }
+
+  /**
+   * Each seeded row as a `forceCreate()` on its root model, in the listed order, bound to a variable
+   * (RFC 0048 §3); an attribute the insert needs and the seed leaves out is an `unwritten()` value. A
+   * row the test cannot write (no root model file yet, a name the file declares) is a `given()` call.
+   * Returns each row's variable by its `as`.
+   */
+  private seedRows(behaviour: PlanAcceptance, lines: string[]): Map<string, string> {
+    const variables = new Map<string, string>()
+    for (const row of behaviour.seed ?? []) {
+      const variable = this.seedVariable(row.as, variables)
+      const written = this.seedInsert(behaviour, row, variables)
+      variables.set(row.as, variable)
+      lines.push(written === undefined ? this.given(seedRowText(row), { name: variable, type: 'Record<string, never>' }, true) : `    const ${variable} = await ${written}`)
+    }
+    return variables
+  }
+
+  private seedInsert(behaviour: PlanAcceptance, row: PlanSeedRow, variables: ReadonlyMap<string, string>): string | undefined {
+    const model = this.plan.models.find((candidate) => candidate.id === row.model)
+    if (model === undefined || model.module !== undefined || FILE_NAMES.has(model.name)) return undefined
+    const file = this.app.modelFiles[model.name]
+    if (file === undefined || (row.refs ?? []).some((ref) => !variables.has(ref.row))) return undefined
+    this.models.set(model.name, file)
+    const entries = [
+      ...(row.values ?? []).map((value) => `${quoteObjectKey(value.name)}: ${this.seedLiteral(model, value.name, parseJson(value.json))}`),
+      ...(row.refs ?? []).map((ref) => `${quoteObjectKey(ref.name)}: ${variables.get(ref.row)}${memberAccess(ref.column ?? 'id')}`),
+    ]
+    const set = new Set([...(row.values ?? []).map((value) => value.name), ...(row.refs ?? []).map((ref) => ref.name)])
+    for (const name of this.app.seedRequired?.[model.id] ?? []) {
+      if (set.has(name)) continue
+      const detail = `seed ${row.as}.${name}`
+      const reason = `the seed gives ${model.name}.${name} no value, and an insert needs one`
+      this.unwritten.push({ element: behaviour.id, detail, reason })
+      this.usesUnwritten = true
+      this.placeholder = true
+      entries.push(`${quoteObjectKey(name)}: unwritten(${quoteString(prose(`${detail}: ${reason}`))})`)
+    }
+    return `${model.name}.forceCreate(${entries.length === 0 ? '{}' : `{ ${entries.join(', ')} }`})`
+  }
+
   /** Whether a `has` row was written, which a route that does not exist yet cannot satisfy. */
   private databaseRow(behaviour: PlanAcceptance, row: NonNullable<PlanAcceptance['expect']['database']>[number], lines: string[]): boolean {
     let failsUnrouted = false
@@ -376,7 +442,8 @@ class TestsEmitter {
       return ''
     }
     const lines: string[] = []
-    for (const setup of setupPrompts(behaviour)) lines.push(this.given(setup.text, undefined, setup.verbatim))
+    for (const setup of behaviour.given) lines.push(this.given(setup))
+    this.seedRows(behaviour, lines)
     const reason = read.module !== undefined
       ? `it is written into the module ${read.module}, whose kernel a root test does not import`
       : !this.generatesHere(behaviour.command)
@@ -425,10 +492,13 @@ class TestsEmitter {
     }
 
     this.usesClient = true
-    for (const setup of setupPrompts(behaviour)) lines.push(this.given(setup.text, undefined, setup.verbatim))
-    const user = this.needsUser(behaviour, route)
-    if (user) lines.push(this.given(`the actor: ${behaviour.actor}`, { name: 'actor', type: 'object' }))
-    const path = new RequestPath(this.taken)
+    for (const setup of behaviour.given) lines.push(this.given(setup))
+    const rows = this.seedRows(behaviour, lines)
+    // A seeded row named as the actor signs in as that row, and a guest as nobody (RFC 0048 §1).
+    const seededActor = behaviour.actor === 'guest' ? undefined : rows.get(behaviour.actor)
+    const user = seededActor ?? (behaviour.actor !== 'guest' && this.needsUser(behaviour, route) ? 'actor' : '')
+    if (user === 'actor' && seededActor === undefined) lines.push(this.given(`the actor: ${behaviour.actor}`, { name: 'actor', type: 'object' }))
+    const path = new RequestPath(new Set([...this.taken, ...rows.values()]))
     const safe = route.method === 'GET'
     const url = path.request(route.path, safe ? queryString(behaviour.input) : '')
     for (const param of path.params) lines.push(this.given(`the :${param.label} parameter`, { name: param.variable, type: 'number | string' }))
@@ -436,14 +506,14 @@ class TestsEmitter {
     const { fakes, asserted, failsUnrouted: effectsFailUnrouted } = this.expectedSideEffects(behaviour)
     if (fakes.size > 0) {
       // Primed first, so withCsrf()'s GET / is not counted by the fakes the planned request is measured on.
-      lines.push(`    const http = await client(${user ? 'actor' : ''})`)
+      lines.push(`    const http = await client(${user})`)
       for (const [binding, member] of fakes) lines.push(`    using ${binding} = (await ready()).${member}()`)
     }
 
     const body = !safe && behaviour.input?.length ? `, ${literal(Object.fromEntries(behaviour.input.map(({ name, json }) => [name, parseJson(json)])))}` : ''
     const view = behaviour.expect.inertia === undefined ? undefined : this.plan.views.find((candidate) => candidate.id === behaviour.expect.inertia)
     // Accept: application/json takes the page as JSON through the same renderer, without the X-Inertia version check's 409.
-    const receiver = `${fakes.size > 0 ? 'http' : `(await client(${user ? 'actor' : ''}))`}${view ? '.json()' : ''}`
+    const receiver = `${fakes.size > 0 ? 'http' : `(await client(${user}))`}${view ? '.json()' : ''}`
     const chain: string[] = []
     const after: string[] = []
     let failsUnrouted = false
@@ -576,7 +646,7 @@ class TestsEmitter {
         ? ["/** Setup the plan states in prose: replace each call with that setup, or the test fails here. */\nfunction given<T = void>(setup: string): T {\n  throw new Error(`Write this setup first: ${setup}`)\n}"]
         : []),
       ...(this.usesUnwritten
-        ? ["/** An expectation the plan states that plan:scaffold could not write: replace each call with the assertion. */\nfunction unwritten(expectation: string): void {\n  throw new Error(`Write this assertion first: ${expectation}`)\n}"]
+        ? ["/** An expectation the plan states, or a value an insert needs, that plan:scaffold could not write: replace each call with it. */\nfunction unwritten(expectation: string): never {\n  throw new Error(`Write this assertion first: ${expectation}`)\n}"]
         : []),
     ]
     return `${imports.join('\n')}\n\n${helpers.join('\n\n')}\n\ndescribe(${quoteString(prose(describeName))}, () => {\n${tests.join('\n\n')}\n})\n`
@@ -614,21 +684,18 @@ function writeTests(plan: PlanDraft, derivation: PlanTaskDerivation, task: PlanD
 }
 
 /**
- * The scaffold writes no insert until RFC 0048 M2, so a seeded row is a `given()` too, kept verbatim:
- * its values are data, and the file-wide check refuses an id of another behaviour in them.
- */
-function setupPrompts(behaviour: PlanAcceptance): Array<{ text: string; verbatim: boolean }> {
-  return [...behaviour.given.map((text) => ({ text, verbatim: false })), ...(behaviour.seed ?? []).map((row) => ({ text: seedRowText(row), verbatim: true }))]
-}
-
-/**
  * Every behaviour whose test, as `plan:scaffold` writes it, may pass before its implementation exists:
  * a route that answers already ({@link routeAnswersBefore}), no `given()` or `unwritten()` call, no
  * `alreadyHolds` mark. The scaffold reports it, the §2 checks warn on it before approval. `rootModels`
  * are the root's model classes now; a tests step finds them, and the plan's root side effects, as the
  * tasks ahead left them plus those its own task's scaffold step wrote.
  */
-export function planMayPassNow(plan: PlanDraft, derivation: PlanTaskDerivation, rootModels: Iterable<string>): PlanMayPassNow[] {
+export function planMayPassNow(
+  plan: PlanDraft,
+  derivation: PlanTaskDerivation,
+  rootModels: Iterable<string>,
+  seedRequired?: PlanTestsApp['seedRequired'],
+): PlanMayPassNow[] {
   const present = new Set(rootModels)
   const models = plan.models.filter((model) => !model.module)
   const effects = plan.sideEffects.filter((effect) => !effect.module)
@@ -650,7 +717,7 @@ export function planMayPassNow(plan: PlanDraft, derivation: PlanTaskDerivation, 
         const [kind, name] = entry.split(':') as [PlanSideEffect['kind'], string]
         return [entry, `${SIDE_EFFECT_DIRS[kind]}/${name}.ts`]
       }))
-      const { emitter } = writeTests(plan, derivation, task, step, planTestsFilePath('plan', task), { entry: 'src/app.ts', modelFiles, sideEffectFiles, consoleEntry: 'src/console.ts' })
+      const { emitter } = writeTests(plan, derivation, task, step, planTestsFilePath('plan', task), { entry: 'src/app.ts', modelFiles, sideEffectFiles, consoleEntry: 'src/console.ts', ...(seedRequired ? { seedRequired } : {}) })
       found.push(...emitter.mayPassNow.map(({ id, because }) => ({ id, step: step.id, because })))
     }
     for (const model of models.filter((candidate) => owned(task, candidate.id))) {

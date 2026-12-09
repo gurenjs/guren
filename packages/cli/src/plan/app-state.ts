@@ -384,6 +384,13 @@ async function controllerSections(
   }
 }
 
+/** The tables section alone, as `loadPlanAppState()` reads it: what the tests scaffold reads a seed's required attributes from. */
+export async function readPlanTables(cwd: string): Promise<PlanAppState['tables']> {
+  const root = resolve(cwd)
+  const roots = await listAppRoots(root).catch((): AppRoot[] => [{ module: null, dir: root }])
+  return tableSection(root, roots)
+}
+
 /**
  * `parseSchemaTables()` reports a missing file and an unparsable one the same way,
  * so a root whose `db/schema.ts` is present and contributed no table reads as
