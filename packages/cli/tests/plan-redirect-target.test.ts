@@ -42,6 +42,12 @@ describe('a redirect to a route name in the screens fixture', () => {
     expect(content).toContain("    'comments.store': ({ params, redirect }) => redirect('posts.show', { postId: params.postId }),")
   })
 
+  test('should leave a named route with an optional parameter unwritten, since the typed helper requires it', () => {
+    const content = fixtureFor('posts.index', [{ name: 'posts.index', method: 'GET', path: '/posts/:page?' }])
+
+    expect(content).toContain("    'comments.store': () => unwritten('comments.store redirect to posts.index'),")
+  })
+
   test('should leave a name no GET route answers to unwritten', () => {
     const content = fixtureFor('posts.nowhere', [{ name: 'posts.index', method: 'GET', path: '/posts' }])
 
@@ -50,10 +56,11 @@ describe('a redirect to a route name in the screens fixture', () => {
 })
 
 describe('plan:redirect-target', () => {
-  const findings = (to: string): Array<[string, string | undefined]> => {
+  const findings = (to: string, edit: (document: Loose) => void = () => {}, app = planAppState()): Array<[string, string | undefined]> => {
     const document: Loose = loadCommentsPlan()
     document.controllers[0].actions[0].response = { kind: 'redirect', to }
-    return validatePlan(parsePlanDocument(document), planAppState())
+    edit(document)
+    return validatePlan(parsePlanDocument(document), app)
       .filter((check) => check.key === 'plan:redirect-target')
       .map((check) => [check.status, check.elementId])
   }
@@ -69,6 +76,30 @@ describe('plan:redirect-target', () => {
 
   test('should fail a name that is a route of another method', () => {
     expect(findings('comments.store')).toEqual([['fail', 'action.comments.store']])
+  })
+
+  test('should accept an absolute URL, which a controller may redirect to', () => {
+    expect(findings('https://checkout.example.com/session')).toEqual([])
+  })
+
+  test('should fail a registered name the plan drops or renames', () => {
+    const route = (change: Loose) => (document: Loose) => {
+      document.routes.push({ id: 'route.posts.index', change, method: 'GET', path: '/posts', name: change.kind === 'rename' ? 'posts.list' : 'posts.index', action: 'action.posts.index', middleware: [], bind: [] })
+      document.controllers.push({ id: 'controller.post', change: { kind: 'existing' }, className: 'PostController', actions: [{ id: 'action.posts.index', change: { kind: 'existing' }, name: 'index', authorization: { middleware: [] }, response: { kind: 'inertia', view: 'view.posts.index' }, rules: [] }] })
+    }
+
+    expect(findings('posts.index', route({ kind: 'drop', reason: 'gone' }))).toEqual([['fail', 'action.comments.store']])
+    expect(findings('posts.index', route({ kind: 'rename', from: 'posts.index' }))).toEqual([['fail', 'action.comments.store']])
+  })
+
+  test('should only warn on a name absent while the routes of a module were not read', () => {
+    expect(findings('billing.index', () => {}, planAppState({ routesSkipped: ['modules/billing could not be imported'] }))).toEqual([['warn', 'action.comments.store']])
+  })
+
+  test('should not judge the redirect of an action the plan drops', () => {
+    expect(findings('posts.nowhere', (document) => {
+      document.controllers[0].actions[0].change = { kind: 'drop', reason: 'gone' }
+    })).toEqual([])
   })
 })
 

@@ -198,11 +198,12 @@ function pageEntry(view: PlanView, writer: EntryWriter, dataTypes: ReadonlyMap<s
   return lookups.length === 0 ? call : `{\n${lookups.join('\n')}\n      return ${call}\n    }`
 }
 
-/** A `to` naming a route: each required parameter taken from the route answering, by label; an optional one left out. */
+/** A `to` naming a route: each of its parameters taken from the route answering, by label. */
 function namedRedirectEntry(name: string, writer: EntryWriter, targets: readonly ManifestRoute[], element: string): string {
   const target = targets.find((candidate) => candidate.method === 'GET' && candidate.name === name)
   if (!target) return writer.stub(element, `redirect to ${name}`, `${name} names no GET route the run registers or .guren/routes.gen.ts lists`)
-  const values = pathParams(target.path).filter((param) => !param.optional).map((param) => ({ label: param.label, value: writer.param(param.label) }))
+  // The typed helper requires an optional parameter too, and its URL builder keeps a token it is not given.
+  const values = pathParams(target.path).map((param) => ({ label: param.label, value: param.optional ? undefined : writer.param(param.label) }))
   if (values.some((entry) => entry.value === undefined)) {
     return writer.stub(element, `redirect to ${name}`, `${target.path} takes a parameter ${writer.route.path} does not always hold`)
   }
