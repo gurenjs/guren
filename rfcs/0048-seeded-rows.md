@@ -231,8 +231,9 @@ of such a set, read from the plan for an added model and from `db/schema.ts`
 for any other, in its report (`fixedUnique`) and at the top of the file, with
 the reset left to the implementer. A composite set counts once every column
 has a fixed value; a `null`, a reference to an earlier row and an
-`unwritten()` value fix nothing, and a constraint over an expression is not
-read.
+`unwritten()` value fix nothing. A key an altered column does not restate
+stays a key, and neither a constraint over an expression nor a partial index
+(`.where(...)`), which binds only the rows its predicate matches, is read.
 
 ### 4. The derivation reads which models a behaviour seeds
 

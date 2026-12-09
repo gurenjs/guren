@@ -640,7 +640,8 @@ class TestsEmitter {
   /** The header lines naming each seeded set of unique attributes, which no reset written here keeps apart across cases and runs. */
   private fixedUniqueNote(): string[] {
     if (this.fixedUnique.length === 0) return []
-    const named = [...new Set(this.fixedUnique.map(({ model, attributes }) => uniqueLabel(model, attributes)))]
+    // prose() keeps a name holding a line break from ending the comment.
+    const named = [...new Set(this.fixedUnique.map(({ model, attributes }) => prose(uniqueLabel(model, attributes))))]
     return [
       `// Seeds below write fixed values into columns two rows may not share (${named.join(', ')}). Rows stay in the`,
       '// database after a run, so a later case or run seeding the same value fails at its insert, before its request:',

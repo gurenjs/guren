@@ -44,7 +44,7 @@ describe('the unique sets a table states', () => {
     await rm(cwd, { recursive: true, force: true })
   })
 
-  test('should read a key, a unique column and a unique constraint or index, but not an index or a constraint over an expression', async () => {
+  test('should read the key apart, and a unique column or constraint, but not an index, a partial index or a constraint over an expression', async () => {
     await writeWorkspaceFiles(cwd, {
       'db/schema.ts': `import { sql } from 'drizzle-orm'
 import { index, integer, pgTable, serial, text, unique, uniqueIndex } from 'drizzle-orm/pg-core'
@@ -61,13 +61,14 @@ export const accounts = pgTable('accounts', {
   unique('accounts_team_name').on(t.teamId, t.name),
   index('accounts_nickname_idx').on(t.nickname),
   uniqueIndex('accounts_lower_name').on(sql\`lower(\${t.name})\`),
+  uniqueIndex('accounts_active_nickname').on(t.nickname).where(sql\`\${t.nickname} is not null\`),
 ])
 `,
     })
 
     const tables = await readPlanTables(cwd)
 
-    expect(tables).toMatchObject([{ identifier: 'accounts', unique: [['id'], ['email'], ['handle'], ['teamId', 'name']] }])
+    expect(tables).toMatchObject([{ identifier: 'accounts', primaryKey: ['id'], unique: [['email'], ['handle'], ['teamId', 'name']] }])
   })
 })
 
@@ -99,10 +100,43 @@ describe('the unique sets a seeded model is written with', () => {
       columns: ['id', 'title', 'code', 'slug', 'userId'],
       dialect: 'pg' as const,
       literals: {},
-      unique: [['id'], ['title'], ['code', 'userId'], ['slug'], ['userId', 'title']],
+      primaryKey: ['id'],
+      unique: [['title'], ['code', 'userId'], ['slug'], ['userId', 'title']],
     }]
 
     expect(seedModelFacts(plan, tables, { Post: { optional: [], require: [] } })['model.post']?.unique).toEqual([['id'], ['headline'], ['userId', 'headline'], ['ref']])
+  })
+
+  test("should keep a composite key member's own unique column apart from the key", () => {
+    const plan = seeded([[{ as: 'note', model: 'model.comment', values: [value('body', '"Hi"')] }]], (input) => {
+      const columns = input.models.find((model: { id: string }) => model.id === 'model.comment').columns
+      Object.assign(columns.find((column: { name: string }) => column.name === 'postId'), { primaryKey: true, unique: true })
+    })
+
+    expect(seedModelFacts(plan, [], undefined)['model.comment']?.unique).toEqual([['id', 'postId'], ['postId']])
+  })
+
+  test("should keep an existing key an altered column does not restate, and follow a stated one", () => {
+    const facts = (edit: (columns: Array<Record<string, unknown>>) => void) => {
+      const plan = seeded([[{ as: 'post', model: 'model.post', values: [value('title', '"First"')] }]], (input) => {
+        const columns = input.models.find((model: { id: string }) => model.id === 'model.post').columns
+        edit(columns)
+      })
+      const tables = [{ identifier: 'posts', tableName: 'posts', module: null, columns: ['id', 'slug'], dialect: 'pg' as const, literals: {}, primaryKey: ['id'] }]
+      return seedModelFacts(plan, tables, { Post: { optional: [], require: [] } })['model.post']?.unique
+    }
+    const slug = (primaryKey?: boolean) => ({ id: 'column.post.slug', name: 'slug', change: { kind: 'alter' }, type: 'string', nullable: false, unique: false, index: false, ...(primaryKey === undefined ? {} : { primaryKey }) })
+
+    expect(facts((columns) => {
+      Object.assign(columns[0]!, { change: { kind: 'alter' }, primaryKey: undefined })
+    })).toEqual([['id']])
+    expect(facts((columns) => {
+      Object.assign(columns[0]!, { change: { kind: 'alter' }, primaryKey: false })
+      columns.push(slug(true))
+    })).toEqual([['slug']])
+    expect(facts((columns) => {
+      columns.push(slug(true))
+    })).toEqual([['id', 'slug']])
   })
 
   test('should leave the member out where no set is known', () => {
@@ -141,6 +175,14 @@ describe('the tests skeleton of rows seeded with fixed unique values', () => {
 
     expect(output.fixedUnique.map((entry) => entry.attributes)).toEqual([['id'], ['userId', 'title']])
     expect(output.file.contents).toContain('(Post.id, Post(userId, title))')
+  })
+
+  test('should keep a name holding a line break inside the comment', () => {
+    const facts = { 'model.post': { required: [], literals: { 'ext\ncode': 'string' as const }, nullable: [], returnsRow: true, unique: [['ext\ncode']] } }
+    const output = emit(seeded([[{ as: 'post', model: 'model.post', values: [value('ext\ncode', '"A1"')] }]]), facts)
+
+    expect(output.fixedUnique.map((entry) => entry.attributes)).toEqual([['ext\ncode']])
+    expect(output.file.contents).toContain('(Post.ext code)')
   })
 
   test('should list the rows in the scaffold report with what to do about them', () => {

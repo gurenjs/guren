@@ -50,11 +50,11 @@ function tableAttributes(model: PlanModel, tables: PlanAppState['tables']): Seed
   // A plan's key spans every column it marks, and a single-column unique is the column's own flag.
   const plannedUnique = (columns: PlanColumn[]): string[][] => {
     const keys = columns.filter((column) => column.primaryKey).map((column) => column.name)
-    return [
+    return distinctSets([
       ...(keys.length > 0 ? [keys] : []),
-      ...columns.filter((column) => column.unique && !column.primaryKey).map((column) => [column.name]),
+      ...columns.filter((column) => column.unique).map((column) => [column.name]),
       ...model.indexes.filter((index) => index.unique).map((index) => index.columns),
-    ]
+    ])
   }
   if (model.change.kind === 'add') {
     const keys = planned.filter((column) => column.primaryKey).length
@@ -89,6 +89,7 @@ function tableAttributes(model: PlanModel, tables: PlanAppState['tables']): Seed
   }
   const changed = planned.filter((column) => column.change.kind === 'add' || column.change.kind === 'alter')
   const changedLiterals = new Set(plannedLiterals(changed).map(([name]) => name))
+  const key = plannedKey(table.primaryKey ?? [], changed, dropped, renamed)
   return {
     known: new Set([...planned.map((column) => column.name), ...table.columns.filter((name) => !gone.has(name))]),
     required: [...required],
@@ -105,15 +106,23 @@ function tableAttributes(model: PlanModel, tables: PlanAppState['tables']): Seed
     ],
     // A changed column's own unique flag replaces what the table had; a set losing a dropped column is gone.
     unique: distinctSets([
+      ...(key.length > 0 ? [key] : []),
       ...(table.unique ?? [])
         .filter((set) => !set.some((name) => dropped.has(name)))
         .map((set) => set.map((name) => renamed.get(name) ?? name))
-        .filter((set) => set.length > 1 || !changed.some((column) => column.name === set[0] && !column.primaryKey)),
-      ...changed.filter((column) => column.unique && !column.primaryKey).map((column) => [column.name]),
+        .filter((set) => set.length > 1 || !changed.some((column) => column.name === set[0])),
+      ...changed.filter((column) => column.unique).map((column) => [column.name]),
       ...model.indexes.filter((index) => index.unique).map((index) => index.columns),
     ]),
     ...(table.dialect === undefined ? {} : { dialect: table.dialect }),
   }
+}
+
+/** The key as the plan leaves it: an unstated `primaryKey` keeps a column where the table has it, a stated one adds or removes it. */
+function plannedKey(key: readonly string[], changed: readonly PlanColumn[], dropped: ReadonlySet<string>, renamed: ReadonlyMap<string, string>): string[] {
+  if (key.some((name) => dropped.has(name))) return []
+  const kept = key.map((name) => renamed.get(name) ?? name).filter((name) => changed.find((column) => column.name === name)?.primaryKey !== false)
+  return [...kept, ...changed.filter((column) => column.primaryKey === true && !kept.includes(column.name)).map((column) => column.name)]
 }
 
 function distinctSets(sets: string[][]): string[][] {
