@@ -62,16 +62,25 @@ function measureBuildSize(): { blogSizeKb: number; webSizeKb: number } {
   const blogDist = resolve(ROOT, 'examples/blog/public/assets')
   const webDist = resolve(ROOT, 'web/public/assets')
 
-  // The Vite plugin writes `.br`/`.gz` copies beside the larger files; they are
-  // alternatives to a file already counted, not more code shipped.
-  function dirSizeKb(dir: string): number {
-    if (!existsSync(dir)) return 0
+  // The Vite plugin writes `.br`/`.gz` copies beside the larger files; a copy
+  // whose original sits beside it is not more code shipped. Symlinks are not
+  // followed, as `du` does not follow them.
+  function dirBytes(dir: string): number {
+    const entries = readdirSync(dir, { withFileTypes: true })
+    const files = new Set(entries.filter((entry) => entry.isFile()).map((entry) => entry.name))
     let bytes = 0
-    for (const entry of readdirSync(dir, { recursive: true, withFileTypes: true })) {
-      if (!entry.isFile() || /\.(br|gz)$/.test(entry.name)) continue
-      bytes += statSync(join(entry.parentPath, entry.name)).size
+    for (const entry of entries) {
+      if (entry.isDirectory()) bytes += dirBytes(join(dir, entry.name))
+      if (!entry.isFile()) continue
+      const original = entry.name.replace(/\.(br|gz)$/, '')
+      if (original !== entry.name && files.has(original)) continue
+      bytes += statSync(join(dir, entry.name)).size
     }
-    return Math.round(bytes / 1024)
+    return bytes
+  }
+
+  function dirSizeKb(dir: string): number {
+    return existsSync(dir) ? Math.ceil(dirBytes(dir) / 1024) : 0
   }
 
   return {
