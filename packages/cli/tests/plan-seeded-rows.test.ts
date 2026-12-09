@@ -13,16 +13,16 @@ const value = (name: string, json: string): { name: string; json: string } => ({
 const POST = { as: 'post', model: 'model.post', values: [value('title', '"First"')] }
 const COMMENT = { as: 'note', model: 'model.comment', values: [value('body', '"Hello"')], refs: [{ name: 'postId', row: 'post' }] }
 
-/** The comments fixture at `version`, its first behaviour seeding `seed`, and whatever `edit` changes. */
-function document(version: number, seed: unknown[] | undefined = [POST, COMMENT], edit: (plan: Record<string, any>) => void = () => {}): Record<string, any> {
+/** The comments fixture at `version`, its first behaviour seeding `seed` (none for `null`), and whatever `edit` changes. */
+function document(version: number, seed: unknown[] | null = [POST, COMMENT], edit: (plan: Record<string, any>) => void = () => {}): Record<string, any> {
   const plan = { ...structuredClone(loadCommentsPlan()), planVersion: version } as Record<string, any>
-  if (seed !== undefined) plan.tasks[0].acceptance[0].seed = seed
+  if (seed !== null) plan.tasks[0].acceptance[0].seed = seed
   edit(plan)
   return plan
 }
 
 /** The first behaviour expecting the comments of the post page in `by` order, with `seed`. */
-function ordered(seed: unknown[] | undefined, by: unknown[], given: string[] = []): Record<string, any> {
+function ordered(seed: unknown[] | null, by: unknown[], given: string[] = []): Record<string, any> {
   return document(7, seed, (plan) => {
     const behaviour = plan.tasks[0].acceptance[0]
     behaviour.given = given
@@ -50,7 +50,7 @@ describe('the plan schema at version 7', () => {
 
   test('should read a version 7 plan, and leave a behaviour that seeds nothing without the member', () => {
     expect(parse(document(7)).tasks[0]?.acceptance[0]?.seed).toEqual([POST, COMMENT])
-    expect('seed' in (parse(document(7, undefined)).tasks[0]?.acceptance[0] ?? {})).toBe(false)
+    expect('seed' in (parse(document(7, null)).tasks[0]?.acceptance[0] ?? {})).toBe(false)
   })
 
   test('should refuse an empty seed, a row name that is no identifier, and empty values', () => {
@@ -81,7 +81,7 @@ describe('the seed reference', () => {
 
   test('should leave the derived steps as they were without a seed', () => {
     const steps = (input: Record<string, unknown>): string[] => listPlanSteps(derivePlanTasks(parse(input))).map(({ step }) => step.id)
-    expect(steps(document(7))).toEqual(steps(document(6, undefined)))
+    expect(steps(document(7))).toEqual(steps(document(6, null)))
   })
 })
 
@@ -249,8 +249,8 @@ describe('the order checks with a seed', () => {
   })
 
   test('should keep the prose rule for a behaviour with no seed', () => {
-    expect(findings(ordered(undefined, BY), KEYS).map(([key]) => key)).toEqual(['plan:order-given'])
-    expect(findings(ordered(undefined, BY, ['comments out of order']), KEYS)).toEqual([])
+    expect(findings(ordered(null, BY), KEYS).map(([key]) => key)).toEqual(['plan:order-given'])
+    expect(findings(ordered(null, BY, ['comments out of order']), KEYS)).toEqual([])
   })
 })
 
