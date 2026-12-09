@@ -165,6 +165,8 @@ export interface PlanAppState {
   /** Whether `src/console.ts` exists, which is where a generated command is registered. */
   consoleEntry: AppConsoleCommands['entry']
   routes: PlanAppRoute[] | PlanAppUnreadable
+  /** Why a module's routes were left out of `routes`, so a name absent from it is unconfirmed. */
+  routesSkipped?: string[]
   tables: PlanAppTable[] | PlanAppUnreadable
   /** Each root model's create options by class name (`readModelCreateOptions()`), which a seeded row's insert is written against. */
   modelCreate?: Record<string, ModelCreateOptions>
@@ -232,6 +234,7 @@ export async function loadPlanAppState(
     consoleCommands: consoleCommandSection(consoleReading),
     knownConsoleCommands: knownConsoleCommands(consoleReading),
     consoleEntry: 'unreadable' in consoleReading ? 'unparsed' : consoleReading.entry,
+    ...(routes.moduleWarnings.length > 0 ? { routesSkipped: routes.moduleWarnings } : {}),
     routes: isUnreadable(routes.routes)
       ? routes.routes
       : routes.entries.map(({ node, route }) => ({

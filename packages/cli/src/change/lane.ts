@@ -119,9 +119,11 @@ export const GATE_BASENAMES = new Set(['.npmrc', 'BUGBOT.md', 'APPROVAL_POLICY.m
 export const GATE_PREFIXES = ['scripts/', 'bin/', '.github/', '.claude/hooks/', '.codex/hooks/', '.codex/rules/', '.cursor/hooks/', '.cursor/approval-policies/']
 export const DEPENDENCY_FIELDS = ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies', 'overrides', 'resolutions', 'trustedDependencies', 'patchedDependencies']
 const LOCKFILES = new Set(['bun.lock', 'bun.lockb'])
+// Read by people only; `REVIEW.md` and the agents' instruction files are gate inputs or steer a session, so they are not here.
+const ROOT_DOCUMENTS: ReadonlySet<string> = new Set(['README.md', 'CHANGELOG.md', 'LICENSE', 'LICENSE.md'])
 const AMBIENT: ReadonlyArray<{ target: string; test: (path: string) => boolean }> = [
   { target: 'generated files', test: (path) => path.startsWith('.guren/') || path === '.env.example' || path.startsWith('tests/browser/generated/') || path.startsWith('tests/browser/behaviours/generated/') || path.startsWith('docs/spec/') || path.startsWith('.e2e/cache/') },
-  { target: 'documentation', test: (path) => path.startsWith('docs/') },
+  { target: 'documentation', test: (path) => path.startsWith('docs/') || ROOT_DOCUMENTS.has(path) },
   { target: 'translation catalogs', test: (path) => path.startsWith('lang/') },
 ]
 const AUDIT_IGNORE_MARKER = 'guren-audit-ignore'
