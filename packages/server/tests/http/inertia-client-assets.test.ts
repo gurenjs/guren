@@ -116,3 +116,42 @@ describe('registerBuiltInertiaClient with a client directory reached through a s
     expect(await response.text()).toContain('export const chunkValue = 42')
   })
 })
+
+// The entry is served as `app.js` whatever the installed version, so a long
+// lifetime would keep the previous client in browsers after an upgrade.
+describe('registerBuiltInertiaClient cache headers', () => {
+  const fixture = useAssetFixture('guren-inertia-client-cache-')
+  let app: Application
+
+  beforeEach(async () => {
+    await fixture.write('client/app.js', 'export const booted = true\n')
+
+    app = new Application()
+    registerBuiltInertiaClient(app, fixture.path('client'), '/vendor/inertia-client.tsx')
+  })
+
+  async function cacheControlUnder(nodeEnv: string): Promise<string | null> {
+    const original = process.env.NODE_ENV
+    process.env.NODE_ENV = nodeEnv
+
+    try {
+      const response = await app.fetch(new Request('http://example.com/vendor/inertia-client.tsx'))
+      expect(response.status).toBe(200)
+      return response.headers.get('Cache-Control')
+    } finally {
+      if (original === undefined) {
+        delete process.env.NODE_ENV
+      } else {
+        process.env.NODE_ENV = original
+      }
+    }
+  }
+
+  it('sends a one-hour lifetime in production', async () => {
+    expect(await cacheControlUnder('production')).toBe('public, max-age=3600')
+  })
+
+  it('sends the same lifetime in development', async () => {
+    expect(await cacheControlUnder('development')).toBe('public, max-age=3600')
+  })
+})

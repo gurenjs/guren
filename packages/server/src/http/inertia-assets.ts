@@ -10,7 +10,7 @@ import {
   resolveInertiaClientRoute,
   type DevAssetsOptions,
 } from './dev-assets'
-import { registerRootPublicAssets } from './public-assets'
+import { DEFAULT_CACHE_CONTROL, registerRootPublicAssets } from './public-assets'
 import { applyDocumentDisposition, guardStaticDocument } from './static-documents'
 import { isPathWithin, isRealPathWithin } from '../support/contained-path'
 import { parseImportMap } from '../support/import-map'
@@ -204,7 +204,7 @@ export function registerBuiltInertiaClient(
     const contentType = file.type || 'application/javascript; charset=utf-8'
     const headers = new Headers({
       'Content-Type': contentType,
-      'Cache-Control': 'public, max-age=31536000',
+      'Cache-Control': DEFAULT_CACHE_CONTROL,
     })
 
     // A document type here is whatever @guren/inertia-client ships, but it is

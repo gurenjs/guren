@@ -166,3 +166,65 @@ describe('registerDevAssets with roots reached through symlinks', () => {
     expect(await response.text()).toContain('export const chunkValue = 42')
   })
 })
+
+// Source files keep their names across deploys, so production must not let
+// browsers hold one for a year; development revalidates every request.
+describe('registerDevAssets cache headers', () => {
+  const fixture = useAssetFixture('guren-dev-assets-cache-')
+  let app: Application
+
+  beforeEach(async () => {
+    await fixture.write('resources/js/app.tsx', "export const noop = () => 'noop'\n")
+    await fixture.write('resources/js/data.json', '{"ok":true}\n')
+    const inertiaEntry = await fixture.write(
+      'inertia/inertia-client.tsx',
+      "export const startInertiaClient = () => 'booted'\n",
+    )
+
+    app = new Application()
+    registerDevAssets(app, {
+      resourcesDir: fixture.path('resources'),
+      inertiaClientSource: inertiaEntry,
+      inertiaClientPath: '/vendor/inertia-client.tsx',
+      inertiaClient: true,
+      publicPath: false,
+    })
+  })
+
+  async function cacheControlUnder(nodeEnv: string, path: string): Promise<string | null> {
+    const original = process.env.NODE_ENV
+    process.env.NODE_ENV = nodeEnv
+
+    try {
+      const response = await app.fetch(new Request(`http://example.com${path}`))
+      expect(response.status).toBe(200)
+      return response.headers.get('Cache-Control')
+    } finally {
+      if (original === undefined) {
+        delete process.env.NODE_ENV
+      } else {
+        process.env.NODE_ENV = original
+      }
+    }
+  }
+
+  it('sends a one-hour lifetime for a transpiled file in production', async () => {
+    expect(await cacheControlUnder('production', '/resources/js/app.tsx')).toBe('public, max-age=3600')
+  })
+
+  it('sends a one-hour lifetime for the vendored client in production', async () => {
+    expect(await cacheControlUnder('production', '/vendor/inertia-client.tsx')).toBe('public, max-age=3600')
+  })
+
+  it('sends a one-hour lifetime for a file served as it sits on disk in production', async () => {
+    expect(await cacheControlUnder('production', '/resources/js/data.json')).toBe('public, max-age=3600')
+  })
+
+  it('sends no-cache for a transpiled file in development', async () => {
+    expect(await cacheControlUnder('development', '/resources/js/app.tsx')).toBe('no-cache')
+  })
+
+  it('sends no-cache for a file served as it sits on disk in development', async () => {
+    expect(await cacheControlUnder('development', '/resources/js/data.json')).toBe('no-cache')
+  })
+})
