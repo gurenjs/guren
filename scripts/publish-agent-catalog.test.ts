@@ -18,6 +18,14 @@ import { repoRoot } from './workspace-packages.ts'
 const script = join(repoRoot, 'scripts', 'publish-agent-catalog.ts')
 
 /**
+ * How every case starts the script. argv[0] is this bun, not whatever `bun` PATH
+ * resolves to, so a case may hand the script a PATH that is missing tools. Without
+ * `--no-env-file` the child loads an `.env` or `.env.test` in the checkout, which
+ * hands it back the version override `beforeAll` took out of this process.
+ */
+const publishCommand = [process.execPath, '--no-env-file', script]
+
+/**
  * For a case that publishes more than once: each publish is a child bun that renders
  * and audits the whole catalog, seconds apiece, against bun:test's 5 s default.
  */
@@ -48,9 +56,7 @@ function run(remote: string, extraEnv: Record<string, string> = {}, ...args: str
 }
 
 function spawnPublish(remote: string, extraEnv: Record<string, string>, args: string[]) {
-  // argv[0] is this bun, not whatever `bun` PATH resolves to, so a test may
-  // hand the script a PATH that is missing tools without losing its runtime
-  const proc = Bun.spawnSync([process.execPath, script, ...args], {
+  const proc = Bun.spawnSync([...publishCommand, ...args], {
     cwd: repoRoot,
     env: { ...process.env, GIT_CONFIG_GLOBAL: childGitConfig, ...gitIdentity, GUREN_AGENT_SKILLS_REMOTE: remote, ...extraEnv },
   })
@@ -106,7 +112,6 @@ async function seedRemote(name: string): Promise<string> {
   return remote
 }
 
-/** A seeded remote the checkout's own version is already published to. */
 async function publishedRemote(name: string): Promise<string> {
   const remote = await seedRemote(name)
   const first = run(remote)
@@ -115,7 +120,7 @@ async function publishedRemote(name: string): Promise<string> {
 }
 
 /**
- * `GUREN_CATALOG_VERSION_OVERRIDE` as this process was started with it, put back in
+ * `GUREN_CATALOG_VERSION_OVERRIDE` as it stood when this file began, put back in
  * `afterAll`. Unset while the file runs: the child publishes inherit it, and
  * `renderCatalog()` and `diffPublished()` read it in this process, so a case that
  * passes none would otherwise be about a version the checkout does not have.
@@ -376,7 +381,7 @@ describe('publish-agent-catalog', () => {
     // the history somebody just removed.
     const remote = await seedRemote('moved.git')
     expect(run(remote).code).toBe(0)
-    const proc = Bun.spawn([process.execPath, script, '--skip-validate'], {
+    const proc = Bun.spawn([...publishCommand, '--skip-validate'], {
       cwd: repoRoot,
       env: { ...process.env, GIT_CONFIG_GLOBAL: childGitConfig, ...gitIdentity, GUREN_AGENT_SKILLS_REMOTE: remote, GUREN_CATALOG_VERSION_OVERRIDE: '99.0.0' },
       stdin: 'pipe',
@@ -411,7 +416,7 @@ describe('publish-agent-catalog', () => {
     const check = join(scratch, 'check-moved')
     git(scratch, 'clone', '--quiet', remote, check)
     expect(git(check, 'rev-list', '--count', 'main')).toBe('1')
-  })
+  }, SEVERAL_PUBLISHES_MS)
 
   it('runs no hook the maintainer has configured globally', async () => {
     // core.hooksPath is global, so it applies to this fresh clone too, and
@@ -487,5 +492,5 @@ describe('publish-agent-catalog', () => {
     expect(validated.code).toBe(1)
     expect(validated.out).toContain('claude plugin validate --strict failed')
     expect(await Bun.file(marker).exists()).toBe(true)
-  })
+  }, SEVERAL_PUBLISHES_MS)
 })

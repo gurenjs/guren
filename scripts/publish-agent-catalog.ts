@@ -107,9 +107,8 @@ async function stagedTreeProblems(cloneDir: string, files: readonly RenderedFile
 }
 
 /**
- * Removes the directories that deleting `removed` left empty, deepest first, so the
- * rendered tree can put a file where the published one had a directory. Only
- * ancestors of a tracked path are tried, which keeps `.git` out of reach.
+ * Removes the directories that deleting `removed` left empty. Only ancestors of a
+ * tracked path are tried, which keeps `.git` out of reach.
  */
 async function pruneEmptiedDirectories(root: string, removed: readonly string[]): Promise<void> {
   const dirs = new Set<string>()
@@ -121,7 +120,7 @@ async function pruneEmptiedDirectories(root: string, removed: readonly string[])
     try {
       await rmdir(join(root, dir))
     } catch (error) {
-      // still holding something this run did not remove: left for the write to refuse
+      // not empty, or already removed under another spelling on a case-insensitive volume
       const code = (error as NodeJS.ErrnoException).code
       if (code !== 'ENOTEMPTY' && code !== 'EEXIST' && code !== 'ENOENT') throw error
     }
