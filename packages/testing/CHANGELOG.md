@@ -1,5 +1,16 @@
 # @guren/testing
 
+## 1.18.0
+
+### Minor Changes
+
+- cd84c7e: Add `assertRows()` (RFC 0047 §1) on a response and on a `ConsoleResult`. `assertRows({ rows, has, missing })` reads rows from the same places as `assertOrdered()` (an Inertia prop, a path into the JSON body, or the printed lines) and fails unless a row matches `has` and none matches `missing`, where a pattern maps dot paths to JSON values compared without conversion. A prop or path holding an object is read as one row. It also fails when the rows could not have shown a violation (a `missing` on no rows, a paginated list with a further page) or could not be read (a row without a path of the pattern, a deferred prop, a body that is not JSON). The thrown message ends with a `guren:rows` line carrying the same facts as JSON.
+
+### Patch Changes
+
+- 795b07f: The agent harness's testing rule and reference now cover `assertRows()`: `has` and `missing` patterns read from the same rows as `assertOrdered()`, the rows a `missing` needs so it can fail, the three failure outcomes, and the `assertRows()` call `plan:verify` requires for each `expect.rows` entry of a plan behaviour. Run `bunx guren agent:sync` to take them. The `@guren/testing` README introduces the same API.
+- 23f248c: The agent harness's testing rule and reference now cover `http.console()`, `assertExitCode()` and `assertOrdered()`: running a console command in a test, the three places an order is read from, and why the rows need a tie and an insertion order other than the expected one. Run `bunx guren agent:sync` to take them. The `@guren/testing` README introduces the same two APIs.
+
 ## 1.17.0
 
 ### Minor Changes

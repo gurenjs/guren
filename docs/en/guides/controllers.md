@@ -106,6 +106,8 @@ export default class PostsController extends Controller {
 
 In an SSR app, `ssr: { enabled: false }` in the same options renders one response on the client only.
 
+`this.json()` takes a `ResponseInit` as its second argument and `this.redirect()` takes `{ status, headers }`, so a response that needs another header or status does not need its own helper. For anything else, `this.ctx` is the Hono context and `this.request` its request: `return this.ctx.newResponse(body, init)` builds the `Response` yourself.
+
 ## Reading Input
 
 Controllers parse both JSON and form-encoded bodies automatically:
@@ -326,6 +328,8 @@ await app.get('/api/posts')
   .assertJsonCount(5, 'data')
   .assertJsonPath('data.0.title', 'Hello')
 ```
+
+To test one action with its models mocked, without booting the app, see [Testing a Controller Without the App](./testing.md#testing-a-controller-without-the-app-vitest).
 
 > [!TIP]
 > Controllers stay thin when they delegate business logic to models or services. Treat them as an orchestration layer that glues your app together.

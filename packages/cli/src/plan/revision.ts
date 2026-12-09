@@ -172,6 +172,8 @@ export const PlanRevisionSchema = z.strictObject({
   parent: HashSchema,
   ops: z.array(PlanRevisionOpSchema),
   result: HashSchema,
+  /** The plan's `stamps` after the revision, present only where they differ from the parent's, so a replay reaches `result` (RFC 0040 §5). */
+  stamps: z.record(z.string(), z.string()).optional(),
 })
 
 export type PlanRevisionOp = z.infer<typeof PlanRevisionOpSchema>
@@ -224,6 +226,8 @@ export interface PlanReopenedElement {
 export interface PlanRevisionOptions {
   /** The review the revision answers. Absent means nothing is locked and no question is answered. */
   feedback?: PlanFeedback
+  /** The `stamps` the result holds in place of the parent's; `{}` removes them. Refused on a draft, which has none. */
+  stamps?: Record<string, string>
 }
 
 /** A draft parent yields a draft: `baseline` is out of an op's reach. */
@@ -320,6 +324,7 @@ function applyOps<P extends PlanDraft>(
   feedback: PlanFeedback | undefined,
   /** The hash a stored revision names. Absent where the revision is being written and has none yet. */
   storedResult?: string,
+  stamps?: Record<string, string>,
 ): ApplyRevisionResult<P> {
   // A lock that names another plan's elements is a lock silently not applied.
   if (feedback?.planHash !== undefined && feedback.planHash !== parentHash) {
@@ -461,6 +466,10 @@ function applyOps<P extends PlanDraft>(
   if (rejections.length > 0) return { ok: false, rejections }
 
   for (const section of SECTIONS_ABSENT_WHEN_EMPTY) if ((plan[section] as unknown[]).length === 0) delete plan[section]
+  if (stamps !== undefined) {
+    if (Object.keys(stamps).length === 0) delete plan.stamps
+    else plan.stamps = stamps
+  }
   // Content an older version cannot hold moves the plan to the lowest version that reads it, and no further.
   plan.planVersion = versionFor(plan, plan.planVersion)
   const parsed = planSchemaFor(parent).safeParse(plan)
@@ -484,9 +493,9 @@ export function createPlanRevision<P extends PlanDraft>(parent: P, document: unk
   if (!parsed.success) return refuse('invalid-revision', formatSchemaIssues(parsed.error))
 
   const parentHash = planDigest(parent)
-  const applied = applyOps(parent, parentHash, parsed.data.ops, options.feedback)
+  const applied = applyOps(parent, parentHash, parsed.data.ops, options.feedback, undefined, options.stamps)
   if (!applied.ok) return applied
-  const revision = { parent: parentHash, ops: parsed.data.ops, result: applied.hash }
+  const revision = { parent: parentHash, ops: parsed.data.ops, result: applied.hash, ...(options.stamps === undefined ? {} : { stamps: options.stamps }) }
   return { ok: true, revision, plan: applied.plan, reopened: applied.reopened }
 }
 
@@ -500,7 +509,7 @@ export function applyRevision<P extends PlanDraft>(parent: P, revision: unknown,
     return refuse('parent-mismatch', `The revision was written against plan ${parsed.data.parent}; this plan is ${parentHash}.`)
   }
 
-  return applyOps(parent, parentHash, parsed.data.ops, options.feedback, parsed.data.result)
+  return applyOps(parent, parentHash, parsed.data.ops, options.feedback, parsed.data.result, parsed.data.stamps)
 }
 
 export interface DiffPlansOptions {

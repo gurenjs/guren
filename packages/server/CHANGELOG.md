@@ -1,5 +1,37 @@
 # @guren/server
 
+## 2.43.0
+
+### Minor Changes
+
+- `MemoryPasswordResetStore` and `MemoryEmailVerificationStore` now drop expired tokens in bulk at most once a minute when a token is issued, so a long-running process no longer keeps every token nobody redeemed. `MemoryApiTokenStore` gains `deleteExpired()`, matching `DatabaseApiTokenStore`.
+- 599cc12: The Dev Center walks a screens-first plan's prototype: `/_guren/walk/<slug>` builds it from the checkout with the app's own Vite, frames it on the Dev Center's origin, and saves a comment against the plan view whose page is open in the saved review. The plan page and the plan's inbox card link to it, the dev server mounts the walk's routes, and the Vite plugin's dev watcher leaves `.guren/dev-center/` out.
+- bc67174: The Vite plugin writes `.br` and `.gz` copies of the larger client build files, and an app served by Bun sends them to browsers that accept the encoding (`guren({ precompress: false })` turns this off; the deploy plugins leave the copies out of their uploads). Production pages also list `<link rel="modulepreload">` for the client entry's chunks and the current page's chunk, and the manifest the deploy builds bake in keeps the chunk imports those links need.
+- bd98ed4: Queue workers take a `concurrency` option (`guren queue:work --concurrency=<n>`) to run up to that many jobs at once, which speeds up jobs that wait on I/O. The default stays 1, one job at a time in queue order; above 1, jobs may finish out of order.
+- a4e9014: With the `database` session store, a request that leaves the session unchanged no longer updates the row while more than half of `ttlSeconds` remains, so it costs one query instead of two. An idle session now expires between `ttlSeconds / 2` and `ttlSeconds` after its last request, and the cookie's `Max-Age` ends with the row. A store can opt in by implementing the new optional `SessionStore.readEntry()`; stores without it are touched on every request as before.
+
+### Patch Changes
+
+- 8187ec3: The loopback guard in front of the development endpoints (the MCP endpoint at `/_guren/mcp`, the mounted Dev Center under `/_guren`, the docs viewer at `/_guren/docs` and `/_guren/runtime/errors`) now also requires a loopback `Host` name: `localhost`, `127.0.0.1` (any `127.x`) or `[::1]`, on any port. A page on a DNS name rebound to the machine sends no `Origin` on a same-origin GET and reaches a loopback peer, so before this it could read these routes in an app with host authorization off. Such a request now gets 403, the rule `guren dev-center` already applied. Open these pages at `localhost` or `127.0.0.1`; agent clients configured by `agent:init` already use `localhost`.
+- `MemorySessionStore`, the default session store, now drops expired sessions in bulk at most once a minute when a session is written or refreshed, so a long-running process no longer keeps every abandoned session until it restarts.
+- 099d5ac: Sibling eager loads (`with(['author', 'comments', 'tags'])`), `withCount()` over several relations, `paginate()`'s COUNT and page query, and a route's model bindings (`/posts/:post/comments/:comment`) now run at the same time instead of one after another, outside transactions. The results, the order of relation keys on each record and the error thrown when a query fails (a route's first missing parameter is still the 404) are unchanged.
+
+  Reads overlap only where every adapter they go through allows it: sibling relations stay one at a time when any related, through or morph-target model (nested paths included) uses an adapter that does not opt in. `paginate()` reads the requested page beside the COUNT only when it skips at most 10,000 rows, so an out-of-range page within that bound takes three queries where it took two, and a deeper or out-of-range page beyond it reads after the COUNT as before.
+
+- Files served from the root of `public/` (`/favicon.svg`, `/robots.txt`, fonts) are now sent with `Cache-Control: public, max-age=3600` instead of a year-long `immutable` cache, so a deploy that replaces one reaches browsers within an hour. `rootPublicAssets: { cacheControlHeader }` still sets any other value; hashed build output under `/public/assets/` keeps its one-year `immutable` header.
+- 1e9a562: A broadcast serializes each event once for all of its SSE and WebSocket subscribers instead of once per connection, the CSRF middleware derives its signing key once per `APP_KEY` instead of on every request, and `nodemailer` is loaded at the first `SmtpTransport` send or `verify()` rather than when the app starts. Clients receive the same bytes and tokens stay valid across the upgrade; an app that is missing `nodemailer` now sees the import error in the send result instead of failing to start.
+- d27ebc2: Deploy bundles (Lambda, Vercel, Cloudflare Workers) of an app that never uses Redis no longer contain or load `ioredis`. `createRedisClient` now sits in a chunk of its own, so a bundler drops it with ioredis when nothing calls it; apps that use Redis are unchanged.
+- A tagged cache no longer loses keys from its tag list when two writes overlap in one process, so `flush()` deletes every entry stored without a TTL. Entries stored with a TTL are no longer listed: after a flush they are unreachable and expire on their own, and a tagged write stops reading and rewriting a list that grew with every key.
+- 1e08797: The Vite plugin defines `process.env.NODE_ENV` for the SSR build, so `.guren/ssr` carries only the production build of React instead of both: the blog's SSR bundle shrinks from 2.7 MB to 1.2 MB and loads faster on a cold start. An app's own `define` still wins.
+
+  On Vite 8 the client build puts React, React DOM and the scheduler in a `react-vendor` chunk of their own again, so upgrading a Guren package no longer invalidates the browser's cached copy of React. An app that sets `build.rollupOptions.output.codeSplitting` keeps its own grouping, as one that sets `manualChunks` already did.
+
+- Updated dependencies [dd22f7a]
+- Updated dependencies [7d463f1]
+- Updated dependencies [099d5ac]
+- Updated dependencies [e13e23a]
+  - @guren/orm@2.18.0
+
 ## 2.42.0
 
 ### Minor Changes

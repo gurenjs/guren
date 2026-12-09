@@ -4,7 +4,7 @@ import { dirname, extname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createRequire } from 'node:module'
 import type { Application } from './Application'
-import { registerRootPublicAssets, type RootPublicAssetsConfig } from './public-assets'
+import { DEFAULT_CACHE_CONTROL, registerRootPublicAssets, type RootPublicAssetsConfig } from './public-assets'
 import { applyDocumentDisposition, guardStaticDocument } from './static-documents'
 import { isPathWithin, isRealPathWithin } from '../support/contained-path'
 
@@ -300,7 +300,7 @@ async function transpileFile(
     return new Response(runtimeShim + transpiled, {
       headers: {
         'Content-Type': 'application/javascript; charset=utf-8',
-        'Cache-Control': isDev() ? 'no-cache' : 'public, max-age=31536000',
+        'Cache-Control': isDev() ? 'no-cache' : DEFAULT_CACHE_CONTROL,
       },
     })
   }
@@ -309,7 +309,7 @@ async function transpileFile(
   const contentType = file.type || 'application/octet-stream'
   const headers = new Headers({
     'Content-Type': contentType,
-    'Cache-Control': isDev() ? 'no-cache' : 'public, max-age=31536000',
+    'Cache-Control': isDev() ? 'no-cache' : DEFAULT_CACHE_CONTROL,
   })
 
   // Non-TypeScript is handed back as it sits on disk. No `inlineDocuments`

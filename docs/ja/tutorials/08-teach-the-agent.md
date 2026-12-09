@@ -54,12 +54,12 @@ A record that belongs to a user carries the owner's id (`authorId` on posts, `us
 3. **The owner is set by the server**, never by the request: `Model.create(validated, { set: { userId: user.id } })` with `user` from `this.auth.userOrFail()`. The owner column is never in `fillable`, and `forceCreate`/`forceUpdate` never carry request data.
 4. **Every mutating action has two tests**: the owner succeeds, and another signed-in user gets `assertForbidden()`. A guest test (`assertRedirect('/login')`) covers the wall, not the door; write both.
 
-`guren audit` verifies authentication only and stays green when a policy call is missing. The tests in rule 4 are the only check that sees it. Write them before the action.
+`guren audit` warns when an action that changes a record never asks the policy, but the warning is advisory: the gate stays green, and the audit cannot tell whether the ability or the record is the right one. The tests in rule 4 are the check that fails. Write them before the action.
 ```
 
 ルールがいつ読み込まれるかは frontmatter で決まります。`paths` には、このルールを適用するファイルを指定します。Claude Code がルールの frontmatter から読むキーは `paths` だけです。この指定により、エージェントがコントローラー、ポリシー、ルート、テストを編集するときにはルールがコンテキストに読み込まれ、ページを編集するときには読み込まれません。
 
-本文は、これを読んで実際に手を動かす相手に向けて書きます。番号を振り、1 項目に義務を 1 つだけ書き、呼ぶべきメソッドをそのまま示し、最後の行に理由を添えます。audit では*なぜ*見つけられないのかを知っているエージェントは、audit が通ったことを「問題なし」の意味に取りにくくなります。ルールが読み込まれる条件は、Claude Code のドキュメントの[パス固有のルール](https://code.claude.com/docs/ja/memory#path-specific-rules)で説明されています。
+本文は、これを読んで実際に手を動かす相手に向けて書きます。番号を振り、1 項目に義務を 1 つだけ書き、呼ぶべきメソッドをそのまま示し、最後の行に理由を添えます。audit が通るだけでは足りない*理由*を知っているエージェントは、audit が通ったことを「問題なし」の意味に取りにくくなります。ルールが読み込まれる条件は、Claude Code のドキュメントの[パス固有のルール](https://code.claude.com/docs/ja/memory#path-specific-rules)で説明されています。
 
 ## 3. スキル
 
@@ -73,7 +73,7 @@ description: Add a resource that belongs to the user who created it (a blogroll 
 
 # Owned resource
 
-Follow these steps in order. Do not skip the tests; the audit cannot see a missing policy call.
+Follow these steps in order. Do not skip the tests; the audit only warns about a missing policy call, and the tests are what fail.
 
 1. Scaffold the resource, then its policy: `bunx guren add resource <Name> --fields "<fields>"` and `bunx guren make:policy <Name>`.
 2. Add the owner column to the table in `db/schema.ts`: `userId: integer('user_id').notNull().references(() => users.id)`. Then `bun run db:make create_<names>` and `bun run db:migrate`. Never `db:reset` to get there.

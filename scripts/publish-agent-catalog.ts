@@ -8,9 +8,9 @@
  * clone of each registered marketplace, and the push is leased to the cloned tip.
  * Flags: `--dry-run` (diff only), `--yes` (no prompt), `--skip-validate` (no `claude plugin validate`).
  */
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, rmdir, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, join, posix } from 'node:path'
 import process from 'node:process'
 import { auditRenderedFiles, claudePluginValidate, NO_HOOKS, writeCatalog, type RenderedFile } from './build-agent-catalog'
 import { repoRoot } from './workspace-packages'
@@ -104,6 +104,27 @@ async function stagedTreeProblems(cloneDir: string, files: readonly RenderedFile
     }
   }
   return problems
+}
+
+/**
+ * Removes the directories that deleting `removed` left empty. Only ancestors of a
+ * tracked path are tried, which keeps `.git` out of reach.
+ */
+async function pruneEmptiedDirectories(root: string, removed: readonly string[]): Promise<void> {
+  const dirs = new Set<string>()
+  for (const path of removed) {
+    for (let dir = posix.dirname(path); dir !== '.'; dir = posix.dirname(dir)) dirs.add(dir)
+  }
+  const deepestFirst = [...dirs].sort((a, b) => b.split('/').length - a.split('/').length)
+  for (const dir of deepestFirst) {
+    try {
+      await rmdir(join(root, dir))
+    } catch (error) {
+      // not empty, or already removed under another spelling on a case-insensitive volume
+      const code = (error as NodeJS.ErrnoException).code
+      if (code !== 'ENOTEMPTY' && code !== 'EEXIST' && code !== 'ENOENT') throw error
+    }
+  }
 }
 
 /** The plugin version a rendered or cloned tree declares, or null if unreadable. */
@@ -200,15 +221,18 @@ async function main(): Promise<void> {
     // (`plugins/plugins/`) once the destination exists.
     const tracked = git(cloneDir, ['ls-files', '-z'])
     if (!tracked.ok) fail(`git ls-files failed in the clone:\n${tracked.out}`)
-    for (const path of tracked.stdout.split('\0').filter(Boolean)) {
+    const trackedPaths = tracked.stdout.split('\0').filter(Boolean)
+    for (const path of trackedPaths) {
       await rm(join(cloneDir, path), { force: true })
     }
+    // before the writes: an emptied directory left at a path the rendered tree
+    // has as a file fails that write with EISDIR
+    await pruneEmptiedDirectories(cloneDir, trackedPaths)
     for (const file of files) {
       const dest = join(cloneDir, file.path)
       await mkdir(dirname(dest), { recursive: true })
       await writeFile(dest, file.content, 'utf8')
     }
-    Bun.spawnSync(['find', cloneDir, '-type', 'd', '-empty', '-not', '-path', '*/.git*', '-delete'])
 
     // --force: a maintainer's global excludesFile applies inside the clone, and a
     // publish staging nine of ten rendered files would look correct

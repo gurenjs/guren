@@ -187,6 +187,13 @@ plugin root as the Agent Plugins v1 manifest and once to
 `.claude-plugin/plugin.json` — from one source, so the two cannot disagree
 (§4).
 
+**Amended (2026-12-09):** a skill is its whole directory, not one file.
+`guren-new-app` also holds `scripts/setup.ts`, `assets/setup.html` and
+`assets/setup-options.json` (the setup page, #1603), which the two trees above
+do not show. The generator publishes every file under a skill except dotfiles
+and substitutes tokens in `SKILL.md` only. It refuses a file git does not
+track, since a maintainer publishes from a working tree.
+
 `scripts/build-agent-catalog.ts --out <dir>` renders them. A new
 `audit:agent-catalog` script renders into a temporary directory and runs
 every assertion below against the result, so a payload that cannot be built,
@@ -210,6 +217,7 @@ just audit.
 | Minimum `@guren/cli` claim | a single constant in the generator, asserted `<=` the workspace version |
 | ~~Scaffolder name and invocation~~ | ~~the `create-guren-app` workspace package name~~ **Amended in implementation:** dropped. `create-guren-app` is named literally in the skill and the audit does not derive it; the generator never read the create-app manifest, so listing it as an input was a false promise. Renaming the scaffolder is a template edit under the changeset gate like any other. |
 | Every `guren <subcommand>` the skills name, and every flag written on the same invocation | the CLI's registered command list plus each command's declared `args`. **Amended in implementation:** a flag is only checked when it is attached to a captured `guren <command>` invocation. A flag named in prose on its own (`--force` and `--prune` both appear that way in the harness skill) and the root `guren --version` are ungated — the parser has no invocation to bind them to. Naming the scope honestly here, rather than claiming coverage the rule does not have. |
+| **Amended (2026-12-09):** the choices the setup page offers and the flags of the command it prints | `listAppBlueprints()`, each blueprint's `apiOnly` and `includesAuth`, `DATABASE_DRIVERS` and `RENDERING_MODES` in `packages/create-app/src/blueprints.ts`, `AGENT_TARGETS`, and the `args` the command declares in `packages/create-app/src/cli.ts`. The scaffolder's source is read, not its `--help`, whose text depends on `NODE_ENV` and `CI`. |
 
 That last row is the one that earns its keep, and it needs a small refactor
 first. `builtinSubCommands` in `packages/cli/src/bin.ts` is a private `const`
@@ -393,11 +401,15 @@ permitted at the top level. A conforming client does not refuse such a
 manifest — §5.2 requires it to "report and ignore each unknown field" and
 keep loading — so the hard failure is Guren's own: the vendored-schema gate
 rejects it, deliberately, because a field no client acts on is a field that
-silently does nothing. Guren's plugin is metadata-only, so this costs
-nothing today — but it is the
+silently does nothing. Guren's manifest holds nothing beyond those fields, so
+this costs nothing today — but it is the
 reason no Claude-specific field can be added to the portable manifest later;
 such fields belong under `extensions["<reverse.domain>"]` or stay in
-`.claude-plugin/plugin.json`. And the spec's optional root `mcp.json`
+`.claude-plugin/plugin.json`. **Amended (2026-12-09):** this paragraph said
+"Guren's plugin is metadata-only", which was about the manifest and stopped
+being true of the plugin when `guren-new-app` gained a script (§2). A skill's
+files need no manifest field, so the cost is still nothing. And the spec's
+optional root `mcp.json`
 (`streamable-http`, `${PLUGIN_ROOT}`/`${PLUGIN_DATA}`) is deliberately not
 used, for the same reason §7 gives for Claude's `.mcp.json`: Guren's endpoint
 is app-local and `agent:init` writes the client config.
