@@ -37,10 +37,22 @@ export interface PlanTestsApp {
   seedModels?: Readonly<Record<string, SeedModelFacts>>
 }
 
+/** A seeded row that writes a fixed value into every attribute of a set two rows may not share. */
+export interface PlanFixedUniqueSeed {
+  /** The behaviour seeding it. */
+  element: string
+  /** The row's `as`. */
+  row: string
+  model: string
+  attributes: string[]
+}
+
 export interface PlanTestsOutput {
   file: PlanScaffoldFile
   /** Expectations written as an `unwritten()` call, which the agent writes by hand. */
   unwritten: PlanScaffoldUnwritten[]
+  /** Seeded rows a row left by an earlier case or run collides with, since nothing written here resets the database. */
+  fixedUnique: PlanFixedUniqueSeed[]
   /** The step's behaviours {@link planMayPassNow} lists: their tests may pass before the implementation, which `tests:fail` refuses. */
   mayPassNow: string[]
   /** Why nothing may be written. Non-empty means the output is not to be used. */
@@ -238,6 +250,7 @@ function comparesWith(column: PlanColumn, value: unknown): boolean {
 
 class TestsEmitter {
   readonly unwritten: PlanScaffoldUnwritten[] = []
+  readonly fixedUnique: PlanFixedUniqueSeed[] = []
   readonly mayPassNow: Array<{ id: string; because: PlanRouteAnswersBefore }> = []
   readonly refusals: string[] = []
   readonly models = new Map<string, string>()
@@ -369,6 +382,7 @@ class TestsEmitter {
     this.models.set(model.name, file)
     const nullable = new Set(facts.nullable)
     const entries: string[] = []
+    const fixed = new Set<string>()
     const leave = (name: string, reason: string): void => {
       const detail = `seed ${row.as}.${name}`
       this.unwritten.push({ element: behaviour.id, detail, reason })
@@ -379,8 +393,11 @@ class TestsEmitter {
     for (const value of row.values ?? []) {
       const kind = facts.literals[value.name]
       const written = this.seedLiteral(kind, nullable.has(value.name), parseJson(value.json))
-      if (written !== undefined) entries.push(`${quoteObjectKey(value.name)}: ${written}`)
-      else if (value.json.trim() === 'null') leave(value.name, `${model.name}.${value.name} is not known to take null`)
+      if (written !== undefined) {
+        entries.push(`${quoteObjectKey(value.name)}: ${written}`)
+        // A null shares no unique value with another row; a reference reads a row this case inserted.
+        if (written !== 'null') fixed.add(value.name)
+      } else if (value.json.trim() === 'null') leave(value.name, `${model.name}.${value.name} is not known to take null`)
       else leave(value.name, kind === undefined ? `the type ${model.name}.${value.name} reads back as did not read, so ${value.json} is not written` : `${value.json} is no literal of the ${kind} ${model.name}.${value.name} reads back as`)
     }
     for (const ref of row.refs ?? []) {
@@ -401,6 +418,9 @@ class TestsEmitter {
     const set = new Set([...(row.values ?? []).map((value) => value.name), ...(row.refs ?? []).map((ref) => ref.name)])
     for (const name of facts.required) {
       if (!set.has(name)) leave(name, `the seed gives ${model.name}.${name} no value, and an insert needs one`)
+    }
+    for (const attributes of facts.unique ?? []) {
+      if (attributes.every((name) => fixed.has(name))) this.fixedUnique.push({ element: behaviour.id, row: row.as, model: model.name, attributes: [...attributes] })
     }
     return { code: `${model.name}.forceCreate(${entries.length === 0 ? '{}' : `{ ${entries.join(', ')} }`})`, facts }
   }
@@ -617,6 +637,18 @@ class TestsEmitter {
     return `  test(${title}, async () => {\n${lines.join('\n')}\n  })`
   }
 
+  /** The header lines naming each seeded set of unique attributes, which no reset written here keeps apart across cases and runs. */
+  private fixedUniqueNote(): string[] {
+    if (this.fixedUnique.length === 0) return []
+    const named = [...new Set(this.fixedUnique.map(({ model, attributes }) => uniqueLabel(model, attributes)))]
+    return [
+      `// Seeds below write fixed values into columns two rows may not share (${named.join(', ')}). Rows stay in the`,
+      '// database after a run, so a later case or run seeding the same value fails at its insert, before its request:',
+      '// reset the test database before each case, or delete those rows yourself. resetDatabase() from config/database.ts',
+      '// drops every table and migrates again, so point the tests at a database of their own first (TEST_DATABASE_URL on SQLite).',
+    ]
+  }
+
   source(planFile: string, stepId: string, describeName: string, tests: readonly string[]): string {
     const testImports = ['beforeAll', 'describe', ...(this.usesExpect ? ['expect'] : []), 'test']
     const imports = [
@@ -629,6 +661,7 @@ class TestsEmitter {
         `// Written by plan:scaffold from ${prose(planFile)} (${stepId}). Keep each title's id, and the request or`,
         '// console() call it makes: plan:verify finds a behaviour by its id, and each test fails until its implementation exists.',
         '// Rows are yours to set up and clean up: a row another test left can pass or fail a database expectation.',
+        ...this.fixedUniqueNote(),
         '// The beforeAll below boots the application before any hook or setup of yours runs; open a hook of your',
         '// own with `await ready()`, so a boot that fails is what each test reports rather than a database error.',
         ...(this.plan.screens === 'first'
@@ -694,6 +727,11 @@ class TestsEmitter {
     ]
     return `${imports.join('\n')}\n\n${helpers.join('\n\n')}\n\ndescribe(${quoteString(prose(describeName))}, () => {\n${tests.join('\n\n')}\n})\n`
   }
+}
+
+/** `User.email`, or `Membership(teamId, userId)` for a set of several attributes. */
+export function uniqueLabel(model: string, attributes: readonly string[]): string {
+  return attributes.length === 1 ? `${model}.${attributes[0]}` : `${model}(${attributes.join(', ')})`
 }
 
 function describeTask(plan: PlanDraft, task: PlanDerivedTask): string {
@@ -795,6 +833,7 @@ export function emitPlanTests(
   return {
     file: { elements: behaviours.map((behaviour) => behaviour.id), path, contents },
     unwritten: emitter.unwritten,
+    fixedUnique: emitter.fixedUnique,
     mayPassNow: emitter.mayPassNow.map(({ id }) => id),
     refusals: emitter.refusals,
   }

@@ -14,7 +14,7 @@ import { planColumnLiteral, type SeedLiteral } from './seed-literals'
 
 /** A plan model's attributes as the plan leaves them: its columns, the table's other columns under their planned names, and the ones an insert needs. */
 export type SeedAttributes =
-  | { known: Set<string>; required: string[]; opaque: boolean; planned: PlanColumn[]; literals: Record<string, SeedLiteral>; nullable: string[]; dialect?: SchemaDialect }
+  | { known: Set<string>; required: string[]; opaque: boolean; planned: PlanColumn[]; literals: Record<string, SeedLiteral>; nullable: string[]; unique: string[][]; dialect?: SchemaDialect }
   | { unreadable: string }
   | { missing: string }
 
@@ -47,6 +47,15 @@ function tableAttributes(model: PlanModel, tables: PlanAppState['tables']): Seed
     const literal = literalOf(column)
     return literal === undefined ? [] : [[column.name, literal]]
   })
+  // A plan's key spans every column it marks, and a single-column unique is the column's own flag.
+  const plannedUnique = (columns: PlanColumn[]): string[][] => {
+    const keys = columns.filter((column) => column.primaryKey).map((column) => column.name)
+    return [
+      ...(keys.length > 0 ? [keys] : []),
+      ...columns.filter((column) => column.unique && !column.primaryKey).map((column) => [column.name]),
+      ...model.indexes.filter((index) => index.unique).map((index) => index.columns),
+    ]
+  }
   if (model.change.kind === 'add') {
     const keys = planned.filter((column) => column.primaryKey).length
     return {
@@ -56,6 +65,7 @@ function tableAttributes(model: PlanModel, tables: PlanAppState['tables']): Seed
       planned,
       literals: Object.fromEntries(plannedLiterals(planned)),
       nullable: planned.filter((column) => column.nullable).map((column) => column.name),
+      unique: plannedUnique(planned),
       ...(dialect === undefined ? {} : { dialect }),
     }
   }
@@ -93,8 +103,27 @@ function tableAttributes(model: PlanModel, tables: PlanAppState['tables']): Seed
       ...(table.nullable ?? []).filter((name) => !dropped.has(name)).map((name) => renamed.get(name) ?? name).filter((name) => !changed.some((column) => column.name === name)),
       ...changed.filter((column) => column.nullable).map((column) => column.name),
     ],
+    // A changed column's own unique flag replaces what the table had; a set losing a dropped column is gone.
+    unique: distinctSets([
+      ...(table.unique ?? [])
+        .filter((set) => !set.some((name) => dropped.has(name)))
+        .map((set) => set.map((name) => renamed.get(name) ?? name))
+        .filter((set) => set.length > 1 || !changed.some((column) => column.name === set[0] && !column.primaryKey)),
+      ...changed.filter((column) => column.unique && !column.primaryKey).map((column) => [column.name]),
+      ...model.indexes.filter((index) => index.unique).map((index) => index.columns),
+    ]),
     ...(table.dialect === undefined ? {} : { dialect: table.dialect }),
   }
+}
+
+function distinctSets(sets: string[][]): string[][] {
+  const seen = new Set<string>()
+  return sets.filter((set) => {
+    const key = JSON.stringify([...set].sort())
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
 }
 
 /** What the tests scaffold writes a seeded row of a root model from (RFC 0048 §3). */
@@ -107,6 +136,8 @@ export interface SeedModelFacts {
   nullable: readonly string[]
   /** Whether the insert returns the row, which a later row's reference or the sign-in reads; MySQL has no RETURNING, so `forceCreate()` gives the driver's result. */
   returnsRow: boolean
+  /** Each set of attributes two rows may not share (a key, a unique column or index); absent when none is known. */
+  unique?: ReadonlyArray<readonly string[]>
 }
 
 /**
@@ -122,7 +153,14 @@ export function seedModelFacts(plan: PlanDraft, tables: PlanAppState['tables'], 
     const options = modelCreateOptions(model, create)
     if (options === undefined || 'unreadable' in options) continue
     const read = seedAttributes(model, tables, options)
-    if ('required' in read) facts[model.id] = { required: read.required, literals: read.literals, nullable: read.nullable, returnsRow: read.dialect !== undefined && read.dialect !== 'mysql' }
+    if (!('required' in read)) continue
+    facts[model.id] = {
+      required: read.required,
+      literals: read.literals,
+      nullable: read.nullable,
+      returnsRow: read.dialect !== undefined && read.dialect !== 'mysql',
+      ...(read.unique.length > 0 ? { unique: read.unique } : {}),
+    }
   }
   return facts
 }

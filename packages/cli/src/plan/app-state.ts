@@ -96,6 +96,8 @@ export interface PlanAppTable {
   literals?: Record<string, SeedLiteral>
   /** Columns a value may leave null: no `NOT NULL`, not a key, written by a builder the file imports. */
   nullable?: string[]
+  /** Each set of columns two rows may not share, by property name: a key, a `.unique()` column, a `unique`/`uniqueIndex` the file states; a lower bound. */
+  unique?: string[][]
 }
 
 /** The table `name` means in one app root: a plan names a table by identifier or SQL name alike. */
@@ -441,6 +443,12 @@ async function tableSection(cwd: string, roots: ReadonlyArray<AppRoot>): Promise
       const literal = schemaColumnLiteral(table.dialect, column)
       return literal === undefined ? [] : [[column.name, literal] as const]
     }))
+    const unique = [
+      ...table.columns.filter((column) => column.primaryKey || column.unique).map((column) => [column.name]),
+      ...table.constraints
+        .filter((constraint) => ['primaryKey', 'unique', 'uniqueIndex'].includes(constraint.kind) && constraint.opaqueColumns !== true && constraint.columns.length > 0)
+        .map((constraint) => constraint.columns),
+    ]
     return {
       identifier: table.identifier,
       tableName: table.tableName,
@@ -451,6 +459,7 @@ async function tableSection(cwd: string, roots: ReadonlyArray<AppRoot>): Promise
       dialect: table.dialect,
       literals,
       ...(nullable.length > 0 ? { nullable } : {}),
+      ...(unique.length > 0 ? { unique } : {}),
     }
   })
 }
