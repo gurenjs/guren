@@ -113,6 +113,49 @@ export const posts = pgTable('posts', {
     expect(state.tables).toMatchObject([{ identifier: 'posts', required: ['id', 'title'] }])
   })
 
+  test('should read a serial under another name, a table-level primary key, and a column whose options hide nothing an insert needs', async () => {
+    await writeWorkspaceFiles(cwd, {
+      'db/schema.ts': `import { pgTable, integer, primaryKey, serial as autoId, varchar } from 'drizzle-orm/pg-core'
+
+const opts = { length: 80 }
+
+export const posts = pgTable('posts', {
+  id: autoId('id').primaryKey(),
+  title: varchar('title', opts).notNull(),
+})
+
+export const tags = pgTable('tags', {
+  tenantId: integer('tenant_id'),
+  code: integer('code'),
+  label: varchar('label', opts),
+}, (t) => [primaryKey({ columns: [t.tenantId, t.code] })])
+`,
+    })
+
+    const state = await loadPlanAppState(cwd)
+
+    expect(state.tables).toEqual([
+      { identifier: 'posts', tableName: 'posts', module: null, columns: ['id', 'title'], required: ['title'] },
+      { identifier: 'tags', tableName: 'tags', module: null, columns: ['tenantId', 'code', 'label'], required: ['tenantId', 'code'] },
+    ])
+  })
+
+  test("should leave SQLite's sole integer primary key out of the required columns, as the rowid", async () => {
+    await writeWorkspaceFiles(cwd, {
+      'db/schema.ts': `import { sqliteTable, int, text } from 'drizzle-orm/sqlite-core'
+
+export const items = sqliteTable('items', {
+  id: int('id').primaryKey(),
+  name: text('name').notNull(),
+})
+`,
+    })
+
+    const state = await loadPlanAppState(cwd)
+
+    expect(state.tables).toMatchObject([{ identifier: 'items', required: ['name'] }])
+  })
+
   test("should tag a module's table with the module that declares it", async () => {
     await writeWorkspaceFiles(cwd, {
       'modules/billing/index.ts': 'export default {}\n',

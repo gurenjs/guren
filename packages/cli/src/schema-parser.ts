@@ -341,8 +341,10 @@ export interface SchemaParseOptions {
 /** Modifiers that give a column a value on insert with no `default`: drizzle calls `$onUpdate` on insert too when nothing else fills the column. */
 const INSERT_VALUE_METHODS = ['$onUpdate', '$onUpdateFn', 'generatedAlwaysAsIdentity', 'generatedByDefaultAsIdentity', 'generatedAlwaysAs', 'autoincrement']
 
-function fillsOnInsert(methods: Map<string, CallExpression>): boolean {
+/** `builder` is the drizzle export the column's builder is imported as, so `serial as autoId` still reads as a serial. */
+function fillsOnInsert(methods: Map<string, CallExpression>, builder: string | undefined): boolean {
   if (INSERT_VALUE_METHODS.some((method) => methods.has(method))) return true
+  if (builder !== undefined && /serial$/i.test(builder)) return true
   const options = methods.get('primaryKey')?.arguments[0]
   return options?.type === 'ObjectExpression' && options.properties.some((property) =>
     property.type === 'ObjectProperty' && memberKeyName(property) === 'autoIncrement' && property.value.type === 'BooleanLiteral' && property.value.value)
@@ -550,7 +552,7 @@ function columnsFromObject(columnsArg: ObjectExpression, source: string, imports
       ...(columnDefault ? { default: columnDefault } : {}),
       ...(runtimeDefault ? { runtimeDefault: nodeText(source, runtimeDefault) } : {}),
       ...(rooted ? {} : { opaqueBuilder: true as const }),
-      ...(options.insertValues && fillsOnInsert(methods) ? { insertValue: true as const } : {}),
+      ...(options.insertValues && fillsOnInsert(methods, builder ? drizzleName(builder.callee, imports) : undefined) ? { insertValue: true as const } : {}),
     })
   }
   return columns

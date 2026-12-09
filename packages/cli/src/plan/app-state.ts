@@ -405,12 +405,17 @@ async function tableSection(cwd: string, roots: ReadonlyArray<AppRoot>): Promise
   }
 
   return parsed.map((table) => {
-    const opaque = table.opaqueColumns === true || table.columns.some((column) => column.opaqueBuilder || column.opaqueOptions)
+    // Only a spread or computed key hides a column's name; builder options never set nullability or a default.
+    const opaque = table.opaqueColumns === true
+    const keys = new Set([
+      ...table.columns.filter((column) => column.primaryKey).map((column) => column.name),
+      ...table.constraints.filter((constraint) => constraint.kind === 'primaryKey').flatMap((constraint) => constraint.columns),
+    ])
+    // SQLite's sole integer primary key is the rowid; elsewhere an integer key needs serial, identity or auto-increment, which insertValue marks.
+    const rowid = table.dialect === 'sqlite' && keys.size === 1 ? table.columns.find((column) => keys.has(column.name) && (column.type === 'integer' || column.type === 'int'))?.name : undefined
     const required = table.columns
-      .filter((column) => (column.notNull || column.primaryKey) && column.default === undefined && column.runtimeDefault === undefined && !column.insertValue)
-      .filter((column) => !column.opaqueBuilder && !column.opaqueOptions)
-      // A serial numbers itself, and SQLite's integer primary key is the rowid; elsewhere an integer key needs identity or auto-increment.
-      .filter((column) => !/serial/i.test(column.type ?? '') && !(table.dialect === 'sqlite' && column.primaryKey && column.type === 'integer'))
+      .filter((column) => (column.notNull || keys.has(column.name)) && column.default === undefined && column.runtimeDefault === undefined && !column.insertValue)
+      .filter((column) => !column.opaqueBuilder && column.name !== rowid)
       .map((column) => column.name)
     return {
       identifier: table.identifier,

@@ -1070,12 +1070,16 @@ function checkRows(plan: PlanDraft, results: PlanCheckResult[]): void {
       }
     }
 
-    const unseeded = entries.some((entry) => entry.missing !== undefined && !seedsRow(behaviour, entry.missing, listedModel(plan, task, behaviour, entry.rows)))
+    const unseeded = entries.some((entry) => entry.missing !== undefined && !seedsRow(behaviour, entry.missing, listedModel(plan, task, behaviour, entry.rows), 'lines' in entry.rows))
     if (unseeded && !(behaviour.expect.database ?? []).some((entry) => (entry.has ?? []).length > 0)) {
       fail('plan:rows-missing', 'expects rows to be left out and neither seeds them nor states a database row with has, so its test passes whether or not that row was ever created.', 'は行が除かれることを期待していますが、その行を準備 (seed) しておらず、has を持つ expect.database もないため、その行がそもそも作られなくてもテストが通ります。')
     }
 
-    const listedSeeded = entries.some((entry) => seededRowsOf(behaviour, listedModel(plan, task, behaviour, entry.rows)).length > 0)
+    // A source naming no model (a prop with no resource) cannot tell which seeded rows it lists, so any seed counts as setup there.
+    const listedSeeded = entries.some((entry) => {
+      const model = listedModel(plan, task, behaviour, entry.rows)
+      return model === undefined ? (behaviour.seed ?? []).length > 0 : seededRowsOf(behaviour, model).length > 0
+    })
     if (behaviour.given.length === 0 && !listedSeeded) {
       results.push(finding('plan:rows-given', 'warn', `Behaviour "${behaviour.id}" expects rows and gives no setup; a test can only show which rows are listed on rows it created.`, {
         elementId: behaviour.id,
@@ -1104,10 +1108,24 @@ function seededRowsOf(behaviour: PlanAcceptance, model: string | undefined): Pla
   return model === undefined ? [] : (behaviour.seed ?? []).filter((row) => row.model === model)
 }
 
-/** Whether a seeded row of the listed model carries every name and value of `row`, as a `missing` row of `expect.rows` names them. */
-function seedsRow(behaviour: PlanAcceptance, row: ReadonlyArray<PlanJsonValue>, model: string | undefined): boolean {
+/** The value a seeded row gives `name`: a stated value, or a ref followed to the value its earlier row states; `undefined` when neither says. */
+function seededValue(seed: ReadonlyArray<PlanSeedRow>, row: PlanSeedRow, name: string): { value: unknown } | undefined {
+  const value = (row.values ?? []).find((candidate) => candidate.name === name)
+  if (value !== undefined) return { value: parsedJson(value.json) }
+  const ref = (row.refs ?? []).find((candidate) => candidate.name === name)
+  const target = ref === undefined ? undefined : seed.slice(0, seed.indexOf(row)).find((candidate) => candidate.as === ref.row)
+  return target === undefined ? undefined : seededValue(seed, target, ref!.column ?? 'id')
+}
+
+/** Whether a seeded row of the listed model carries every name and value of `row`, as a `missing` row of `expect.rows` names them; a printed field is the value's text. */
+function seedsRow(behaviour: PlanAcceptance, row: ReadonlyArray<PlanJsonValue>, model: string | undefined, printed: boolean): boolean {
+  const seed = behaviour.seed ?? []
+  const asRead = (value: unknown): unknown => printed && (typeof value === 'number' || typeof value === 'boolean') ? String(value) : value
   return seededRowsOf(behaviour, model).some((seeded) =>
-    row.every((pair) => (seeded.values ?? []).some((value) => value.name === pair.name && sameJsonValue(parsedJson(value.json), parsedJson(pair.json)))),
+    row.every((pair) => {
+      const given = seededValue(seed, seeded, pair.name)
+      return given !== undefined && sameJsonValue(asRead(given.value), parsedJson(pair.json))
+    }),
   )
 }
 
@@ -1123,7 +1141,8 @@ function seededOrderProblems(behaviour: PlanAcceptance, order: PlanOrder, model:
   if (ordered.length < 2) return [['seeds one row of the ordered model, and an order shows only between two.', 'が準備する並べる対象の行は 1 行だけで、並び順は 2 行以上で初めて確かめられます。']]
   const stated = (row: PlanSeedRow, key: string): PlanJsonValue | undefined => (row.values ?? []).find((value) => value.name === key)
   const statedIds = ordered.filter((row) => stated(row, 'id') !== undefined).length
-  if (statedIds !== 0 && statedIds !== ordered.length) return []
+  // Generated ids cannot be placed against stated ones, which only matters to an order that reads id.
+  if (statedIds !== 0 && statedIds !== ordered.length && order.by.some((entry) => entry.key === 'id')) return []
   if (!order.by.every((entry) => entry.key === 'id' || ordered.every((row) => stated(row, entry.key) !== undefined))) return []
 
   const printed = 'lines' in order.rows
@@ -1154,18 +1173,27 @@ function seededOrderProblems(behaviour: PlanAcceptance, order: PlanOrder, model:
   const sorted = (list: unknown[][]): boolean => list.every((tuple, index) => index === 0 || compare(list[index - 1], tuple) <= 0)
   if (sorted(tuples)) {
     problems.push(['seeds the rows of the ordered model already in the expected order, so its test passes with the sort removed.', 'は並べる対象の行を、期待する順のまま準備しています。並べ替えを消してもテストが通ります。'])
-  } else if (statedIds > 0) {
+  } else if (statedIds === ordered.length) {
     const ids = ordered.map((row) => parsedJson(stated(row, 'id')!.json))
-    const byId = tuples.map((tuple, index) => ({ tuple, id: ids[index] })).sort((a, b) => (a.id as number) < (b.id as number) ? -1 : (a.id as number) > (b.id as number) ? 1 : 0)
-    if (ids.every((id) => typeof id === 'number') && sorted(byId.map((entry) => entry.tuple))) {
-      problems.push(['states ids that put the rows of the ordered model in the expected order, the order SQLite returns them in with no sort, so its test passes with the sort removed.', 'が準備する並べる対象の行は、書いた id の順に並べると期待する順になります。SQLite は並べ替えなしでこの順に返すので、並べ替えを消してもテストが通ります。'])
+    if (ids.every((id) => typeof id === 'number')) {
+      const byId = tuples.map((tuple, index) => ({ tuple, id: ids[index] as number })).sort((a, b) => a.id - b.id)
+      if (sorted(byId.map((entry) => entry.tuple))) {
+        problems.push(['states ids that put the rows of the ordered model in the expected order, the order SQLite returns them in with no sort, so its test passes with the sort removed.', 'が準備する並べる対象の行は、書いた id の順に並べると期待する順になります。SQLite は並べ替えなしでこの順に返すので、並べ替えを消してもテストが通ります。'])
+      }
     }
   }
-  for (let depth = 1; depth < order.by.length; depth += 1) {
-    const tied = tuples.some((tuple, index) => tuples.some((other, at) => at > index && tuple.slice(0, depth).every((value, position) => value === other[position])))
-    if (!tied) {
+  // A key decides something only between two rows equal on every key before it and different on it, as assertOrdered() requires.
+  for (let depth = 0; depth < order.by.length; depth += 1) {
+    const decided = tuples.some((tuple, index) =>
+      tuples.some((other, at) => at > index && tuple.slice(0, depth).every((value, position) => value === other[position]) && tuple[depth] !== other[depth]),
+    )
+    if (decided) continue
+    const key = order.by[depth].key
+    if (depth === 0) {
+      problems.push([`seeds no two rows that differ on "${key}", so the key decides nothing in its test.`, `は「${key}」の値が異なる 2 行を準備していないので、テストでこのキーが並びを決める場面がありません。`])
+    } else {
       const keys = order.by.slice(0, depth).map((entry) => entry.key).join(', ')
-      problems.push([`seeds no two rows equal on ${keys}, so the key "${order.by[depth].key}" decides nothing in its test.`, `は ${keys} が同じ値になる 2 行を準備していないので、テストでキー「${order.by[depth].key}」が並びを決める場面がありません。`])
+      problems.push([`seeds no two rows equal on ${keys} and different on "${key}", so the key "${key}" decides nothing in its test.`, `は ${keys} が同じで「${key}」が異なる 2 行を準備していないので、テストでキー「${key}」が並びを決める場面がありません。`])
     }
   }
   return problems
@@ -1237,7 +1265,8 @@ function seedAttributes(model: PlanModel, app: PlanAppState): SeedAttributes {
   }
   const lookup = model.tableRenamedFrom ?? model.table
   if (isUnreadable(app.tables)) return { unreadable: app.tables.unreadable }
-  const table = findTable(app.tables, lookup, null)
+  // A rename an implementation already applied leaves the table under its new name.
+  const table = findTable(app.tables, lookup, null) ?? (model.tableRenamedFrom === undefined ? undefined : findTable(app.tables, model.table, null))
   if (table === undefined) return { missing: lookup }
   const gone = new Set(model.columns.flatMap((column) => column.change.kind === 'drop' ? [column.name] : column.change.kind === 'rename' ? [column.change.from] : []))
   const renamed = new Map(planned.flatMap((column) => column.change.kind === 'rename' ? [[column.change.from, column.name] as const] : []))
@@ -1246,6 +1275,8 @@ function seedAttributes(model: PlanModel, app: PlanAppState): SeedAttributes {
   for (const column of planned) {
     if (column.change.kind === 'existing') continue
     if (column.nullable || column.default !== undefined) required.delete(column.name)
+    // A rename keeps the column's builder, runtime default included, which the table's reading already carries.
+    else if (column.change.kind === 'rename') continue
     // An altered key may be filled on insert (serial, identity), which the plan's column does not say.
     else if (column.change.kind === 'add' ? needs(column, 0) : !column.primaryKey) required.add(column.name)
   }

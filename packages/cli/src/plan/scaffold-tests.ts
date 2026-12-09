@@ -20,7 +20,7 @@ import { EXPECTABLE_SIDE_EFFECTS, fakedKinds, fakedUpstream } from './expected-s
 import type { PlanScaffoldFile } from './scaffold'
 import type { PlanScaffoldUnwritten } from './scaffold-http'
 import type { PlanAcceptance, PlanColumn, PlanDraft, PlanModel, PlanRoute, PlanSideEffect } from './schema'
-import { behaviourSetup } from './seed-rows'
+import { seedRowText } from './seed-rows'
 import { planCommandPlacements, type PlanDerivedStep, type PlanDerivedTask, type PlanTaskDerivation } from './tasks'
 
 export interface PlanTestsApp {
@@ -256,10 +256,10 @@ class TestsEmitter {
     lines.push(`    unwritten(${quoteString(prose(`${detail}: ${reason}`))})`)
   }
 
-  private given(prompt: string, binding?: { name: string; type: string }): string {
+  private given(prompt: string, binding?: { name: string; type: string }, verbatim = false): string {
     this.usesGiven = true
     this.placeholder = true
-    const call = `given${binding ? `<${binding.type}>` : ''}(${quoteString(prose(prompt))})`
+    const call = `given${binding ? `<${binding.type}>` : ''}(${quoteString(verbatim ? prompt : prose(prompt))})`
     return binding ? `    const ${binding.name} = ${call}` : `    ${call}`
   }
 
@@ -376,7 +376,7 @@ class TestsEmitter {
       return ''
     }
     const lines: string[] = []
-    for (const setup of setupPrompts(behaviour)) lines.push(this.given(setup))
+    for (const setup of setupPrompts(behaviour)) lines.push(this.given(setup.text, undefined, setup.verbatim))
     const reason = read.module !== undefined
       ? `it is written into the module ${read.module}, whose kernel a root test does not import`
       : !this.generatesHere(behaviour.command)
@@ -425,7 +425,7 @@ class TestsEmitter {
     }
 
     this.usesClient = true
-    for (const setup of setupPrompts(behaviour)) lines.push(this.given(setup))
+    for (const setup of setupPrompts(behaviour)) lines.push(this.given(setup.text, undefined, setup.verbatim))
     const user = this.needsUser(behaviour, route)
     if (user) lines.push(this.given(`the actor: ${behaviour.actor}`, { name: 'actor', type: 'object' }))
     const path = new RequestPath(this.taken)
@@ -613,8 +613,13 @@ function writeTests(plan: PlanDraft, derivation: PlanTaskDerivation, task: PlanD
   return { emitter, wanted, behaviours, tests: behaviours.map((behaviour) => emitter.test(behaviour)) }
 }
 
-/** The scaffold writes no insert until RFC 0048 M2, so a seeded row is a `given()` too. */
-const setupPrompts = behaviourSetup
+/**
+ * The scaffold writes no insert until RFC 0048 M2, so a seeded row is a `given()` too, kept verbatim:
+ * its values are data, and the file-wide check refuses an id of another behaviour in them.
+ */
+function setupPrompts(behaviour: PlanAcceptance): Array<{ text: string; verbatim: boolean }> {
+  return [...behaviour.given.map((text) => ({ text, verbatim: false })), ...(behaviour.seed ?? []).map((row) => ({ text: seedRowText(row), verbatim: true }))]
+}
 
 /**
  * Every behaviour whose test, as `plan:scaffold` writes it, may pass before its implementation exists:

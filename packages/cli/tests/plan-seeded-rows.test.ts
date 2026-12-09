@@ -178,6 +178,26 @@ describe('the seed read against the plan\'s end state', () => {
     ])
   })
 
+  test('should leave a renamed column filled on insert out of the required columns', () => {
+    const tables = [{ identifier: 'posts', tableName: 'posts', columns: ['id', 'title', 'slug'], required: ['title'] }]
+    const input = document(7, [POST], (plan) => {
+      plan.models[0].columns.push({ id: 'column.post.handle', name: 'handle', type: 'string', nullable: false, unique: false, index: false, change: { kind: 'rename', from: 'slug' } })
+    })
+    expect(findings(input, SEED_KEYS, { tables })).toEqual([])
+  })
+
+  test('should read a table the implementation has already renamed under its new name', () => {
+    const tables = [{ identifier: 'articles', tableName: 'articles', columns: ['id', 'title'], required: ['title'] }]
+    const input = document(7, [{ ...POST, values: [value('titlle', '"x"')] }], (plan) => {
+      plan.models[0].table = 'articles'
+      plan.models[0].tableRenamedFrom = 'posts'
+    })
+    expect(findings(input, SEED_KEYS, { tables }).map(([key, status]) => [key, status])).toEqual([
+      ['plan:seed-values', 'fail'],
+      ['plan:seed-required', 'warn'],
+    ])
+  })
+
   test('should check a reference with no column against the earlier row\'s id', () => {
     const tables = [{ identifier: 'posts', tableName: 'posts', columns: ['code', 'title'] }]
     expect(findings(document(7, [POST, COMMENT], (plan) => { plan.models[0].columns = [] }), ['plan:seed-values'], { tables }).map(([, , message]) => message)).toEqual([
@@ -207,7 +227,7 @@ describe('the order checks with a seed', () => {
     const seed = [POST, comment('first', '2099-03-01T00:00:00.000Z'), comment('second', '2099-03-02T00:00:00.000Z')]
     expect(findings(ordered(seed, BY), KEYS).map(([key, , message]) => [key, message])).toEqual([
       ['plan:order-given', 'Behaviour "AC-comments-1" seeds the rows of the ordered model already in the expected order, so its test passes with the sort removed.'],
-      ['plan:order-given', 'Behaviour "AC-comments-1" seeds no two rows equal on createdAt, so the key "id" decides nothing in its test.'],
+      ['plan:order-given', 'Behaviour "AC-comments-1" seeds no two rows equal on createdAt and different on "id", so the key "id" decides nothing in its test.'],
     ])
   })
 
@@ -234,6 +254,32 @@ describe('the order checks with a seed', () => {
     const seed = [POST, withId(comment('late', '2099-03-02T00:00:00.000Z'), 2), withId(comment('early', '2099-03-01T00:00:00.000Z'), 1)]
     expect(findings(ordered(seed, [{ key: 'createdAt', direction: 'asc' }]), KEYS).map(([, , message]) => message)).toEqual([
       'Behaviour "AC-comments-1" states ids that put the rows of the ordered model in the expected order, the order SQLite returns them in with no sort, so its test passes with the sort removed.',
+    ])
+  })
+
+  test('should judge a stated order when only some rows state an id and the order does not read id', () => {
+    const seed = [POST, { ...comment('first', '2099-03-01T00:00:00.000Z'), values: [value('body', '"first"'), value('createdAt', '"2099-03-01T00:00:00.000Z"'), value('id', '1')] }, comment('second', '2099-03-02T00:00:00.000Z')]
+    expect(findings(ordered(seed, [{ key: 'createdAt', direction: 'asc' }]), KEYS).map(([, , message]) => message)).toEqual([
+      'Behaviour "AC-comments-1" seeds the rows of the ordered model already in the expected order, so its test passes with the sort removed.',
+    ])
+  })
+
+  test('should not read ids that are no numbers as an order', () => {
+    const withId = (row: Record<string, any>, id: string): Record<string, unknown> => ({ ...row, values: [...row.values, value('id', id)] })
+    const seed = [POST, withId(comment('late', '2099-03-02T00:00:00.000Z'), '{"toString":null}'), withId(comment('early', '2099-03-01T00:00:00.000Z'), '{"toString":1}')]
+    expect(findings(ordered(seed, [{ key: 'createdAt', direction: 'asc' }]), KEYS)).toEqual([])
+  })
+
+  test('should warn about a tie whose rows are equal on the next key too, and about a first key every row shares', () => {
+    const SECOND = [{ key: 'createdAt', direction: 'asc' }, { key: 'body', direction: 'asc' }]
+    const same = (as: string): Record<string, unknown> => ({ as, model: 'model.comment', values: [value('body', '"same"'), value('createdAt', '"2099-03-01T00:00:00.000Z"')], refs: [{ name: 'postId', row: 'post' }] })
+    const seed = [POST, comment('late', '2099-03-02T00:00:00.000Z'), same('a'), same('b')]
+    expect(findings(ordered(seed, SECOND), KEYS).map(([, , message]) => message)).toEqual([
+      'Behaviour "AC-comments-1" seeds no two rows equal on createdAt and different on "body", so the key "body" decides nothing in its test.',
+    ])
+    const shared = [POST, comment('b', '2099-03-01T00:00:00.000Z'), comment('a', '2099-03-01T00:00:00.000Z')]
+    expect(findings(ordered(shared, SECOND), KEYS).map(([, , message]) => message)).toEqual([
+      'Behaviour "AC-comments-1" seeds no two rows that differ on "createdAt", so the key decides nothing in its test.',
     ])
   })
 
@@ -268,6 +314,29 @@ describe('plan:rows-missing with a seed', () => {
     expect(findings(unseeded, ['plan:rows-missing']).map(([, status]) => status)).toEqual(['fail'])
   })
 
+  test('should follow a reference to the value the earlier row states', () => {
+    const post = { ...POST, values: [value('title', '"P"'), value('id', '42')] }
+    const input = document(7, [post, { ...COMMENT, values: [value('body', '"Spam"')] }], (plan) => {
+      const behaviour = plan.tasks[0].acceptance[0]
+      behaviour.route = 'route.posts.show'
+      behaviour.input = undefined
+      behaviour.expect = { status: 200, inertia: 'view.posts.show', rows: [{ rows: { prop: 'comments' }, missing: [value('postId', '42')] }] }
+    })
+    expect(findings(input, ['plan:rows-missing'])).toEqual([])
+  })
+
+  test('should count any seed as setup for a prop with no resource', () => {
+    const input = document(7, [POST, { ...COMMENT, values: [value('body', '"Hello"')] }], (plan) => {
+      const behaviour = plan.tasks[0].acceptance[0]
+      behaviour.given = []
+      behaviour.route = 'route.posts.show'
+      behaviour.input = undefined
+      behaviour.expect = { status: 200, inertia: 'view.posts.show', rows: [{ rows: { prop: 'comments' }, has: [value('body', '"Hello"')] }] }
+      plan.views[0].props[0].resource = undefined
+    })
+    expect(findings(input, ['plan:rows-given'])).toEqual([])
+  })
+
   test('should not accept a seeded row of another model for a left-out comment', () => {
     const input = document(7, [{ ...POST, values: [value('title', '"P"'), value('body', '"Spam"')] }, { ...COMMENT, values: [value('body', '"ok"')] }], (plan) => {
       const behaviour = plan.tasks[0].acceptance[0]
@@ -288,5 +357,13 @@ describe('the tests skeleton of a seeded behaviour', () => {
     const contents = output.file.contents
     expect(contents).toContain('given(\'the model.post row "post" with title = "First"\')')
     expect(contents).toContain('given(\'the model.comment row "note" with body = "Hello", postId = post.id\')')
+  })
+
+  test('should write a seeded value verbatim, brackets and spaces included', () => {
+    const plan = parse(document(7, [{ ...POST, values: [value('title', '"A  [B]"')] }]))
+    const derivation = derivePlanTasks(plan)
+    const found = listPlanSteps(derivation).find(({ step }) => step.kind === 'tests' && step.acceptanceIds.includes('AC-comments-1'))!
+    const output = emitPlanTests(plan, derivation, found.task, found.step, { slug: 'comments', planFile: 'comments.plan.json' }, { entry: 'src/app.ts', modelFiles: { Comment: 'app/Models/Comment.ts', Post: 'app/Models/Post.ts' } })
+    expect(output.file.contents).toContain('given(\'the model.post row "post" with title = "A  [B]"\')')
   })
 })
