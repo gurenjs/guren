@@ -106,6 +106,8 @@ export default class PostsController extends Controller {
 
 SSR のアプリでは、同じオプションに `ssr: { enabled: false }` を渡すと、そのレスポンスだけをクライアント側で描画します。
 
+`this.json()` は第 2 引数に `ResponseInit` を、`this.redirect()` は `{ status, headers }` を受け取るので、ヘッダーやステータスを変えるだけなら専用のヘルパーは要りません。それ以外のレスポンスは、Hono のコンテキストである `this.ctx`（リクエストは `this.request`）を使い、`return this.ctx.newResponse(body, init)` で `Response` を組み立てます。
+
 ## 入力の読み取り
 
 コントローラーは、JSON とフォームエンコードのどちらのボディも自動でパースします。
@@ -326,6 +328,8 @@ await app.get('/api/posts')
   .assertJsonCount(5, 'data')
   .assertJsonPath('data.0.title', 'Hello')
 ```
+
+アプリを起動せず、モデルをモックして 1 つのアクションだけをテストする方法は、[アプリを使わずにコントローラーをテストする](./testing.md#アプリを使わずにコントローラーをテストするvitest)を参照してください。
 
 > [!TIP]
 > ビジネスロジックをモデルやサービスに任せれば、コントローラーは小さく保てます。コントローラーは、アプリケーションの各部分を呼び出してつなぐ層として扱ってください。
