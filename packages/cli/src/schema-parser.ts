@@ -379,6 +379,8 @@ export interface SchemaConstraint {
    * `columns` and `references` list only what was readable and must not be compared.
    */
   opaqueColumns?: true
+  /** Set on an index with `.where(...)`, which constrains only the rows its predicate matches. */
+  partial?: true
 }
 
 export interface SchemaTable {
@@ -695,6 +697,7 @@ function readConstraint(entry: Node, binding: ColumnBinding, table: string, impo
   }
 
   if (opaque) constraint.opaqueColumns = true
+  if (methods.has('where')) constraint.partial = true
   return constraint
 }
 

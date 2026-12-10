@@ -64,7 +64,7 @@ import {
   TWIN_EXTENSIONS,
 } from './plan/scaffold'
 import { scaffoldRoutesFile } from './plan/scaffold-controller'
-import { emitPlanTests, planTestsFilePath, type PlanTestsOutput } from './plan/scaffold-tests'
+import { emitPlanTests, planTestsFilePath, uniqueLabel, type PlanTestsOutput } from './plan/scaffold-tests'
 import type { Plan, PlanDraft, PlanEnv, PlanProvider } from './plan/schema'
 import { readModelCreateOptions } from './plan/model-create-options'
 import { seedModelFacts } from './plan/seed-attributes'
@@ -92,7 +92,7 @@ interface PlanScaffoldReportBase extends Pick<PlanScaffoldOutput, 'emitted' | 'u
 }
 
 /** A tests step writes one test file and nothing else: `emitted` holds its behaviours, `unwritten` the expectations left to write. */
-export interface PlanScaffoldTestsReport extends PlanScaffoldReportBase, Pick<PlanTestsOutput, 'mayPassNow'> {
+export interface PlanScaffoldTestsReport extends PlanScaffoldReportBase, Pick<PlanTestsOutput, 'mayPassNow' | 'fixedUnique'> {
   kind: 'tests'
 }
 
@@ -424,6 +424,7 @@ async function planScaffoldTests(
     emitted: output.file.elements,
     unwritten: output.unwritten,
     mayPassNow: output.mayPassNow,
+    fixedUnique: output.fixedUnique,
   }
 }
 
@@ -713,6 +714,11 @@ function formatPlanTestsScaffold(report: PlanScaffoldTestsReport, planArgument: 
   if (report.mayPassNow.length > 0) {
     lines.push('', `On a route that answers already (it exists, or an earlier task mounts it), with nothing to set up, so the test may pass now and plan:verify refuse the step: ${report.mayPassNow.join(', ')}.`)
     lines.push('  Make each fail before its implementation: set up what the behaviour changes, or assert what the route does not do yet. One on a route an earlier task adds belongs to that task; one that guards what an existing route does today takes "alreadyHolds": true in the plan, through plan:revise and a new approval.')
+  }
+  if (report.fixedUnique.length > 0) {
+    lines.push('', 'Seeded rows with fixed values in columns two rows may not share; a row an earlier case or run left with the same values fails the insert:')
+    lines.push(...report.fixedUnique.map((entry) => `  ${entry.element} ${entry.row}: ${uniqueLabel(entry.model, entry.attributes)}`))
+    lines.push('  Reset the test database before each case, or delete those rows in a hook of your own; resetDatabase() drops every table, so point the tests at a database of their own first.')
   }
   if (report.unwritten.length > 0) {
     lines.push('', 'Expectations written as an unwritten() call, to write as assertions:')
