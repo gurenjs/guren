@@ -222,6 +222,7 @@ describe('TaggedCache flush and the sets of an entry\'s other tags', () => {
 
         await store.addToSet?.('names', 'y')
         await store.removeFromSet?.('names', ['y'])
+        expect(await store.has('names')).toBe(false)
         expect((await store.drainSet?.('names')) ?? []).toEqual([])
       })
 
@@ -262,6 +263,59 @@ describe('TaggedCache flush and the sets of an entry\'s other tags', () => {
     expect(client.sremCalls.map(([, removed]) => removed.length)).toEqual([1000, 1000, 500])
     expect(client.data.has('cache:names')).toBe(false)
   })
+
+  it('should invalidate every requested tag before a failure in another tag\'s set', async () => {
+    const inner = new MemoryStore({ checkPeriod: 0 })
+    memoryStores.push(inner)
+    const store: CacheStore = Object.assign(Object.create(inner) as MemoryStore, {
+      removeFromSet: async (key: string, removed: readonly string[]) => {
+        if (key === 'tag:b:members') throw new Error('removeFromSet refused')
+        await inner.removeFromSet(key, removed)
+      },
+    })
+    await new TaggedCache(store, ['a', 'b']).set('forever', 1)
+    await new TaggedCache(store, ['a']).set('ttl-a', 'a', 3600)
+    await new TaggedCache(store, ['c']).set('ttl-c', 'c', 3600)
+
+    await expect(new TaggedCache(store, ['a', 'c']).flush()).rejects.toThrow('removeFromSet refused')
+
+    expect(await new TaggedCache(store, ['a']).get('ttl-a')).toBeNull()
+    expect(await new TaggedCache(store, ['c']).get('ttl-c')).toBeNull()
+  })
+
+  for (const method of ['increment', 'decrement'] as const) {
+    it(`should list a counter that a flush overtakes during ${method} so the next flush frees it`, async () => {
+      const path = mkdtempSync(join(tmpdir(), 'guren-sibling-tags-'))
+      directories.push(path)
+      const inner = new FileStore({ path })
+      let reached!: () => void
+      const atGate = new Promise<void>((resolve) => { reached = resolve })
+      let release!: () => void
+      const gate = new Promise<void>((resolve) => { release = resolve })
+      const store: CacheStore = Object.assign(Object.create(inner) as FileStore, {
+        [method]: async (key: string, value?: number) => {
+          reached()
+          await gate
+          return inner[method](key, value)
+        },
+      })
+      expect(store.deleteMatching).toBeUndefined()
+
+      const counting = new TaggedCache(store, ['a', 'b'])[method]('k')
+      await atGate
+      const physicalKey = `tagged:${await store.get<string>('tag:a')}:${await store.get<string>('tag:b')}:k`
+      await new TaggedCache(store, ['a']).flush()
+      release()
+      await counting
+
+      expect(await store.has(physicalKey)).toBe(true)
+      expect(await members(store, 'a')).toEqual([JSON.stringify([physicalKey, 'a', 'b'])])
+
+      await new TaggedCache(store, ['a']).flush()
+
+      expect(await store.has(physicalKey)).toBe(false)
+    })
+  }
 
   it('should treat a member that is not a JSON array of strings as a plain key', async () => {
     const store = memory()

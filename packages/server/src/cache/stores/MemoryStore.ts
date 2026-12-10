@@ -207,8 +207,9 @@ export class MemoryStore implements CacheStore {
   async removeFromSet(key: string, members: readonly string[]): Promise<void> {
     const set = this.liveSet(key)
     if (!set) return
-    for (const member of members) set.delete(member)
-    if (set.size === 0) this.cache.delete(key)
+    let removed = false
+    for (const member of members) removed = set.delete(member) || removed
+    if (removed && set.size === 0) this.cache.delete(key)
   }
 
   async drainSet(key: string): Promise<string[]> {
