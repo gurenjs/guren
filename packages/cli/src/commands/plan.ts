@@ -5,6 +5,7 @@ import { CliError } from '../cli-error'
 import { renderPlanFile } from '../plan-render'
 import { loadPlanAppState } from '../plan/app-state'
 import { planChangesExisting } from '../plan/impact'
+import { planSignsInAsSeededRow } from '../plan/seed-rows'
 import { planHasAlter } from '../plan/status'
 import { formatPlanApprove, planApproveFile } from '../plan-approve'
 import { formatPlanFromMerge, planApproveFromMerge } from '../plan-approve-merge'
@@ -129,7 +130,7 @@ export const planRenderCommand = defineCommand({
     const rendered = await renderPlanFile(args.plan, {
       output: args.output,
       // Impact scans the whole application, which only a plan changing something existing needs.
-      app: (plan) => loadPlanAppState(appRoot, { impact: planChangesExisting(plan) }),
+      app: (plan) => loadPlanAppState(appRoot, { impact: planChangesExisting(plan), auth: planSignsInAsSeededRow(plan) }),
       locale: args.locale,
       appLocale: () => readAppDefaultLocale(appRoot),
     })
@@ -362,7 +363,7 @@ export const planApproveCommand = defineCommand({
       return
     }
     const report = await planApproveFile(args.plan, {
-      app: (plan) => loadPlanAppState(appRoot, { detail: planHasAlter(plan) }),
+      app: (plan) => loadPlanAppState(appRoot, { detail: planHasAlter(plan), auth: planSignsInAsSeededRow(plan) }),
       appRoot,
       allowUnstamped: args['allow-unstamped'],
       dryRun: args['dry-run'],
