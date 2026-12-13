@@ -19,6 +19,25 @@ function carriesNamespace(key: string, namespace: string): boolean {
   return key.slice('tagged:'.length).split(':').slice(0, -1).includes(namespace)
 }
 
+// A set member is the tagged key, or `[key, ...tags]` for an entry with several tags so a flush can
+// unlist it from the others. A tagged key starts with `tagged:`, so anything else reads as a plain key.
+function decodeMember(member: string): { key: string, tags: string[] } {
+  const parsed = member.startsWith('[') ? parseJson(member) : undefined
+  if (!Array.isArray(parsed) || parsed.length === 0 || !parsed.every((part) => typeof part === 'string')) {
+    return { key: member, tags: [] }
+  }
+  const [key, ...tags] = parsed as string[]
+  return { key, tags }
+}
+
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text)
+  } catch {
+    return undefined
+  }
+}
+
 /** Groups cache items by tags for bulk invalidation. */
 export class TaggedCache implements TaggedCacheStore {
   private readonly store: CacheStore
@@ -43,6 +62,10 @@ export class TaggedCache implements TaggedCacheStore {
   // A key of its own: a set command on the JSON list's key fails on Redis.
   private membersKey(tag: string): string {
     return `${this.tagSetPrefix}${tag}:members`
+  }
+
+  private memberFor(taggedKey: string): string {
+    return this.tags.length > 1 ? JSON.stringify([taggedKey, ...this.tags]) : taggedKey
   }
 
   private async getTagNamespace(): Promise<string> {
@@ -85,7 +108,7 @@ export class TaggedCache implements TaggedCacheStore {
 
     for (const tag of this.tags) {
       if (this.sets) {
-        await this.sets.addToSet(this.membersKey(tag), taggedKey)
+        await this.sets.addToSet(this.membersKey(tag), this.memberFor(taggedKey))
         continue
       }
       const setKey = this.listKey(tag)
@@ -123,7 +146,7 @@ export class TaggedCache implements TaggedCacheStore {
     this.pending.forget(taggedKey)
     for (const tag of this.tags) {
       // A legacy list an older version wrote is left alone: flush still drains it.
-      if (this.sets) await this.sets.removeFromSet(this.membersKey(tag), taggedKey)
+      if (this.sets) await this.sets.removeFromSet(this.membersKey(tag), [this.memberFor(taggedKey)])
       else await this.unlistKey(this.listKey(tag), taggedKey)
     }
     return this.store.delete(taggedKey)
@@ -146,14 +169,16 @@ export class TaggedCache implements TaggedCacheStore {
 
   async increment(key: string, value = 1): Promise<number> {
     const taggedKey = await this.taggedKey(key)
+    const result = await this.store.increment(taggedKey, value)
     await this.trackKey(taggedKey, undefined)
-    return this.store.increment(taggedKey, value)
+    return result
   }
 
   async decrement(key: string, value = 1): Promise<number> {
     const taggedKey = await this.taggedKey(key)
+    const result = await this.store.decrement(taggedKey, value)
     await this.trackKey(taggedKey, undefined)
-    return this.store.decrement(taggedKey, value)
+    return result
   }
 
   async remember<T>(key: string, ttl: number, callback: () => Promise<T>): Promise<T> {
@@ -221,6 +246,8 @@ export class TaggedCache implements TaggedCacheStore {
    * unless the store offers `deleteMatching()`, which deletes it at once.
    */
   async flush(): Promise<void> {
+    const sets = this.sets
+    const unlist = new Map<string, string[]>()
     for (const tag of this.tags) {
       const tagKey = `${this.tagSetPrefix}${tag}`
       const listKey = this.listKey(tag)
@@ -229,11 +256,19 @@ export class TaggedCache implements TaggedCacheStore {
       // rotating first could list a write under the new namespace before the drain deleted it.
       await queueListWrite(this.store, listKey, async () => {
         const namespace = this.store.deleteMatching ? await this.store.get<string>(tagKey) : null
-        const keys = [
-          ...(this.sets ? await this.sets.drainSet(this.membersKey(tag)) : []),
-          ...((await this.store.get<string[]>(listKey)) ?? []),
-        ]
-        for (const key of keys) {
+        if (sets) {
+          for (const member of await sets.drainSet(this.membersKey(tag))) {
+            const { key, tags } = decodeMember(member)
+            await this.store.delete(key)
+            for (const other of new Set(tags)) {
+              if (other === tag) continue
+              const listed = unlist.get(other)
+              if (listed) listed.push(member)
+              else unlist.set(other, [member])
+            }
+          }
+        }
+        for (const key of (await this.store.get<string[]>(listKey)) ?? []) {
           await this.store.delete(key)
         }
 
@@ -243,6 +278,11 @@ export class TaggedCache implements TaggedCacheStore {
         if (namespace) await this.store.deleteMatching?.((key) => carriesNamespace(key, namespace))
       })
     }
+
+    // Other tags' sets come last, so a failure there leaves every requested tag invalidated. One call
+    // per tag: on FileStore each call rewrites that tag's whole set file. The members name the old
+    // namespaces, so a write under a rotated namespace is never removed here.
+    if (sets) for (const [other, members] of unlist) await sets.removeFromSet(this.membersKey(other), members)
   }
 
   getTags(): string[] {

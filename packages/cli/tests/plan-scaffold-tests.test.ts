@@ -631,7 +631,7 @@ describe('plan:scaffold on a tests step', () => {
 
   test('should report what it wrote, what is left, and the verify run next', async () => {
     const { report } = await scaffolded('report', { link: false })
-    expect(Object.keys(report).sort()).toEqual(['created', 'emitted', 'kind', 'mayPassNow', 'plan', 'reportVersion', 'step', 'unwritten'])
+    expect(Object.keys(report).sort()).toEqual(['created', 'emitted', 'fixedUnique', 'kind', 'mayPassNow', 'plan', 'reportVersion', 'step', 'unwritten'])
     const text = formatPlanScaffold(report, PLAN_FILE)
     expect(text).toContain(`Created:\n  ${TEST_FILE}`)
     expect(text).toContain(`One test per behaviour: ${IDS.map((id) => `[${id}]`).join(', ')}`)

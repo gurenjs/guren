@@ -213,12 +213,14 @@ export class FileStore implements CacheStore {
     })
   }
 
-  async removeFromSet(key: string, member: string): Promise<void> {
+  async removeFromSet(key: string, members: readonly string[]): Promise<void> {
+    if (members.length === 0) return
+    const removed = new Set(members)
     const filePath = this.getFilePath(key)
     await this.locked(filePath, async () => {
-      const members = await this.membersAt(filePath)
-      if (!members.includes(member)) return
-      const rest = members.filter((listed) => listed !== member)
+      const listed = await this.membersAt(filePath)
+      const rest = listed.filter((member) => !removed.has(member))
+      if (rest.length === listed.length) return
       if (rest.length > 0) await this.writeCacheFile(filePath, { value: rest, expiresAt: null })
       else await this.deleteCacheFile(filePath)
     })

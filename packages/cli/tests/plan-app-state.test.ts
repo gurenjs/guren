@@ -91,7 +91,7 @@ describe('loadPlanAppState', () => {
 
     const state = await loadPlanAppState(cwd)
 
-    expect(state.tables).toEqual([{ identifier: 'posts', tableName: 'posts', module: null, columns: ['id', 'title'], required: ['title'], dialect: 'pg', literals: { id: 'number', title: 'string' } }])
+    expect(state.tables).toEqual([{ identifier: 'posts', tableName: 'posts', module: null, columns: ['id', 'title'], required: ['title'], dialect: 'pg', literals: { id: 'number', title: 'string' }, primaryKey: ['id'] }])
   })
 
   test('should list as required only the columns an insert has no value for', async () => {
@@ -135,8 +135,8 @@ export const tags = pgTable('tags', {
     const state = await loadPlanAppState(cwd)
 
     expect(state.tables).toEqual([
-      { identifier: 'posts', tableName: 'posts', module: null, columns: ['id', 'title'], required: ['title'], dialect: 'pg', literals: { id: 'number' } },
-      { identifier: 'tags', tableName: 'tags', module: null, columns: ['tenantId', 'code', 'label'], required: ['tenantId', 'code'], dialect: 'pg', literals: { tenantId: 'number', code: 'number' }, nullable: ['label'] },
+      { identifier: 'posts', tableName: 'posts', module: null, columns: ['id', 'title'], required: ['title'], dialect: 'pg', literals: { id: 'number' }, primaryKey: ['id'] },
+      { identifier: 'tags', tableName: 'tags', module: null, columns: ['tenantId', 'code', 'label'], required: ['tenantId', 'code'], dialect: 'pg', literals: { tenantId: 'number', code: 'number' }, nullable: ['label'], primaryKey: ['tenantId', 'code'] },
     ])
   })
 
@@ -201,7 +201,7 @@ export const events = pgTable('events', {
 
     const state = await loadPlanAppState(cwd)
 
-    expect(state.tables).toEqual([{ identifier: 'invoices', tableName: 'invoices', module: 'billing', columns: ['id', 'title'], required: ['title'], dialect: 'pg', literals: { id: 'number', title: 'string' } }])
+    expect(state.tables).toEqual([{ identifier: 'invoices', tableName: 'invoices', module: 'billing', columns: ['id', 'title'], required: ['title'], dialect: 'pg', literals: { id: 'number', title: 'string' }, primaryKey: ['id'] }])
   })
 
   test('should report tables as unreadable when a present schema yields none', async () => {

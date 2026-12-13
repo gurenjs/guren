@@ -56,11 +56,11 @@ class SharedRedis {
         data.set(key, members)
         return added
       }),
-      srem: (key: string, member: string) => record(['srem', key, member], () => {
+      srem: (key: string, ...removed: string[]) => record(['srem', key, ...removed], () => {
         const members = asSet(key)
-        const removed = members?.delete(member) ? 1 : 0
+        const count = removed.filter((member) => members?.delete(member)).length
         if (members?.size === 0) data.delete(key)
-        return removed
+        return count
       }),
       multi: () => {
         const queued: Array<[string, string]> = []
@@ -212,14 +212,14 @@ describe('TaggedCache over a store with sets', () => {
     await store.addToSet('names', 'a')
     expect(await store.get<Set<string>>('names')).toEqual(new Set(['a', 'b']))
 
-    await store.removeFromSet('names', 'a')
+    await store.removeFromSet('names', ['a'])
     expect(await store.drainSet('names')).toEqual(['b'])
     expect(await store.has('names')).toBe(false)
 
     expect(await store.drainSet('missing')).toEqual([])
     await store.set('plain', ['not', 'a', 'set'])
     expect(await store.drainSet('plain')).toEqual([])
-    await store.removeFromSet('plain', 'not')
+    await store.removeFromSet('plain', ['not'])
     expect(await store.get<string[]>('plain')).toEqual(['not', 'a', 'set'])
   })
 

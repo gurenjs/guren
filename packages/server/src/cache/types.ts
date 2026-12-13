@@ -40,8 +40,11 @@ export interface CacheStore {
   /** Adds `member` to the set of strings at `key`, as one step no other client of the store can split. */
   addToSet?(key: string, member: string): Promise<void>
 
-  /** Removes `member` from the set of strings at `key`, as one step no other client of the store can split. */
-  removeFromSet?(key: string, member: string): Promise<void>
+  /**
+   * Removes each of `members` from the set of strings at `key`; an empty list does nothing. Each
+   * member's removal is one step no other client of the store can split.
+   */
+  removeFromSet?(key: string, members: readonly string[]): Promise<void>
 
   /** Deletes the set of strings at `key` and returns its members, as one step no other client of the store can split. */
   drainSet?(key: string): Promise<string[]>

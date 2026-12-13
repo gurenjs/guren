@@ -217,6 +217,24 @@ changes two existing rules:
   setup. That is the case RFC 0046 Open Question 5 decided to count as any
   failing case, and it stays so.
 
+**Amended in implementation:** "as written" holds once per database. The
+skeleton resets nothing, and no starter resets the test database at boot, so
+the rows a case inserts stay. A later case or run that seeds the same value
+into a key, a unique column or a unique index (the `tests` run after
+`tests:fail` included) fails at its insert, before its request. The scaffold
+cannot reset safely: the PostgreSQL and MySQL starters run `bun test` against
+`DATABASE_URL`, `resetDatabase()` drops every table, and the truncating
+helpers of `@guren/testing` need a connection no starter registers. A value
+choice in the plan cannot avoid it either, since one behaviour collides with
+its own earlier run. So the scaffold names each row that fixes every column
+of such a set, read from the plan for an added model and from `db/schema.ts`
+for any other, in its report (`fixedUnique`) and at the top of the file, with
+the reset left to the implementer. A composite set counts once every column
+has a fixed value; a `null`, a reference to an earlier row and an
+`unwritten()` value fix nothing. A key an altered column does not restate
+stays a key, and neither a constraint over an expression nor a partial index
+(`.where(...)`), which binds only the rows its predicate matches, is read.
+
 ### 4. The derivation reads which models a behaviour seeds
 
 `acceptance.seed.model` is a reference in `plan/references.ts`, with these two

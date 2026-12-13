@@ -224,7 +224,7 @@ await cache.store().tags([`user:${userId}`]).flush()
 
 The built-in stores all support tags. A custom store used with tags must implement an atomic `add(key, value): Promise<boolean>`: insert without expiration only when the key is absent, and return whether it inserted.
 
-A custom store shared by several processes should also implement the three optional set methods, `addToSet(key, member)`, `removeFromSet(key, member)` and `drainSet(key)` (delete the set and return its members), each as one atomic step. Without all three, a tagged cache keeps the names in a JSON array that it reads and writes back, and two processes writing at once can drop each other's names, which leaves those entries in the store after a flush. A store that can list its own keys may implement `deleteMatching(matches)` as well; `flush()` then also deletes the flushed entries stored with a TTL.
+A custom store shared by several processes should also implement the three optional set methods, `addToSet(key, member)`, `removeFromSet(key, members)` (remove each name in the array) and `drainSet(key)` (delete the set and return its members), each as one atomic step; `removeFromSet` needs to be atomic per name, not for the whole array. Without all three, a tagged cache keeps the names in a JSON array that it reads and writes back, and two processes writing at once can drop each other's names, which leaves those entries in the store after a flush. A store that can list its own keys may implement `deleteMatching(matches)` as well; `flush()` then also deletes the flushed entries stored with a TTL.
 
 ## Use Cases
 

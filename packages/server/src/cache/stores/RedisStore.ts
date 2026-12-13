@@ -16,7 +16,7 @@ interface RedisClient {
   flushdb(): Promise<unknown>
   pipeline(): RedisPipeline
   sadd?(key: string, member: string): Promise<number>
-  srem?(key: string, member: string): Promise<number>
+  srem?(key: string, ...members: string[]): Promise<number>
   multi?(): RedisTransaction
 }
 
@@ -33,6 +33,8 @@ interface RedisPipeline {
   exec(): Promise<unknown>
 }
 
+const SREM_CHUNK = 1000
+
 /** Redis-backed cache store. */
 export class RedisStore implements CacheStore {
   private readonly client: RedisClient
@@ -41,7 +43,7 @@ export class RedisStore implements CacheStore {
   // Set only when the client has SADD, SREM and MULTI, so a tagged cache over a client
   // without them keeps its JSON lists rather than calling a command that is not there.
   readonly addToSet?: (key: string, member: string) => Promise<void>
-  readonly removeFromSet?: (key: string, member: string) => Promise<void>
+  readonly removeFromSet?: (key: string, members: readonly string[]) => Promise<void>
   readonly drainSet?: (key: string) => Promise<string[]>
 
   constructor(options: RedisStoreOptions) {
@@ -53,7 +55,12 @@ export class RedisStore implements CacheStore {
     const multi = this.client?.multi
     if (typeof sadd === 'function' && typeof srem === 'function' && typeof multi === 'function') {
       this.addToSet = async (key, member) => { await sadd.call(this.client, this.prefixKey(key), member) }
-      this.removeFromSet = async (key, member) => { await srem.call(this.client, this.prefixKey(key), member) }
+      this.removeFromSet = async (key, members) => {
+        // SREM with no member is an error; chunks bound the argument list and each removal stands alone.
+        for (let start = 0; start < members.length; start += SREM_CHUNK) {
+          await srem.call(this.client, this.prefixKey(key), ...members.slice(start, start + SREM_CHUNK))
+        }
+      }
       this.drainSet = (key) => this.drain(multi.call(this.client), this.prefixKey(key))
     }
   }
