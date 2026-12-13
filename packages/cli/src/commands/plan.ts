@@ -363,7 +363,7 @@ export const planApproveCommand = defineCommand({
       return
     }
     const report = await planApproveFile(args.plan, {
-      app: (plan) => loadPlanAppState(appRoot, { detail: planHasAlter(plan), auth: planSignsInAsSeededRow(plan) }),
+      app: (plan) => loadPlanAppState(appRoot, { detail: planHasAlter(plan) }),
       appRoot,
       allowUnstamped: args['allow-unstamped'],
       dryRun: args['dry-run'],

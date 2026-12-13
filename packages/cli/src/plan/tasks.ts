@@ -899,7 +899,9 @@ export function derivePlanTasks(plan: PlanDraft, options: DerivePlanTasksOptions
 
   breakCycles(tasks, notes)
   commandWaits(tasks, foundation, placements, owner, seededCommands(plan), notes)
-  seedWaits(plan, tasks, intentTask, owner, editsModel, notes)
+  // A behaviour the screens task holds runs its test there, before every slice.
+  const testTask = (intent: string, behaviour: string): TaskDraft | undefined => (screens && created?.guarded.has(behaviour) ? screens : intentTask.get(intent))
+  seedWaits(plan, tasks, testTask, owner, editsModel, notes)
   const ordered = order(tasks, hintEdges(plan, tasks, intentTask, notes))
   const position = new Map(ordered.map((task, index) => [task.id, index]))
   const documentOrder = new Map(listPlanElements(plan).map((ref, index) => [ref.id, index]))
@@ -989,14 +991,14 @@ function seededCommands(plan: Pick<PlanDraft, 'tasks'>): Set<string> {
 }
 
 /**
- * A route behaviour whose task does not wait for the task editing a model it seeds (RFC 0048 §4, Open
- * Question 5): its test may run before that table has what the seed sets. Advisory, and no wait is added,
- * since more waits widen the room for cycles.
+ * A behaviour whose test runs in a task that does not wait for the task editing a model it seeds (RFC 0048
+ * §4, Open Question 5): a route behaviour, which adds no wait since more waits widen the room for cycles,
+ * or a command behaviour whose wait a dependency cycle dropped. Read from the final edges.
  */
 function seedWaits(
   plan: Pick<PlanDraft, 'tasks'>,
   tasks: readonly TaskDraft[],
-  intentTask: ReadonlyMap<string, TaskDraft>,
+  testTask: (intent: string, behaviour: string) => TaskDraft | undefined,
   owner: ReadonlyMap<string, TaskDraft>,
   editsModel: (modelId: string) => boolean,
   notes: PlanTaskNote[],
@@ -1004,11 +1006,10 @@ function seedWaits(
   const byId = new Map(tasks.map((task) => [task.id, task]))
   const quoted = (ids: readonly string[]): string => ids.map((id) => `"${id}"`).join(', ')
   for (const intent of plan.tasks) {
-    const task = intentTask.get(intent.id)
-    if (task === undefined || !byId.has(task.id)) continue
-    const waited = waitedFor(byId, task.id)
     for (const behaviour of intent.acceptance) {
-      if (behaviour.route === undefined || behaviour.command !== undefined) continue
+      const task = testTask(intent.id, behaviour.id)
+      if (task === undefined || !byId.has(task.id)) continue
+      const waited = waitedFor(byId, task.id)
       const models = seededModels(behaviour).filter((modelId) => {
         const edits = owner.get(modelId)
         return editsModel(modelId) && edits !== undefined && byId.has(edits.id) && !waited.has(edits.id)

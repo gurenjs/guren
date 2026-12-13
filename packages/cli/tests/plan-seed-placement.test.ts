@@ -48,6 +48,7 @@ describe('the seed helpers', () => {
     expect(actorRow(behaviour)?.model).toBe('model.tag')
     expect(actorRow({ actor: 'guest', seed: [{ ...COMMENT_ROW, as: 'guest' }] })).toBeUndefined()
     expect(actorRow({ actor: 'user' })).toBeUndefined()
+    expect(actorRow({ ...behaviour, command: 'command.postsScheduled' })).toBeUndefined()
     expect(seededModels({ seed: [COMMENT_ROW, TAG_ROW, { ...COMMENT_ROW, as: 'other' }] })).toEqual(['model.comment', 'model.tag'])
   })
 
@@ -57,6 +58,13 @@ describe('the seed helpers', () => {
 
     expect(planSignsInAsSeededRow(seeded)).toBe(true)
     expect(planSignsInAsSeededRow(prose)).toBe(false)
+  })
+
+  test('should not read a command behaviour as signing in, since its test signs in as nobody', () => {
+    const plan = document((draft) => { draft.tasks.push(story([{ ...commandBehaviour('AC-scheduled-1', [{ ...COMMENT_ROW, as: 'ops' }]) }])) })
+
+    expect(planSignsInAsSeededRow(plan)).toBe(false)
+    expect(validatePlan(plan, planAppState({ authModels: ['User'] })).filter((result) => result.key === 'plan:seed-actor')).toEqual([])
   })
 })
 
@@ -120,6 +128,29 @@ describe('plan:seed-model-unwaited', () => {
     expect(derivePlanTasks(own).notes.filter((note) => note.kind === 'seed-model-unwaited')).toEqual([])
     expect(dependsOn(waited, SLICE)).toContain(TAG)
     expect(derivePlanTasks(waited).notes.filter((note) => note.kind === 'seed-model-unwaited')).toEqual([])
+  })
+
+  test('should warn for a command behaviour whose wait a dependency cycle dropped', () => {
+    // `Tag` belongs to `Comment`, so its slice waits for the Comment slice, whose command seeds tags.
+    const plan = document((draft) => {
+      draft.tasks[0].acceptance.push(commandBehaviour('AC-scheduled-1', [TAG_ROW]))
+      draft.models[2].columns.push({ id: 'column.tag.commentId', name: 'commentId', change: { kind: 'add' }, type: 'integer', nullable: false, unique: false, index: true, references: { model: 'model.comment', column: 'id' }, columnName: 'comment_id' })
+      draft.models[2].relationships.push({ name: 'comment', type: 'belongsTo', target: 'model.comment' })
+    })
+    const notes = derivePlanTasks(plan).notes.filter((note) => note.kind === 'seed-model-unwaited')
+
+    expect(dependsOn(plan, SLICE)).not.toContain(TAG)
+    expect(notes.map((note) => [note.ids, note.unwaited])).toEqual([[[SLICE, 'AC-scheduled-1', 'model.tag'], [TAG]]])
+  })
+
+  test('should read a behaviour the screens task holds from that task, which runs before every slice', () => {
+    const plan = document((draft) => {
+      draft.screens = 'first'
+      draft.tasks[0].acceptance[2].seed = [COMMENT_ROW]
+    })
+    const notes = derivePlanTasks(plan).notes.filter((note) => note.kind === 'seed-model-unwaited')
+
+    expect(notes.map((note) => [note.ids, note.unwaited])).toEqual([[['task/screens', 'AC-comments-3', 'model.comment'], [SLICE]]])
   })
 })
 

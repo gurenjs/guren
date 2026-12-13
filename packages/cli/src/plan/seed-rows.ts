@@ -11,9 +11,9 @@ export function behaviourSetup(behaviour: Pick<PlanAcceptance, 'given' | 'seed'>
   return [...behaviour.given, ...(behaviour.seed ?? []).map(seedRowText)]
 }
 
-/** The seeded row a behaviour signs in as: the one its actor names (RFC 0048 §3). `guest` signs in as nobody. */
-export function actorRow(behaviour: Pick<PlanAcceptance, 'actor' | 'seed'>): PlanSeedRow | undefined {
-  if (behaviour.actor === 'guest') return undefined
+/** The seeded row a behaviour signs in as: the one its actor names (RFC 0048 §3). `guest` and a command's test sign in as nobody. */
+export function actorRow(behaviour: Pick<PlanAcceptance, 'actor' | 'seed' | 'command'>): PlanSeedRow | undefined {
+  if (behaviour.actor === 'guest' || behaviour.command !== undefined) return undefined
   return behaviour.seed?.filter((row) => row.as === behaviour.actor).at(-1)
 }
 
