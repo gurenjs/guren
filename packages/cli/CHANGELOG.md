@@ -1,5 +1,15 @@
 # @guren/cli
 
+## 2.46.0
+
+### Minor Changes
+
+- 5c8be0a: A command behaviour that seeds rows now waits for the tasks that add or alter the models it seeds, and `plan:render` no longer warns that such a command's reads are unstated. Two new advisory checks: `plan:seed-model-unwaited` names a behaviour whose test runs in a task that comes before the edit of a model it seeds, and `plan:seed-actor` names an actor row of a model the app does not sign in with, read from the introspected app's user providers (RFC 0048 M3).
+
+### Patch Changes
+
+- 82c6be6: `guren plan --print-prompt` now tells the producer to write `"screens": "first"` when the plan adds a page and the application has the prototype fixture module, in place of telling it to leave `screens` out. The screens task is worked under a proposal and a walk's revision is stamped (RFC 0040 §5), so a plan with screens first can now go through the loop.
+
 ## 2.45.0
 
 ### Minor Changes

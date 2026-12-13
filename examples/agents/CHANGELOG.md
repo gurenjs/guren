@@ -1,5 +1,13 @@
 # @guren/example-agents
 
+## 0.1.44
+
+### Patch Changes
+
+- Updated dependencies [82c6be6]
+- Updated dependencies [5c8be0a]
+  - @guren/cli@2.46.0
+
 ## 0.1.43
 
 ### Patch Changes

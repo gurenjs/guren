@@ -19,7 +19,7 @@
     },
     "examples/agents": {
       "name": "@guren/example-agents",
-      "version": "0.1.43",
+      "version": "0.1.44",
       "dependencies": {
         "@ai-sdk/anthropic": "^4.0.78",
         "@ai-sdk/typesafe-ai": "^3.0.3",
@@ -53,7 +53,7 @@
     },
     "examples/api": {
       "name": "@guren/example-api",
-      "version": "0.1.75",
+      "version": "0.1.76",
       "dependencies": {
         "@guren/cli": "workspace:*",
         "@guren/core": "workspace:*",
@@ -108,7 +108,7 @@
     },
     "packages/cli": {
       "name": "@guren/cli",
-      "version": "2.45.0",
+      "version": "2.46.0",
       "bin": {
         "guren": "./dist/bin.js",
       },
@@ -176,7 +176,7 @@
     },
     "packages/create-app": {
       "name": "create-guren-app",
-      "version": "1.22.8",
+      "version": "1.22.9",
       "bin": {
         "create-guren-app": "./dist/cli.js",
       },
@@ -489,7 +489,7 @@
     },
     "web": {
       "name": "web",
-      "version": "0.1.75",
+      "version": "0.1.76",
       "dependencies": {
         "@guren/cli": "workspace:*",
         "@guren/core": "workspace:*",
