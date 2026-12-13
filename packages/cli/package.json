@@ -1,6 +1,6 @@
 {
   "name": "@guren/cli",
-  "version": "2.44.0",
+  "version": "2.45.0",
   "description": "CLI for the Guren framework: scaffolding (make:*, add), migrations, codegen, and the check, audit and gate commands a coding agent runs to verify its work.",
   "keywords": [
     "guren",
@@ -72,7 +72,7 @@
   "dependencies": {
     "@babel/parser": "^7.24.7",
     "@guren/orm": "^2.18.0",
-    "@guren/server": "^2.43.0",
+    "@guren/server": "^2.44.0",
     "@modelcontextprotocol/server": "^2.4.0",
     "citty": "^0.1.6",
     "consola": "^3.4.2",

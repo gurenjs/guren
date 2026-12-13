@@ -1,5 +1,28 @@
 # @guren/cli
 
+## 2.45.0
+
+### Minor Changes
+
+- f853913: `plan:scaffold` names, in its tests report (`fixedUnique`) and at the top of the test file, each seeded row that writes fixed values into every column of a key, a unique column or a unique index. Nothing in the file resets the database, so the next case or run that seeds the same values fails at its insert until the test database is reset before each case.
+- f7fcc20: `plan:scaffold` writes a behaviour's seeded rows as `forceCreate()` calls on the root's models in a tests step, and signs in as the row the behaviour's actor names. An attribute the insert needs and the seed leaves out is an `unwritten()` value, which now returns `never`.
+
+### Patch Changes
+
+- 691b5d4: A plan's redirect may name a `GET` route as well as a path: the screens fixture redirects by that name instead of taking it for a path, and `plan:redirect-target` fails a `to` that is not a path, an absolute URL or a `GET` route the plan keeps. `plan:column-default` fails a bare `now` default on a date or datetime column, which the scaffold wrote as SQL naming a column. `change:lane` reads the root `README.md`, `CHANGELOG.md` and `LICENSE` as documentation (`ambient`, low) rather than `source-edited`.
+- 7b4d77d: The scaffolded `ci.yml` and the `change.yml` that `guren add review` writes set `APP_KEY` to a key made for the run before the gate. The tests boot the app, which reads `APP_KEY`, and a scaffolded repository commits no `.env`, so every test failed on a fresh repository. An app scaffolded earlier can add the same step:
+
+  ```yaml
+  - name: Test key
+    run: echo "APP_KEY=base64:$(openssl rand -base64 32)" >> "$GITHUB_ENV"
+  ```
+
+- Updated dependencies [1bac998]
+- Updated dependencies [d5d8d19]
+- Updated dependencies [6c1073b]
+- Updated dependencies [79ac6d4]
+  - @guren/server@2.44.0
+
 ## 2.44.0
 
 ### Minor Changes
