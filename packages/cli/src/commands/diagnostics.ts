@@ -4,7 +4,7 @@ import { consola } from 'consola'
 import { markCommandFailed } from '../command-status'
 import { defineCommand } from '../define-command'
 import { CHECK_SUITES, ciSuiteConflict, runCheck, renderCheckReport } from '../check'
-import { gatingResults } from '../check-result'
+import { formatFinding, gatingResults } from '../check-result'
 import { recheckInChild, runCheckFixes, settleFixRuns } from '../check-fix'
 import { runAudit, renderAuditReport } from '../audit'
 import { depsBaselineFails, judgeDepsBaseline, renderDepsBaseline } from '../audit-deps-baseline'
@@ -115,10 +115,16 @@ export const checkCommand = defineCommand({
       if (fixes.some((run) => !run.ok)) markCommandFailed()
     }
 
+    const gating = args.ci ? gatingResults(report) : []
     if (args.json) {
       console.log(JSON.stringify(report, null, 2))
     } else {
       renderCheckReport(report)
+      // A non-advisory [warn] gates too, so "0 failures" alone would not say why the run failed.
+      if (gating.length > 0) {
+        console.log(`\ncheck --ci failed on ${gating.length} finding(s); a [warn] gates unless it is advisory:`)
+        for (const result of gating) console.log(`  - ${formatFinding(result)}`)
+      }
     }
 
     // Only the suite flags and the opt-in `--ci` gate on exit code. Plain
@@ -127,7 +133,7 @@ export const checkCommand = defineCommand({
     if (suiteFlags.length > 0 && report.failCount > 0) {
       markCommandFailed()
     }
-    if (args.ci && gatingResults(report).length > 0) {
+    if (gating.length > 0) {
       markCommandFailed()
     }
   },

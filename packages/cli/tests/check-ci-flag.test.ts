@@ -1,7 +1,7 @@
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { describe, expect, it } from 'bun:test'
-import { createTempWorkspace, runCliBin as runBin } from './helpers'
+import { createTempWorkspace, runCliBin as runBin, runCliBinCaptured } from './helpers'
 
 /**
  * The scaffolded workflow runs `guren codegen` before `check --ci`; stubbing
@@ -83,6 +83,45 @@ describe('check --ci exit gating', () => {
       await writeCodegenManifests(workspace.dir)
 
       expect(await runBin(['check', '--ci'], workspace.dir)).toBe(0)
+    } finally {
+      await workspace.cleanup()
+    }
+  })
+})
+
+describe('check --ci failure summary', () => {
+  it('names the warns that failed the run, since the totals line counts no failures', async () => {
+    const workspace = await createTempWorkspace('guren-cli-check-ci-summary-')
+
+    try {
+      await mkdir(join(workspace.dir, 'routes'), { recursive: true })
+      await writeFile(
+        join(workspace.dir, 'routes/web.ts'),
+        `export default function registerRoutes(router: any) {
+  router.get('/health', (c: any) => c.json({ status: 'ok' }))
+}`,
+        'utf8',
+      )
+
+      const run = await runCliBinCaptured(['check', '--ci'], workspace.dir)
+      expect(run.exitCode).toBe(1)
+      expect(run.stdout).toContain('0 failures')
+      expect(run.stdout).toMatch(/check --ci failed on \d+ finding\(s\)/)
+    } finally {
+      await workspace.cleanup()
+    }
+  })
+
+  it('prints no summary when only advisory warns remain', async () => {
+    const workspace = await createTempWorkspace('guren-cli-check-ci-summary-advisory-')
+
+    try {
+      await writeUntestedController(workspace.dir)
+      await writeCodegenManifests(workspace.dir)
+
+      const run = await runCliBinCaptured(['check', '--ci'], workspace.dir)
+      expect(run.exitCode).toBe(0)
+      expect(run.stdout).not.toContain('check --ci failed')
     } finally {
       await workspace.cleanup()
     }
