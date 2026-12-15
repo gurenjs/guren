@@ -1,6 +1,11 @@
 import { describe, expect, test } from 'bun:test'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 import { listPlanReferences } from '../src/plan/references'
+import { ParseCache } from '../src/parse-cache'
+import { readModelCreateOptions } from '../src/plan/model-create-options'
 import { emitPlanTests, planMayPassNow, type PlanTestsApp } from '../src/plan/scaffold-tests'
 import { seedAttributes, seedModelFacts, type SeedModelFacts } from '../src/plan/seed-attributes'
 import { PlanDraftSchema, type PlanDraft } from '../src/plan/schema'
@@ -447,6 +452,32 @@ describe('the tests skeleton of a seeded behaviour', () => {
     // plan:seed-values and plan:seed-required read the same reshaping: the virtual field is known, the column the model fills is not required.
     const read = seedAttributes(plan.models.find((model) => model.id === 'model.post')!, tables, { optional: ['passwordHash'], require: ['password'] })
     expect('known' in read && [read.known.has('password'), read.required]).toEqual([true, ['title', 'password']])
+  })
+
+  test('should write a value of a field the model\'s base adds to the create payload, as the literal that field takes', () => {
+    const plan = parse(document(7, [{ ...POST, values: [value('title', '"First"'), value('password', '"secret"')] }, COMMENT]))
+    const tables = [{ identifier: 'posts', tableName: 'posts', module: null, columns: ['id', 'title', 'passwordHash'], required: ['title', 'passwordHash'], dialect: 'sqlite' as const, literals: { id: 'number' as const, title: 'string' as const } }]
+    const facts = seedModelFacts(plan, tables, { Post: { optional: ['passwordHash'], require: ['password'], fields: { password: 'string' } } })
+    expect(facts['model.post']?.literals).toEqual({ password: 'string', id: 'number', title: 'string' })
+    const contents = skeleton(plan, { seedModels: { ...FACTS, 'model.post': facts['model.post']! } }).file.contents
+    expect(contents).toContain("const post = await Post.forceCreate({ title: 'First', password: 'secret' })")
+    expect(contents).not.toContain('unwritten(')
+  })
+
+  test('should read the fields AuthenticatableModel adds, and leave a model on another base unread', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'guren-create-options-'))
+    try {
+      mkdirSync(join(root, 'app/Models'), { recursive: true })
+      writeFileSync(join(root, 'app/Models/User.ts'), "import { AuthenticatableModel, defineModel } from '@guren/core'\nimport { users } from '../../db/schema.js'\n\nexport class User extends defineModel(users, { base: AuthenticatableModel, optionalOnCreate: ['passwordHash'], requireOnCreate: ['password'] }) {}\n")
+      writeFileSync(join(root, 'app/Models/Admin.ts'), "import { defineModel } from '@guren/core'\nimport { users } from '../../db/schema.js'\nimport { StaffModel } from './StaffModel.js'\n\nexport class Admin extends defineModel(users, { base: StaffModel }) {}\n")
+      writeFileSync(join(root, 'app/Models/Post.ts'), "import { defineModel } from '@guren/core'\nimport { posts } from '../../db/schema.js'\n\nexport class Post extends defineModel(posts) {}\n")
+      const options = await readModelCreateOptions(root, new ParseCache())
+      expect(options.User).toEqual({ optional: ['passwordHash'], require: ['password'], fields: { password: 'string' } })
+      expect(options.Post).toEqual({ optional: [], require: [] })
+      expect(options.Admin).toEqual({ unreadable: "Admin's base may require fields of its own" })
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
   })
 
   test('should list a seeded behaviour on a route that answers already as one that may pass now, unless an insert is left unwritten', () => {

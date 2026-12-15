@@ -310,6 +310,22 @@ describe('plan:order-rows and plan:order-given', () => {
       ['plan:order-given', 'warn', 'AC-scheduled-1', 'Behaviour "AC-scheduled-1" expects an order and gives no rows; a test passes an order only on rows that could have broken it.'],
     ])
   })
+
+  test('should judge the seeded rows of a command whose task names no model, by the one model whose rows state the order\'s keys', () => {
+    const post = (as: string, at: string): Record<string, unknown> => ({ as, model: 'model.post', values: [{ name: 'title', json: `"${as}"` }, { name: 'publishedAt', json: `"${at}"` }] })
+    const note = { as: 'note', model: 'model.comment', values: [{ name: 'body', json: '"Hello"' }] }
+    const seeded = (seed: Array<Record<string, unknown>>): Array<[string, string]> => findings(parse(document(7, (draft) => {
+      draft.tasks[1].entity = 'Scheduled posts'
+      Object.assign(draft.tasks[1].acceptance[0], { given: [], seed })
+    }))).filter(([key]) => key === 'plan:order-given').map((entry) => [entry[1], entry[3]])
+
+    expect(seeded([note, post('later', '2099-01-03T09:00:00.000Z'), post('soonerA', '2099-01-02T09:00:00.000Z'), post('soonerB', '2099-01-02T09:00:00.000Z')])).toEqual([])
+    expect(seeded([note, post('sooner', '2099-01-02T09:00:00.000Z'), post('later', '2099-01-03T09:00:00.000Z')])).toContainEqual(
+      ['warn', 'Behaviour "AC-scheduled-1" seeds the rows of the ordered model already in the expected order, so its test passes with the sort removed.'],
+    )
+    // No model's rows state publishedAt, so the seed cannot be placed against the order, and it counts as setup.
+    expect(seeded([note])).toEqual([])
+  })
 })
 
 describe('the tests step of a command behaviour', () => {

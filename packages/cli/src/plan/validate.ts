@@ -950,7 +950,8 @@ function checkOrders(plan: PlanDraft, results: PlanCheckResult[]): void {
       }))
     }
 
-    const seeded = seededOrderProblems(behaviour, order, listedModel(plan, task, behaviour, order.rows))
+    const listed = listedModel(plan, task, behaviour, order.rows) ?? ('prop' in order.rows ? undefined : orderedSeedModel(behaviour, order))
+    const seeded = seededOrderProblems(behaviour, order, listed)
     if (seeded !== undefined) {
       for (const [message, ja] of seeded) {
         results.push(finding('plan:order-given', 'warn', `Behaviour "${behaviour.id}" ${message}`, {
@@ -963,7 +964,8 @@ function checkOrders(plan: PlanDraft, results: PlanCheckResult[]): void {
           },
         }))
       }
-    } else if (behaviour.given.length === 0) {
+    } else if (behaviour.given.length === 0 && (listed !== undefined || 'prop' in order.rows || (behaviour.seed ?? []).length === 0)) {
+      // Printed lines or a JSON body whose seeded model is not one: any seed counts as setup there, as for plan:rows-given.
       results.push(finding('plan:order-given', 'warn', `Behaviour "${behaviour.id}" expects an order and gives no rows; a test passes an order only on rows that could have broken it.`, {
         elementId: behaviour.id,
         section: 'acceptance',
@@ -1114,6 +1116,17 @@ function checkRows(plan: PlanDraft, results: PlanCheckResult[]): void {
       }))
     }
   }
+}
+
+/**
+ * For printed lines or a JSON body whose task names no model (a command's story task): the one seeded model
+ * every row of which states each key the order reads besides `id`; none where no model or several do.
+ */
+function orderedSeedModel(behaviour: PlanAcceptance, order: PlanOrder): string | undefined {
+  const keys = order.by.map((entry) => entry.key).filter((key) => key !== 'id')
+  const models = [...new Set((behaviour.seed ?? []).map((row) => row.model))].filter((model) =>
+    seededRowsOf(behaviour, model).every((row) => keys.every((key) => (row.values ?? []).some((value) => value.name === key))))
+  return models.length === 1 ? models[0] : undefined
 }
 
 /** The plan model a rows source lists: a page prop's resource's model, or for printed lines and a JSON body the model the task names; a prop typed without a resource names none. */
