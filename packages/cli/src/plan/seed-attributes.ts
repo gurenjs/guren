@@ -29,10 +29,13 @@ export function seedAttributes(model: PlanModel, tables: PlanAppState['tables'],
   const reshaped = options === undefined || 'unreadable' in options ? undefined : options
   const read = tableAttributes(model, tables)
   if (!('required' in read) || reshaped === undefined) return read
+  const fields = reshaped.fields ?? {}
   return {
     ...read,
-    known: new Set([...read.known, ...reshaped.require]),
+    known: new Set([...read.known, ...reshaped.require, ...Object.keys(fields)]),
     required: [...new Set([...read.required.filter((name) => !reshaped.optional.includes(name)), ...reshaped.require])],
+    // A column of the same name keeps its own literal.
+    literals: { ...fields, ...read.literals },
   }
 }
 
