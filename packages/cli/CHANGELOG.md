@@ -1,5 +1,12 @@
 # @guren/cli
 
+## 2.46.1
+
+### Patch Changes
+
+- fa2144c: `guren check --ci` now ends a failed run by listing the findings that failed it. A warning that is not advisory gates the run, so the totals line could read "0 failures" on a run that exited 1 without saying why.
+- 22e2aad: The tests scaffold now writes a seeded row's value for a field the model's base class adds to what it is created with: `password` on an `AuthenticatableModel` is written as a string, where it was left as an `unwritten()` call because no column declares its type. `plan:order-given` no longer says a command behaviour with a seed "gives no rows": where the task names no model, it judges the one seeded model whose rows state the order's keys, and says nothing when no single model does (RFC 0048).
+
 ## 2.46.0
 
 ### Minor Changes
