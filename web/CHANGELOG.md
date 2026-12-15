@@ -1,5 +1,13 @@
 # web
 
+## 0.1.77
+
+### Patch Changes
+
+- Updated dependencies [fa2144c]
+- Updated dependencies [22e2aad]
+  - @guren/cli@2.46.1
+
 ## 0.1.76
 
 ### Patch Changes
