@@ -179,8 +179,9 @@ three kinds:
 
 - `AC-scheduled-publish-6`, `-9` and `-13` expect only a 200 and a page the
   route renders today. What they are about (`publishedAt` in the props) is in
-  the description and nowhere in `expect`. They pass before the work,
-  whoever writes the `:id`.
+  the description and nowhere in `expect`. Once the data step has added the
+  column their seeds set, they should pass before the HTTP step, whoever
+  writes the `:id`.
 - `AC-scheduled-publish-10` and `-11` and `AC-comments-5` and
   `AC-reports-4` expect a column, an error or a listed row the route does not
   give yet, so their tests fail as they should. The warning covers them too,
