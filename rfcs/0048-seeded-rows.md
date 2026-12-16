@@ -208,19 +208,36 @@ A behaviour whose seed covers all of its setup, and whose actor is a row or
 `guest`, has no `given()` call. Its test can then run as written, which
 changes two existing rules:
 
-**Amended in implementation:** a request's path parameter is still a `given()`
-call, since no field of a plan says which row it names, even where one seeded
-row is of the model the route binds. An actor no row names gets its `given()`
-call only where the route needs a user (`auth` middleware, a policy, or a
-`forbidden` behaviour); on any other route the test requests as a guest and
-nothing reports it.
+**Amended in implementation:** a request's path parameter is read from a seeded
+row (`/posts/${post.id}`) where the plan makes the row certain, and is a
+`given()` call otherwise. Certain means that the route's `bind` names the
+model for that parameter alone, the behaviour seeds exactly one row of it, and
+the insert returns the key the binding looks up (`id` by default) as a number
+or a plain path segment. So a route that states no `bind` keeps its `given()`,
+as does every route on MySQL: the M4 plans state none, so this rule fills none
+of the 22 parameters counted there. The one row of a model is not certain when
+it is the actor's: a user seeded to sign in does not say whose profile is
+requested, and a test of the wrong one can pass. A `not-found` behaviour follows the same
+rule: a scheduled post hidden behind a 404 is seeded and requested by its id.
+Where the behaviour meant a record that does not exist instead, the seeded row
+answers 200 and the test fails, so the mistake shows.
 
+An actor no row names is a `given()` call on every route. `user` is always the
+signed-in user. A role by another name is typed `object | undefined` where the
+route needs no user (no `auth` middleware, no policy, no `forbidden` behaviour),
+and `undefined` requests as a guest, since a plan may name a signed-out role in
+free text (`visitor`). It is asked rather than guessed: requested silently as a
+guest, "another signed-in user gets 404" tested a guest and could pass. An `unauthenticated` behaviour requests as
+nobody whatever its actor is called.
 
 - `planMayPassNow()` counts a skeleton with no `given()` and no `unwritten()`
-  call as one that may pass before its implementation. A seeded behaviour on a
-  route that answers already falls under that rule and gets the
-  `plan:may-pass-now` warning, as an unseeded one with an empty `given` does
-  today.
+  call as one that may pass before its implementation. **Amended in
+  implementation:** the `given()` of an actor on a route that needs no user is
+  not counted, since choosing who asks sets nothing up and the test may still
+  pass at once; a path parameter read from a row leaves no call to count. A
+  seeded behaviour on a route that answers already falls under that rule and
+  gets the `plan:may-pass-now` warning, as an unseeded one with an empty
+  `given` does today.
 - The red run of a seeded command behaviour is the command failing, not the
   setup. That is the case RFC 0046 Open Question 5 decided to count as any
   failing case, and it stays so.

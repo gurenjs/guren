@@ -1,8 +1,9 @@
 /**
  * The test skeletons of a plan's `tests` step (RFC 0030 §5, Part 3 item 7a), pure like `scaffold.ts`: one `TestApp`
  * test per behaviour, titled `[<id>] <description>`, with its route's request or its command's `console()` call.
- * A seeded row is a `forceCreate()` on its root model, and the test signs in as the row its actor names (RFC 0048 §3).
- * What the plan says only in prose (the `given` setup, another actor, a path parameter) is a `given()` call that throws,
+ * A seeded row is a `forceCreate()` on its root model, the test signs in as the row its actor names, and a path
+ * parameter bound to the one seeded row of its model reads that row (RFC 0048 §3).
+ * What the plan says only in prose (the `given` setup, another actor, any other path parameter) is a `given()` call that throws,
  * and an expectation the skeleton cannot write is an `unwritten()` call that throws, so every case fails until written.
  * Requests are spelled so `test-requests.ts` reads each back to its route, and `console()`, `assertOrdered()` (RFC 0046
  * §4) and `assertRows()` (RFC 0047 §3) literals so it reads them back to the behaviour.
@@ -108,6 +109,9 @@ interface SeededRow {
   facts?: SeedModelFacts
 }
 
+/** A string key a path segment holds as it stands: no separator, no escape, and no `.` or `..` a URL resolves away. */
+const PLAIN_SEGMENT = /^[\w~-][\w.~-]*$/u
+
 /** The `TestApp` fake an expected side effect is asserted on (RFC 0044 §4), and its assertions by what the plan expects. */
 const FAKES: Partial<Record<PlanSideEffect['kind'], { binding: string; member: string; happens: string; times: string; never: string }>> = {
   event: { binding: 'events', member: 'fakeEvents', happens: 'assertDispatched', times: 'assertDispatchedTimes', never: 'assertNotDispatched' },
@@ -180,20 +184,36 @@ function queryString(input: PlanAcceptance['input']): string {
 // A bare `*` segment takes any value, which the test has to choose like a parameter's.
 const WILDCARD_SEGMENT = /(?<=^|\/)\*(?=\/|$)/u
 
+/** The names of a route path's parameters. */
+function pathParameters(path: string): string[] {
+  return [...path.matchAll(PATH_PARAM_PATTERN)].map((match) => parameterLabel(match[2]!))
+}
+
+function parameterLabel(name: string): string {
+  return name.replace(/\*$/u, '')
+}
+
 /** A route path as code, each parameter a whole-segment interpolation, which is what `test-requests.ts` reads as filling it. */
 class RequestPath {
+  /** The parameters whose value is left to a variable the test declares. */
   readonly params: Array<{ label: string; variable: string }> = []
+  private readonly values = new Map<string, string>()
 
-  constructor(private readonly taken: ReadonlySet<string>) {}
+  /** `known` is the expression of each parameter the test already has a value for. */
+  constructor(private readonly taken: ReadonlySet<string>, private readonly known: ReadonlyMap<string, string>) {}
 
-  /** The route's own path: every parameter gets a variable. */
+  /** The route's own path: a parameter with no known value gets a variable. */
   request(path: string, suffix: string): string {
-    return this.render(path, suffix, (label) => this.variable(label))!
+    return this.render(path, suffix, (label) => {
+      const value = this.known.get(label) ?? this.variable(label)
+      this.values.set(label, value)
+      return value
+    })!
   }
 
   /** A path that may use only the route's parameters; `null` when it names another, whose value only the implementation knows. */
   redirect(path: string): string | null {
-    return this.render(path, '', (label) => this.params.find((param) => param.label === label)?.variable ?? null)
+    return this.render(path, '', (label) => this.values.get(label) ?? null)
   }
 
   private variable(label: string): string {
@@ -211,7 +231,7 @@ class RequestPath {
     const pieces: string[] = []
     let last = 0
     for (const { 0: token, 1: boundary, 2: name, index } of path.matchAll(PATH_PARAM_PATTERN)) {
-      const variable = fill(name!.replace(/\*$/u, ''))
+      const variable = fill(parameterLabel(name!))
       if (variable === null) return null
       pieces.push(escapeTemplateLiteral(path.slice(last, index) + boundary), `\${${variable}}`)
       last = index + token.length
@@ -265,7 +285,7 @@ class TestsEmitter {
   private usesClient = false
   private usesKernel = false
   private usesExpect = false
-  /** Whether the behaviour being written has a `given()` or `unwritten()` call, either of which fails its test. */
+  /** Whether the behaviour being written has an `unwritten()` call, or a `given()` one that sets something up (see {@link namedActor}). */
   private placeholder = false
 
   constructor(
@@ -296,12 +316,28 @@ class TestsEmitter {
     return binding ? `    const ${binding.name} = ${call}` : `    ${call}`
   }
 
-  /** Only `auth` / `auth:*` middleware, a policy, or a `forbidden` behaviour implies a signed-in actor; `unauthenticated` never does. */
+  /** Only `auth` / `auth:*` middleware, a policy, or a `forbidden` behaviour says the request needs a signed-in user; `unauthenticated` never does. */
   private needsUser(behaviour: PlanAcceptance, route: PlanRoute): boolean {
     if (behaviour.kind === 'unauthenticated') return false
     const action = this.plan.controllers.flatMap((controller) => controller.actions).find((candidate) => candidate.id === route.action)
     const middleware = [...route.middleware, ...(action?.authorization.middleware ?? [])]
     return behaviour.kind === 'forbidden' || action?.authorization.policy !== undefined || middleware.some((name) => name === 'auth' || name.startsWith('auth:'))
+  }
+
+  /**
+   * The `given()` call for an actor no seeded row names, and the variable it binds; '' for a request made as a guest.
+   * `user` is a signed-in user on every route; a free-text role may be a signed-out one (`visitor`) where the route needs
+   * no user, so `undefined` is allowed there. On such a route the call does not count as a setup: whoever asks, a route
+   * that answers already may pass the test now.
+   */
+  private namedActor(behaviour: PlanAcceptance, route: PlanRoute, lines: string[]): string {
+    if (behaviour.actor === 'guest' || behaviour.kind === 'unauthenticated') return ''
+    const needed = this.needsUser(behaviour, route)
+    const signedIn = needed || behaviour.actor === 'user'
+    const { placeholder } = this
+    lines.push(this.given(`the actor: ${behaviour.actor}${signedIn ? '' : ' (undefined requests as a guest)'}`, { name: 'actor', type: signedIn ? 'object' : 'object | undefined' }))
+    if (!needed) this.placeholder = placeholder
+    return 'actor'
   }
 
   /** The model class a database row is read through, imported from the root; a reason when the row cannot be. */
@@ -349,17 +385,17 @@ class TestsEmitter {
 
   /**
    * Each seeded row as a `forceCreate()` on its root model, in the listed order (RFC 0048 §3), bound to a
-   * variable when a later row or the sign-in reads it; an attribute the insert needs and the seed leaves
-   * out, or a value it cannot write as its attribute's type, is an `unwritten()` value. A row the test
+   * variable when a later row or the test (`readRows`) reads it; an attribute the insert needs and the seed
+   * leaves out, or a value it cannot write as its attribute's type, is an `unwritten()` value. A row the test
    * cannot write (no root model file or readable table yet, an insert that returns no row) is a `given()`.
    */
-  private seedRows(behaviour: PlanAcceptance, actor: string | undefined, lines: string[]): Map<string, SeededRow> {
+  private seedRows(behaviour: PlanAcceptance, readRows: ReadonlySet<string | undefined>, lines: string[]): Map<string, SeededRow> {
     const seed = behaviour.seed ?? []
     const read = new Map<string, Set<string>>()
     for (const row of seed) for (const ref of row.refs ?? []) read.set(ref.row, (read.get(ref.row) ?? new Set()).add(ref.column ?? 'id'))
     const rows = new Map<string, SeededRow>()
     for (const row of seed) {
-      const bound = read.has(row.as) || row.as === actor
+      const bound = read.has(row.as) || readRows.has(row.as)
       const variable = bound ? this.seedVariable(row.as, rows) : undefined
       const insert = this.seedInsert(behaviour, row, rows, bound)
       rows.set(row.as, { variable: variable ?? row.as, facts: insert?.facts })
@@ -372,13 +408,51 @@ class TestsEmitter {
     return rows
   }
 
-  private seedInsert(behaviour: PlanAcceptance, row: PlanSeedRow, rows: ReadonlyMap<string, SeededRow>, bound: boolean): { code: string; facts: SeedModelFacts } | undefined {
+  /** The root model a seeded row is inserted through; `undefined` when the test cannot write the insert. */
+  private seedTarget(row: PlanSeedRow): { model: PlanModel; file: string; facts: SeedModelFacts } | undefined {
     const model = this.plan.models.find((candidate) => candidate.id === row.model)
     if (model === undefined || model.module !== undefined || FILE_NAMES.has(model.name)) return undefined
     const file = this.app.modelFiles[model.name]
     const facts = this.app.seedModels?.[model.id]
-    // An insert that returns no row (MySQL has no RETURNING) gives a later row or the sign-in nothing to read.
-    if (file === undefined || facts === undefined || (bound && !facts.returnsRow) || (row.refs ?? []).some((ref) => !rows.has(ref.row))) return undefined
+    return file === undefined || facts === undefined ? undefined : { model, file, facts }
+  }
+
+  /** Whether the row's insert returns `key` with a value a path segment holds as it stands. */
+  private returnsPathKey(row: PlanSeedRow, key: string): boolean {
+    const facts = this.seedTarget(row)?.facts
+    const kind = facts?.literals[key]
+    if (!facts?.returnsRow || facts.createOnly?.includes(key) || (kind !== 'number' && kind !== 'string')) return false
+    const stated = row.values?.find((value) => value.name === key)
+    if (stated !== undefined) {
+      const value = parseJson(stated.json)
+      return typeof value === kind && (typeof value !== 'string' || PLAIN_SEGMENT.test(value))
+    }
+    return !facts.nullable.includes(key) && !(kind === 'string' && row.refs?.some((ref) => ref.name === key))
+  }
+
+  /**
+   * The seeded row and key each bound path parameter names, where the plan makes it certain: the route binds
+   * the model at this parameter alone, and the behaviour seeds one row of it, whose insert returns the key.
+   * Never the row the actor names: seeded to sign in, it does not say whose record the request is for.
+   */
+  private pathRows(behaviour: PlanAcceptance, route: PlanRoute, actor: string | undefined): Map<string, { row: string; key: string }> {
+    const found = new Map<string, { row: string; key: string }>()
+    const labels = pathParameters(route.path)
+    for (const binding of route.bind) {
+      const [row, ...others] = (behaviour.seed ?? []).filter((candidate) => candidate.model === binding.model)
+      if (row === undefined || others.length > 0 || row.as === actor || !labels.includes(binding.param)) continue
+      if (route.bind.some((other) => other !== binding && (other.model === binding.model || other.param === binding.param))) continue
+      const key = binding.key ?? 'id'
+      if (this.returnsPathKey(row, key)) found.set(binding.param, { row: row.as, key })
+    }
+    return found
+  }
+
+  private seedInsert(behaviour: PlanAcceptance, row: PlanSeedRow, rows: ReadonlyMap<string, SeededRow>, bound: boolean): { code: string; facts: SeedModelFacts } | undefined {
+    const target = this.seedTarget(row)
+    // An insert that returns no row (MySQL has no RETURNING) gives whatever reads the row nothing to read.
+    if (target === undefined || (bound && !target.facts.returnsRow) || (row.refs ?? []).some((ref) => !rows.has(ref.row))) return undefined
+    const { model, file, facts } = target
     this.models.set(model.name, file)
     const nullable = new Set(facts.nullable)
     const entries: string[] = []
@@ -506,7 +580,7 @@ class TestsEmitter {
     }
     const lines: string[] = []
     for (const setup of behaviour.given) lines.push(this.given(setup))
-    this.seedRows(behaviour, undefined, lines)
+    this.seedRows(behaviour, new Set(), lines)
     const reason = read.module !== undefined
       ? `it is written into the module ${read.module}, whose kernel a root test does not import`
       : !this.generatesHere(behaviour.command)
@@ -556,12 +630,16 @@ class TestsEmitter {
 
     this.usesClient = true
     for (const setup of behaviour.given) lines.push(this.given(setup))
-    const rows = this.seedRows(behaviour, behaviour.actor === 'guest' ? undefined : behaviour.actor, lines)
+    const actor = behaviour.actor === 'guest' ? undefined : behaviour.actor
+    const pathRows = this.pathRows(behaviour, route, actor)
+    const rows = this.seedRows(behaviour, new Set([actor, ...[...pathRows.values()].map(({ row }) => row)]), lines)
     // A seeded row named as the actor signs in as that row, and a guest as nobody (RFC 0048 §1).
-    const seededActor = behaviour.actor === 'guest' ? undefined : rows.get(behaviour.actor)?.variable
-    const user = seededActor ?? (behaviour.actor !== 'guest' && this.needsUser(behaviour, route) ? 'actor' : '')
-    if (user === 'actor' && seededActor === undefined) lines.push(this.given(`the actor: ${behaviour.actor}`, { name: 'actor', type: 'object' }))
-    const path = new RequestPath(new Set([...this.taken, ...this.sideEffectNames, ...[...rows.values()].map((row) => row.variable)]))
+    const user = (actor === undefined ? undefined : rows.get(actor)?.variable) ?? this.namedActor(behaviour, route, lines)
+    const known = new Map([...pathRows].flatMap(([param, { row, key }]) => {
+      const seeded = rows.get(row)
+      return seeded?.facts === undefined ? [] : [[param, `${seeded.variable}${memberAccess(key)}`] as const]
+    }))
+    const path = new RequestPath(new Set([...this.taken, ...this.sideEffectNames, ...[...rows.values()].map((row) => row.variable)]), known)
     const safe = route.method === 'GET'
     const url = path.request(route.path, safe ? queryString(behaviour.input) : '')
     for (const param of path.params) lines.push(this.given(`the :${param.label} parameter`, { name: param.variable, type: 'number | string' }))
@@ -631,7 +709,7 @@ class TestsEmitter {
     } else if (!failsUnrouted) {
       this.leave(behaviour, 'expect', 'nothing written here fails against a route that does not exist yet, so assert what the behaviour changes', lines)
     }
-    // A `given()` or `unwritten()` call is where the test is made to fail first; a marked behaviour is asked to pass.
+    // A setup or an `unwritten()` call is where the test is made to fail first; a marked behaviour is asked to pass.
     const before = this.placeholder || this.holding.has(behaviour.id) ? undefined : this.answersBefore(route)
     if (before) this.mayPassNow.push({ id: behaviour.id, because: before })
     return `  test(${title}, async () => {\n${lines.join('\n')}\n  })`
@@ -766,11 +844,11 @@ function writeTests(plan: PlanDraft, derivation: PlanTaskDerivation, task: PlanD
 }
 
 /**
- * Every behaviour whose test, as `plan:scaffold` writes it, may pass before its implementation exists:
- * a route that answers already ({@link routeAnswersBefore}), no `given()` or `unwritten()` call, no
- * `alreadyHolds` mark. The scaffold reports it, the §2 checks warn on it before approval. `rootModels`
- * are the root's model classes now; a tests step finds them, and the plan's root side effects, as the
- * tasks ahead left them plus those its own task's scaffold step wrote.
+ * Every behaviour whose test, as `plan:scaffold` writes it, may pass before its implementation exists: one with no
+ * `alreadyHolds` mark, on a route that answers already ({@link routeAnswersBefore}), with no `unwritten()` call and no
+ * `given()` but the actor's on a route that needs no user. The scaffold reports it, the §2 checks warn on it before
+ * approval. `rootModels` are the root's model classes now; a tests step finds them, and the plan's root side effects,
+ * as the tasks ahead left them plus those its own task's scaffold step wrote.
  */
 export function planMayPassNow(
   plan: PlanDraft,
