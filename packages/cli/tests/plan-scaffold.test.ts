@@ -1350,18 +1350,29 @@ Widget.belongsToMany('tags', () => import('./Tag.js').then((module) => module.Ta
     expect(text).toContain('  resource.widget field tags: Widget has no column tags this step writes')
   })
 
-  test('should refuse validators in a step that adds two models, since their file is named after one', () => {
+  test('should name the validator and routes files of a step that adds a child model after the task\u2019s own, whichever the plan lists first', () => {
     const document = widgetsPlan()
-    document.models.push({ id: 'model.gadget', change: { kind: 'add' }, name: 'Gadget', table: 'gadgets', columns: [column('gadget', 'id', 'integer', { primaryKey: true })], relationships: [], fillable: [] })
-    const plan = parsePlanDocument(approve(document))
-    const { step } = findPlanStep(derivePlanTasks(plan), STEP)!
-    // Derivation gives each added model its own task; a step naming two is built here to reach the refusal.
-    const twoModels = { ...step, generates: [...step.generates, 'model.gadget', 'column.gadget.id'] }
-    const output = emitPlanScaffold(plan, twoModels, { ...NO_CLASSES, dialect: 'pg', tables: [], models: ['Post', 'Tag'] })
+    document.models[3]!.relationships.push({ name: 'gadgets', type: 'hasMany', target: 'model.gadget' })
+    document.models.unshift({
+      id: 'model.gadget',
+      change: { kind: 'add' },
+      name: 'Gadget',
+      table: 'gadgets',
+      columns: [column('gadget', 'id', 'integer', { primaryKey: true }), column('gadget', 'widgetId', 'integer', { references: { model: 'model.widget', column: 'id' } })],
+      relationships: [{ name: 'widget', type: 'belongsTo', target: 'model.widget' }],
+      fillable: [],
+    })
+    const output = emitWidgets(document, 'pg')
+    const paths = output.files.map((file) => file.path)
 
-    expect(output.refusals).toContain(
-      'validator.widget, validator.widgetQuery: the step adds model.widget and model.gadget, and the validator file is named after one model. Write the validators by hand in the http step, or split the models across tasks (plan:revise).',
-    )
+    expect(output.refusals).toEqual([])
+    expect(output.omitted).toEqual([])
+    expect(output.tables.map((table) => table.identifier)).toEqual(['gadgets', 'widgets'])
+    expect(paths).toEqual(expect.arrayContaining(['app/Models/Gadget.ts', 'app/Models/Widget.ts', 'app/Http/Validators/WidgetValidator.ts', 'routes/widgets.ts']))
+    expect(paths).not.toContain('app/Http/Validators/GadgetValidator.ts')
+    expect(paths).not.toContain('routes/gadgets.ts')
+    expect(output.files.find((file) => file.path === 'app/Http/Controllers/WidgetController.ts')!.contents).toContain("from '../Validators/WidgetValidator.js'")
+    expect(output.files.find((file) => file.path === 'app/Models/Widget.ts')!.contents).toContain("Widget.hasMany('gadgets'")
   })
 
   // With no fillable at all, create(data, { set }) refuses every set, so "the server sets every column" would fail at the first write.
@@ -1462,6 +1473,8 @@ Widget.belongsToMany('tags', () => import('./Tag.js').then((module) => module.Ta
   test('should leave out a relationship whose target a later task adds, and name the step that judges it', async () => {
     const document = widgetsPlan()
     document.models[3]!.relationships.push({ name: 'gadgets', type: 'hasMany', target: 'model.gadget' })
+    // A controller of its own keeps the child out of the widget's slice.
+    document.controllers!.push({ id: 'controller.gadget', change: { kind: 'add' }, className: 'GadgetController', actions: [] })
     document.models.push({
       id: 'model.gadget',
       change: { kind: 'add' },

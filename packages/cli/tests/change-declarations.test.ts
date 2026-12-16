@@ -190,6 +190,22 @@ ${COMMENTS.replace(".references(() => posts.id, { onDelete: 'cascade' })", '')}`
     expect(declaredTable(commentsPlan(), tableSubject(schemaWith(COMMENTS)), text)).toBeUndefined()
   })
 
+  test('should match each of the tables one step scaffolds together', () => {
+    const plan = commentsPlan((document) => {
+      const column = { change: { kind: 'add' }, type: 'integer', nullable: false, unique: false, index: false }
+      document.models.push({
+        id: 'model.flag', change: { kind: 'add' }, name: 'Flag', table: 'flags', relationships: [], fillable: [],
+        columns: [{ ...column, id: 'column.flag.id', name: 'id', primaryKey: true }, { ...column, id: 'column.flag.commentId', name: 'commentId', columnName: 'comment_id', references: { model: 'model.comment', column: 'id' } }],
+      })
+    })
+    const flags = "export const flags = pgTable('flags', {\n  id: serial('id').primaryKey(),\n  commentId: integer('comment_id').notNull().references(() => comments.id),\n})\n"
+    const text = schemaWith(`${COMMENTS}\n${flags}`)
+
+    expect(declaredTable(plan, tableSubject(text), text)).toBe('model.comment')
+    expect(declaredTable(plan, tableSubject(text, 'flags'), text)).toBe('model.flag')
+    expect(declaredTable(plan, tableSubject(text, 'flags'), text.replace("integer('comment_id').notNull()", "integer('comment_id')"))).toBeUndefined()
+  })
+
   test('should not match a table of another module', () => {
     const text = schemaWith(COMMENTS)
     const subject = tableSubject(text)

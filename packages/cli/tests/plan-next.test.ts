@@ -857,7 +857,8 @@ describe('plan:next on stale context', () => {
 
   test('should hold every step of a task waiting for a held one, and return a verified step to neither list', async () => {
     const document = loadCommentsPlan() as Record<string, Array<Record<string, unknown>>>
-    // A reaction references a comment, so its slice waits for the comments task.
+    // A reaction references a comment, so its slice waits for the comments task; its controller keeps it a slice of its own.
+    document.controllers!.push({ id: 'controller.reactions', change: { kind: 'add' }, className: 'ReactionController', actions: [] })
     document.models!.push({
       id: 'model.reaction',
       change: { kind: 'add' },
@@ -881,6 +882,7 @@ describe('plan:next on stale context', () => {
       { id: `${COMMENT}/pages`, on: [DATA, HTTP] },
       { id: `${reaction}/scaffold`, on: [DATA, HTTP] },
       { id: `${reaction}/data`, on: [DATA, HTTP] },
+      { id: `${reaction}/http`, on: [DATA, HTTP] },
     ])
     expect(report.step).toBeNull()
     const skipped = new Set([...report.held.map((step) => step.id), ...report.waiting.map((step) => step.id)])

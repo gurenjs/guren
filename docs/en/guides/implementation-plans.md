@@ -203,7 +203,7 @@ Revising a plan that is already implemented brings its steps back to be re-check
 
 ## Implementing: `plan:next` and `plan:verify`
 
-Guren derives the work from the plan, and the order does not depend on a model. The loop is: ask for the next step, implement it, verify it, commit. Every entity the plan adds or changes is a task, and work shared by several gets a task of its own. Tasks are ordered by the references between their elements, foreign keys among them. There are six kinds of step, and a task gets only those it has work for:
+Guren derives the work from the plan, and the order does not depend on a model. The loop is: ask for the next step, implement it, verify it, commit. Every entity the plan adds or changes is a task, and work shared by several gets a task of its own. The exception is an added model that belongs to another and has no controller, page or behaviour of its own, such as the tags of a bookmark: its table is created in the parent's task, before the parent's actions write to it. Tasks are ordered by the references between their elements, foreign keys among them. There are six kinds of step, and a task gets only those it has work for:
 
 | Step | Work | Verified by |
 |---|---|---|

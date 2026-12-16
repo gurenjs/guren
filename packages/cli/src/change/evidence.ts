@@ -315,14 +315,15 @@ export async function gatherPlanEvidence(cwd: string, lane: ChangeLaneReport): P
  * What ties the change to tasks of the plan outside `tasks`: elements a fact of the change is declared by, owned by
  * another task or by none, and behaviours of another task carried by a test file the change adds, edits or removes.
  */
-async function unnamedTasks(derivation: PlanTaskDerivation, tasks: readonly string[], file: string, lane: ChangeLaneReport, readHead: (path: string) => Promise<string | undefined>): Promise<string[]> {
+export async function unnamedTasks(derivation: PlanTaskDerivation, tasks: readonly string[], file: string, lane: ChangeLaneReport, readHead: (path: string) => Promise<string | undefined>): Promise<string[]> {
   const named = new Set(tasks)
   const owner = new Map<string, string>()
   for (const task of derivation.tasks) for (const step of task.steps) for (const id of [...step.elementIds, ...step.generates, ...step.acceptanceIds]) owner.set(id, task.id)
   const unnamed = new Set<string>()
   for (const fact of lane.facts) {
-    const id = fact.declaredBy?.startsWith(`${file}#`) ? fact.declaredBy.slice(file.length + 1) : undefined
-    if (id !== undefined && !named.has(owner.get(id) ?? '')) unnamed.add(`${id} declares ${fact.code}`)
+    // One migration may create several models' tables, and names each.
+    const ids = fact.declaredBy?.startsWith(`${file}#`) ? fact.declaredBy.slice(file.length + 1).split(',') : []
+    for (const id of ids) if (!named.has(owner.get(id) ?? '')) unnamed.add(`${id} declares ${fact.code}`)
   }
   const tests = [...new Set(lane.facts.flatMap((fact) => fact.files))].filter((path) => TEST_FILE_PATTERN.test(path))
   for (const path of tests) {

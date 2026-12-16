@@ -407,7 +407,8 @@ function indexPlanned(plan: PlanDraft, derivation: PlanTaskDerivation) {
       if (step.kind !== 'scaffold') continue
       const emitted = new Set(planScaffoldCoverage(plan, step).emitted)
       for (const id of emitted) if (!scaffolded.has(id)) scaffolded.set(id, step.id)
-      const [model] = plan.models.filter((candidate) => emitted.has(candidate.id))
+      const models = plan.models.filter((candidate) => emitted.has(candidate.id))
+      const model = models.find((candidate) => candidate.id === step.model) ?? models[0]
       const written = validators.filter((validator) => emitted.has(validator.id) && validator.module === undefined)
       if (model && model.module === undefined && written.length > 0) validatorFiles.set(validatorFilePath(model), written.map((validator) => validator.id))
     }
