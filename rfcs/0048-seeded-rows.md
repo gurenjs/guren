@@ -208,6 +208,14 @@ A behaviour whose seed covers all of its setup, and whose actor is a row or
 `guest`, has no `given()` call. Its test can then run as written, which
 changes two existing rules:
 
+**Amended in implementation:** a request's path parameter is still a `given()`
+call, since no field of a plan says which row it names, even where one seeded
+row is of the model the route binds. An actor no row names gets its `given()`
+call only where the route needs a user (`auth` middleware, a policy, or a
+`forbidden` behaviour); on any other route the test requests as a guest and
+nothing reports it.
+
+
 - `planMayPassNow()` counts a skeleton with no `given()` and no `unwritten()`
   call as one that may pass before its implementation. A seeded behaviour on a
   route that answers already falls under that rule and gets the
@@ -272,6 +280,15 @@ test (Non-goals).
 - **M3:** task placement and the narrowed `command-reads-unstated` note of §4, with `plan:seed-model-unwaited`, and `plan:seed-actor` with the introspection it reads.
   **Amended in implementation:** a command behaviour waits for the task holding the work on a model it seeds, its columns included; a model no task changes adds no wait. `command-reads-unstated` leaves out a command only when every behaviour running it seeds rows. `plan:seed-model-unwaited` reads the final edges, after a dependency cycle drops one, from the task that runs the behaviour's test (the screens task for a behaviour it holds), and covers a command behaviour whose wait the cycle dropped. `plan:render` introspects the application only for a plan with a route behaviour whose actor names a seeded row (a command's test signs in as nobody, and `plan:approve` prints no advisory), and `plan:seed-actor` warns only when every registered user provider is a model provider and none names the row's model; a custom provider, no provider, or an application that does not read gives nothing.
 - **M4:** the measurement below.
+  **Measured 2026-12-16** with `@guren/cli` 2.46.1 ([gurenjs/agents-on-guren#6](https://github.com/gurenjs/agents-on-guren/pull/6)). All six items hold:
+  1. 30 of 30 rewritten, 29 as seeds; "no tags exist" needs no row.
+  2. The scaffolded test of `AC-scheduled-publish-14` passes on the reference and is `violated` on the reversed and the unordered versions, with nothing written by hand, for one run on an empty test database. A second run needs the reset §3 leaves to the implementer.
+  3. `AC-comments-11` gets `plan:order-storage`. Ordered by `createdAt` and then `id`, its test is `violated` with the sort removed, where the test by `id` passes. Both tests needed their `:id` written by hand.
+  4. The tags plan keeps its hash, its approval and its derived steps.
+  5. The sweep separates the same versions on the same checks as with hand-written setup (9 of 10 comments versions, 1 of 1 scheduled-posts versions). Of the 29 scaffolded tests, 22 needed their `:id` written by hand, 3 an actor and 4 an expectation.
+  6. Postgres 16 returns ids inserted as 8, 7, 9 in that order, from a table scan and through an index, so Open Question 3 stays closed.
+
+  With 2.46.0 the measurement first found that a seeded user's `password` was left unwritten and that `plan:order-given` misread a seeded command behaviour. Both were fixed in 2.46.1 ([#1637](https://github.com/gurenjs/guren/pull/1637)).
 
 ### How this is measured
 
