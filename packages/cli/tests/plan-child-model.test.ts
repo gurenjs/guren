@@ -164,6 +164,48 @@ describe('a child model that keeps its own slice', () => {
   })
 })
 
+describe('a child model whose join would break its tables', () => {
+  test('should keep one that its parent would wait for through a command behaviour\u2019s seed', () => {
+    const sweeps = { ...behaviour('AC-folders-1', { actor: 'ops', command: 'command.sweep', seed: [{ as: 'one', model: 'model.bookmark', values: [{ name: 'name', json: '"x"' }] }], expect: { exitCode: 0 } } as Partial<BehaviourInput>), route: undefined }
+    const result = derivePlanTasks(
+      bookmarks([model('Bookmark'), model('Folder'), model('Tag', ['bookmark', 'folder'])], {}, {
+        commands: [{ id: 'command.sweep', command: 'guren make:command Sweep --command folders:sweep', reason: 'ops' }],
+        tasks: [intent('Bookmark', [behaviour('AC-bookmarks-1', checks('tags'))]), intent('Folder', [sweeps])],
+      }),
+    )
+
+    expect(ids(result)).toEqual([BOOKMARK, 'task/entity/model.folder', TAG])
+    expect(result.notes.map((note) => note.kind)).not.toContain('dependency-cycle')
+  })
+
+  /** Bookmarks whose task also alters `Folder`, adding its `code`, and a tag that references `column` of it. */
+  function folderEdit(references: string[], column: string): PlanDraft {
+    const folder = model('Folder', [], { change: { kind: 'alter' } })
+    folder.columns = [{ ...folder.columns[0]!, change: { kind: 'existing' } }, { ...folder.columns[1]!, id: 'column.folder.code', name: 'code', change: ADD }]
+    const tag = model('Tag', references)
+    tag.columns.find((entry) => entry.name === 'folderId')!.references = { model: 'model.folder', column }
+    return bookmarks([model('Bookmark'), folder, tag], {}, { tasks: [{ ...intent('Bookmark', [behaviour('AC-bookmarks-1')]), covers: ['model.folder'] }] })
+  }
+
+  test('should not take the task that alters a table for a parent, nor join one that references the column it adds', () => {
+    expect(ids(derivePlanTasks(folderEdit(['folder'], 'code')))).toEqual([BOOKMARK, TAG])
+    expect(ids(derivePlanTasks(folderEdit(['folder'], 'id')))).toEqual([BOOKMARK, TAG])
+    expect(ids(derivePlanTasks(folderEdit(['bookmark', 'folder'], 'code')))).toEqual([BOOKMARK, TAG])
+    expect(ids(derivePlanTasks(folderEdit(['bookmark', 'folder'], 'id')))).toEqual([BOOKMARK])
+  })
+
+  test('should keep one its parent references back, whose two tables would type each other', () => {
+    expect(ids(derivePlanTasks(bookmarks([model('Bookmark', ['tag']), model('Tag', ['bookmark'])])))).toEqual([BOOKMARK, TAG])
+  })
+
+  test('should put the parent\u2019s table ahead of its children\u2019s where the data step splits', () => {
+    const children = ['A', 'B', 'C', 'D', 'E'].map((name) => model(`Kid${name}`, ['bookmark']))
+    const steps = derivePlanTasks(bookmarks([...children, model('Bookmark')]), { apiOnly: true }).tasks[0]!.steps.filter((step) => step.kind === 'data')
+
+    expect(steps.map((step) => modelsIn(step.elementIds))).toEqual([['model.bookmark', 'model.kida', 'model.kidb', 'model.kidc', 'model.kidd'], ['model.kide']])
+  })
+})
+
 describe('plan:expected-model-unwaited', () => {
   const MESSAGE = `"${BOOKMARK}" states "AC-bookmarks-1", which checks rows of "model.tag", and does not wait for "${TAG}", which edits that model, so its step cannot pass until that work is done by hand. State the behaviour in a task that comes after that edit.`
   const own = surface('Tag')
@@ -187,6 +229,13 @@ describe('plan:expected-model-unwaited', () => {
     const plan = bookmarks([model('Bookmark'), model('Tag', ['bookmark'])], { ...checks('tags'), seed } as Partial<BehaviourInput>, apart)
 
     expect(derivePlanTasks(plan).notes.map((note) => note.kind)).toEqual(['seed-model-unwaited'])
+  })
+
+  test('should say nothing when a hint puts the other task first', () => {
+    const models = [model('Bookmark'), model('Tag')]
+
+    expect(derivePlanTasks(bookmarks(models, checks('tags'))).notes.map((note) => note.kind)).toEqual(['expected-model-unwaited'])
+    expect(derivePlanTasks(bookmarks(models, checks('tags'), { hints: ['Tag before Bookmark'] })).notes).toEqual([])
   })
 
   test('should say nothing of a table the task writes itself or one the application has', () => {

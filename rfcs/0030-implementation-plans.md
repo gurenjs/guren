@@ -1152,13 +1152,16 @@ decides a task, so `tasks.ts` fixes it:
   table in `expect.database`, else the only added one it references, when that
   slice has a surface or a behaviour itself. With two such parents and no
   behaviour to choose by, or where a third task sits between the two, it stays
-  apart. Its resource, policy and side effects go with it, and a hint or an
+  apart, and so does one the parent references back (two such tables in one file
+  give each other a type, TS7022) and one that references a column the parent's
+  task adds to a table that exists, which no scaffold writes. A joined child's
+  table comes after its parent's in the `data` step. Its resource, policy and side effects go with it, and a hint or an
   intent naming it means the joined slice. The slice's one `scaffold` step then
   adds several models; its validator and routes files keep the name of the
   slice's own model (`PlanDerivedStep.model`).
 - **A child with work of its own is not reordered.** A behaviour whose test runs
-  in a task that does not wait for the task editing a model it checks rows of
-  is reported (`expected-model-unwaited`, the advisory
+  in a task that does not wait for the task editing a model it checks rows of,
+  and comes before it in the final order, is reported (`expected-model-unwaited`, the advisory
   `plan:expected-model-unwaited`), as RFC 0048 §4 reports a seeded one. It adds
   no wait, for the same reason: the foreign key already runs the other way.
 - **Foundation stands alone.** It waits for nothing, so nothing it owns may

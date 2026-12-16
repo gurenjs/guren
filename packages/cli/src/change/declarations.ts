@@ -360,13 +360,13 @@ export function declaredTable(plan: PlanDraft, subject: Extract<DeclarationSubje
   const statement = ast ? exportedStatement(ast, table.identifier) : undefined
   if (!model || !statement) return undefined
   if (!importsBuildersAsThemselves(ast!, statement, subject.tables)) return undefined
-  // The schema as the scaffold found it: its own table is what it writes; a parent an earlier step added is there.
-  const app: Partial<PlanScaffoldApp> = {
+  // The schema as the scaffold found it: the tables of its step are what it writes; a parent an earlier step added is there.
+  const appBefore = (written: ReadonlySet<string>): Partial<PlanScaffoldApp> => ({
     dialect: table.dialect,
-    tables: subject.tables.filter((entry) => entry.identifier !== table.identifier).map((entry) => ({ identifier: entry.identifier, tableName: entry.tableName, module: entry.module, columns: entry.columns.map((column) => column.name), ...(entry.opaqueColumns ? { opaqueColumns: true } : {}) })),
-  }
+    tables: subject.tables.filter((entry) => entry.identifier !== table.identifier && !(entry.module === null && entry.tableName !== undefined && written.has(entry.tableName))).map((entry) => ({ identifier: entry.identifier, tableName: entry.tableName, module: entry.module, columns: entry.columns.map((column) => column.name), ...(entry.opaqueColumns ? { opaqueColumns: true } : {}) })),
+  })
   for (const step of scaffoldSteps(plan)) {
-    const output = planScaffoldOutput(plan, step, app)
+    const output = planScaffoldOutput(plan, step, appBefore(new Set(plan.models.filter((entry) => step.generates.includes(entry.id)).map((entry) => entry.table))))
     // A run that refuses writes nothing, and its block can lack what it refused over (a foreign key).
     const block = output.refusals.length > 0 ? undefined : output.tables.find((entry) => entry.model === model.id && entry.identifier === table.identifier)?.block
     const written = block === undefined ? null : parseSourceFile(block, subject.file)

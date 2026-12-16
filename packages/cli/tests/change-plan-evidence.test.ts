@@ -4,10 +4,11 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
-import { changeRecord, planEvidenceHolds, renderEvidenceMarkdown, writeChangeEvidence, type ChangeEvidence, type PlanEvidence } from '../src/change/evidence'
+import { changeRecord, planEvidenceHolds, renderEvidenceMarkdown, unnamedTasks, writeChangeEvidence, type ChangeEvidence, type PlanEvidence } from '../src/change/evidence'
 import { observedRedRunRecord } from '../src/plan-verify'
 import { PlanSchema } from '../src/plan/schema'
 import { planDigest, planStatePath } from '../src/plan/state'
+import type { ChangeLaneReport } from '../src/change/lane'
 import { judgePlan } from '../src/plan/status'
 import { derivePlanTasks } from '../src/plan/tasks'
 import { carriedRedRuns, overlayVerification } from '../src/plan/verification'
@@ -15,6 +16,25 @@ import { createTempRoot } from './helpers'
 import { loadApprovedCommentsPlan, planAppState } from './plan-fixture'
 
 const PLAN = 'docs/plans/comments/plan.json'
+
+describe('unnamedTasks', () => {
+  test('should look up each model a declared migration names, not the list as one id', async () => {
+    const step = (id: string, elementIds: string[]) => ({ id, kind: 'data' as const, elementIds, generates: [], acceptanceIds: [], verify: [] })
+    const derivation = {
+      tasks: [
+        { id: 'task/entity/model.bookmark', title: { kind: 'foundation' as const }, intentIds: [], dependsOn: [], steps: [step('task/entity/model.bookmark/data', ['model.bookmark', 'model.tag'])] },
+        { id: 'task/entity/model.folder', title: { kind: 'foundation' as const }, intentIds: [], dependsOn: [], steps: [step('task/entity/model.folder/data', ['model.folder'])] },
+      ],
+      notes: [],
+    }
+    const declaring = (ids: string) => ({ facts: [{ code: 'migration', lane: 'low', files: ['drizzle/1/migration.sql'], message: '', declaredBy: `${PLAN}#${ids}` }] }) as unknown as ChangeLaneReport
+    const unnamed = (ids: string): Promise<string[]> => unnamedTasks(derivation, ['task/entity/model.bookmark'], PLAN, declaring(ids), async () => undefined)
+
+    expect(await unnamed('model.bookmark,model.tag')).toEqual([])
+    expect(await unnamed('model.bookmark,model.folder')).toEqual(['model.folder declares migration'])
+  })
+})
+
 const TASK = 'task/entity/model.comment'
 const evidence = (overrides: Partial<PlanEvidence> = {}): PlanEvidence => evidence_(overrides)
 const evidence_ = (overrides: Partial<PlanEvidence> = {}): PlanEvidence => ({
