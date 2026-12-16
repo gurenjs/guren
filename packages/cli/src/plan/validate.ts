@@ -319,6 +319,7 @@ const TITLES: Record<string, string> = {
   'plan:seed-required': 'Plan seeded rows',
   'plan:seed-actor': 'Plan seeded rows',
   'plan:seed-model-unwaited': 'Plan seeded rows',
+  'plan:expected-model-unwaited': 'Plan expected rows',
 }
 
 /** {@link TITLES} in Japanese, plus the keys that have no English title and print as the key itself. */
@@ -369,6 +370,7 @@ const TITLES_JA: Record<string, string> = {
   'plan:seed-required': '準備する行',
   'plan:seed-actor': '準備する行',
   'plan:seed-model-unwaited': '準備する行',
+  'plan:expected-model-unwaited': '確かめる行',
 }
 
 /** `result` with its Japanese replaced; `undefined` drops it, so the page falls back to the English. */
@@ -720,14 +722,22 @@ function checkCommandBehaviours(plan: PlanDraft, app: PlanAppState, results: Pla
   }
 
   // Advisory: a command that reads no model is a fair plan, and the derivation cannot tell.
-  const seedsOnRoute = plan.tasks.some((task) => task.acceptance.some((behaviour) => behaviour.route !== undefined && behaviour.seed !== undefined))
-  for (const note of planCommandTasks(plan).size === 0 && !seedsOnRoute ? [] : derivePlanTasks(plan, { apiOnly: app.apiOnly }).notes) {
+  const namesRows = plan.tasks.some((task) => task.acceptance.some((behaviour) => (behaviour.route !== undefined && behaviour.seed !== undefined) || behaviour.expect.database !== undefined))
+  for (const note of planCommandTasks(plan).size === 0 && !namesRows ? [] : derivePlanTasks(plan, { apiOnly: app.apiOnly }).notes) {
     if (note.kind === 'seed-model-unwaited') {
       const [taskId, behaviourId, ...modelIds] = note.ids
       const models = modelIds.map((id) => `「${id}」`).join('、')
       const unwaited = (note.unwaited ?? []).map((id) => `"${id}"`).join('、')
       const message = `タスク "${taskId}" の振る舞い「${behaviourId}」は ${models} の行を準備しますが、このタスクはそのモデルを変更する ${unwaited} を待たないため、表が準備する値を受け取れる前にテストが走ることがあります。振る舞いは、その変更より後のタスクに書いてください。`
       results.push(finding('plan:seed-model-unwaited', 'warn', note.message, { elementId: behaviourId, section: 'acceptance', ja: { message } }))
+      continue
+    }
+    if (note.kind === 'expected-model-unwaited') {
+      const [taskId, behaviourId, ...modelIds] = note.ids
+      const models = modelIds.map((id) => `「${id}」`).join('、')
+      const unwaited = (note.unwaited ?? []).map((id) => `"${id}"`).join('、')
+      const message = `タスク "${taskId}" の振る舞い「${behaviourId}」は ${models} の行を確かめますが、このタスクはそのモデルを変更する ${unwaited} を待たないため、その作業を手で先に済ませるまでステップの検証が通りません。振る舞いは、その変更より後のタスクに書いてください。`
+      results.push(finding('plan:expected-model-unwaited', 'warn', note.message, { elementId: behaviourId, section: 'acceptance', ja: { message } }))
       continue
     }
     if (note.kind !== 'command-reads-unstated' && note.kind !== 'command-model-unwaited') continue

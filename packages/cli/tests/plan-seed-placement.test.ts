@@ -131,8 +131,9 @@ describe('plan:seed-model-unwaited', () => {
   })
 
   test('should warn for a command behaviour whose wait a dependency cycle dropped', () => {
-    // `Tag` belongs to `Comment`, so its slice waits for the Comment slice, whose command seeds tags.
+    // `Tag` belongs to `Comment`, so its slice, kept apart by its controller, waits for the Comment slice, whose command seeds tags.
     const plan = document((draft) => {
+      draft.controllers.push({ id: 'controller.tags', change: { kind: 'add' }, className: 'TagController', actions: [] })
       draft.tasks[0].acceptance.push(commandBehaviour('AC-scheduled-1', [TAG_ROW]))
       draft.models[2].columns.push({ id: 'column.tag.commentId', name: 'commentId', change: { kind: 'add' }, type: 'integer', nullable: false, unique: false, index: true, references: { model: 'model.comment', column: 'id' }, columnName: 'comment_id' })
       draft.models[2].relationships.push({ name: 'comment', type: 'belongsTo', target: 'model.comment' })

@@ -1136,11 +1136,31 @@ decides a task, so `tasks.ts` fixes it:
   Foundation its step could verify only by mounting a later task's route); no
   evidence is Foundation with a note. A route's `bind` is read only when its action is not in the plan, since
   a nested route binds its parent too. An `add`, `rename` or `drop` model is
-  always its own slice; an altered one that exactly one other slice covers is
+  its own slice, with one exception below; an altered one that exactly one other slice covers is
   that slice's edit (the `hasMany` a new child needs). In a class name a digit
   continues the word, so `Post2Controller` is not `Post`'s. Two models whose
   collection is spelled the same, one by its slug and one by its table, are
   settled by the plan: the one declared first wins.
+- **A child model joins its parent's slice** (amended after a dogfood run,
+  2026-12-16). A child's foreign key puts its slice after the parent's, whose
+  actions are what write its rows, so the parent's tests ran before the child's
+  table existed and an agent wrote the later slice by hand to pass them. An
+  added model whose slice holds nothing a person or a request reaches (no
+  controller, action, route, view, command or navigation entry) and no
+  behaviour therefore joins the slice of an added model it references, in the
+  same app root: the first whose behaviours seed the child's rows or name its
+  table in `expect.database`, else the only added one it references, when that
+  slice has a surface or a behaviour itself. With two such parents and no
+  behaviour to choose by, or where a third task sits between the two, it stays
+  apart. Its resource, policy and side effects go with it, and a hint or an
+  intent naming it means the joined slice. The slice's one `scaffold` step then
+  adds several models; its validator and routes files keep the name of the
+  slice's own model (`PlanDerivedStep.model`).
+- **A child with work of its own is not reordered.** A behaviour whose test runs
+  in a task that does not wait for the task editing a model it checks rows of
+  is reported (`expected-model-unwaited`, the advisory
+  `plan:expected-model-unwaited`), as RFC 0048 §4 reports a seeded one. It adds
+  no wait, for the same reason: the foreign key already runs the other way.
 - **Foundation stands alone.** It waits for nothing, so nothing it owns may
   need another task's work. An element that lands there and does (a page two
   controllers share, submitting to one slice's route) joins the slice it

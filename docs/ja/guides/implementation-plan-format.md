@@ -104,7 +104,7 @@
 
 `kind` には `success`、`validation`、`unauthenticated`、`forbidden`、`not-found`、`state` のどれかを書きます。検査は、計画が追加または変更するルートについて、この種類ごとに振る舞いを数えます。validator があるのに `validation` の振る舞いがないルートや、認証が必要なのに `unauthenticated` の振る舞いがないルートを報告します。
 
-`expect` には `status`、`redirect`、`inertia`、`errors`、`database`、`sideEffects`（[副作用とそのきっかけ](#副作用とそのきっかけ)）、`exitCode`、`order`（[コンソールコマンドと並び順](#コンソールコマンドと並び順)）、`rows`（[一覧が持つ行](#一覧が持つ行)）を書けます。リクエストの `input` とデータベースの値は、`{ "name": "body", "json": "\"Nice post\"" }` のように値を JSON テキストとして書きます。
+`expect` には `status`、`redirect`、`inertia`、`errors`、`database`、`sideEffects`（[副作用とそのきっかけ](#副作用とそのきっかけ)）、`exitCode`、`order`（[コンソールコマンドと並び順](#コンソールコマンドと並び順)）、`rows`（[一覧が持つ行](#一覧が持つ行)）を書けます。リクエストの `input` とデータベースの値は、`{ "name": "body", "json": "\"Nice post\"" }` のように値を JSON テキストとして書きます。`database` に、後のタスクで追加・変更するモデルの表を書くと、`plan:expected-model-unwaited` が警告します。その作業が済むまで振る舞いのステップは検証を通らないので、振る舞いは後のタスクに書いてください。
 
 振る舞いは 1 つずつテストになり、テスト名には角括弧で囲んだ id を入れます。受け入れ振る舞いの id は `AC-` で始めてください。計画にない `AC-` の id が角括弧で書かれていると `plan:verify` が報告するので、打ち間違いに気づけます。
 

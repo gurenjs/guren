@@ -246,6 +246,8 @@ class Emitter {
     generates: Set<string>,
     models: readonly PlanModel[],
     private readonly app: PlanScaffoldApp,
+    /** The model the step's validator and routes files are named after: the task's own where the step adds several. */
+    private readonly named: PlanModel | undefined = models[0],
   ) {
     this.dataTypes = plan.screens === 'first' ? (planScreensWrites(plan, derivePlanTasks(plan))?.dataTypes ?? []) : []
     this.modelsById = new Map(plan.models.map((model) => [model.id, model]))
@@ -462,18 +464,10 @@ class Emitter {
     if (element.module) this.refusals.push(`${element.id} sits in module "${element.module}": plan:scaffold writes to the project root only.`)
   }
 
-  /**
-   * One file named after the step's model: a step adding two models could name it after either, so it is refused.
-   * `planScaffoldCoverage()` would still list those validators as written; unreachable while derivation gives each added model its own task.
-   */
+  /** One file, named after the step's model. */
   validators(validators: readonly PlanValidator[]): PlanScaffoldFile[] {
-    const [model, ...others] = this.models
+    const model = this.named
     if (!model || validators.length === 0) return []
-    if (others.length > 0) {
-      this.refusals.push(
-        `${validators.map((validator) => validator.id).join(', ')}: the step adds ${this.models.map((added) => added.id).join(' and ')}, and the validator file is named after one model. Write the validators by hand in the http step, or split the models across tasks (plan:revise).`,
-      )
-    }
     for (const validator of validators) this.refuseModule(validator)
     this.refusals.push(...validatorNameRefusals(validators, this.app.validators))
     const contents = buildPlanValidatorSource(validators, textSourcedValidators(this.plan), this.unwritten)
@@ -505,14 +499,14 @@ class Emitter {
     const models = new Map(Object.entries(this.app.modelFiles))
     for (const model of this.models) models.set(model.name, `${MODELS_DIR}/${model.name}.ts`)
     const schemas = new Map(Object.entries(this.app.validatorFiles))
-    const [model] = this.models
+    const model = this.named
     if (model) for (const validator of validators) schemas.set(validator.name, validatorFilePath(model))
     return { models, validators: schemas, docs: new Set(this.app.docs) }
   }
 
-  /** The controllers, and one routes file named after the model the step adds, as the validator file is. */
+  /** The controllers, and one routes file named after the step's model, as the validator file is. */
   http(selection: Selection): PlanScaffoldFile[] {
-    const [model, ...others] = this.models
+    const model = this.named
     if (!model || (selection.controllers.length === 0 && selection.routes.length === 0)) return []
     const emitter = new PlanHttpEmitter(this.plan, this.symbols(selection.validators), this.unwritten)
     const files: PlanScaffoldFile[] = selection.controllers.map(({ controller, actions }) => {
@@ -521,9 +515,6 @@ class Emitter {
       return { elements: [controller.id, ...actions.map((action) => action.id)], path: controllerFilePath(controller), contents: emitter.controller(controller, actions, model) }
     })
     if (selection.routes.length > 0) {
-      if (others.length > 0) {
-        this.refusals.push(`${selection.routes.map((route) => route.id).join(', ')}: the step adds ${this.models.map((added) => added.id).join(' and ')}, and the routes file is named after one model. Split the models across tasks (plan:revise).`)
-      }
       files.push({ elements: selection.routes.map((route) => route.id), path: scaffoldRoutesFile(model).path, contents: emitter.routes(model, selection.routes) })
     }
     return files
@@ -818,7 +809,7 @@ export function planScaffoldOutput(plan: PlanDraft, step: PlanDerivedStep, app: 
 export function emitPlanScaffold(plan: PlanDraft, step: PlanDerivedStep, app: PlanScaffoldApp): PlanScaffoldOutput {
   const generates = new Set(step.generates)
   const selection = select(plan, generates)
-  const emitter = new Emitter(plan, generates, selection.models, app)
+  const emitter = new Emitter(plan, generates, selection.models, app, selection.models.find((model) => model.id === step.model))
   for (const model of emitter.models) {
     emitter.checkCollisions(model)
     emitter.checkColumns(model)

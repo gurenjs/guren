@@ -62,6 +62,8 @@ export interface PlanDerivedStep {
   elementIds: string[]
   /** `scaffold` only: the added elements a scaffold writes the first version of; `planScaffoldCoverage()` in `scaffold.ts` says which of them `plan:scaffold` writes today. */
   generates: string[]
+  /** On a `scaffold` step adding several models: the task's own, which its validator and routes files are named after. */
+  model?: string
   /**
    * The screens task's `pages` step only (RFC 0040 §5): added pages and routes it creates, done there once present.
    * Another step completes each, so this step's record never lifts one.
@@ -93,6 +95,7 @@ export type PlanTaskNoteKind =
   | 'command-reads-unstated'
   | 'command-model-unwaited'
   | 'seed-model-unwaited'
+  | 'expected-model-unwaited'
   | 'dependency-cycle'
   | 'hint-unreadable'
   | 'hint-contradiction'
@@ -794,6 +797,7 @@ export function derivePlanTasks(plan: PlanDraft, options: DerivePlanTasksOptions
     uncreateFoundationWork(plan, created, { screens, foundation, owner, intentTask, actionsById })
     for (const id of [...created.views, ...created.routes]) screens.creates.push(id)
   }
+  const joined = joinChildSlices(plan, { drafts, owner, needs, intentTask })
 
   for (const [head, unit] of units) {
     if ((slices.get(head) as Set<string>).size > 0) continue
@@ -893,7 +897,7 @@ export function derivePlanTasks(plan: PlanDraft, options: DerivePlanTasksOptions
     depend(task, screens)
     // A cross-entity task waits for every slice it reads, whether or not the element it reads changes.
     if (task.title.kind === 'cross') {
-      for (const modelId of task.title.models) depend(task, drafts.get(entityTaskId(modelId)))
+      for (const modelId of task.title.models) depend(task, joined.get(entityTaskId(modelId)) ?? drafts.get(entityTaskId(modelId)))
     }
   }
 
@@ -901,8 +905,8 @@ export function derivePlanTasks(plan: PlanDraft, options: DerivePlanTasksOptions
   commandWaits(tasks, foundation, placements, owner, seededCommands(plan), notes)
   // A behaviour the screens task holds runs its test there, before every slice.
   const testTask = (intent: string, behaviour: string): TaskDraft | undefined => (screens && created?.guarded.has(behaviour) ? screens : intentTask.get(intent))
-  seedWaits(plan, tasks, testTask, owner, editsModel, notes)
-  const ordered = order(tasks, hintEdges(plan, tasks, intentTask, notes))
+  rowWaits(plan, tasks, testTask, owner, editsModel, notes)
+  const ordered = order(tasks, hintEdges(plan, tasks, intentTask, joined, notes))
   const position = new Map(ordered.map((task, index) => [task.id, index]))
   const documentOrder = new Map(listPlanElements(plan).map((ref, index) => [ref.id, index]))
   for (const task of tasks) {
@@ -990,13 +994,19 @@ function seededCommands(plan: Pick<PlanDraft, 'tasks'>): Set<string> {
   return new Set([...seeded].filter((id) => !unseeded.has(id)))
 }
 
+/** The models whose tables a behaviour's `expect.database` reads, each once. A dropped model's table is not one a row lands in. */
+function expectedModels(plan: Pick<PlanDraft, 'models'>, behaviour: PlanDraft['tasks'][number]['acceptance'][number]): string[] {
+  const tables = new Set((behaviour.expect.database ?? []).map((row) => row.table))
+  return plan.models.filter((model) => model.change.kind !== 'drop' && tables.has(model.table)).map((model) => model.id)
+}
+
 /**
- * A behaviour whose test runs in a task that does not wait for the task editing a model it seeds (RFC 0048
- * §4, Open Question 5): a route behaviour, which adds no wait since more waits widen the room for cycles,
- * or a command behaviour whose wait a dependency cycle dropped. Read from the final edges.
+ * A behaviour whose test runs in a task that does not wait for the task editing a model whose rows it seeds
+ * (RFC 0048 §4, Open Question 5) or reads back: a route behaviour, which adds no wait since more waits widen
+ * the room for cycles, or a command behaviour whose wait a dependency cycle dropped. Read from the final edges.
  */
-function seedWaits(
-  plan: Pick<PlanDraft, 'tasks'>,
+function rowWaits(
+  plan: Pick<PlanDraft, 'models' | 'tasks'>,
   tasks: readonly TaskDraft[],
   testTask: (intent: string, behaviour: string) => TaskDraft | undefined,
   owner: ReadonlyMap<string, TaskDraft>,
@@ -1010,18 +1020,34 @@ function seedWaits(
       const task = testTask(intent.id, behaviour.id)
       if (task === undefined || !byId.has(task.id)) continue
       const waited = waitedFor(byId, task.id)
-      const models = seededModels(behaviour).filter((modelId) => {
-        const edits = owner.get(modelId)
-        return editsModel(modelId) && edits !== undefined && byId.has(edits.id) && !waited.has(edits.id)
-      })
-      if (models.length === 0) continue
-      const unwaited = [...new Set(models.map((modelId) => (owner.get(modelId) as TaskDraft).id))]
-      notes.push({
-        kind: 'seed-model-unwaited',
-        message: `"${task.id}" states "${behaviour.id}", which seeds rows of ${quoted(models)}, and does not wait for ${quoted(unwaited)}, which edits ${models.length === 1 ? 'that model' : 'those models'}, so its test may run before the table has what the seed sets. State the behaviour in a task that comes after that edit.`,
-        ids: [task.id, behaviour.id, ...models],
-        unwaited,
-      })
+      const unwaitedOf = (modelIds: readonly string[]): string[] =>
+        modelIds.filter((modelId) => {
+          const edits = owner.get(modelId)
+          return editsModel(modelId) && edits !== undefined && byId.has(edits.id) && !waited.has(edits.id)
+        })
+      const editors = (modelIds: readonly string[]): string[] => [...new Set(modelIds.map((modelId) => (owner.get(modelId) as TaskDraft).id))]
+      const that = (modelIds: readonly string[]): string => (modelIds.length === 1 ? 'that model' : 'those models')
+      const seeded = unwaitedOf(seededModels(behaviour))
+      if (seeded.length > 0) {
+        const unwaited = editors(seeded)
+        notes.push({
+          kind: 'seed-model-unwaited',
+          message: `"${task.id}" states "${behaviour.id}", which seeds rows of ${quoted(seeded)}, and does not wait for ${quoted(unwaited)}, which edits ${that(seeded)}, so its test may run before the table has what the seed sets. State the behaviour in a task that comes after that edit.`,
+          ids: [task.id, behaviour.id, ...seeded],
+          unwaited,
+        })
+      }
+      // One finding per behaviour and model: a row it both seeds and reads back is the seed's.
+      const expected = unwaitedOf(expectedModels(plan, behaviour)).filter((modelId) => !seeded.includes(modelId))
+      if (expected.length > 0) {
+        const unwaited = editors(expected)
+        notes.push({
+          kind: 'expected-model-unwaited',
+          message: `"${task.id}" states "${behaviour.id}", which checks rows of ${quoted(expected)}, and does not wait for ${quoted(unwaited)}, which edits ${that(expected)}, so its step cannot pass until that work is done by hand. State the behaviour in a task that comes after that edit.`,
+          ids: [task.id, behaviour.id, ...expected],
+          unwaited,
+        })
+      }
     }
   }
 }
@@ -1100,15 +1126,16 @@ function hintEdges(
   plan: PlanDraft,
   tasks: readonly TaskDraft[],
   intentTask: ReadonlyMap<string, TaskDraft>,
+  joined: ReadonlyMap<string, TaskDraft>,
   notes: PlanTaskNote[],
 ): Map<string, Set<string>> {
   const live = new Set(tasks.map((task) => task.id))
   const after = new Map(tasks.map((task) => [task.id, new Set(task.dependsOn)]))
 
   const resolve = (name: string): string | undefined => {
-    if (live.has(name)) return name
     const model = modelNamed(plan.models, name)
-    const id = intentTask.get(name)?.id ?? (model ? entityTaskId(model.id) : undefined)
+    const named = live.has(name) || joined.has(name) ? name : (intentTask.get(name)?.id ?? (model ? entityTaskId(model.id) : undefined))
+    const id = named === undefined ? undefined : (joined.get(named)?.id ?? named)
     return id !== undefined && live.has(id) ? id : undefined
   }
   /** Whether `from` already has to come after `target`, by any chain of edges. */
@@ -1200,7 +1227,8 @@ function stepsOf(
     const generates = task.elements.filter(
       (element) => element.scaffoldable && element.change === 'add' && !(claimed?.routes && element.section === 'routes') && !(claimed?.validators && element.section === 'validators'),
     )
-    steps.push(step('scaffold', { generates: generates.map((element) => element.id) }))
+    const models = generates.filter((element) => element.section === 'models')
+    steps.push(step('scaffold', { generates: generates.map((element) => element.id), ...(models.length > 1 ? { model: model.id } : {}) }))
   }
   if (task.acceptanceIds.length > 0) {
     // Failing first detects a test emptied to pass, which needs an implementation still to come.
@@ -1439,4 +1467,104 @@ function uncreateFoundationWork(
     }
   }
   screens.acceptanceIds = screens.acceptanceIds.filter((id) => created.guarded.has(id))
+}
+
+/** The sections a request, a person or a command reaches: a slice holding none of them is only ever read through another's. */
+const SURFACE_SECTIONS: ReadonlySet<PlanElementSection> = new Set(['controllers', 'actions', 'routes', 'views', 'commands', 'navigation'])
+
+/**
+ * Moves an added child model with no surface and no behaviour of its own into the slice of the parent it references.
+ * Its foreign key puts its slice after the parent's, whose actions are what write it, so left apart the parent's
+ * `http` step is judged on rows of a table a later task creates. The parent is the first whose behaviours seed or
+ * check the child's rows, else the only added one it references, where that parent has something to use it.
+ * Returns each emptied task's id with the task that took its work.
+ */
+function joinChildSlices(
+  plan: PlanDraft,
+  tasks: { drafts: ReadonlyMap<string, TaskDraft>; owner: Map<string, TaskDraft>; needs: ReadonlyMap<string, string[]>; intentTask: Map<string, TaskDraft> },
+): Map<string, TaskDraft> {
+  const { drafts, owner, needs, intentTask } = tasks
+  const modelById = new Map(plan.models.map((model) => [model.id, model]))
+  const stated = new Set<TaskDraft>()
+  /** Model id → the tasks whose behaviours seed or check its rows. */
+  const readers = new Map<string, Set<TaskDraft>>()
+  for (const intent of plan.tasks) {
+    const task = intentTask.get(intent.id) as TaskDraft
+    if (intent.acceptance.length > 0) stated.add(task)
+    for (const behaviour of intent.acceptance) {
+      for (const modelId of [...seededModels(behaviour), ...expectedModels(plan, behaviour)]) {
+        const found = readers.get(modelId)
+        if (found) found.add(task)
+        else readers.set(modelId, new Set([task]))
+      }
+    }
+  }
+
+  /** The added model a slice is named after, while the slice still owns it. */
+  const addedModel = (task: TaskDraft): PlanModel | undefined => {
+    const model = task.title.kind === 'entity' ? modelById.get(task.title.model) : undefined
+    return model?.change.kind === 'add' && owner.get(model.id) === task ? model : undefined
+  }
+  const hasSurface = (task: TaskDraft): boolean => stated.has(task) || task.elements.some((element) => SURFACE_SECTIONS.has(element.section))
+  const modelsOf = (task: TaskDraft): PlanModel[] => task.elements.flatMap((element) => (element.section === 'models' ? (modelById.get(element.id) ?? []) : []))
+
+  const parentOf = (task: TaskDraft): TaskDraft | undefined => {
+    const own = addedModel(task)
+    if (!own || hasSurface(task)) return undefined
+    const models = modelsOf(task)
+    const parents = distinct(models.flatMap((model) => model.columns.map((column) => (column.references ? owner.get(column.references.model) : undefined)))).filter(
+      (parent) => {
+        const target = parent === task ? undefined : addedModel(parent)
+        // A scaffold step writes one app root.
+        return target !== undefined && target.module === own.module
+      },
+    )
+    const reading = parents.filter((parent) => models.some((model) => readers.get(model.id)?.has(parent)))
+    const candidates = reading.length > 0 ? reading : parents.length === 1 && hasSurface(parents[0]) ? parents : []
+    if (candidates.length === 0) return undefined
+
+    const waits = new Map<TaskDraft, Set<TaskDraft>>()
+    for (const [from, targets] of needs) {
+      const waiting = owner.get(from) as TaskDraft
+      const on = waits.get(waiting) ?? new Set()
+      waits.set(waiting, on)
+      for (const target of targets) on.add(owner.get(target) as TaskDraft)
+    }
+    /** Whether `from` waits for `to` by way of a third task, which joining the two would close into a cycle. */
+    const waitsThrough = (from: TaskDraft, to: TaskDraft): boolean => {
+      const seen = new Set([from])
+      const stack = [...(waits.get(from) ?? [])].filter((next) => next !== to)
+      while (stack.length > 0) {
+        const at = stack.pop() as TaskDraft
+        if (at === to) return true
+        if (seen.has(at)) continue
+        seen.add(at)
+        for (const next of waits.get(at) ?? []) stack.push(next)
+      }
+      return false
+    }
+    return candidates.find((parent) => !waitsThrough(task, parent) && !waitsThrough(parent, task))
+  }
+
+  const joined = new Map<string, TaskDraft>()
+  // A join may give a grandchild's parent its surface, so each one starts the walk again; every join empties a task.
+  for (let moved = true; moved; ) {
+    moved = false
+    for (const task of drafts.values()) {
+      const parent = parentOf(task)
+      if (!parent) continue
+      for (const element of task.elements) {
+        parent.elements.push(element)
+        owner.set(element.id, parent)
+      }
+      task.elements = []
+      parent.intentIds.push(...task.intentIds)
+      for (const [intentId, holder] of intentTask) if (holder === task) intentTask.set(intentId, parent)
+      for (const [id, holder] of joined) if (holder === task) joined.set(id, parent)
+      joined.set(task.id, parent)
+      moved = true
+      break
+    }
+  }
+  return joined
 }
