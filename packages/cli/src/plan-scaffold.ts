@@ -708,11 +708,11 @@ function formatPlanTestsScaffold(report: PlanScaffoldTestsReport, planArgument: 
   const lines = [`${report.plan.title} (${report.plan.file}): scaffolded ${report.step}`, '', 'Created:', ...report.created.map((file) => `  ${file}`)]
   lines.push('', `One test per behaviour: ${report.emitted.map((id) => `[${id}]`).join(', ')}`)
   lines.push(
-    'Each test fails at given() until the setup it names is written: the records, the signed-in actor, each path parameter.',
+    'Each test fails at given() until the setup it names is written: the records, the actor, each path parameter no seeded row gives.',
     'Replace every given() call; keep each title’s id and the request, which is how plan:verify finds the behaviour and its route.',
   )
   if (report.mayPassNow.length > 0) {
-    lines.push('', `On a route that answers already (it exists, or an earlier task mounts it), with nothing to set up, so the test may pass now and plan:verify refuse the step: ${report.mayPassNow.join(', ')}.`)
+    lines.push('', `On a route that answers already (it exists, or an earlier task mounts it), with nothing to set up (choosing the actor on a public route is no setup), so the test may pass now and plan:verify refuse the step: ${report.mayPassNow.join(', ')}.`)
     lines.push('  Make each fail before its implementation: set up what the behaviour changes, or assert what the route does not do yet. One on a route an earlier task adds belongs to that task; one that guards what an existing route does today takes "alreadyHolds": true in the plan, through plan:revise and a new approval.')
   }
   if (report.fixedUnique.length > 0) {

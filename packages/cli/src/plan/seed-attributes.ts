@@ -14,7 +14,7 @@ import { planColumnLiteral, type SeedLiteral } from './seed-literals'
 
 /** A plan model's attributes as the plan leaves them: its columns, the table's other columns under their planned names, and the ones an insert needs. */
 export type SeedAttributes =
-  | { known: Set<string>; required: string[]; opaque: boolean; planned: PlanColumn[]; literals: Record<string, SeedLiteral>; nullable: string[]; unique: string[][]; dialect?: SchemaDialect }
+  | { known: Set<string>; required: string[]; opaque: boolean; planned: PlanColumn[]; literals: Record<string, SeedLiteral>; nullable: string[]; unique: string[][]; createOnly?: string[]; dialect?: SchemaDialect }
   | { unreadable: string }
   | { missing: string }
 
@@ -36,6 +36,7 @@ export function seedAttributes(model: PlanModel, tables: PlanAppState['tables'],
     required: [...new Set([...read.required.filter((name) => !reshaped.optional.includes(name)), ...reshaped.require])],
     // A column of the same name keeps its own literal.
     literals: { ...fields, ...read.literals },
+    createOnly: Object.keys(fields).filter((name) => !Object.hasOwn(read.literals, name)),
   }
 }
 
@@ -146,7 +147,9 @@ export interface SeedModelFacts {
   literals: Readonly<Record<string, SeedLiteral>>
   /** The attributes a seeded `null` may be written for. */
   nullable: readonly string[]
-  /** Whether the insert returns the row, which a later row's reference or the sign-in reads; MySQL has no RETURNING, so `forceCreate()` gives the driver's result. */
+  /** The attributes with a literal that only the create payload takes (an authenticatable model's `password`), which no inserted row holds; absent when there are none. */
+  createOnly?: readonly string[]
+  /** Whether the insert returns the row, which a later row's reference, the sign-in or a path parameter reads; MySQL has no RETURNING, so `forceCreate()` gives the driver's result. */
   returnsRow: boolean
   /** Each set of attributes two rows may not share (a key, a unique column or index); absent when none is known. */
   unique?: ReadonlyArray<readonly string[]>
@@ -171,6 +174,7 @@ export function seedModelFacts(plan: PlanDraft, tables: PlanAppState['tables'], 
       literals: read.literals,
       nullable: read.nullable,
       returnsRow: read.dialect !== undefined && read.dialect !== 'mysql',
+      ...(read.createOnly?.length ? { createOnly: read.createOnly } : {}),
       ...(read.unique.length > 0 ? { unique: read.unique } : {}),
     }
   }

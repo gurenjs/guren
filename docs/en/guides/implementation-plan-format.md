@@ -230,7 +230,7 @@ These three (`command`, `expect.exitCode`, `expect.order`) need `planVersion` `4
   "id": "AC-comments-12",
   "description": "A hidden comment is left out of the post page.",
   "kind": "success",
-  "actor": "visitor",
+  "actor": "guest",
   "route": "route.posts.show",
   "given": ["a post with the comment \"Still here\" and the hidden comment \"Spam\""],
   "expect": {
@@ -282,7 +282,7 @@ Two more checks are warnings. `plan:seed-actor` warns when the actor names a row
 
 A seed changes three other checks, each reading the rows of the listed model: on a prop, the model of the resource the prop is typed with (a prop with no resource names none); on printed lines or a JSON body, the model the task names as its `entity`, or, when it names none (a command's story task), the one seeded model whose every row states each key the order reads besides `id`. `plan:order-given` warns when those rows are seeded already in the expected order, when the ids they state put them in it (SQLite returns a table by id), when fewer than two are seeded, or when some key has no two rows that are equal on every key before it and differ on it; an `id` no row states is read as the order the rows are inserted in. A `missing` row of `expect.rows` that matches a seeded row of that model needs no `expect.database` row; a ref counts as the value its earlier row states, and a field of a printed line as the value's text. Neither `given` warning applies once the behaviour seeds a row of that model, and the rows warning does not apply to a prop with no resource once the behaviour seeds any row. Nor does the order warning apply to printed lines or a JSON body whose rows match no single seeded model. Whatever the setup, `plan:order-storage` warns about an order whose first key is `id` ascending: SQLite returns such a table in id order, so a test of that order passes with the sort removed.
 
-`seed` needs `planVersion` `7`, and a release that reads only versions 1 to 6 refuses it. `plan:revise` moves a plan to `7` when it adds one. A seeded model is not reached by the behaviour, so seeding a model verifies nothing about it. The tests scaffold inserts each seeded row through its model and signs in as the row the actor names ([Generating Code and Tests from a Plan](./implementation-plan-scaffolding.md)), so a behaviour whose setup the seed covers has a test that runs as written.
+`seed` needs `planVersion` `7`, and a release that reads only versions 1 to 6 refuses it. `plan:revise` moves a plan to `7` when it adds one. A seeded model is not reached by the behaviour, so seeding a model verifies nothing about it. The tests scaffold inserts each seeded row through its model signs in as the row the actor names, and requests the one seeded row of a model the route binds ([Generating Code and Tests from a Plan](./implementation-plan-scaffolding.md)). A behaviour whose setup the seed covers has a test that runs as written once its actor is a row or `guest` and the route's `bind` covers its path parameters.
 
 ## Questions
 

@@ -1598,8 +1598,10 @@ the other emitters.
   `auth:*` middleware on the route or its action, a policy, or a `forbidden`
   behaviour implies a signed-in actor, and `unauthenticated` never does; a
   guard under another middleware name gets no actor, and its test fails on the
-  401 or redirect until one is set up. A throw is a failed case, never a skipped one,
-  so `tests:fail` counts it; `test.todo` and `test.skip` would not.
+  401 or redirect until one is set up. (RFC 0048 §3 amends this: an actor that
+  is neither `guest` nor a seeded row is a `given()` call on every route, and a
+  path parameter may be read from a seeded row.) A throw is a failed case, never
+  a skipped one, so `tests:fail` counts it; `test.todo` and `test.skip` would not.
 - The expectations are written out where `TestApp` can assert them:
   `assertStatus`, `assertRedirect` (a path sharing the route's parameters
   reuses their values), `assertInertia` on the view's page with the receiver's
