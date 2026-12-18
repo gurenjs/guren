@@ -94,6 +94,9 @@ it, and do not edit the application back or the plan to make it pass.
   boots the app, so a `beforeEach` that creates or clears rows runs against a
   configured database; open it with `await ready()`, so a failed boot, not a
   database error, is what each test reports.
+  When a revision adds behaviours to a `tests` step written before, or routes
+  and fields to a screens `pages` step, `plan:next` names `plan:scaffold`
+  again: it writes only what is missing, beside what is there.
   The step verifies with `tests:fail`, so a test that already passes, or is skipped (`test.skip`,
   `test.todo`), fails the step. A behaviour `plan:next` lists as holding already
   (`"alreadyHolds": true` in the plan) guards what the app does today: write its

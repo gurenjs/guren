@@ -1392,6 +1392,23 @@ shipped, and where it stops.
   re-run of a scaffolded step is therefore refused on the targets it wrote, with
   the application unchanged; what is left for the step is `plan:verify`. It runs
   no codegen and no migration.
+- **Amended in implementation (a revision's additions):** a `tests` step and the
+  screens task's `pages` step take what a revision adds after a run wrote them,
+  since walking the screens and revising is the loop those steps exist for, and
+  writing the additions by hand cost the dogfood run of 2026-12-09 eight minutes.
+  The `tests` step writes each behaviour no test file carries, into the task's
+  file or the first free `<name>-<n>.test.ts` beside it, since `plan:verify`
+  selects by id and needs each behaviour in one file; it refuses only when every
+  id is carried. The `pages` step adds to the files it wrote what they lack,
+  placed by reading them (`plan/scaffold-additions.ts`): a route its routes file
+  registers by no name, before the first registered route the plan lists after
+  it; a validator its file does not export; a data type field; a fixture entry
+  per added route, and a seed only for a state key the fixture lacks. A file it
+  cannot read is left whole and its share listed as written by hand, and a run
+  with nothing to add is refused. `plan:next` names `plan:scaffold` for such a
+  step from `planScaffoldTargets()`'s element-level `missing`. The entity's
+  `scaffold` step keeps the refusal above: its files are the implementer's by
+  then, and a model or controller is not placed into by position.
 - It writes `db/schema.ts` first, since the model files import its exports. A
   write that fails after the first one names the files already on disk, since a
   re-run would refuse on them as if the step were done.

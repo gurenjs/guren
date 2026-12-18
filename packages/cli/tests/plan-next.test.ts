@@ -212,7 +212,7 @@ describe('plan:next', () => {
     expect(formatPlanNext(fresh, 'comments.plan.json')).toContain(`Write this step with \`bunx guren plan:scaffold comments.plan.json --step ${SCAFFOLD}\`, not by hand.`)
   })
 
-  test('should name a tests step whose ids a test file carries as one to verify, listing the ids none carries', async () => {
+  test('should name plan:scaffold for a tests step whose ids a test file carries in part, for the ids none carries', async () => {
     const approved = approvedAgainst(loadCommentsPlan())
     const { app, plan } = await createApp('tests-carried')
     await writeWorkspaceFiles(app, {
@@ -227,9 +227,11 @@ describe('plan:next', () => {
 
     expect(report.step!.id).toBe(TESTS)
     expect(report.step!.scaffold).toBeUndefined()
-    expect(report.step!.scaffolded).toEqual({ existing: ['tests/comments.test.ts'], missing: ['AC-comments-3', 'AC-comments-4'] })
-    expect(text).toContain('Scaffolded already: tests/comments.test.ts is on disk')
-    expect(text).toContain('Not there yet, to write by hand: AC-comments-3, AC-comments-4.')
+    const command = `bunx guren plan:scaffold ${plan} --step ${TESTS}`
+    expect(report.step!.scaffolded).toEqual({ existing: ['tests/comments.test.ts'], missing: ['AC-comments-3', 'AC-comments-4'], command })
+    expect(text).toContain('Scaffolded already: tests/comments.test.ts is on disk, and the plan adds what it does not hold: AC-comments-3, AC-comments-4.')
+    expect(text).toContain(`Run \`${command}\` first: it writes only those, beside what is there, and lists anything left to write by hand.`)
+    expect(text).not.toContain('Not there yet, to write by hand')
     expect(text).toContain('Behaviours its tests carry:')
     expect(text).not.toContain('test skeletons')
     expect(text).not.toContain('as test titles')

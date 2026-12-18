@@ -99,7 +99,8 @@ export interface PlanNextStep extends Pick<PlanDerivedStep, 'id' | 'kind' | 'ver
    * `plan:verify` is what it needs, and `missing` is written by hand. `earlier` is its record where
    * that names another plan hash: built under an earlier version of the plan. Leaves out `scaffold`.
    */
-  scaffolded?: PlanScaffoldTargets & { earlier?: { planHash: string; outcome: PlanStepRecord['outcome'] } }
+  /** `command` is set for a tests or screens pages step that plan:scaffold adds the `missing` targets to. */
+  scaffolded?: PlanScaffoldTargets & { command?: string; earlier?: { planHash: string; outcome: PlanStepRecord['outcome'] } }
   /** A scaffold step's: the command that writes it, the `generates` it writes, and those the `http` step writes by hand. A tests step's `writes` are its behaviours, one test skeleton each. */
   scaffold?: { command: string; writes: string[]; leaves: string[] }
   /**
@@ -279,11 +280,18 @@ async function scaffoldedAlready(
   plan: PlanDraft,
   next: { task: PlanDerivedTask; step: PlanDerivedStep },
   earlier: PlanStepRecord | undefined,
+  planArgument: string,
 ): Promise<PlanNextStep['scaffolded']> {
   if (!hasBaseline(plan)) return undefined
   const targets = await planScaffoldTargets(root, path, plan, next.task, next.step).catch(() => undefined)
   if (!targets || targets.existing.length === 0) return undefined
-  return { ...targets, ...(earlier ? { earlier: { planHash: earlier.planDigest, outcome: earlier.outcome } } : {}) }
+  // A tests or screens pages step is added to: plan:scaffold writes what a revision added beside what is there.
+  const adds = targets.missing.length > 0 && (next.step.kind === 'tests' || (next.step.kind === 'pages' && next.task.title.kind === 'screens'))
+  return {
+    ...targets,
+    ...(adds ? { command: planScaffoldCommandLine(planArgument, next.step.id) } : {}),
+    ...(earlier ? { earlier: { planHash: earlier.planDigest, outcome: earlier.outcome } } : {}),
+  }
 }
 
 /** The step hands a plan's commands to the implementing agent as written, so one the allowlist refuses stops the whole plan (§8). */
@@ -452,7 +460,7 @@ export async function planNextFile(planPath: string, options: PlanNextFileOption
   const drifted = record ? recordDrift(record, digest, hashes, log.waived) : []
   const earlier = record && record.planDigest !== digest ? record : undefined
   const verifiedAt = earlier?.outcome === 'verified' ? earlier.planDigest : undefined
-  const scaffolded = await scaffoldedAlready(root, path, plan, next, earlier)
+  const scaffolded = await scaffoldedAlready(root, path, plan, next, earlier, planPath)
   // Named only while there is something to mount: a slice an older CLI scaffolded has no routes file.
   const mount = mountOf(plan, derivation, task, step, planPath)
   const mountable = mount && (await pathExists(resolve(root, mount.file))) && !(await isRoutesFileMounted(root, mount.file)) ? { mount } : {}
@@ -847,14 +855,23 @@ export function formatPlanNext(report: PlanNextReport, planArgument: string): st
     if (step.drifted) {
       lines.push('', `Verified before; files it was verified at have changed since: ${step.drifted.join(', ')}.`, `Re-check it with \`${verify}\` rather than re-implementing it, fix only what that run reports, and commit once it is verified.`)
     } else if (step.scaffolded) {
-      const { existing, missing, earlier } = step.scaffolded
+      const { existing, missing, earlier, command } = step.scaffolded
       const built = earlier ? `Built under an earlier version of the plan (recorded ${earlier.outcome} against plan hash ${earlier.planHash.slice(0, 12)})` : 'Scaffolded already'
-      lines.push(
-        '',
-        `${built}: ${existing.join(', ')} ${existing.length === 1 ? 'is' : 'are'} on disk, and plan:scaffold writes nothing for a step any of whose targets exist.`,
-        ...(missing.length > 0 ? [`Not there yet, to write by hand: ${missing.join(', ')}.`] : []),
-        `Run \`${verify}\` rather than plan:scaffold: implement only what that run reports, and commit once it is verified.`,
-      )
+      if (command) {
+        lines.push(
+          '',
+          `${built}: ${existing.join(', ')} ${existing.length === 1 ? 'is on disk, and the plan adds what it does' : 'are on disk, and the plan adds what they do'} not hold: ${missing.join(', ')}.`,
+          `Run \`${command}\` first: it writes only those, beside what is there, and lists anything left to write by hand.`,
+          `Then run \`${verify}\`: implement only what that run reports, and commit once it is verified.`,
+        )
+      } else {
+        lines.push(
+          '',
+          `${built}: ${existing.join(', ')} ${existing.length === 1 ? 'is' : 'are'} on disk, and plan:scaffold writes nothing for a step any of whose targets exist.`,
+          ...(missing.length > 0 ? [`Not there yet, to write by hand: ${missing.join(', ')}.`] : []),
+          `Run \`${verify}\` rather than plan:scaffold: implement only what that run reports, and commit once it is verified.`,
+        )
+      }
     } else if (step.verifiedAt) {
       lines.push(
         '',
