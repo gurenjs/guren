@@ -1,5 +1,16 @@
 # @guren/cli
 
+## 2.47.0
+
+### Minor Changes
+
+- 11abd3a: The derived tasks of a plan now create a child model's table before the parent's actions need it. An added model that belongs to another added one and has no controller, page, command or behaviour of its own joins the parent's task, so the parent's `scaffold` and `data` steps create both tables; it used to be a task of its own that came after the parent's tests (RFC 0030 §5). `plan:scaffold` names the validator and routes files of such a step after the parent. A child with work of its own keeps its task, and the new advisory check `plan:expected-model-unwaited` names a behaviour that checks rows of a model a later task adds or alters.
+
+  Updating in the middle of a plan of this shape changes its remaining steps: the child's task is gone and its elements belong to the parent's steps. Where the parent's `data` step is verified already, its record still stands and `plan:next` goes on to the `http` step without the child's table. Run `plan:verify <plan> --step task/entity/<parent>/data` once after updating: it reads `incomplete`, and `plan:next` then returns the `data` step with the child's model to write by hand. Where the child's task was verified too, the same run lifts the child's elements, which read `drifted` until then.
+
+- 0cb8499: `plan:scaffold` now writes what a revision adds to a `tests` step or a screens `pages` step it wrote before, instead of refusing because the step's files exist (RFC 0030 §5). The `tests` step writes each behaviour no test file carries yet, into the task's file or the first free `<name>-2.test.ts` beside it. The `pages` step adds the missing routes, validators, data type fields and fixture entries to the files it wrote, placing a route before the first route the plan lists after it. It lists what it could not place, and the rows that need a value for an added field. A data type file `make:feature --prototype` wrote now gets the planned fields it lacks too. `plan:next` names `plan:scaffold` for such a step with what is missing, and a run with nothing left to write is still refused.
+- 3fe7104: `plan:scaffold` on a tests step now writes a request's path parameter from a seeded row (`/posts/${post.id}`) where the route's `bind` names the row's model for that parameter alone and the behaviour seeds exactly one row of it, other than the one it signs in as. It stays a `given()` call in every other case, a route with no `bind` and MySQL included. An actor that is neither `guest` nor a seeded row is now a `given()` call on every route: on one that needs no user, where the test silently requested as a guest, the call asks for a signed-in `user`, and takes `undefined` for a role by another name that is signed out. `plan:may-pass-now` and the scaffold's report still list such a behaviour, and now also list one whose seed fills its whole request on a route that answers already (RFC 0048).
+
 ## 2.46.1
 
 ### Patch Changes
