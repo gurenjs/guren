@@ -61,7 +61,7 @@ ${fields.join('\n')}
 export { prototypeTypesSpecifier }
 
 /** The `state()` key a data type's rows live under. */
-function stateKey(type: PlanScreensDataType): string {
+export function stateKey(type: PlanScreensDataType): string {
   const plural = collectionName(type.model.name)
   return plural.charAt(0).toLowerCase() + plural.slice(1)
 }
@@ -314,7 +314,11 @@ function objectOf(object: ObjectExpression): FixtureObject {
  * The seed of each data type and an entry per route the screens scaffold registers, spliced in at the start of
  * `state`'s object and `routes`, as the `add prototype` template lays them out, with their imports. `manifest` is the application's named routes, read beside the plan's own.
  */
-export function composeScreensFixture(plan: PlanDraft, writes: PlanScreensWrites, fixture: string, manifest: readonly ManifestRoute[]): ScreensFixtureEdit {
+/**
+ * `keepState` is a revision's run over a step scaffolded before: a data type whose state key the fixture holds is
+ * left as it is (its rows are the author's by now) rather than refused, and only the missing seeds are written.
+ */
+export function composeScreensFixture(plan: PlanDraft, writes: PlanScreensWrites, fixture: string, manifest: readonly ManifestRoute[], options: { keepState?: boolean } = {}): ScreensFixtureEdit {
   const refusals: string[] = []
   const unwritten: PlanScaffoldUnwritten[] = []
   const objects = fixtureObjects(fixture)
@@ -331,8 +335,11 @@ export function composeScreensFixture(plan: PlanDraft, writes: PlanScreensWrites
     ...manifest,
   ]
 
-  for (const type of writes.dataTypes) {
-    if (objects.state.keys.has(stateKey(type))) refusals.push(`The fixture's state already holds ${stateKey(type)}.`)
+  const seeded = writes.dataTypes.filter((type) => !objects.state.keys.has(stateKey(type)))
+  if (!options.keepState) {
+    for (const type of writes.dataTypes) {
+      if (objects.state.keys.has(stateKey(type))) refusals.push(`The fixture's state already holds ${stateKey(type)}.`)
+    }
   }
   const entries: string[] = []
   let usesPages = false
@@ -351,18 +358,23 @@ export function composeScreensFixture(plan: PlanDraft, writes: PlanScreensWrites
   }
   if (refusals.length > 0) return { refusals, unwritten, usesUnwritten }
 
-  const seeds = writes.dataTypes.map((type) => seedOf(type, unwritten))
+  const seeds = seeded.map((type) => seedOf(type, unwritten))
   let content = fixture
   // The later offset is spliced first, so the earlier one stays where it was read.
   const splices = [{ at: objects.routes.open, text: entries }, { at: objects.state.open, text: seeds }].filter((splice) => splice.text.length > 0).sort((a, b) => b.at - a.at)
   for (const { at, text } of splices) content = `${content.slice(0, at)}\n${text.join('\n')}${content.slice(at)}`
   const imports = [
-    ...writes.dataTypes.map((type) => `import type { ${screensDataTypeName(type)} } from '${prototypeTypesSpecifier(type.model.name)}'`),
+    ...seeded.map((type) => `import type { ${screensDataTypeName(type)} } from '${prototypeTypesSpecifier(type.model.name)}'`),
     ...(usesPages ? ["import { pages } from '@/.guren/pages.gen'"] : []),
     ...(usesUnwritten ? ["import { unwritten } from './unwritten'"] : []),
   ]
   for (const statement of imports) content = insertImport(content, statement) ?? content
   return { content, refusals, unwritten, usesUnwritten }
+}
+
+/** The keys the fixture's `state()` object holds, or none when the fixture does not read as `composeScreensFixture()` reads it. */
+export function fixtureStateKeys(fixture: string): Set<string> {
+  return new Set(fixtureObjects(fixture)?.state.keys ?? [])
 }
 
 /** The named routes `.guren/routes.gen.ts` lists, one per manifest line codegen writes. */

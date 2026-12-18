@@ -191,6 +191,7 @@ describe('the tests skeleton of rows seeded with fixed unique values', () => {
       plan: { file: 'comments.plan.json', title: 'Comments', hash: 'abc' },
       step: 'task/entity/model.comment/tests',
       kind: 'tests',
+      carried: [],
       created: ['tests/plans/comments/comments.test.ts'],
       emitted: ['AC-comments-1'],
       unwritten: [],

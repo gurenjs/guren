@@ -141,7 +141,12 @@ function taskFileName(task: PlanDerivedTask): string {
 
 /** One file per plan and task, so a second plan on the same entity writes a file of its own. */
 export function planTestsFilePath(slug: string, task: PlanDerivedTask): string {
-  return `tests/plans/${fileSegment(slug)}/${taskFileName(task)}.test.ts`
+  return planTestsFilePathNumbered(slug, task, 1)
+}
+
+/** The `n`th file of a task's tests: the first is {@link planTestsFilePath}, a revision's additions go to `-2`, `-3` and on. */
+export function planTestsFilePathNumbered(slug: string, task: PlanDerivedTask, n: number): string {
+  return `tests/plans/${fileSegment(slug)}/${taskFileName(task)}${n > 1 ? `-${n}` : ''}.test.ts`
 }
 
 /**
@@ -900,10 +905,10 @@ export function emitPlanTests(
   derivation: PlanTaskDerivation,
   task: PlanDerivedTask,
   step: PlanDerivedStep,
-  context: { slug: string; planFile: string },
+  context: { slug: string; planFile: string; path?: string },
   app: PlanTestsApp,
 ): PlanTestsOutput {
-  const path = planTestsFilePath(context.slug, task)
+  const path = context.path ?? planTestsFilePath(context.slug, task)
   const { emitter, wanted, behaviours, tests } = writeTests(plan, derivation, task, step, path, app)
   const contents = emitter.source(context.planFile, step.id, describeTask(plan, task), tests)
   // A body, a database value, an error key or a page name is written as the plan spells it, and plan:verify would select the file by an id in it.

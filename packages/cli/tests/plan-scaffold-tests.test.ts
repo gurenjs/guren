@@ -592,14 +592,10 @@ describe('plan:scaffold on a tests step', () => {
       return message
     }
 
-    test('should refuse a re-run, whose file exists', async () => {
-      const message = await refusedWithNothingWritten('rerun', async ({ dir }) => writeWorkspaceFiles(dir, { [TEST_FILE]: '// written before\n' }))
-      expect(message).toContain(`${TEST_FILE} already exists.`)
-    })
-
-    test('should refuse a behaviour another test file already carries, which plan:verify would find twice', async () => {
-      const message = await refusedWithNothingWritten('carried', async ({ dir }) => writeWorkspaceFiles(dir, { 'tests/comments.test.ts': "test('[AC-comments-2] by hand', () => {})\n" }))
-      expect(message).toContain('[AC-comments-2] is already carried by tests/comments.test.ts; plan:verify needs each behaviour in one test file.')
+    test('should refuse a re-run, every behaviour of which a test file carries', async () => {
+      const carried = IDS.map((id) => `test('[${id}] written before', () => {})\n`).join('')
+      const message = await refusedWithNothingWritten('rerun', async ({ dir }) => writeWorkspaceFiles(dir, { [TEST_FILE]: carried }))
+      expect(message).toContain(`Every behaviour of ${TESTS} is carried by a test file already: ${TEST_FILE}.`)
     })
 
     test('should refuse an entry with no default export to boot', async () => {
@@ -612,6 +608,35 @@ describe('plan:scaffold on a tests step', () => {
       expect(unmarked).toContain(`${TESTS} is not the step plan:next marked (it marked ${SCAFFOLD}).`)
       const draft = await refusedWithNothingWritten('draft', async () => {}, { document: guestIndexPlan() })
       expect(draft).toContain('is a draft: plan:scaffold writes code from an approved plan only.')
+    })
+  })
+
+  describe('a step scaffolded before (a revision added behaviours to it)', () => {
+    test('should write only the behaviours no test file carries, beside the file that carries the rest', async () => {
+      const app = await createApp('added', { link: false })
+      const carried = "test('[AC-comments-1] written before', () => {})\ntest('[AC-comments-2] written before', () => {})\n"
+      await writeWorkspaceFiles(app.dir, { [TEST_FILE]: carried })
+      await mark(app.dir, TESTS)
+
+      const report = await planScaffoldFile(app.plan, { appRoot: app.dir, step: TESTS })
+
+      const added = TEST_FILE.replace(/\.test\.ts$/u, '-2.test.ts')
+      expect(report.created).toEqual([added])
+      expect(report.emitted).toEqual(IDS.slice(2))
+      expect(report.kind === 'tests' && report.carried).toEqual(['AC-comments-1', 'AC-comments-2'])
+      expect(await readFile(join(app.dir, TEST_FILE), 'utf8')).toBe(carried)
+      expect(await readFile(join(app.dir, added), 'utf8')).not.toContain('[AC-comments-1]')
+      expect(formatPlanScaffold(report, PLAN_FILE)).toContain('Already carried by a test file and left as they are: [AC-comments-1], [AC-comments-2]')
+    })
+
+    test('should write the task\u2019s own file when only another test file carries one of its behaviours', async () => {
+      const app = await createApp('carried', { link: false, files: { 'tests/comments.test.ts': "test('[AC-comments-2] by hand', () => {})\n" } })
+      await mark(app.dir, TESTS)
+
+      const report = await planScaffoldFile(app.plan, { appRoot: app.dir, step: TESTS })
+
+      expect(report.created).toEqual([TEST_FILE])
+      expect(report.emitted).toEqual(IDS.filter((id) => id !== 'AC-comments-2'))
     })
   })
 
@@ -631,7 +656,7 @@ describe('plan:scaffold on a tests step', () => {
 
   test('should report what it wrote, what is left, and the verify run next', async () => {
     const { report } = await scaffolded('report', { link: false })
-    expect(Object.keys(report).sort()).toEqual(['created', 'emitted', 'fixedUnique', 'kind', 'mayPassNow', 'plan', 'reportVersion', 'step', 'unwritten'])
+    expect(Object.keys(report).sort()).toEqual(['carried', 'created', 'emitted', 'fixedUnique', 'kind', 'mayPassNow', 'plan', 'reportVersion', 'step', 'unwritten'])
     const text = formatPlanScaffold(report, PLAN_FILE)
     expect(text).toContain(`Created:\n  ${TEST_FILE}`)
     expect(text).toContain(`One test per behaviour: ${IDS.map((id) => `[${id}]`).join(', ')}`)

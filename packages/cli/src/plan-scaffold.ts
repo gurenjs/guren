@@ -64,12 +64,14 @@ import {
   TWIN_EXTENSIONS,
 } from './plan/scaffold'
 import { scaffoldRoutesFile } from './plan/scaffold-controller'
-import { emitPlanTests, planTestsFilePath, uniqueLabel, type PlanTestsOutput } from './plan/scaffold-tests'
+import { validatorFilePath } from './plan/scaffold-http'
+import { emitPlanTests, planTestsFilePath, planTestsFilePathNumbered, uniqueLabel, type PlanTestsOutput } from './plan/scaffold-tests'
 import type { Plan, PlanDraft, PlanEnv, PlanProvider } from './plan/schema'
 import { readModelCreateOptions } from './plan/model-create-options'
 import { seedModelFacts } from './plan/seed-attributes'
 import { planSlug, readPlanState } from './plan/state'
-import { composeScreensFixture, PROTOTYPE_UNWRITTEN_FILE, PROTOTYPE_UNWRITTEN_SOURCE, readRouteManifest, screensDataTypeFile, screensDataTypeName } from './plan/screens-fixture'
+import { composeScreensFixture, fixtureStateKeys, PROTOTYPE_UNWRITTEN_FILE, PROTOTYPE_UNWRITTEN_SOURCE, readRouteManifest, screensDataTypeFile, screensDataTypeName, stateKey } from './plan/screens-fixture'
+import { mergeExportsSource, mergeRoutesSource, mergeTypeMembers, registeredRouteNames, typeMembers } from './plan/scaffold-additions'
 import { derivePlanTasks, findPlanStep, listPlanSteps, planLaterRelationships, planScreensWrites, type PlanDerivedStep, type PlanDerivedTask, type PlanTaskDerivation } from './plan/tasks'
 import { isUnreadable } from './plan/unreadable'
 import { composeAppProviderRegistration, resolveAppEntry } from './provider-registrar'
@@ -78,6 +80,7 @@ import { isRoutesFileMounted } from './routes-check'
 import { CONSOLE_ENTRY } from './console-commands'
 import { appendEnvEntries } from './plugin-manifest'
 import { PROTOTYPE_FIXTURE_FILE, PROTOTYPE_OPTION_PATTERN } from './prototype-check'
+import { quoteString } from './schema-columns'
 import { parseSchemaTables, schemaPathFor } from './schema-parser'
 import { importSpecifier, isBindingName, pathExists, writeScaffoldFiles } from './utils'
 
@@ -94,6 +97,8 @@ interface PlanScaffoldReportBase extends Pick<PlanScaffoldOutput, 'emitted' | 'u
 /** A tests step writes one test file and nothing else: `emitted` holds its behaviours, `unwritten` the expectations left to write. */
 export interface PlanScaffoldTestsReport extends PlanScaffoldReportBase, Pick<PlanTestsOutput, 'mayPassNow' | 'fixedUnique'> {
   kind: 'tests'
+  /** The step's behaviours a test file carried already, left as they are: a revision's additions are written beside them. */
+  carried: string[]
 }
 
 export interface PlanScaffoldStepReport extends PlanScaffoldReportBase, Pick<PlanScaffoldOutput, 'left'> {
@@ -121,6 +126,8 @@ export interface PlanScaffoldScreensReport extends PlanScaffoldReportBase {
   fixture: string | null
   /** Data type files already on disk exporting the type, left as they are. */
   kept: string[]
+  /** Files a run wrote before that this one added routes, validators or data type fields to. */
+  edited: string[]
 }
 
 export type PlanScaffoldReport = PlanScaffoldStepReport | PlanScaffoldTestsReport | PlanScaffoldScreensReport
@@ -256,7 +263,8 @@ export async function planScaffoldTargets(root: string, path: string, plan: Plan
     const writes = planScreensWrites(plan, derivePlanTasks(plan))
     const files = writes ? planScreensFilePaths(writes) : []
     const existing = await filesOnDisk(root, files)
-    return { existing, missing: files.filter((file) => !existing.includes(file)) }
+    if (!writes || existing.length === 0) return { existing, missing: files.filter((file) => !existing.includes(file)) }
+    return { existing, missing: await screensMissing(root, writes) }
   }
   if (step.kind !== 'tests') return { existing: [], missing: [] }
   const carried = await carriedAcceptanceIds(root, step)
@@ -377,9 +385,10 @@ export async function planScaffoldFile(planPath: string, options: PlanScaffoldFi
 }
 
 /**
- * A `tests` step: one file of `TestApp` tests, a behaviour each. Refused before the write when the
- * file exists, when another test file already carries one of the step's ids (plan:verify would find
- * the behaviour in two files), or when no app entry default-exports the application.
+ * A `tests` step: one file of `TestApp` tests, a behaviour each, for the ids no test file carries yet (a revision may
+ * add behaviours to a step scaffolded before), since plan:verify needs each behaviour in one file. Written to the
+ * task's file, or once that exists to the first free `<task>-<n>.test.ts`. Refused before the write when every id
+ * is carried, or when no app entry default-exports the application.
  */
 async function planScaffoldTests(
   approved: { root: string; path: string; plan: Plan; hash: string },
@@ -387,8 +396,15 @@ async function planScaffoldTests(
   found: NonNullable<ReturnType<typeof findPlanStep>>,
 ): Promise<PlanScaffoldTestsReport> {
   const { root, path, plan, hash } = approved
-  const { task, step } = found
+  const { task } = found
   const refusals: string[] = []
+  const slug = planSlug(path)
+  const carried = await carriedAcceptanceIds(root, found.step)
+  const step = { ...found.step, acceptanceIds: found.step.acceptanceIds.filter((id) => !carried.has(id)) }
+  if (step.acceptanceIds.length === 0) {
+    refuseStep(step.id, [`Every behaviour of ${step.id} is carried by a test file already: ${[...new Set([...carried.values()].flat())].join(', ')}.`], 'Write its tests there and run guren plan:verify for it.')
+  }
+  const file = await freeTestsFile(root, slug, task)
   const entry = await resolveAppEntry(root)
   if (entry === null) refusals.push('The tests boot the application its entry exports, and this application has neither src/app.ts nor app.ts.')
   else {
@@ -401,7 +417,7 @@ async function planScaffoldTests(
   const runsCommand = plan.tasks.some((intent) => intent.acceptance.some((behaviour) => behaviour.command !== undefined && step.acceptanceIds.includes(behaviour.id)))
   const consoleEntry = runsCommand ? await consoleKernelEntry(root) : undefined
   const seeds = plan.tasks.some((intent) => intent.acceptance.some((behaviour) => behaviour.seed !== undefined && step.acceptanceIds.includes(behaviour.id)))
-  const output = emitPlanTests(plan, derivation, task, step, { slug: planSlug(path), planFile: basename(path) }, {
+  const output = emitPlanTests(plan, derivation, task, step, { slug, planFile: basename(path), path: file }, {
     entry: entry ?? 'src/app.ts',
     modelFiles: await rootModelFiles(root, new ParseCache()),
     sideEffectFiles: await rootSideEffectFiles(root),
@@ -409,9 +425,6 @@ async function planScaffoldTests(
     ...(seeds ? { seedModels: seedModelFacts(plan, await readPlanTables(root), await readModelCreateOptions(root, new ParseCache())) } : {}),
   })
   refusals.push(...output.refusals)
-  if (await pathExists(resolve(root, output.file.path))) refusals.push(`${output.file.path} already exists.`)
-  const carried = await carriedAcceptanceIds(root, step)
-  for (const [id, files] of carried) refusals.push(`[${id}] is already carried by ${files.join(', ')}; plan:verify needs each behaviour in one test file.`)
   refuseStep(step.id, refusals, 'If this step was scaffolded before, write its tests there and run guren plan:verify for it.')
 
   const created = (await writeScaffoldFiles([{ path: output.file.path, contents: output.file.contents }], { cwd: root })).map((file) => toPosixRelative(root, file))
@@ -425,60 +438,112 @@ async function planScaffoldTests(
     unwritten: output.unwritten,
     mayPassNow: output.mayPassNow,
     fixedUnique: output.fixedUnique,
+    carried: [...carried.keys()],
+  }
+}
+
+/** The task's test file, else the first `<task>-<n>.test.ts` from 2 that nothing holds yet. */
+async function freeTestsFile(root: string, slug: string, task: PlanDerivedTask): Promise<string> {
+  for (let n = 1; ; n += 1) {
+    const file = planTestsFilePathNumbered(slug, task, n)
+    if (!(await pathExists(resolve(root, file)))) return file
   }
 }
 
 /**
  * The screens task's `pages` step: what `emitScreensScaffold()` composes, refused before any write without the
  * prototype setup the fixture handler needs, then the validator files, the routes files, and the entry registrar
- * calling each routes file first, written atomically last.
+ * calling each routes file first, written atomically last. Over files a run wrote before (a revision added to the
+ * step), only what they lack is written: each route its routes file registers no route of that name for, each
+ * validator its file does not export, each data type field, placed by reading the file, and the fixture entries.
  */
 async function planScaffoldScreens(approved: { root: string; path: string; plan: Plan; hash: string }, derivation: PlanTaskDerivation): Promise<PlanScaffoldScreensReport> {
   const { root, path, plan, hash } = approved
-  const writes = planScreensWrites(plan, derivation)
-  if (!writes) refuse(['The plan has no screens task.'])
-  const { step } = writes
+  const planned = planScreensWrites(plan, derivation)
+  if (!planned) refuse(['The plan has no screens task.'])
+  const { step } = planned
   const refusals: string[] = []
   const cache = new ParseCache()
   const validators = await rootValidatorExports(root, cache)
   if ('unreadable' in validators) refuse([`plan:scaffold cannot tell which schemas the validator files already export: ${validators.unreadable}.`])
+  const additions = await screensAdditions(root, planned, validators.files)
+  const writes = additions.writes
   const output = emitScreensScaffold(plan, writes, {
     validators: Object.keys(validators.files),
     validatorFiles: validators.files,
     modelFiles: await rootModelFiles(root, cache),
     docs: await existingEntityDocs(root, plan),
   })
-  // A data type file already there (make:feature --prototype writes the same one) is kept when it exports the type.
-  const dataTypes = new Map(writes.dataTypes.map((type) => [screensDataTypeFile(type).path, screensDataTypeName(type)]))
+  const unwritten = [...output.unwritten]
+  const left = [...output.left]
+  const fixture = await readIfExists(root, PROTOTYPE_FIXTURE_FILE)
+  const fixtureState = fixture === null ? new Set<string>() : fixtureStateKeys(fixture)
+  // A data type file already there (make:feature --prototype writes the same one) is kept when it exports the type, and given the fields it lacks.
+  const dataTypes = new Map(writes.dataTypes.map((type) => [screensDataTypeFile(type).path, type]))
   const kept: string[] = []
-  for (const file of await filesOnDisk(root, output.files.map((candidate) => candidate.path))) {
-    const name = dataTypes.get(file)
-    const text = name === undefined ? null : await readIfExists(root, file)
-    if (name !== undefined && text !== null && new RegExp(`export (?:interface|type) ${name}\\b`, 'u').test(text)) kept.push(file)
-    else refusals.push(name === undefined ? `${file} already exists.` : `${file} already exists without exporting ${name}.`)
+  const edits: Array<{ path: string; contents: string }> = []
+  const unmerged = new Set<string>()
+  const present = new Set<string>()
+  for (const file of output.files) {
+    const existing = await readIfExists(root, file.path)
+    if (existing === null) continue
+    present.add(file.path)
+    const type = dataTypes.get(file.path)
+    if (type !== undefined) {
+      const name = screensDataTypeName(type)
+      if (!new RegExp(`export (?:interface|type) ${name}\\b`, 'u').test(existing)) {
+        refusals.push(`${file.path} already exists without exporting ${name}.`)
+        continue
+      }
+      const merged = mergeTypeMembers(existing, file.contents, file.path, name)
+      if ('reason' in merged) unwritten.push({ element: type.resource.id, detail: `type ${name}`, reason: `${merged.reason}, so its fields are left to write by hand` })
+      if (!('content' in merged) || !merged.added || merged.added.length === 0) {
+        kept.push(file.path)
+        continue
+      }
+      edits.push({ path: file.path, contents: merged.content })
+      if (fixtureState.has(stateKey(type))) {
+        unwritten.push({ element: type.resource.id, detail: `seed ${stateKey(type)}`, reason: `the rows were written before ${merged.added.join(', ')} joined ${name}: give a value to each seed row and to each row a fixture entry adds` })
+      }
+      continue
+    }
+    const files = writes.files.find((candidate) => scaffoldRoutesFile(candidate.model).path === file.path)
+    const merged = files
+      ? mergeRoutesSource(existing, file.contents, file.path, scaffoldRoutesFile(files.model).registrar, additions.order.get(file.path) ?? [])
+      : mergeExportsSource(existing, file.contents, file.path)
+    if ('content' in merged) {
+      edits.push({ path: file.path, contents: merged.content })
+      continue
+    }
+    for (const id of file.elements) {
+      unmerged.add(id)
+      left.push({ id, section: files ? 'routes' : 'validators', reason: `${merged.reason}, so plan:scaffold leaves it to write by hand` })
+    }
   }
   refusals.push(...output.refusals)
-  const toWrite = output.files.filter((file) => !kept.includes(file.path))
+  const toWrite = output.files.filter((file) => !present.has(file.path))
+  // A route left unwritten gets no fixture entry, which would answer a route nothing registers.
+  const fixtureWrites = { ...writes, files: writes.files.map((files) => ({ ...files, routes: files.routes.filter((route) => !unmerged.has(route.id)) })) }
 
   let entry: string | null = null
   let entryContent: string | undefined
-  const fixture = await readIfExists(root, PROTOTYPE_FIXTURE_FILE)
   let fixtureContent: string | undefined
-  const unwritten = [...output.unwritten]
   let helper = false
-  if (fixture !== null && (output.mounts.length > 0 || writes.dataTypes.length > 0)) {
+  if (fixture !== null && (fixtureWrites.files.some((files) => files.routes.length > 0) || writes.dataTypes.length > 0)) {
     const manifest = readRouteManifest((await readIfExists(root, '.guren/routes.gen.ts')) ?? '')
-    const edit = composeScreensFixture(plan, writes, fixture, manifest)
+    const edit = composeScreensFixture(plan, fixtureWrites, fixture, manifest, { keepState: additions.previous.length > 0 })
     refusals.push(...edit.refusals.map((refusal) => `${PROTOTYPE_FIXTURE_FILE}: ${refusal}`))
     unwritten.push(...edit.unwritten)
-    fixtureContent = edit.content
+    if (edit.content !== fixture) fixtureContent = edit.content
     if (edit.usesUnwritten) {
       const existing = await readIfExists(root, PROTOTYPE_UNWRITTEN_FILE)
       if (existing === null) helper = true
       else if (!/export function unwritten\(/u.test(existing)) refusals.push(`${PROTOTYPE_UNWRITTEN_FILE} exists without the unwritten() the fixture entries call.`)
     }
   }
-  if (output.mounts.length > 0) {
+  // A routes file a run wrote before was mounted by it; only a file this run creates is mounted.
+  const mounts = output.mounts.filter((mount) => toWrite.some((file) => file.path === mount.path))
+  if (mounts.length > 0) {
     if (fixture === null) refusals.push(`The routes answer from the fixture module ${PROTOTYPE_FIXTURE_FILE}, which this application does not have. Run bunx guren add prototype first.`)
     const appEntry = await resolveAppEntry(root)
     const app = appEntry === null ? null : await readIfExists(root, appEntry)
@@ -489,7 +554,7 @@ async function planScaffoldScreens(approved: { root: string; path: string; plan:
       entryContent = await readFile(resolve(root, entry), 'utf8')
       const entryAst = parseSourceFile(entryContent, entry)
       // Each call is composed in first, so the last composed runs first: in reverse, the entry calls them in plan order.
-      for (const mount of [...output.mounts].reverse()) {
+      for (const mount of [...mounts].reverse()) {
         if (entryAst && topLevelBindings(entryAst).has(mount.registrar)) {
           refusals.push(`${entry} already declares or imports ${mount.registrar}, so the call plan:scaffold adds would not reach ${mount.path}.`)
           continue
@@ -500,32 +565,41 @@ async function planScaffoldScreens(approved: { root: string; path: string; plan:
       }
     }
   }
+  if (refusals.length === 0 && toWrite.length === 0 && edits.length === 0 && fixtureContent === undefined && entryContent === undefined) {
+    refusals.push('Every route, validator, data type field and fixture entry it writes is on disk already.')
+  }
   refuseStep(step.id, refusals, 'If this step was scaffolded before, it has nothing left to write: run guren plan:verify for it.')
 
   const written: string[] = []
+  const edited: string[] = []
   let writing: string | undefined
   try {
     for (const file of [...toWrite, ...(helper ? [{ path: PROTOTYPE_UNWRITTEN_FILE, contents: PROTOTYPE_UNWRITTEN_SOURCE }] : [])]) {
       writing = file.path
       for (const created of await writeScaffoldFiles([{ path: file.path, contents: file.contents }], { cwd: root })) written.push(toPosixRelative(root, created))
     }
+    for (const edit of edits) {
+      writing = edit.path
+      await writeFileAtomic(resolve(root, edit.path), edit.contents)
+      edited.push(edit.path)
+    }
     if (fixtureContent !== undefined) {
       writing = PROTOTYPE_FIXTURE_FILE
       await writeFileAtomic(resolve(root, PROTOTYPE_FIXTURE_FILE), fixtureContent)
-      written.push(PROTOTYPE_FIXTURE_FILE)
+      edited.push(PROTOTYPE_FIXTURE_FILE)
     }
     if (entry !== null && entryContent !== undefined) {
       writing = entry
       await writeFileAtomic(resolve(root, entry), entryContent)
     }
   } catch (error) {
-    if (written.length === 0) throw error
+    if (written.length === 0 && edited.length === 0) throw error
     const failing = writing === entry ? ` ${entry} was left unchanged, so the routes files are not mounted.`
       : writing === PROTOTYPE_FIXTURE_FILE ? ` ${PROTOTYPE_FIXTURE_FILE} was left unchanged, and ${entry ?? 'the entry'} too.`
-        : writing && !written.includes(writing) ? ` ${writing} failed and may exist, part written.` : ''
+        : writing && !written.includes(writing) && !edited.includes(writing) ? ` ${writing} failed and may exist, part written.` : ''
     throw new CliError(
       `plan:scaffold stopped part way through ${step.id}: ${error instanceof Error ? error.message : String(error)}\n`
-        + `Already written: ${written.join(', ')}.${failing} The step is half scaffolded, and running plan:scaffold again refuses on these files.\n`
+        + `Already written: ${[...written, ...edited].join(', ')}.${failing} The step is half scaffolded, and running plan:scaffold again refuses on these files.\n`
         + 'Fix the cause, restore them (git checkout / git clean on those paths), and run plan:scaffold again.',
     )
   }
@@ -535,15 +609,62 @@ async function planScaffoldScreens(approved: { root: string; path: string; plan:
     plan: { file: basename(path), title: plan.title, hash },
     step: step.id,
     kind: 'screens',
-    // The fixture is edited, not created; `fixture` names it.
-    created: written.filter((file) => file !== PROTOTYPE_FIXTURE_FILE),
-    emitted: output.emitted,
-    left: output.left,
+    created: written,
+    edited: edited.filter((file) => file !== PROTOTYPE_FIXTURE_FILE),
+    emitted: output.emitted.filter((id) => !unmerged.has(id)),
+    left,
     unwritten,
-    mounted: { entry, registrars: output.mounts.map((mount) => mount.registrar) },
+    mounted: { entry, registrars: mounts.map((mount) => mount.registrar) },
     fixture: fixtureContent === undefined ? null : PROTOTYPE_FIXTURE_FILE,
     kept,
   }
+}
+
+/**
+ * What a screens pages step a run scaffolded before still lacks, as plan:scaffold would write it: the routes and
+ * validators its files do not hold, each data type field its type does not declare, and each file not there yet.
+ */
+async function screensMissing(root: string, planned: NonNullable<ReturnType<typeof planScreensWrites>>): Promise<string[]> {
+  const validators = await rootValidatorExports(root, new ParseCache())
+  if ('unreadable' in validators) return []
+  const { writes } = await screensAdditions(root, planned, validators.files)
+  const missing = writes.files.flatMap((files) => [...files.routes.map((route) => route.id), ...files.validators.map((validator) => validator.id)])
+  for (const type of writes.dataTypes) {
+    const file = screensDataTypeFile(type)
+    const source = await readIfExists(root, file.path)
+    const name = screensDataTypeName(type)
+    const declared = source === null ? undefined : typeMembers(source, file.path, name)
+    if (source === null) missing.push(file.path)
+    else if (declared) missing.push(...type.resource.fields.filter((field) => !declared.has(field.name)).map((field) => `${name}.${field.name}`))
+  }
+  return missing
+}
+
+/**
+ * The screens writes less what the files a run wrote before hold: a route its routes file registers by name, a
+ * validator its own file exports. `previous` names those files, and `order` the routes of each in plan order,
+ * which places an added route before the first one the plan lists after it.
+ */
+async function screensAdditions(root: string, planned: NonNullable<ReturnType<typeof planScreensWrites>>, validatorFiles: Record<string, string>): Promise<{ writes: NonNullable<ReturnType<typeof planScreensWrites>>; previous: string[]; order: Map<string, string[]> }> {
+  const previous = await filesOnDisk(root, planScreensFilePaths(planned))
+  const order = new Map<string, string[]>()
+  const left = [...planned.left]
+  const files = await Promise.all(planned.files.map(async (files) => {
+    const routesPath = scaffoldRoutesFile(files.model).path
+    order.set(routesPath, files.routes.flatMap((route) => (route.name ? [route.name] : [])))
+    let routes = files.routes
+    const source = await readIfExists(root, routesPath)
+    if (source !== null) {
+      const names = registeredRouteNames(source, routesPath)
+      if (names === undefined) {
+        left.push(...routes.map((route) => ({ id: route.id, section: 'routes' as const, reason: `${routesPath} does not parse, so plan:scaffold cannot tell whether it registers the route` })))
+        routes = []
+      } else routes = routes.filter((route) => !(route.name ? names.has(route.name) : source.includes(quoteString(route.path))))
+    }
+    const own = validatorFilePath(files.model)
+    return { ...files, routes, validators: files.validators.filter((validator) => validatorFiles[validator.name] !== own) }
+  }))
+  return { writes: { ...planned, files, left }, previous, order }
 }
 
 /**
@@ -591,9 +712,10 @@ export async function planScreensPromotion(root: string, plan: PlanDraft, deriva
 function formatPlanScreensScaffold(report: PlanScaffoldScreensReport, planArgument: string): string {
   const lines = [`${report.plan.title} (${report.plan.file}): scaffolded ${report.step}`, '']
   if (report.created.length > 0) lines.push('Created:', ...report.created.map((file) => `  ${file}`))
+  if (report.edited.length > 0) lines.push('Added to, after what a run wrote before:', ...report.edited.map((file) => `  ${file}`))
   if (report.kept.length > 0) lines.push('Kept, since it already exports its data type:', ...report.kept.map((file) => `  ${file}`))
   if (report.mounted.entry !== null) lines.push(`${report.mounted.entry} now calls ${report.mounted.registrars.map((name) => `${name}()`).join(', ')} first, so the routes answer from their fixtures.`)
-  if (report.fixture !== null) lines.push(`${report.fixture} now seeds the page data types and answers each route registered here.`)
+  if (report.fixture !== null) lines.push(`${report.fixture} now answers each route registered here, and seeds each page data type its state lacked.`)
   if (report.emitted.length > 0) lines.push('', `Elements written: ${report.emitted.join(', ')}`)
   if (report.left.length > 0) {
     lines.push('', 'Not written by plan:scaffold, to write in this step by hand:')
@@ -707,6 +829,7 @@ async function registerProviders(root: string, providers: readonly string[]): Pr
 function formatPlanTestsScaffold(report: PlanScaffoldTestsReport, planArgument: string): string {
   const lines = [`${report.plan.title} (${report.plan.file}): scaffolded ${report.step}`, '', 'Created:', ...report.created.map((file) => `  ${file}`)]
   lines.push('', `One test per behaviour: ${report.emitted.map((id) => `[${id}]`).join(', ')}`)
+  if (report.carried.length > 0) lines.push(`Already carried by a test file and left as they are: ${report.carried.map((id) => `[${id}]`).join(', ')}`)
   lines.push(
     'Each test fails at given() until the setup it names is written: the records, the actor, each path parameter no seeded row gives.',
     'Replace every given() call; keep each title’s id and the request, which is how plan:verify finds the behaviour and its route.',
