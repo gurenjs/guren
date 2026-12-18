@@ -161,6 +161,8 @@ import { collect } from '@guren/core'
 const data = collect(users, UserResource)
 ```
 
+Both are typed by what `toJSON()` returns: for a `Resource<User, UserData>`, an array of `UserData`, which a page prop of that type takes as it is.
+
 ## Pagination
 
 Guren provides two pagination strategies.

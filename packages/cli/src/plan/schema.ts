@@ -588,6 +588,11 @@ export function planDraftJsonSchema(): Record<string, unknown> {
   return z.toJSONSchema(PlanDraftSchema, { target: 'draft-7', io: 'input' }) as Record<string, unknown>
 }
 
+/** {@link planDraftJsonSchema} with each subschema used twice or more under `definitions`, as the prompt prints it. */
+export function planDraftPromptSchema(): Record<string, unknown> {
+  return z.toJSONSchema(PlanDraftSchema, { target: 'draft-7', io: 'input', reused: 'ref' }) as Record<string, unknown>
+}
+
 export type PlanElementSection =
   | 'models'
   | 'columns'

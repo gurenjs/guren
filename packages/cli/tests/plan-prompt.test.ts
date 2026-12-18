@@ -10,8 +10,8 @@ import { renderBoardOutline } from '../src/board/text'
 import { CliError } from '../src/cli-error'
 import { builtinSubCommands } from '../src/commands'
 import { planGeneratorNames } from '../src/plan/command-allowlist'
-import { buildPlanPrompt, PLAN_PROMPT_SCHEMA_DELIMITER } from '../src/plan/prompt'
-import { planDraftJsonSchema } from '../src/plan/schema'
+import { buildPlanPrompt, fitJson, PLAN_PROMPT_SCHEMA_DELIMITER, PLAN_PROMPT_SCHEMA_WIDTH } from '../src/plan/prompt'
+import { planDraftJsonSchema, planDraftPromptSchema } from '../src/plan/schema'
 import { createTempRoot, runCliBinCaptured } from './helpers'
 
 const REQUEST = 'comments on posts, authors can delete their own'
@@ -69,9 +69,27 @@ async function refusal(rawArgs: string[]): Promise<{ error: unknown; logged: unk
   }
 }
 
+/** A draft-07 schema with its `#/definitions/` references put back, and the `allOf` of one that a reference with siblings becomes. */
+function inlineDefinitions(schema: Record<string, unknown>): unknown {
+  const definitions = (schema.definitions ?? {}) as Record<string, unknown>
+  const walk = (value: unknown): unknown => {
+    if (Array.isArray(value)) return value.map(walk)
+    if (value === null || typeof value !== 'object') return value
+    const { $ref, definitions: _definitions, ...rest } = value as Record<string, unknown>
+    const inlined: Record<string, unknown> = Object.fromEntries(Object.entries(rest).map(([key, item]) => [key, walk(item)]))
+    const merged = typeof $ref === 'string' ? { ...(walk(definitions[$ref.slice('#/definitions/'.length)]) as object), ...inlined } : inlined
+    const { allOf, ...others } = merged as Record<string, unknown>
+    return Array.isArray(allOf) && allOf.length === 1 ? { ...(allOf[0] as object), ...others } : merged
+  }
+  return walk(schema)
+}
+
 describe('buildPlanPrompt', () => {
-  test('should hand over the draft schema a plan is parsed with', () => {
-    expect(buildPlanPrompt(REQUEST).schema).toEqual(planDraftJsonSchema())
+  test('should hand over the draft schema a plan is parsed with, each repeated subschema defined once', () => {
+    const { schema } = buildPlanPrompt(REQUEST)
+    expect(schema).toEqual(planDraftPromptSchema())
+    expect(Object.keys(schema.definitions as object).length).toBeGreaterThan(0)
+    expect(inlineDefinitions(schema)).toEqual(planDraftJsonSchema())
   })
 
   test('should state every rule', () => {
@@ -154,6 +172,15 @@ describe('buildPlanPrompt', () => {
   })
 })
 
+describe('fitJson', () => {
+  test('should keep a value on one line where it fits and break it where it does not', () => {
+    const value = { short: [1, 2], long: { first: 'aaaaaaaaaa', second: 'bbbbbbbbbb' } }
+    expect(fitJson(value, 200)).toBe(JSON.stringify(value))
+    expect(fitJson(value, 40)).toBe(['{', '  "short": [1,2],', '  "long": {', '    "first": "aaaaaaaaaa",', '    "second": "bbbbbbbbbb"', '  }', '}'].join('\n'))
+    expect(JSON.parse(fitJson(value, 10))).toEqual(value)
+  })
+})
+
 describe('guren plan', () => {
   test('should print the prompt, the delimiter, then the schema as JSON, spawning nothing', async () => {
     const { stdout, stderr, exitCode } = await runCliBinCaptured(['plan', 'comments', 'on', 'posts', '--print-prompt'], process.cwd(), { preload: DENY_SPAWN })
@@ -161,7 +188,9 @@ describe('guren plan', () => {
     const [prompt, schema, ...rest] = stdout.split(`\n${PLAN_PROMPT_SCHEMA_DELIMITER}\n`)
     expect(rest).toEqual([])
     expect(prompt).toBe(buildPlanPrompt('comments on posts').prompt)
-    expect(JSON.parse(schema!)).toEqual(planDraftJsonSchema())
+    expect(JSON.parse(schema!)).toEqual(planDraftPromptSchema())
+    expect(Math.max(...schema!.split('\n').map((line) => line.length))).toBeLessThanOrEqual(PLAN_PROMPT_SCHEMA_WIDTH)
+    expect(schema!.length).toBeLessThan(JSON.stringify(planDraftJsonSchema(), null, 2).length / 2)
   })
 
   test('should print { prompt, schema } under --json, spawning nothing', async () => {

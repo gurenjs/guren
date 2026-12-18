@@ -8,7 +8,7 @@
 import { createHash } from 'node:crypto'
 
 import { PLAN_COMMAND_FORM, planGeneratorNames } from './command-allowlist'
-import { planDraftJsonSchema } from './schema'
+import { planDraftPromptSchema } from './schema'
 import { PLAN_VERSION } from './version'
 
 export interface PlanPrompt {
@@ -193,12 +193,28 @@ Do not run \`plan:approve\`. Approval is the person's decision, made after readi
 export function buildPlanPrompt(request?: string, board?: PlanPromptBoard): PlanPrompt {
   const head = [INTRO, requestSection(request, board), ...(board ? [boardSection(board)] : [])]
   const prompt = [...head, CONTEXT, QUESTIONS, DOCUMENT, SCOPE, IDS, ALTERS, TASKS, ENTRY, COMMANDS, CHECK].join('\n\n')
-  return { prompt: `${prompt}\n`, schema: planDraftJsonSchema() }
+  return { prompt: `${prompt}\n`, schema: planDraftPromptSchema() }
 }
 
 /** Where the printed prompt ends and the schema begins in `guren plan --print-prompt`'s text output. */
 export const PLAN_PROMPT_SCHEMA_DELIMITER = '===== plan draft JSON Schema (draft-07) ====='
 
+/** The widest line the printed schema holds: an agent's file reader cuts a longer one. */
+export const PLAN_PROMPT_SCHEMA_WIDTH = 160
+
 export function formatPlanPrompt({ prompt, schema }: PlanPrompt): string {
-  return `${prompt}\n${PLAN_PROMPT_SCHEMA_DELIMITER}\n${JSON.stringify(schema, null, 2)}`
+  return `${prompt}\n${PLAN_PROMPT_SCHEMA_DELIMITER}\n${fitJson(schema, PLAN_PROMPT_SCHEMA_WIDTH)}`
+}
+
+/** JSON with each value on one line where it fits the width, and broken over lines where it does not. */
+export function fitJson(value: unknown, width: number, indent = '', prefix = 0): string {
+  const flat = JSON.stringify(value)
+  if (value === null || typeof value !== 'object' || indent.length + prefix + flat.length <= width) return flat
+  const inner = `${indent}  `
+  if (Array.isArray(value)) return `[\n${value.map((item) => inner + fitJson(item, width, inner)).join(',\n')}\n${indent}]`
+  const entries = Object.entries(value).map(([key, item]) => {
+    const label = `${JSON.stringify(key)}: `
+    return inner + label + fitJson(item, width, inner, label.length)
+  })
+  return `{\n${entries.join(',\n')}\n${indent}}`
 }

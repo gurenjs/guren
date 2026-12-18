@@ -161,6 +161,8 @@ import { collect } from '@guren/core'
 const data = collect(users, UserResource)
 ```
 
+どちらも、戻り値の型は `toJSON()` の型に合わせてあります。`Resource<User, UserData>` なら `UserData` の配列になるので、その型のページの prop にそのまま渡せます。
+
 ## ページネーション
 
 Guren のページネーションには 2 つの方式があります。
