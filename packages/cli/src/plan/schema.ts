@@ -156,9 +156,13 @@ export const PlanActionSchema = z.strictObject({
   params: IdSchema.optional(),
   query: IdSchema.optional(),
   body: IdSchema.optional(),
+  /** The action reads no request body, so a body-carrying method needs no body validator. `true` or absent, so a plan without it hashes as before. */
+  noBody: z.literal(true).optional(),
   authorization: z.strictObject({
     middleware: z.array(z.string()),
     policy: z.strictObject({ id: IdSchema, ability: NonEmptySchema }).optional(),
+    /** Every signed-in user may: the policy, where there is one, denies none of them, so there is no forbidden case. */
+    anyUser: z.literal(true).optional(),
   }),
   response: PlanResponseSchema,
   rules: z.array(z.string()),

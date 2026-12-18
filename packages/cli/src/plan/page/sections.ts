@@ -208,7 +208,7 @@ function renderControllers(host: HTMLElement, { plan }: PlanPagePayload): void {
         kv([
           ['controllers.params', action.params ? link(action.params) : null],
           ['controllers.query', action.query ? link(action.query) : null],
-          ['controllers.body', action.body ? link(action.body) : null],
+          ['controllers.body', action.body ? link(action.body) : action.noBody ? tel('span', null, 'controllers.noBody') : null],
           ['controllers.middleware', action.authorization.middleware.join(', ')],
           [
             'controllers.policy',
@@ -219,6 +219,7 @@ function renderControllers(host: HTMLElement, { plan }: PlanPagePayload): void {
                 })
               : null,
           ],
+          ['controllers.who', action.authorization.anyUser ? tel('span', null, 'controllers.anyUser') : null],
           ['controllers.response', responseCell],
         ]),
       )

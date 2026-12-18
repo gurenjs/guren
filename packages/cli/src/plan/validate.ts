@@ -293,6 +293,8 @@ const TITLES: Record<string, string> = {
   'plan:inflection': 'Plan naming',
   'plan:route-authorization': 'Plan route authorization',
   'plan:route-body': 'Plan route validation',
+  'plan:any-user': 'Plan route authorization',
+  'plan:action-no-body': 'Plan route validation',
   'plan:data-migration': 'Plan data migrations',
   'plan:rename-pair': 'Plan data migrations',
   'plan:acceptance': 'Plan acceptance coverage',
@@ -344,6 +346,8 @@ const TITLES_JA: Record<string, string> = {
   'plan:inflection': 'プランの命名',
   'plan:route-authorization': 'ルートの認可',
   'plan:route-body': 'ルートのバリデーション',
+  'plan:any-user': 'ルートの認可',
+  'plan:action-no-body': 'ルートのバリデーション',
   'plan:data-migration': 'プランのデータ移行',
   'plan:rename-pair': 'プランのデータ移行',
   'plan:acceptance': '受け入れ条件の網羅',
@@ -2022,7 +2026,7 @@ function checkRouteAuthorization(plan: PlanDraft, index: PlanIndex, results: Pla
     const method = describeMethod(route.method)
     const { authenticates, authorizes } = classifyMiddleware([...route.middleware, ...(action?.authorization.middleware ?? [])])
 
-    if (!method.safe && authenticates && !authorizes && !action?.authorization.policy) {
+    if (!method.safe && authenticates && !authorizes && !action?.authorization.policy && !action?.authorization.anyUser) {
       results.push(
         finding(
           'plan:route-authorization',
@@ -2031,17 +2035,19 @@ function checkRouteAuthorization(plan: PlanDraft, index: PlanIndex, results: Pla
           {
             elementId: route.id,
             section: 'routes',
-            suggestion: 'Authentication says who is calling; it does not say they may.',
+            suggestion:
+              'Authentication says who is calling; it does not say they may. If every signed-in user may, set "anyUser": true in the action\'s authorization.',
             ja: {
               message: `「${route.name}」はデータを変更し、認証も必要ですが、ポリシーも認可のミドルウェアも指定していません。`,
-              suggestion: '認証は呼び出し元が誰かを確かめるだけで、その操作をしてよいかまでは判断しません。',
+              suggestion:
+                '認証は呼び出し元が誰かを確かめるだけで、その操作をしてよいかまでは判断しません。サインインしていれば誰でもよい操作なら、アクションの authorization に "anyUser": true を書きます。',
             },
           },
         ),
       )
     }
 
-    if (method.bodyCarrying && action && !action.body) {
+    if (method.bodyCarrying && action && !action.body && !action.noBody) {
       results.push(
         finding(
           'plan:route-body',
@@ -2050,11 +2056,44 @@ function checkRouteAuthorization(plan: PlanDraft, index: PlanIndex, results: Pla
           {
             elementId: route.id,
             section: 'routes',
-            ja: { message: `「${route.name}」は ${route.method} のボディを受け取りますが、アクション「${action.name}」はボディのバリデーターを指定していません。` },
+            suggestion: 'If the action reads no body, set "noBody": true on it.',
+            ja: {
+              message: `「${route.name}」は ${route.method} のボディを受け取りますが、アクション「${action.name}」はボディのバリデーターを指定していません。`,
+              suggestion: 'アクションがボディを読まないなら、そのアクションに "noBody": true を書きます。',
+            },
           },
         ),
       )
     }
+
+    if (action?.authorization.anyUser && !authenticates) {
+      results.push(
+        finding('plan:any-user', 'warn', `Action "${action.name}" lets any signed-in user, but "${route.name}" requires no sign-in.`, {
+          elementId: route.id,
+          section: 'routes',
+          suggestion: 'Add the authentication middleware to the route or the action, or drop "anyUser".',
+          ja: {
+            message: `アクション「${action.name}」はサインインしている人なら誰でも実行できるとしていますが、「${route.name}」はサインインを求めていません。`,
+            suggestion: 'ルートかアクションに認証のミドルウェアを足すか、"anyUser" を外します。',
+          },
+        }),
+      )
+    }
+  }
+
+  for (const action of plan.controllers.flatMap((controller) => controller.actions)) {
+    if (!action.noBody || action.body === undefined) continue
+    results.push(
+      finding('plan:action-no-body', 'fail', `Action "${action.name}" says it reads no body, but names the body validator "${action.body}".`, {
+        elementId: action.id,
+        section: 'actions',
+        suggestion: 'Keep one: drop "noBody" or the body validator.',
+        ja: {
+          message: `アクション「${action.name}」はボディを読まないとしていますが、ボディのバリデーター「${action.body}」を指定しています。`,
+          suggestion: '"noBody" とボディのバリデーターのどちらかを外します。',
+        },
+      }),
+    )
   }
 }
 
@@ -2198,7 +2237,7 @@ function checkAcceptanceCoverage(plan: PlanDraft, index: PlanIndex, results: Pla
     const wanted: Array<[boolean, PlanAcceptance['kind'], Bilingual]> = [
       [Boolean(action.body ?? action.params ?? action.query), 'validation', { en: 'names a validator', ja: 'バリデーターを指定しています' }],
       [authenticates, 'unauthenticated', { en: 'requires authentication', ja: '認証が必要です' }],
-      [action.authorization.policy !== undefined, 'forbidden', { en: 'enforces a policy', ja: 'ポリシーで制限しています' }],
+      [action.authorization.policy !== undefined && !action.authorization.anyUser, 'forbidden', { en: 'enforces a policy', ja: 'ポリシーで制限しています' }],
     ]
     for (const [applies, kind, because] of wanted) {
       if (!applies || kinds.has(kind)) continue
