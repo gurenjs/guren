@@ -1,4 +1,4 @@
-import type { ResourceData, ResourceClass } from './types'
+import type { InferResourceData, ResourceData, ResourceClass } from './types'
 
 /**
  * Abstract base class for API resources: transforms model data into an API
@@ -77,11 +77,12 @@ export abstract class Resource<T, TData extends ResourceData = ResourceData> {
     return new this(resource)
   }
 
+  /** Each element is what `toJSON()` returns, so a typed `TData` reaches a page's props. */
   static collection<T, R extends Resource<T>>(
     this: new (resource: T) => R,
     resources: T[]
-  ): ResourceData[] {
-    return resources.map((resource) => new this(resource).toJSON())
+  ): InferResourceData<R>[] {
+    return resources.map((resource) => new this(resource).toJSON() as InferResourceData<R>)
   }
 }
 
@@ -89,8 +90,8 @@ export abstract class Resource<T, TData extends ResourceData = ResourceData> {
 export function collect<T, R extends Resource<T>>(
   resources: T[],
   resourceClass: ResourceClass<T, R>
-): ResourceData[] {
-  return resources.map((resource) => new resourceClass(resource).toJSON())
+): InferResourceData<R>[] {
+  return resources.map((resource) => new resourceClass(resource).toJSON() as InferResourceData<R>)
 }
 
 /** Simple resource wrapper for objects that need no transformation. */
