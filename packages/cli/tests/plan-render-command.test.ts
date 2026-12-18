@@ -105,7 +105,8 @@ describe('plan:render', () => {
       title: 'Plan route authorization',
       status: 'warn',
       message: '"comments.store" mutates and requires authentication, but names no policy or authorization middleware.',
-      suggestion: 'Authentication says who is calling; it does not say they may.',
+      suggestion:
+        'Authentication says who is calling; it does not say they may. If every signed-in user may, set "anyUser": true in the action\'s authorization.',
       elementId: 'route.comments.store',
       section: 'routes',
     })

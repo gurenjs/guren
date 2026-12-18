@@ -6,7 +6,7 @@
 
 | フィールド | 中身 |
 |---|---|
-| `planVersion` | `7`。振る舞いの `seed` を持たない計画は `6` のまま、さらに `expect.rows` も `stamps` も持たない計画は `5` のまま、さらに `screens` を持たない計画は `4` のまま、さらに振る舞いの `command`、`expect.exitCode`、`expect.order` のどれも持たない計画は `3` のまま、さらに `triggeredBy`、フローの `event` ノード、`expect.sideEffects` のどれも持たない計画は `2` のまま、さらに `providers`、`config`、`env`、`navigation` も持たない計画は `1` のままでかまいません |
+| `planVersion` | `8`。アクションの `noBody` も `authorization.anyUser` も持たない計画は `7` のまま、さらに振る舞いの `seed` を持たない計画は `6` のまま、さらに `expect.rows` も `stamps` も持たない計画は `5` のまま、さらに `screens` を持たない計画は `4` のまま、さらに振る舞いの `command`、`expect.exitCode`、`expect.order` のどれも持たない計画は `3` のまま、さらに `triggeredBy`、フローの `event` ノード、`expect.sideEffects` のどれも持たない計画は `2` のまま、さらに `providers`、`config`、`env`、`navigation` も持たない計画は `1` のままでかまいません |
 | `title`、`summary`、`locale` | 計画の題と要約、本文の言語 (`en`、`ja`。ビューのラベルは除く) |
 | `scope` | `goals` と `nonGoals` |
 | `assumptions`、`questions` | 指示なしに決めたことと、決めきれなかったこと |
@@ -83,6 +83,8 @@
 カラム型は、Drizzle のビルダー名ではなく抽象的な型名で書きます。使えるのは `string`、`text`、`integer`、`number`、`decimal`、`boolean`、`date`、`datetime`、`json`、`uuid` の 10 種類です。`datetime` には `withTimezone` を、`decimal` には `precision` と `scale` を指定できます。
 
 ほかのセクションも同じような形です。コントローラーにはアクションを並べ、各アクションに `body`、`params`、`query` で使う validator、`authorization` (ミドルウェアと Policy の ability)、`response` (Inertia のビュー、リダイレクト、Resource)、業務ルールを文章で書いた `rules` を書きます。リダイレクトの `to` には、着地する経路（`/posts`）、絶対 URL、または計画のあとも残る `GET` のルートの名前（`posts.index`）を書きます。どちらでもない値はチェックで失敗します。現在時刻を既定値にする日付・日時の列は `"default": "now()"` と書きます。scaffold は既定値をそのまま SQL としてスキーマに書くので、`now` だけだと列の名前として読まれます。ルートにはメソッド、パス、ルート名、アクションの id、ミドルウェア、`bind` を書きます。ビューにはページ id と props を書きます。フォームのフィールドにはルールを書き直さず、validator のフィールドを指定します。フォームのフィールドとアクションのラベルはページに表示される文字列なので、計画のほかの部分を別の言語で書く場合でも、アプリケーションの既定のロケールで書きます。ブラウザテストは、既定のロケールで表示したページでこのラベルを探します。アプリケーションモジュールに属する要素には `module` を付けます。
+
+アクションには、必要のないものをチェックに求められないための宣言を 2 つ書けます。`POST`、`PUT`、`PATCH` のルートでリクエストのボディを読まないアクションは、`body` の validator の代わりに `"noBody": true` を書きます。こう書くと、チェックはボディの validator を求めなくなります（`plan:route-body`）。`body` の validator と一緒に書くと失敗します。サインインしていれば誰でも実行できるアクションは、`authorization` に `"anyUser": true` を書きます。こう書くと、サインインが必要でデータを変更するルートにも Policy を求めず（`plan:route-authorization`）、`forbidden` の振る舞いも求めません。モデルに Policy があるなら ability は残しておきます。そうすればアクションは Policy に問い合わせ続け、そのモデルに書き込むアクションで `guren audit` が探す呼び出しも残ります。サインインを求めないルートに `anyUser` を書くと警告になります（`plan:any-user`）。どちらも `planVersion` は `8` が必要で、`plan:revise` でどちらかを足すと計画は `8` に上がります。
 
 `guren change:lane` は、ルートの `alter` と `drop` を両側のセキュリティ記録と照らし合わせて読みます。変更で消えたルートが `low` になるのは、1 つの開いた計画がそのルートを名前・メソッド・パスで `drop` していて、消えたルートのリクエストを受けうる同じメソッドか `ALL` のルートが無いときです。base でそのルートより後に登録されたルートも、head にあってそれまでそのリクエストを受けていなかったルートも数えます。変更したルートが `low` になるのは、次がそろうときです。名前、モジュール、アクションが両側で同じで、そのアクションが要素のアクションであること。変わったのがメソッド、パス、middleware、bindings、`.agent()` だけで、どれも要素の記述どおりであること（middleware は名前で比べ、`auth` はユーザーを必須にしていること。binding はルートのモデルに向いていて、`key` がセキュリティ記録の検索列と一致すること）。パスを移したルートには、元のパスと新しいパスの両方で重なりの検査を当てます。同じ名前かアクションの base のルートがほかにもあって同じ head のルートと組になるときは、宣言しません。アクションの検証や認可の変更は `medium` のままで、変更で外したガードは別に `authorization-removed`（`high`）になります。
 

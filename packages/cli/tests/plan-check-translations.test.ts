@@ -73,7 +73,8 @@ describe('the Japanese of the plan checks', () => {
     expect(authorization.translations?.ja).toEqual({
       title: 'ルートの認可',
       message: '「comments.store」はデータを変更し、認証も必要ですが、ポリシーも認可のミドルウェアも指定していません。',
-      suggestion: '認証は呼び出し元が誰かを確かめるだけで、その操作をしてよいかまでは判断しません。',
+      suggestion:
+        '認証は呼び出し元が誰かを確かめるだけで、その操作をしてよいかまでは判断しません。サインインしていれば誰でもよい操作なら、アクションの authorization に "anyUser": true を書きます。',
     })
   })
 

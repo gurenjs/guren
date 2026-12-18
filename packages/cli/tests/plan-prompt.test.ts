@@ -38,6 +38,8 @@ const RULES = [
   'A model `alter` or a class `rename` needs none of its own',
   '`plan:approve` warns about an `alter` whose readable properties all hold already',
   "Each behaviour's `id` starts with `AC-`",
+  'says so with `"anyUser": true` in its `authorization` and has no `forbidden` behaviour',
+  'says so with `"noBody": true` in place of a `body` validator',
   'Cover the unwanted cases',
   'An `existing` route needs no `unauthenticated` behaviour',
   'Mark a behaviour that holds before the plan\'s work with `"alreadyHolds": true`',

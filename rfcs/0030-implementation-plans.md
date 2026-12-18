@@ -251,6 +251,15 @@ belongs to the scaffold and status slices, and a type with no projection is
 reported as unsupported there, never coerced. Composite foreign keys are not
 expressible.
 
+**Amended in implementation (plan version 8):** an action may say what the
+checks would otherwise ask it for. `noBody: true` says it reads no request body,
+so a body-carrying route asks for no body validator, and it fails beside one.
+`authorization.anyUser: true` says every signed-in user may run it: a mutating
+route that signs in is asked for no policy, and the route for no `forbidden`
+behaviour. The policy ability stays where the model has a policy, so the action
+still asks it. Both are `true` or absent, so a plan without them hashes as
+before.
+
 Validators are their own section because a form field and a request body that
 each describe the same rule are two descriptions that drift.
 
