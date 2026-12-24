@@ -33,6 +33,9 @@ export const ${camelName}Module = defineModule({
   name: '${moduleName}',
   prefix: '/${moduleName}',
   routes: register${pascalName}Routes,
+  // Config definitions only this module uses (./config/<key>.ts). They bind after
+  // createApp({ config }) and share its keys.
+  config: [],
 })
 `
 

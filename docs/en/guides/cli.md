@@ -347,6 +347,7 @@ export const billingModule = defineModule({
   prefix: '/billing',            // optional URL prefix for every route the registrar declares
   routes: registerBillingRoutes,
   providers: [BillingServiceProvider],  // optional — appended to the app's provider list
+  config: [],                    // optional — definitions in modules/billing/config/
 })
 ```
 

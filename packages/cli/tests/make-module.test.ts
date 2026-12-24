@@ -20,6 +20,7 @@ describe('makeModule', () => {
       expect(index).toContain("name: 'billing'")
       expect(index).toContain("prefix: '/billing'")
       expect(index).toContain('routes: registerBillingRoutes')
+      expect(index).toContain('config: [],')
 
       const routes = await readFile(join(workspace.dir, 'modules/billing/routes.ts'), 'utf8')
       expect(routes).toContain('export function registerBillingRoutes(router: Router): void {')
