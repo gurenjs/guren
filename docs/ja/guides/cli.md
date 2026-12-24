@@ -311,6 +311,7 @@ export const billingModule = defineModule({
   prefix: '/billing',            // レジストラが宣言する全ルートに付与する任意のURLプレフィックス
   routes: registerBillingRoutes,
   providers: [BillingServiceProvider],  // 任意 — アプリのプロバイダ一覧に追加される
+  config: [],                    // 任意 — modules/billing/config/ の定義を並べる
 })
 ```
 
