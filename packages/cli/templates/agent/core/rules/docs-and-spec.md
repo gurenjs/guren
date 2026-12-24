@@ -54,6 +54,9 @@ stale_after: 2026-12-31  # optional; stale on/after this day
   actor when you write docs); `verified` records who confirmed it.
   `index.md` and `log.md` are reserved for navigation/history, never
   concepts.
+- A `status` another documentation tool writes (`accepted`, …) is listed
+  under `statuses` in `config/docs.ts`; never rename the tool's value or
+  edit a hook to silence the warning.
 - Code can link back with a JSDoc tag: `/** @docs docs/adr/0007-billing.md */`.
 - `issues: [412, "acme/shop#398"]` names the GitHub issues or PRs the doc
   belongs to; a bare number means this repository. The task list, progress

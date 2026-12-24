@@ -466,6 +466,7 @@ export const handler = createLambdaHandler(app)
 | `packages/cli/src/docs-frontmatter.ts` | AI agent: the YAML-subset frontmatter parser (OKF fields) |
 | `packages/cli/src/docs-links.ts` | AI agent: markdown link scanning shared by check, graph, and renderer |
 | `packages/cli/src/docs-check.ts` | AI agent: doc-link validation (`guren check --docs`) |
+| `packages/cli/src/docs-config.ts` | `config/docs.ts`, optional: the frontmatter `status` values `docs-check.ts` accepts beside the OKF ones (`statuses`), for a project whose other documentation tool owns them. A file that does not load, or names any other key, is a `docs-config` warn and lists nothing. A `type: lesson` document ignores it, since `standingLessonRule()` hands its rule to an agent only at `stable`. `change:lane` reads the file as a `gate-input` |
 | `packages/cli/src/i18n-types.ts` | AI agent: typed translation keys (`.guren/translations.gen.ts` from `lang/`) |
 | `packages/cli/src/i18n-check.ts` | AI agent: translation catalog checks (`guren check --i18n`) |
 | `packages/cli/src/make-adr.ts` | AI agent: numbered ADR scaffolding (`make:adr`) |

@@ -84,6 +84,14 @@ verified: { by: human:grace, at: 2026-07-26T09:00:00Z }
 - `related` は、モデル以外のコードに関わる文書から、そのファイルや glob へ張るリンクです。`entities` と `related` はどちらも、Guren が生産者として OKF に加えている拡張です(OKF は追加のキーを明示的に認めています)。
 - 本文中のふつうの Markdown リンクは OKF 自身のリレーションの仕組みで、これも検証の対象です。`[orders](/adr/0002-orders.md)` はその文書が属する `docs/` バンドルのルートから、相対パスは文書の場所から解決します。
 - `generated` と `verified` には、誰が書いて誰が確認したかを OKF の actor の書き方(`human:<id>`、`process:<id>`、エージェントなら `<producer>/<version>`)で記録します。エージェントが保守する文書群では、この来歴が文書を信頼する根拠になります。
+- `status` に書けるのは上の 3 つの値で、ほかの値は `guren check` が警告します。別の文書ツールが独自の値を書き込む場合は、その値を `config/docs.ts` に並べておくと、警告されなくなります。
+
+  ```ts
+  // config/docs.ts
+  export default { statuses: ['accepted', 'approved', 'implementing'] }
+  ```
+
+  [教訓](./change-review.md#教訓)では、この設定があっても上の 3 つしか使えません。教訓のルールは、`stable` のときだけエージェントに渡されるためです。
 - モデルとコントローラからは、JSDoc タグで文書へ逆向きのリンクを張れます: `/** @docs docs/adr/0001-billing.md */`(ほかのファイルに書いたタグは読み取りません)
 - `issues` には、その文書に関係する GitHub の Issue や Pull Request を書きます: `issues: [412, "acme/shop#398", https://github.com/acme/shop/pull/9]`。番号だけを書くと、アプリ自身のリポジトリ(`origin` リモートから判断)を指します。`#412` の形で書くときは引用符で囲んでください。引用符のない `#` は YAML ではコメントの始まりになり、行の残りが無視されます。タスク一覧、進捗、担当者は Issue の側で管理し、文書には意思決定とこのリンクだけを置きます。`guren check` は読み取れない項目を警告しますが、GitHub には一切問い合わせないので、ゲートはオフラインのまま動きます。
 

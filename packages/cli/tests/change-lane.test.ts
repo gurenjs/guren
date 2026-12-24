@@ -262,6 +262,13 @@ describe('judgeChangeLane', () => {
     expect(factAt(review, 'gate-input')?.files).toEqual(['REVIEW.md'])
   })
 
+  test('should read config/docs.ts as a gate input, since it loosens the docs check', async () => {
+    const report = await laneAfter({ 'config/docs.ts': "export default { statuses: ['accepted'] }\n" })
+
+    expect(report.floor).toBe('high')
+    expect(factAt(report, 'gate-input')?.files).toEqual(['config/docs.ts'])
+  })
+
   test('should report an empty change as low with no fact', async () => {
     const { repo, base } = await createRepo()
     const report = await laneOf(repo, base, base)

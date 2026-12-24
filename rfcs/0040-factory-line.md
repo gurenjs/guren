@@ -213,7 +213,7 @@ among them.
 
 | Fact | Read from |
 | --- | --- |
-| `gate-input` | What the gate itself runs. The gate's stages are the app's own scripts, so this is `package.json` scripts, every file a script names, `scripts/`, `bin/`, `.oxlintrc.json`, `tsconfig.json`, `guren.arch.ts`, `guren.review.ts`, `.github/**`, the harness hooks and settings, `playwright.browser.config.ts` and, under RFC 0033 §13, `e2e.browser.config.ts`. A change that rewrites `scripts.test`, or the file it runs, passes the gate it disabled |
+| `gate-input` | What the gate itself runs. The gate's stages are the app's own scripts, so this is `package.json` scripts, every file a script names, `scripts/`, `bin/`, `.oxlintrc.json`, `tsconfig.json`, `guren.arch.ts`, `guren.review.ts`, `config/docs.ts`, `.github/**`, the harness hooks and settings, `playwright.browser.config.ts` and, under RFC 0033 §13, `e2e.browser.config.ts`. A change that rewrites `scripts.test`, or the file it runs, passes the gate it disabled |
 | `plan-record` | A plan file, its approvals or its decision log. An approval that arrives with its implementation is a claim, so the plan lands first, in a change a person reads (§5) |
 | `migration-destructive` | `judgeMigrations()` on the migrations the change adds, acknowledged findings included; an existing migration edited or deleted |
 | `authorization-removed` | Per-route security records, below |
