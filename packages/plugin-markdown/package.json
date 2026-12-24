@@ -53,10 +53,10 @@
   },
   "dependencies": {
     "@guren/core": "^1.29.0",
-    "@types/sanitize-html": "^2.16.1",
+    "@types/sanitize-html": "^2.16.2",
     "marked": "^18.0.10",
     "marked-highlight": "^2.2.4",
-    "sanitize-html": "^2.18.1"
+    "sanitize-html": "^2.18.2"
   },
   "peerDependencies": {
     "shiki": ">=3.0.0 <5.0.0"
