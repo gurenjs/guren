@@ -1,5 +1,15 @@
 # @guren/example-api
 
+## 0.1.79
+
+### Patch Changes
+
+- Updated dependencies [952de74]
+- Updated dependencies [48b1449]
+- Updated dependencies [507826e]
+  - @guren/testing@1.18.1
+  - @guren/cli@2.48.0
+
 ## 0.1.78
 
 ### Patch Changes

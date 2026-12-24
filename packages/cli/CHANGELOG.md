@@ -1,5 +1,18 @@
 # @guren/cli
 
+## 2.48.0
+
+### Minor Changes
+
+- 48b1449: Plan version 8: an action may say `"noBody": true` (it reads no request body) and `"anyUser": true` in its `authorization` (every signed-in user may run it). The plan checks then ask a body-carrying route for no body validator, a mutating route that signs in for no policy, and the route for no `forbidden` behaviour. `noBody` beside a body validator fails, and `anyUser` on a route that requires no sign-in is a warning. The prompt and the plan page carry both.
+
+### Patch Changes
+
+- 507826e: `guren plan --print-prompt` prints the plan's JSON Schema about half its former size: each subschema used more than once (an element's `change`, among others) is written once under `definitions` and referenced, and the schema is broken over lines only where a value does not fit 160 characters. The whole output goes from about 100 KB to about 47 KB. `--json` carries the same referenced schema.
+- Updated dependencies [952de74]
+- Updated dependencies [bb5d2db]
+  - @guren/server@2.45.0
+
 ## 2.47.0
 
 ### Minor Changes
