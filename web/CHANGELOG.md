@@ -1,5 +1,17 @@
 # web
 
+## 0.1.79
+
+### Patch Changes
+
+- Updated dependencies [952de74]
+- Updated dependencies [48b1449]
+- Updated dependencies [507826e]
+- Updated dependencies [952de74]
+  - @guren/testing@1.18.1
+  - @guren/cli@2.48.0
+  - @guren/plugin-markdown@0.4.6
+
 ## 0.1.78
 
 ### Patch Changes

@@ -1,5 +1,13 @@
 # @guren/testing
 
+## 1.18.1
+
+### Patch Changes
+
+- 952de74: Raise the `hono` floor to `^4.13.26`, the release that fixes GHSA-fchq-xxfc-3c5m (low). An installed app picks the fixed version up on its next `bun update`.
+
+  It reaches an app served by `createLambdaHandler()` behind an Application Load Balancer. A `Host` header such as `x/admin#` changed the path the app routed on, so a path rule on the load balancer could be bypassed. Middleware ran for the changed path, so a route the app itself protects stayed protected. Such a host is now answered with 400. An app behind API Gateway was not affected.
+
 ## 1.18.0
 
 ### Minor Changes

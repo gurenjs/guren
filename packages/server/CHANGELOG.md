@@ -1,5 +1,17 @@
 # @guren/server
 
+## 2.45.0
+
+### Minor Changes
+
+- bb5d2db: `Resource.collection()` and `collect()` now return the resource's `TData[]` (what its `toJSON()` returns) instead of `ResourceData[]`, so a typed collection is assignable to a page prop of that type without mapping each row by hand. A resource that declares no `TData` still yields `ResourceData[]`.
+
+### Patch Changes
+
+- 952de74: Raise the `hono` floor to `^4.13.26`, the release that fixes GHSA-fchq-xxfc-3c5m (low). An installed app picks the fixed version up on its next `bun update`.
+
+  It reaches an app served by `createLambdaHandler()` behind an Application Load Balancer. A `Host` header such as `x/admin#` changed the path the app routed on, so a path rule on the load balancer could be bypassed. Middleware ran for the changed path, so a route the app itself protects stayed protected. Such a host is now answered with 400. An app behind API Gateway was not affected.
+
 ## 2.44.0
 
 ### Minor Changes
