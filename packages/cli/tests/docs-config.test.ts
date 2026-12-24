@@ -1,31 +1,29 @@
 import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import { afterEach, describe, expect, test } from 'bun:test'
+import { describe, expect, test } from 'bun:test'
 import type { CheckResult } from '../src/check-result'
 import { runDocsCheck } from '../src/docs-check'
-import { createTempWorkspace, type TempWorkspace } from './helpers'
+import { createTempWorkspace } from './helpers'
 
-const workspaces: TempWorkspace[] = []
-
+// The workspace moves the process into itself, so each is cleaned up before the next is made.
 async function check(files: Record<string, string>, changedFiles?: Set<string>): Promise<CheckResult[]> {
   const workspace = await createTempWorkspace('guren-cli-docs-config-')
-  workspaces.push(workspace)
-  for (const [path, content] of Object.entries({ 'package.json': '{}', ...files })) {
-    const target = join(workspace.dir, path)
-    await mkdir(dirname(target), { recursive: true })
-    await writeFile(target, content, 'utf8')
+  try {
+    for (const [path, content] of Object.entries({ 'package.json': '{}', ...files })) {
+      const target = join(workspace.dir, path)
+      await mkdir(dirname(target), { recursive: true })
+      await writeFile(target, content, 'utf8')
+    }
+    return await runDocsCheck({ cwd: workspace.dir, changedFiles })
+  } finally {
+    await workspace.cleanup()
   }
-  return runDocsCheck({ cwd: workspace.dir, changedFiles })
 }
 
 const doc = (status: string, type = 'adr'): string => `---\ntype: ${type}\nstatus: ${status}\n---\n# A document\n`
 const statuses = (...values: string[]): string => `export default { statuses: ${JSON.stringify(values)} }\n`
 const statusWarnings = (results: CheckResult[]): string[] =>
   results.filter((result) => result.key.startsWith('docs-status:') && result.status === 'warn').map((result) => result.filePath!)
-
-afterEach(async () => {
-  await Promise.all(workspaces.splice(0).map((workspace) => workspace.cleanup()))
-})
 
 describe('config/docs.ts', () => {
   test('should accept the statuses it lists and warn on any other', async () => {
