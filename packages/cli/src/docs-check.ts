@@ -10,6 +10,7 @@ import {
 } from './discovery'
 import { matchesGlob } from './glob-match'
 import { parseModelFile } from './model-parser'
+import { DOCS_CONFIG_FILES, loadDocsConfig } from './docs-config'
 import { scanDocs, extractDocsTags, buildEntityDocIndex, LESSON_RULE_LIMIT, type DocRef } from './docs-index'
 import { ISSUE_REF_FORMS } from './issue-refs'
 import { enforcedByProblem } from './lesson-enforced'
@@ -104,10 +105,11 @@ export function resolveDocLink(docPath: string, target: string): string | null {
 export async function runDocsCheck(options: DocsCheckOptions): Promise<CheckResult[]> {
   const { cwd, changedFiles, cache } = options
 
-  const [refs, modelFiles, controllerFiles] = await Promise.all([
+  const [refs, modelFiles, controllerFiles, config] = await Promise.all([
     options.refs ?? scanDocs(cwd),
     discoverModelFiles(cwd),
     discoverControllerFiles(cwd),
+    loadDocsConfig(cwd),
   ])
 
   // Lowercased name → canonical class name, parsed from model sources (the
@@ -126,7 +128,21 @@ export async function runDocsCheck(options: DocsCheckOptions): Promise<CheckResu
   const inScope = changedScope(docsWithFrontmatter, changedFiles ?? null)
 
   const results: CheckResult[] = []
+  if (config.loadError) {
+    results.push(
+      check(
+        'docs-config',
+        'Docs config',
+        'warn',
+        `${config.loadError} Only the OKF status values are accepted until it reads.`,
+        "Write it as `export default { statuses: ['accepted'] }`.",
+      ),
+    )
+  }
+  // The list is read for every document, so an edit to it re-judges the unchanged ones too.
+  const configChanged = DOCS_CONFIG_FILES.some((file) => changedFiles?.has(file))
   for (const ref of docsWithFrontmatter) {
+    if (configChanged || inScope.has(ref.path)) results.push(...checkStatus(ref, config.statuses))
     if (!inScope.has(ref.path)) continue
     results.push(...checkRequiredType(ref))
     results.push(...(await checkDocRelations(ref, modelNames, probes)))
@@ -459,7 +475,28 @@ async function checkDocRelations(
 }
 
 /**
- * The trust and lifecycle families (OKF §5, §7): actors, timestamps, `status`,
+ * `status` is an OKF lifecycle value or one `config/docs.ts` lists for another tool. A lesson
+ * takes the OKF ones only: its rule reaches an agent at `stable` alone, so any other value
+ * would retire it without a word.
+ */
+function checkStatus(ref: DocRef, projectStatuses: string[]): CheckResult[] {
+  if (ref.status === undefined || DOC_STATUSES.has(ref.status)) return []
+  const lesson = ref.type === 'lesson'
+  if (!lesson && projectStatuses.includes(ref.status)) return []
+  return [
+    check(
+      `docs-status:${ref.path}`,
+      `${ref.path} status`,
+      'warn',
+      `status '${ref.status}' is outside the OKF lifecycle values (draft, stable, deprecated)${lesson ? ', the only ones a lesson takes' : ''}.`,
+      `Use one of draft | stable | deprecated in ${ref.path}, or drop the field (absent means stable)${lesson ? '' : '. A value another tool writes goes in `statuses` in config/docs.ts'}.`,
+      ref.path,
+    ),
+  ]
+}
+
+/**
+ * The trust and lifecycle families (OKF §5, §7): actors, timestamps and
  * `stale_after`. All warns — a malformed declaration means a policy that cannot
  * take effect, not a broken document.
  */
@@ -502,19 +539,6 @@ function checkProvenanceFields(ref: DocRef): CheckResult[] {
         ),
       )
     }
-  }
-
-  if (ref.status !== undefined && !DOC_STATUSES.has(ref.status)) {
-    results.push(
-      check(
-        `docs-status:${ref.path}`,
-        `${ref.path} status`,
-        'warn',
-        `status '${ref.status}' is outside the OKF lifecycle values (draft, stable, deprecated).`,
-        `Use one of draft | stable | deprecated in ${ref.path}, or drop the field (absent means stable).`,
-        ref.path,
-      ),
-    )
   }
 
   // Presence, not truthiness: an empty `stale_after:` is a malformed date, and

@@ -13,6 +13,7 @@ import { parseSourceFile } from '../parse-cache'
 import { bracketedTokens, isAcceptanceId } from '../plan/acceptance-status'
 import { canonicalSyntax, objectLiteral, topLevelDeclaration, walk } from '../ast-walk'
 import { TEST_FILE_PATTERN, toPosixRelative } from '../discovery'
+import { DOCS_CONFIG_FILES } from '../docs-config'
 import { extractClassDeclaration } from '../model-parser'
 import { isPlanRevisionsDirName, planSlug } from '../plan/beside'
 import { readPolicyAbilities } from '../plan/policy-abilities'
@@ -111,7 +112,7 @@ export function highestLane(lanes: Iterable<Lane>): Lane {
 // `bunfig.toml` is not in the RFC's list: it names the preload and root `bun test` runs under.
 // `REVIEW.md` is what the reviewer reads: its generated block too, since nothing checks it against the app in a change.
 export const GATE_FILES = new Set([
-  'REVIEW.md', '.oxlintrc.json', 'tsconfig.json', 'bunfig.toml', 'guren.arch.ts', 'guren.review.ts', 'playwright.browser.config.ts', 'e2e.browser.config.ts',
+  'REVIEW.md', '.oxlintrc.json', 'tsconfig.json', 'bunfig.toml', 'guren.arch.ts', 'guren.review.ts', ...DOCS_CONFIG_FILES, 'playwright.browser.config.ts', 'e2e.browser.config.ts',
   '.claude/settings.json', '.claude/settings.local.json', '.codex/hooks.json', '.cursor/hooks.json',
 ])
 // Wherever they sit: `.npmrc` names the registry an install asks; Cursor reads `BUGBOT.md` and `APPROVAL_POLICY.md` per directory.

@@ -110,6 +110,17 @@ verified: { by: human:grace, at: 2026-07-26T09:00:00Z }
   content, in OKF's actor convention (`human:<id>`, `process:<id>`, or
   `<producer>/<version>` for agents). In an agent-maintained corpus,
   provenance is what makes a document trustable.
+- `status` takes the three values above, and `guren check` warns on any
+  other. If another documentation tool writes its own values into the
+  field, list them in `config/docs.ts` and the check accepts them too:
+
+  ```ts
+  // config/docs.ts
+  export default { statuses: ['accepted', 'approved', 'implementing'] }
+  ```
+
+  A [lesson](./change-review.md#lessons) still takes only the three, since
+  its rule reaches an agent only at `stable`.
 - Models and controllers can link back with a JSDoc tag:
   `/** @docs docs/adr/0001-billing.md */` (tags in other files aren't scanned).
 - `issues` names the GitHub issues or pull requests the document belongs
