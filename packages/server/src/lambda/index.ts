@@ -1,4 +1,4 @@
-import { handle } from 'hono/aws-lambda'
+import { handle } from '@hono/aws-lambda'
 
 import type { Application } from '../http/Application'
 import type { Scheduler } from '../scheduling/Scheduler'
@@ -9,7 +9,7 @@ import { redactedMessage } from '../errors/redact-query-params'
 import type { QueuedJob } from '../queue/types'
 import { detectServerlessRuntime } from '../runtime/serverless'
 
-export type { APIGatewayProxyResult, LambdaEvent } from 'hono/aws-lambda'
+export type { APIGatewayProxyResult, LambdaEvent } from '@hono/aws-lambda'
 
 /** SQS event record from AWS Lambda. */
 export interface SqsRecord {

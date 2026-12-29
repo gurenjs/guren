@@ -70,7 +70,7 @@ function requestedChannels(ctx: Context): string[] {
  * Whether the request came through a server that can upgrade it: `{ server }`
  * from `Application.listen()`, or the server itself when an app passes
  * `app.fetch` to `Bun.serve`. Mirrors `getBunServer()`, which cannot be asked:
- * `hono/bun` reads the `Bun` global at load, and this check is what answers 501 off Bun.
+ * `@hono/bun` reads the `Bun` global at load, and this check is what answers 501 off Bun.
  */
 function canUpgrade(ctx: Context): boolean {
   const env = ctx.env as Record<string, unknown> | undefined
@@ -537,7 +537,7 @@ export class BroadcastManager {
       let handled: Promise<void> = Promise.resolve()
       let pending = 0
 
-      const { upgradeWebSocket } = await import('hono/bun')
+      const { upgradeWebSocket } = await import('@hono/bun')
       const upgrade = upgradeWebSocket(() => ({
         onOpen: (_event, ws) => {
           const send = (event: string, data: unknown, channel?: string) =>

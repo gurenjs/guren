@@ -1,5 +1,5 @@
 import type { Context } from 'hono'
-import { serveStatic } from 'hono/bun'
+import { serveStatic } from '@hono/bun'
 import { dirname, extname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createRequire } from 'node:module'
