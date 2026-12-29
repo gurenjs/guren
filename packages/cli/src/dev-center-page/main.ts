@@ -4,6 +4,7 @@ import type { PlanReadiness } from '../dev-center-readiness'
 import { BOARDS_PAGE_PATH, boardSlugFromPath, changeRoute, isWalkSlug, LINE_PAGE_PATH, browserScreenshotPath, MCP_APPS_PAGE_PATH, planEvidencePath, planPagePath, planReadinessPath, planReviewPath, planSlugFromPath, savedReviewPrompt, UI_CATALOG_PAGE_PATH, walkPagePath, walkRoute, type PlanDecision } from '../dev-center-links'
 import type { PlanOverview } from '../docs-viewer-plans'
 import { commandRow } from '../docs-viewer-page/dom'
+import { svgEl } from '../plan/page/svg'
 import type { RuntimeErrorResult } from '../runtime-errors'
 import { gurenCommandLine } from '../shell-quote'
 import { loadBoard, loadBoards } from './boards'
@@ -29,6 +30,21 @@ function text(tag: string, value: string, className?: string): HTMLElement {
   return node
 }
 const COVERAGE_KEY = { complete: 'ok', partial: 'rule', unavailable: 'note' } as const
+/** Guren UI's callout icons: a shape per key, so the key reads without its colour. */
+const CALLOUT_ICON = {
+  ok: ['M9 .8a8.2 8.2 0 1 0 0 16.4A8.2 8.2 0 0 0 9 .8z', 'm5.6 9.3 2.3 2.3 4.6-4.9'],
+  rule: ['M7.7 1.9a1.5 1.5 0 0 1 2.6 0l6.7 11.8a1.5 1.5 0 0 1-1.3 2.3H2.3A1.5 1.5 0 0 1 1 13.7z', 'M9 6.2v4M9 12.9v.1'],
+  note: ['M5 1h8a4 4 0 0 1 4 4v8a4 4 0 0 1-4 4H5a4 4 0 0 1-4-4V5a4 4 0 0 1 4-4z', 'M9 8.3v4.4M9 5.3v.1'],
+} as const
+function calloutIcon(key: keyof typeof CALLOUT_ICON): SVGSVGElement {
+  const [shape, glyph] = CALLOUT_ICON[key]
+  const icon = svgEl('svg', { class: 'icon', viewBox: '0 0 18 18', 'aria-hidden': 'true' })
+  icon.append(
+    svgEl('path', { d: shape, fill: 'currentColor' }),
+    svgEl('path', { d: glyph, fill: 'none', stroke: 'var(--g-panel)', 'stroke-width': 1.8, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }),
+  )
+  return icon
+}
 let graph: GurenApplicationGraph | undefined
 let selected: string | undefined
 const nodes = element('nodes')
@@ -110,7 +126,7 @@ async function loadGraph(): Promise<void> {
       body.append(text('code', name), document.createTextNode(` ${section.status}`))
       for (const reason of section.reasons) body.append(text('span', `${reason.code}: ${reason.message}${reason.file ? ` (${reason.file})` : ''}`, 'meta'))
       const row = text('div', '', `g-callout ${key}`)
-      row.append(text('span', key, 'k'), body)
+      row.append(calloutIcon(key), text('span', key, 'k'), body)
       coverage.append(row)
     }
     element('unresolved-title').textContent = `Unresolved relationships (${graph.unresolved.length})`

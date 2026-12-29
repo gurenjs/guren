@@ -31,8 +31,8 @@
     </script>
     <style>
       /*
-       * Guren UI's own tokens, copied from its `tokens.css`. Light is the docs light
-       * theme (white + crimson), dark the rose-pine-moon ground with the rose accent.
+       * Guren UI's own tokens, copied from its `tokens.css`. Both themes stand on the
+       * guren.dev home page's grounds: a warm paper, and a warm near-black.
        * The faces are named but not supplied, since this page may make no request: a
        * machine without them renders the system stack that follows.
        */
@@ -41,71 +41,70 @@
         --g-font-sans: 'Noto Sans JP', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif;
         --g-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
-        --g-page: #ffffff;
+        --g-page: #faf8f7;
         --g-panel: #ffffff;
-        --g-raised: #fffafa;
+        --g-raised: #f5f2f1;
         --g-ink: #1a1212;
-        --g-line: #e5e7eb;
-        --g-line-strong: #d1d5db;
+        --g-line: #e7e1e0;
+        --g-line-strong: #beb4b3;
 
-        --g-heading: #111827;
-        --g-text: #1f2937;
-        --g-text-2: #4b5563;
-        --g-muted: #6b7280;
+        --g-heading: #1c1617;
+        --g-text: #2e2627;
+        --g-text-2: #5d5354;
+        --g-muted: #71676a;
 
         --g-accent: #db1b1b;
         --g-accent-down: #b91c1c;
         --g-accent-text: #991b1b;
-        --g-accent-tint: #fff1f2;
+        --g-accent-tint: #fdeeed;
         --g-on-accent: #fff5f5;
 
         --g-ok: #286983;
         --g-ok-chip: #56949f;
-        --g-ok-tint: rgba(86, 148, 159, 0.12);
-        --g-warn: #b45309;
+        --g-ok-tint: #e7f0f2;
+        --g-warn: #944706;
         --g-warn-chip: #ea9d34;
-        --g-warn-tint: rgba(234, 157, 52, 0.14);
+        --g-warn-tint: #fbefdd;
         --g-danger: #b91c1c;
         --g-danger-chip: #f23a3a;
-        --g-danger-tint: #fff1f2;
+        --g-danger-tint: #fdf1f0;
 
         --g-tick: linear-gradient(180deg, #ff3c28, #8b0000);
 
-        --g-r-ctl: 8px;
-        --g-r-card: 12px;
-        --g-shadow-card: 0 4px 6px -1px rgba(0, 0, 0, 0.05), 0 2px 4px -1px rgba(0, 0, 0, 0.03);
-        --g-shadow-float: 0 10px 15px -3px rgba(0, 0, 0, 0.08), 0 4px 6px -2px rgba(0, 0, 0, 0.04);
+        --g-r-ctl: 6px;
+        --g-r-card: 10px;
+        --g-shadow-card: 0 0 #0000;
+        --g-shadow-float: 0 14px 32px -8px rgba(40, 20, 20, 0.22), 0 3px 8px -2px rgba(40, 20, 20, 0.08);
       }
 
       :root.dark,
       .dark {
         color-scheme: dark;
-        --g-page: #1a1a2e;
-        --g-panel: #1e1e34;
-        --g-raised: #232340;
-        --g-line: #2e2e4a;
-        --g-line-strong: #3d3d5c;
+        --g-page: #141112;
+        --g-panel: #1c1819;
+        --g-raised: #262122;
+        --g-line: #322c2d;
+        --g-line-strong: #5a5051;
 
-        --g-heading: #e0def4;
-        --g-text: #e0def4;
-        --g-text-2: #aeabc9;
-        --g-muted: #8d89a7;
+        --g-heading: #f5f1f1;
+        --g-text: #e6e0e0;
+        --g-text-2: #b8aeaf;
+        --g-muted: #988d8f;
 
-        --g-accent-text: #eb6f92;
-        --g-accent-tint: rgba(235, 111, 146, 0.12);
+        --g-accent-text: #ff8a80;
+        --g-accent-tint: #3a1f1f;
 
         --g-ok: #9ccfd8;
         --g-ok-chip: #9ccfd8;
-        --g-ok-tint: rgba(156, 207, 216, 0.1);
+        --g-ok-tint: #223133;
         --g-warn: #f6c177;
         --g-warn-chip: #f6c177;
-        --g-warn-tint: rgba(246, 193, 119, 0.1);
+        --g-warn-tint: #382b1c;
         --g-danger: #ffa5a5;
         --g-danger-chip: #f23a3a;
-        --g-danger-tint: rgba(242, 58, 58, 0.12);
+        --g-danger-tint: #2c1a1a;
 
-        --g-shadow-card: 0 4px 6px -1px rgba(0, 0, 0, 0.3), 0 2px 4px -1px rgba(0, 0, 0, 0.2);
-        --g-shadow-float: 0 10px 15px -3px rgba(0, 0, 0, 0.4), 0 4px 6px -2px rgba(0, 0, 0, 0.25);
+        --g-shadow-float: 0 16px 36px -8px rgba(0, 0, 0, 0.7);
       }
 
       * {
@@ -912,15 +911,15 @@
         :root,
         :root.dark {
           color-scheme: light;
-          --g-page: #ffffff;
+          --g-page: #faf8f7;
           --g-panel: #ffffff;
           --g-raised: #ffffff;
           --g-line: #d1d5db;
           --g-line-strong: #9ca3af;
-          --g-heading: #111827;
-          --g-text: #1f2937;
-          --g-text-2: #4b5563;
-          --g-muted: #6b7280;
+          --g-heading: #1c1617;
+          --g-text: #2e2627;
+          --g-text-2: #5d5354;
+          --g-muted: #71676a;
           --g-accent-text: #991b1b;
           --g-shadow-card: none;
         }

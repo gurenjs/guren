@@ -1,6 +1,7 @@
 import { Head, Link, usePage } from '@inertiajs/react'
 import type { PostResourceData } from '@/app/Http/Resources/PostResource'
 import { route } from '@/.guren/routes.gen'
+import { buttonClass } from '@/resources/js/components/ui/Button'
 import Layout from '../../components/Layout.js'
 
 interface Props {
@@ -45,7 +46,7 @@ export default function PostShow({ post }: Props) {
                 method="delete"
                 as="button"
                 onBefore={() => window.confirm('Delete this post?')}
-                className="rounded-g-ctl border border-g-danger-chip px-3 py-1 font-bold text-g-danger transition hover:bg-g-danger-tint"
+                className={buttonClass({ variant: 'danger', size: 'sm' })}
               >
                 Delete
               </Link>

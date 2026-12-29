@@ -65,7 +65,9 @@ const OPTIONS = [{ value: 'draft', label: 'Draft' }, { value: 'published', label
 /** Each takes the export named after its component; `missingExport()` stands in when the copy lost it. */
 const DEMOS: Record<UiComponentName, (Shown: AnyComponent, module: Module) => ReactNode> = {
   Alert: (Alert) => h('div', { style: stack }, ...UI_CATALOG_VARIANTS.alertTones.map((tone) =>
-    example(`tone="${tone}"`, h('div', { style: { flex: 1 } }, h(Alert, { tone }, ALERT_TEXT[tone]))))),
+    example(`tone="${tone}"`, h('div', { style: { flex: 1 } }, h(Alert, { tone }, ALERT_TEXT[tone])))),
+    example('title and action', h('div', { style: { flex: 1 } },
+      h(Alert, { tone: 'danger', title: 'The post was not saved', action: h('a', { href: '#', onClick: prevent }, 'Try again') }, 'Check the connection first.')))),
   Button(Button, module) {
     const buttonClass = typeof module.buttonClass === 'function' ? (module.buttonClass as (options: Record<string, unknown>) => string) : undefined
     return h('div', { style: { display: 'grid', gap: '16px' } },
@@ -92,6 +94,10 @@ const DEMOS: Record<UiComponentName, (Shown: AnyComponent, module: Module) => Re
     example('aria-invalid (an error)', h(Input, { defaultValue: 'not-an-email', 'aria-invalid': true, 'aria-label': 'Email' }))),
   Label: (Label) => example('for a control', h(Label, { htmlFor: 'guren-ui-label-example' }, 'Title'),
     h('input', { id: 'guren-ui-label-example', type: 'text', style: { padding: '4px 8px', border: '1px solid var(--g-line-strong)', borderRadius: '4px' } })),
+  LinkCard: (LinkCard) => h('div', { style: stack },
+    example('title', h('div', { style: { flex: 1 }, onClickCapture: prevent }, h(LinkCard, { href: '#', title: 'Hello, Guren' }, 'The whole card opens the post.'))),
+    example('meta and actions', h('div', { style: { flex: 1 }, onClickCapture: prevent },
+      h(LinkCard, { href: '#', title: 'Release notes', meta: 'Draft', actions: h('button', { type: 'button', style: { padding: '2px 8px', border: '1px solid var(--g-line-strong)', borderRadius: '4px' } }, 'Edit') }, 'The button keeps its own click.')))),
   Pagination: (Pagination) => h('div', { style: stack },
     example('page 6 of 12', h('div', { onClickCapture: prevent }, h(Pagination, { links: paginationLinks(6, 12) }))),
     example('page 1 of 3', h('div', { onClickCapture: prevent }, h(Pagination, { links: paginationLinks(1, 3) }))),

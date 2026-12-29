@@ -38,9 +38,9 @@ describe('readUiCatalog', () => {
     const catalog = await readUiCatalog(root, undefined)
     const byName = Object.fromEntries(catalog.components.map((component) => [component.name, component]))
     expect(catalog.components.map((component) => component.name)).toEqual([...UI_COMPONENTS])
-    expect(byName.Button).toEqual({ name: 'Button', path: uiComponentPath('Button'), template: 'Button v1', state: 'current' })
+    expect(byName.Button).toEqual({ name: 'Button', path: uiComponentPath('Button'), template: 'Button v2', state: 'current' })
     expect(byName.Input!.state).toBe('current')
-    expect(byName.Alert).toMatchObject({ state: 'edited', claimed: 'Alert v1' })
+    expect(byName.Alert).toMatchObject({ state: 'edited', claimed: 'Alert v2' })
     expect(byName.Card!.state).toBe('edited')
     expect(byName.Card!.claimed).toBeUndefined()
     expect(byName.Field!.state).toBe('missing')
@@ -181,7 +181,7 @@ describe('UI_CATALOG_VARIANTS', () => {
 })
 
 describe('describeUiComponent', () => {
-  const base = { name: 'Button' as const, path: uiComponentPath('Button'), template: 'Button v1' }
+  const base = { name: 'Button' as const, path: uiComponentPath('Button'), template: 'Button v2' }
 
   it('sends each state to the command that moves it', () => {
     expect(describeUiComponent({ ...base, state: 'current' })).toMatchObject({ tone: 'ok' })

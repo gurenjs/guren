@@ -95,6 +95,7 @@ export const SHIPPED_UNMARKED_SHEETS: ReadonlySet<string> = new Set([
 export const SHIPPED_TOKEN_BLOCKS: ReadonlySet<string> = new Set([
   '2b56a75e643f0c15db89d922115042a78ca7ebc7d415160e12fcd54f154d0f57',
   '1198fbd7b5ff322e830bf04e33f2d59c4f384dfeb80b6cff30fffe5a462a6c98',
+  '40bdd1f8bf044f55a0b87e5efec208231a5f660496fbd3a0113efab8a574ad31',
 ])
 
 interface TokenSheet {
@@ -219,7 +220,7 @@ export async function updateTokenSheet(cwd: string): Promise<void> {
 export const UI_COMPONENTS_DIR = 'resources/js/components/ui'
 
 /** The components `guren add ui` copies, one file each under {@link UI_COMPONENTS_DIR}. */
-export const UI_COMPONENTS = ['Alert', 'Button', 'Card', 'Checkbox', 'Field', 'Input', 'Label', 'Pagination', 'Select', 'Textarea'] as const
+export const UI_COMPONENTS = ['Alert', 'Button', 'Card', 'Checkbox', 'Field', 'Input', 'Label', 'LinkCard', 'Pagination', 'Select', 'Textarea'] as const
 export type UiComponentName = (typeof UI_COMPONENTS)[number]
 
 /**
@@ -228,24 +229,43 @@ export type UiComponentName = (typeof UI_COMPONENTS)[number]
  * hash of each new template and bump its header's `vN`; `tests/ui-components.test.ts` fails until both agree.
  */
 export const SHIPPED_UI_COMPONENTS: Readonly<Record<UiComponentName, ReadonlySet<string>>> = {
-  Alert: new Set(['fcacd69a956fdc4b381a846393ec65a922e79b9351cd48bda2870d58d23ed2bb']),
-  Button: new Set(['52b772daee828464bd1708e92995fe6c3f7227776aa50da49950857cc5a6f1f9']),
-  Card: new Set(['0b399883734e631bbaf9de5daebd87eb345f968fca503b81a113ab1a49c9015f']),
+  Alert: new Set([
+    'fcacd69a956fdc4b381a846393ec65a922e79b9351cd48bda2870d58d23ed2bb',
+    '5df95f20062b19a1bec82e4bfb2c6fe60228c7f7e79058526163ae4d80580f40',
+  ]),
+  Button: new Set([
+    '52b772daee828464bd1708e92995fe6c3f7227776aa50da49950857cc5a6f1f9',
+    '526a430744fafcbc9f4cddf04bb6f6c655f7ab7a3ff2596b644ad363b3a6326f',
+  ]),
+  Card: new Set([
+    '0b399883734e631bbaf9de5daebd87eb345f968fca503b81a113ab1a49c9015f',
+    '0463a07e709c0965da47daa71d1f7ed84b690fd3983fecae5ca3ef208503f99d',
+  ]),
   Checkbox: new Set(['b42805cd83473ebadca103a75fa6ca90d7b134dcb495410c7c3d92a249c88b5a']),
-  Field: new Set(['c9387e1ceaf4ae96d2d530afeadf283f4c4e22652bbdf7f76b51fdb96b736331']),
+  Field: new Set([
+    'c9387e1ceaf4ae96d2d530afeadf283f4c4e22652bbdf7f76b51fdb96b736331',
+    '2db229bb6155e64accbd6e4a4eaf0cd2ef6d1fefd195bd397b5eed2e0e81ea11',
+  ]),
   Input: new Set([
     'ea7215126e14061445ba343f52e010eae0eb1b634e76c601d86b6aa009b386b7',
     '1db23cf34507ee9789fe6e0c8cca993f3a5efb0f1441eee318c9b74a22212ee8',
+    'd43126958d5e3e134602ade8a0d828ed629293b5dcc9c169fc8f3864d8e5e322',
   ]),
   Label: new Set(['f6230461533783175f577743b33e3824e0a4dad8cbc5f939bdf315e56ad5cb53']),
-  Pagination: new Set(['2c9ecb88fdd8bdc8303b4dd09b21bf921e7dc3d47ed7e51f28f68f471e1c7cb0']),
+  LinkCard: new Set(['365bf1481da13e1cf10efadf84c110d77ded15c5dc1c88b311d5d1f571ab1866']),
+  Pagination: new Set([
+    '2c9ecb88fdd8bdc8303b4dd09b21bf921e7dc3d47ed7e51f28f68f471e1c7cb0',
+    '118f7defcebef4ac633fa7c82376f7e969c359739e8cd6581ee1467dbce058a7',
+  ]),
   Select: new Set([
     'e8d24f137fc1f9a197522589ba6f54de547a9f00b64de31389f59b6a35ff2dea',
     '89bb37ed98e1fbe5a7e2613a2538619cd74c2c3ce291dfbd7ab39dd0311734f8',
+    '789ee7cfdbcc1862cbb813286165536fca98693061e05f4639c3b867674e55cc',
   ]),
   Textarea: new Set([
     'd56e8e8b3e8dc5e686326a44bd877879e9de638dce56f7d829be2585158adcf0',
     'c6bc6d3885328ee905cf13b5b7594c733bdc88da6d37198777b9fa12b2841356',
+    '12a44f34f6d6445cb1cde82f0481b40c3f484edb5bf90ff4bd91613e97bc8c85',
   ]),
 }
 

@@ -1,5 +1,6 @@
 import { Head, Link } from '@inertiajs/react'
 import type { PostResourceData } from '@/app/Http/Resources/PostResource'
+import { LinkCard } from '@/resources/js/components/ui/LinkCard'
 import Layout from '../components/Layout.js'
 
 interface Props {
@@ -39,14 +40,10 @@ export default function Home({ latest }: Props) {
           ) : (
             <ul className="space-y-4">
               {latest.map((post) => (
-                <li key={post.id} className="rounded-g-card border border-g-line bg-g-panel p-5 shadow-g-card">
-                  <Link href={`/posts/${post.id}`} className="text-lg font-bold text-g-heading transition hover:text-g-accent-text">
-                    {post.title}
-                  </Link>
-                  <p className="mt-2 text-sm text-g-text-2">{post.excerpt}</p>
-                  {post.author ? (
-                    <p className="mt-3 font-mono text-xs uppercase tracking-wide text-g-muted">by {post.author.name}</p>
-                  ) : null}
+                <li key={post.id}>
+                  <LinkCard href={`/posts/${post.id}`} title={post.title} meta={post.author ? `by ${post.author.name}` : undefined}>
+                    {post.excerpt}
+                  </LinkCard>
                 </li>
               ))}
             </ul>

@@ -1,10 +1,13 @@
 import { useState, type FormEvent } from 'react'
-import { Head, Link } from '@inertiajs/react'
+import { Head } from '@inertiajs/react'
 import type { PaginatedPageProps } from '@guren/core'
 import type { PostResourceData } from '@/app/Http/Resources/PostResource'
 import { route } from '@/.guren/routes.gen'
 import { createApiClient, type ApiRoutes } from '@/.guren/api-client.gen'
+import { Button } from '@/resources/js/components/ui/Button'
 import { Input } from '@/resources/js/components/ui/Input'
+import { LinkCard } from '@/resources/js/components/ui/LinkCard'
+import { Pagination } from '@/resources/js/components/ui/Pagination'
 import Layout from '../../components/Layout.js'
 
 interface Props extends PaginatedPageProps<PostResourceData> {}
@@ -68,13 +71,7 @@ export default function PostsIndex({ data, pagination }: Props) {
             onChange={(event) => setKeywords(event.target.value)}
             placeholder="Search posts…"
           />
-          <button
-            type="submit"
-            disabled={searching}
-            className="rounded-g-ctl border border-g-line-strong bg-g-panel px-4 py-2 text-sm font-bold text-g-text transition hover:border-g-muted disabled:cursor-not-allowed disabled:opacity-45"
-          >
-            Search
-          </button>
+          <Button type="submit" variant="secondary" disabled={searching}>Search</Button>
         </form>
 
         {error !== null && <p className="text-sm text-g-danger">{error}</p>}
@@ -98,33 +95,19 @@ export default function PostsIndex({ data, pagination }: Props) {
 
         <div className="space-y-4">
           {posts.map((post) => (
-            <article key={post.id} className="rounded-g-card border border-g-line bg-g-panel p-5 shadow-g-card">
-              <Link
-                href={route('posts.show', { id: post.id })}
-                className="text-lg font-bold text-g-heading transition hover:text-g-accent-text"
-              >
-                {post.title}
-              </Link>
-              <p className="mt-2 text-sm text-g-text-2">{post.excerpt}</p>
-              {post.author ? (
-                <p className="mt-3 font-mono text-xs uppercase tracking-wide text-g-muted">by {post.author.name}</p>
-              ) : null}
-            </article>
+            <LinkCard
+              key={post.id}
+              href={route('posts.show', { id: post.id })}
+              title={post.title}
+              meta={post.author ? `by ${post.author.name}` : undefined}
+            >
+              {post.excerpt}
+            </LinkCard>
           ))}
         </div>
 
         {results === null && pagination?.links?.pages && (
-          <nav className="flex gap-2 font-mono text-sm">
-            {pagination.links.pages.map((page) => (
-              <Link
-                key={page.page}
-                href={page.url ?? '#'}
-                className="rounded-g-ctl border border-g-line px-3 py-1 text-g-text-2 transition hover:border-g-line-strong hover:text-g-heading"
-              >
-                {page.page}
-              </Link>
-            ))}
-          </nav>
+          <Pagination links={pagination.links} />
         )}
       </section>
     </Layout>

@@ -85,7 +85,7 @@ export default function Index({ posts }: Props) {
 
 ### UI コンポーネント
 
-`bunx guren add ui` は、トークンでスタイルを付けた少数のコンポーネント(`Button`、`Label`、`Input`、`Textarea`、`Select`、`Checkbox`、`Field`、`Card`、`Alert`、`Pagination`)を `resources/js/components/ui/` にコピーします。`make:feature` と `make:auth` が書き出すページも、これらを import します。ファイルはアプリのものなので、`Input.tsx` のフォーカスリングや `Button.tsx` の余白を変えれば、import しているすべてのページに反映されます。
+`bunx guren add ui` は、トークンでスタイルを付けた少数のコンポーネント(`Button`、`Label`、`Input`、`Textarea`、`Select`、`Checkbox`、`Field`、`Card`、`LinkCard`、`Alert`、`Pagination`)を `resources/js/components/ui/` にコピーします。`make:feature` と `make:auth` が書き出すページも、これらを import します。ファイルはアプリのものなので、`Input.tsx` のフォーカスリングや `Button.tsx` の余白を変えれば、import しているすべてのページに反映されます。
 
 ```tsx
 import { Button } from '@/resources/js/components/ui/Button'
@@ -117,6 +117,18 @@ const form = useRouteForm(postsStoreForm, { title: '', body: '' })
 `method="post"` と `action` は、ページのハイドレーションが終わる前の送信に備えるものです。その間に送信するとブラウザは素の POST を送り、CSRF トークンが無いのでサーバーは受け付けません。このときブラウザには、再読み込みして送り直すよう案内する 419 の「Page Expired」ページが表示されます。それでも、パスワードを含むフィールドの値が GET の URL に載ることはありません。HTML のフォームは GET と POST しか送れないため、PUT や PATCH のフォームでも `post` と書きます。パスにパラメータがあるときは、`@guren/inertia-client/forms` の `resolveRouteUrl(postsUpdateForm.path, { id: post.id })` で action を組み立てます。
 
 ラベルは、アプリに[翻訳](./i18n.md#フォームのラベル)があればその翻訳、無ければフィールド名を単語に分けたものになります(`startsAt` なら「Starts at」)。変えるときは `label` を、スキーマから決まらない入力欄(`textarea`、`password`、`file`)には `as` を渡します。`Field` と `useRouteForm` を使うには、`/forms` を export している `@guren/inertia-client` が必要です。
+
+`Alert` は、何が起きたかを利用者に伝えるお知らせです。`title` に結果、子要素に補足、`action` に次の操作を渡します。`LinkCard` は、押すと何かが開くカードです。タイトルがカードでただ一つのリンクになり、カード全体を覆います。編集など別の操作は `actions` に渡します。
+
+```tsx
+import { Alert } from '@/resources/js/components/ui/Alert'
+import { LinkCard } from '@/resources/js/components/ui/LinkCard'
+
+<Alert tone="danger" title="保存できませんでした">接続を確認して、もう一度試してください。</Alert>
+<LinkCard href={`/posts/${post.id}`} title={post.title} meta={post.status} actions={<Link href={`/posts/${post.id}/edit`}>編集</Link>}>
+  {post.excerpt}
+</LinkCard>
+```
 
 再実行、`--diff`、`--force` については [`add ui`](./cli.md#add-ui) を参照してください。
 

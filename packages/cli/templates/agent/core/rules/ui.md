@@ -18,12 +18,13 @@ adds the import when `resources/css/app.css` exists.
 
 | Role | Tokens (`--g-…`) | Use |
 |------|------------------|-----|
-| Surfaces | `page`, `panel`, `raised`, `ink`, `line`, `line-strong` | `bg-g-page` on the page shell, `bg-g-panel` on cards and inputs, `border-g-line` / `border-g-line-strong` on edges; `ink` is a code or terminal surface, dark in both schemes |
+| Surfaces | `page`, `panel`, `raised`, `field`, `ink`, `line`, `line-strong` | `bg-g-page` on the page shell, `bg-g-panel` on cards, `bg-g-field` inside inputs, `bg-g-raised` on hover and on the current item; `border-g-line` separates, `border-g-line-strong` edges what can be pressed or typed in; `ink` is a code or terminal surface, dark in both schemes |
 | Text | `heading`, `text`, `text-2`, `muted` | headings, body, secondary text, placeholders and hints |
 | On ink | `on-ink`, `on-ink-muted` | text printed on `bg-g-ink` |
-| Accent | `accent`, `accent-down`, `accent-text`, `accent-tint`, `on-accent` | `bg-g-accent` (hover `bg-g-accent-down`) with `text-g-on-accent` fills the primary action; `text-g-accent-text` is links and accent text, never `text-g-accent` (crimson fails contrast on the dark ground) |
+| Accent | `accent`, `accent-down`, `accent-text`, `accent-tint`, `on-accent`, `focus` | `bg-g-accent` (hover `bg-g-accent-down`) with `text-g-on-accent` fills the primary action; `text-g-accent-text` is links and accent text, never `text-g-accent` (crimson fails contrast on the dark ground); `outline-g-focus` is the focus ring |
 | Signals | `ok`, `warn`, `danger`, each with `-chip` and `-tint` | the plain token is text (`text-g-danger` for a field error), `-chip` is a border, dot or badge fill, `-tint` is a wash behind it |
-| Geometry | `r-ctl`, `r-card`, `shadow-card`, `shadow-float` | `rounded-g-ctl` on controls, `rounded-g-card` on cards, `shadow-g-card`, `shadow-g-float` on popovers |
+| Destructive outline | `danger-line` | `border-g-danger-line` on a destructive button |
+| Geometry | `r-ctl`, `r-card`, `shadow-card`, `shadow-btn`, `shadow-float` | `rounded-g-ctl` on controls, `rounded-g-card` on cards, `shadow-g-btn` on the primary button, `shadow-g-float` on dialogs and popovers; `shadow-g-card` is transparent until the app sets `--g-shadow-card` |
 | Type | `font-sans`, `font-mono` | `font-sans` on the page shell, `font-mono` for code and numbers |
 | Tick | `tick` | `bg-[image:var(--g-tick)]` on a thin bar marking the current place, once per screen |
 
@@ -41,6 +42,8 @@ any variant (`placeholder:text-g-muted`).
 - The red fill moves to the destructive action only **inside a confirm step**
   (the dialog or page that asks "Delete this post?"), where it is that step's
   one fill and the cancel beside it is secondary.
+- An action repeated on every row, the current page number and the current nav
+  item are neutral (`text-g-text-2`, `bg-g-raised`), never crimson.
 
 ## Dark mode
 
@@ -66,16 +69,21 @@ a new input or button style:
 |---------|---------|
 | Page shell | `min-h-screen bg-g-page font-sans text-g-text` |
 | Field label | `block text-sm font-bold text-g-heading` |
-| Text input, textarea, select | `w-full rounded-g-ctl border border-g-line-strong bg-g-panel px-3 py-2 text-g-text transition outline-none placeholder:text-g-muted focus:outline-solid focus:outline-2 focus:-outline-offset-1 focus:outline-g-accent` (after `mt-1` under its label) |
+| Text input, textarea, select | `w-full rounded-g-ctl border border-g-line-strong bg-g-field px-3 py-2 text-g-text transition sm:text-sm outline-none placeholder:text-g-muted focus:outline-solid focus:outline-2 focus:-outline-offset-1 focus:outline-g-focus` (after `mt-1` under its label) |
 | Checkbox | `h-4 w-4 rounded accent-g-accent` |
 | Field error | `mt-1 text-sm text-g-danger` |
-| Primary button | `rounded-g-ctl bg-g-accent px-4 py-2 text-sm font-bold text-g-on-accent transition hover:bg-g-accent-down` |
-| Full-width submit | the primary button plus `w-full` first and `disabled:cursor-not-allowed disabled:opacity-45` last |
+| Primary button | `rounded-g-ctl border border-transparent bg-g-accent px-4 py-2 text-sm font-bold text-g-on-accent shadow-g-btn transition hover:bg-g-accent-down` |
+| Full-width submit | the primary button plus `w-full` first and `disabled:cursor-not-allowed disabled:border-g-line disabled:bg-g-raised disabled:text-g-muted disabled:shadow-none` last |
 | Secondary button | `rounded-g-ctl border border-g-line-strong bg-g-panel px-4 py-2 text-sm font-bold text-g-text transition hover:border-g-muted` |
-| Destructive button | `rounded-g-ctl border border-g-danger-chip px-3 py-1 text-sm font-bold text-g-danger transition hover:bg-g-danger-tint` |
+| Destructive button | `rounded-g-ctl border border-g-danger-line px-3 py-1 text-sm font-bold text-g-danger transition hover:border-g-danger hover:bg-g-danger-tint` |
 | Text link on its own | `text-g-accent-text transition hover:underline` |
 | Text link inside a sentence | `text-g-accent-text underline underline-offset-2 transition hover:no-underline` |
 | Card | `rounded-g-card border border-g-line bg-g-panel p-4 shadow-g-card` |
+
+A message to the user goes in `Alert`, with `title` for what happened and
+`action` for the next step. A card that opens something is a `LinkCard`: its
+title is the card's one link, stretched over the card, and a second control goes
+in `actions`, beside that link. Never wrap a card in a link.
 
 When a page repeats one of these, lift it into a constant or a component in
 the app rather than letting the copies diverge.
