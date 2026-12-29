@@ -1293,6 +1293,7 @@ describe('Router paths Hono cannot route', () => {
   it.each([
     ['/files/*/:name?', /GET \/files\/\*\/:name\?: an optional parameter cannot follow a wildcard/],
     ['/users/:id{[}', /GET \/users\/:id\{\[\}: Invalid regular expression/],
+    ['/users/:id{[0-9]+})', /GET \/users\/:id\{\[0-9\]\+\}\): Invalid regular expression/],
   ])('should refuse %s at mount and leave Hono untouched', (path, message) => {
     const router = new Router()
     router.get('/ok', () => 'ok')
@@ -1301,6 +1302,25 @@ describe('Router paths Hono cannot route', () => {
 
     expect(() => router.mount(app)).toThrow(message)
     expect(app.routes).toHaveLength(0)
+  })
+
+  it.each(['/items/:id{[0-9]+}/c++', '/items/:id{[0-9]+}/x)'])('should mount %s, which Hono serves', async (path) => {
+    const router = new Router()
+    router.get('/ok', () => 'ok')
+    router.get(path, () => 'item')
+    const app = new Hono()
+    router.mount(app)
+
+    expect(await (await app.request(path.replace(':id{[0-9]+}', '1'))).text()).toBe('item')
+    expect(await (await app.request('/ok')).text()).toBe('ok')
+  })
+
+  it('should refuse a path that fails only beside routes Hono sends to its fallback router', () => {
+    const router = new Router()
+    router.get('/items/:slug/edit', () => 'edit')
+    router.get('/items/:id{[0-9]+}/c++', () => 'item')
+
+    expect(() => router.mount(new Hono())).toThrow(/GET \/items\/:id\{\[0-9\]\+\}\/c\+\+: Invalid regular expression/)
   })
 
   it('should mount an optional parameter and a trailing wildcard', async () => {
