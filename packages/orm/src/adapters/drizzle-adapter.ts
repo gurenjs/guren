@@ -488,8 +488,8 @@ export const DrizzleAdapter: ORMAdapterAdvanced & {
 
       const bounds: SelectBounds = {
         ...(typeof limit === 'number' ? { limit } : {}),
-        // Drizzle writes no OFFSET for 0, so it is not a bound of the statement.
-        ...(typeof offset === 'number' && offset !== 0 ? { offset } : {}),
+        // Drizzle writes no OFFSET for 0 or NaN, so neither is a bound of the statement.
+        ...(typeof offset === 'number' && offset ? { offset } : {}),
       }
       const compiled = runCompiledSelect(db, table, ['findMany', select, orderBy], conditions, bounds, build)
       return (await (compiled ?? resolveList(build(conditions, bounds)))) as TRecord[]

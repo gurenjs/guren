@@ -403,6 +403,11 @@ describe('Paginator', () => {
       expect(listed(2, undefined).map((page) => page.page)).toEqual(Array.from({ length: 20 }, (_, index) => index + 1))
     })
 
+    it('lists whole pages around a current page that is not one', () => {
+      expect(listed(5.5, 1).map((page) => page.page)).toEqual([1, 4, 5, 6, 20])
+      expect(listed(Number.NaN, 1).map((page) => page.page)).toEqual([1, 2, 20])
+    })
+
     it('lists the first page, the last and a window around the current one', () => {
       expect(listed(10, 2).map((page) => page.page)).toEqual([1, 8, 9, 10, 11, 12, 20])
       expect(listed(10, 2)[3]).toEqual({ page: 10, url: '/items?page=10', active: true })

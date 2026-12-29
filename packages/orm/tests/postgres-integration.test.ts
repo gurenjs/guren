@@ -3,7 +3,7 @@ import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { eq, gt, sql } from 'drizzle-orm'
-import { bigint, integer, numeric, pgTable, serial, timestamp, varchar } from 'drizzle-orm/pg-core'
+import { bigint, customType, integer, numeric, pgTable, serial, timestamp, varchar } from 'drizzle-orm/pg-core'
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
 import { createPostgresDatabase, type PostgresDatabase } from '../src/postgres'
 import { Model, defineModel, type PaginatedResult, type TransactionHandle } from '../src/Model'
@@ -755,6 +755,38 @@ describePostgres('clientOptions.prepare (requires POSTGRES_URL)', () => {
     expect(await page(2, 0)).toEqual([1, 2])
   })
 
+  it('leaves a kept read unnamed past the bounds on parameters and on statements', async () => {
+    const db = await connect(true)
+    const read = (ids: number[]) => PreparedTask.where('id', ids).where('status', '!=', 'missing').get()
+
+    expect(await read(Array.from({ length: 32 }, (_, index) => index))).toHaveLength(2)
+    expect(await preparedReads(db)).toEqual([])
+
+    for (let index = 0; index < 500; index++) await db.execute(sql`SELECT ${index}::int AS ${sql.identifier(`c${index}`)}`)
+    expect(await read([1])).toHaveLength(1)
+    expect(await preparedReads(db)).toEqual([])
+  })
+
+  it('writes the SQL a custom type answers with into the statement', async () => {
+    const lowered = customType<{ data: string; driverData: string }>({
+      dataType: () => 'varchar(32)',
+      toDriver: (value) => sql`lower(${value})` as never,
+    })
+    class LoweredTask extends defineModel(pgTable('tasks', { id: serial('id').primaryKey(), status: lowered('status').notNull() })) {}
+    await connect(true)
+
+    for (const status of ['OPEN', 'Done']) {
+      expect(await LoweredTask.where({ status }).get()).toMatchObject([{ status: status.toLowerCase() }])
+      expect(await LoweredTask.where({ status }).count()).toBe(1)
+    }
+  })
+
+  it('ignores an offset that is not a number, as the built statement does', async () => {
+    await connect(true)
+
+    expect(await PreparedTask.newQuery().orderBy('id').limit(5).offset(Number.NaN).get()).toHaveLength(2)
+  })
+
   it('answers after a column it reads changes type under the open connection', async () => {
     const db = await connect(true)
     await PreparedTask.where({ status: 'open' }).get()
@@ -762,6 +794,18 @@ describePostgres('clientOptions.prepare (requires POSTGRES_URL)', () => {
     await db.execute(sql`ALTER TABLE "tasks" ALTER COLUMN "status" TYPE varchar(40)`)
 
     expect(await PreparedTask.where({ status: 'open' }).get()).toMatchObject([{ status: 'open' }])
+  })
+
+  // The limit the database guide states: a failed statement ends the transaction it is in.
+  it('fails one transaction after a column it reads changes type, then answers', async () => {
+    const db = await connect(true)
+    const read = () => PreparedTask.transaction(() => PreparedTask.where({ status: 'open' }).get())
+    await read()
+
+    await db.execute(sql`ALTER TABLE "tasks" ALTER COLUMN "status" TYPE varchar(40)`)
+
+    await expect(read()).rejects.toMatchObject({ cause: { code: '0A000' } })
+    expect(await read()).toMatchObject([{ status: 'open' }])
   })
 })
 

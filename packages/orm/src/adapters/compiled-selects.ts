@@ -19,10 +19,8 @@ const databases = new WeakMap<object, CompiledTables>()
 
 /**
  * Keeps the statements drizzle builds for `db`'s reads. Building one is most of
- * what a small read costs in process (about 40 of 85 µs on Bun 1.4.5). Only for a
- * database whose statements may be prepared by name, which is how drizzle sends
- * one it is asked to keep. A transaction's handle is another object, so its
- * reads are built every time.
+ * what a small read costs in process (about 40 of 85 µs on Bun 1.4.5). A
+ * transaction's handle is another object, so its reads are built every time.
  */
 export function compileSelectsOn(db: object): void {
   databases.set(db, new WeakMap())
@@ -32,8 +30,16 @@ function isScalar(value: unknown): boolean {
   return typeof value === 'string' || typeof value === 'number' || typeof value === 'bigint' || typeof value === 'boolean' || value instanceof Date
 }
 
-function isCompilable(condition: WhereCondition): condition is SimpleCondition {
-  if (condition.type !== 'simple') return false
+/**
+ * A custom type's `toDriver` may answer with SQL (`lower(...)`), which drizzle writes
+ * into the statement. Behind a placeholder it would be sent as the parameter instead.
+ */
+function isCustomColumn(table: unknown, field: string): boolean {
+  return (resolveColumn(table, field) as { columnType?: string }).columnType === 'PgCustomColumn'
+}
+
+function isCompilable(table: unknown, condition: WhereCondition): condition is SimpleCondition {
+  if (condition.type !== 'simple' || isCustomColumn(table, condition.field)) return false
   if (VALUE_OPERATORS.has(condition.operator)) return isScalar(condition.value)
   return condition.operator === 'in'
     && Array.isArray(condition.value)
@@ -62,7 +68,7 @@ export function runCompiledSelect(
   build: (conditions: readonly WhereCondition[], bounds: SelectBounds) => DrizzleLikeSelect,
 ): Promise<unknown[]> | undefined {
   const tables = databases.get(db)
-  if (!tables || !conditions?.every(isCompilable)) return undefined
+  if (!tables || !conditions?.every((condition): condition is SimpleCondition => isCompilable(table, condition))) return undefined
   // Drizzle leaves a negative limit out of the statement.
   if (bounds.limit !== undefined && !(bounds.limit >= 0)) return undefined
 
@@ -84,7 +90,9 @@ export function runCompiledSelect(
       ...('limit' in bounds ? { limit: placeholder('limit') } : {}),
       ...('offset' in bounds ? { offset: placeholder('offset') } : {}),
     })
-    select = (query as unknown as { prepare(name: string): CompiledSelect }).prepare('guren')
+    // `false` is what drizzle passes for a query it does not keep. With a name it asks
+    // the client to prepare the statement whatever `withPreparedStatements` allows.
+    select = (query as unknown as { prepare(name: false): CompiledSelect }).prepare(false)
     compiled.set(key, select)
   }
 

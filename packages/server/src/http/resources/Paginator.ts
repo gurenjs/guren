@@ -130,7 +130,7 @@ export class Paginator<T> {
     if (onEachSide === undefined) return Array.from({ length: last }, (_, index) => index + 1)
 
     const side = Math.max(0, Math.trunc(onEachSide) || 0)
-    const current = Math.min(this._currentPage, last)
+    const current = Math.min(Math.max(1, Math.trunc(this._currentPage) || 1), last)
     const from = Math.max(1, current - side)
     const to = Math.min(last, current + side)
     const listed = Array.from({ length: to - from + 1 }, (_, index) => from + index)
