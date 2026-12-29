@@ -62,6 +62,12 @@ export interface PaginatorOptions {
   path?: string
   query?: Record<string, string>
   fragment?: string
+  /**
+   * Pages `links().pages` lists either side of the current one, with the first and
+   * the last page. Unset, it lists every page, which grows the page props with the
+   * table: 334 pages are 19 KB.
+   */
+  onEachSide?: number
 }
 
 /** Cursor paginator options. */
