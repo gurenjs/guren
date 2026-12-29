@@ -187,7 +187,7 @@ const database = createPostgresDatabase({
 ```
 
 - `max: 1` replaces the default pool of 10. A Lambda instance handles one request at a time, so further connections would sit idle while counting against the proxy's and the database's connection limits, once for every instance that scales out.
-- `prepare: false` covers queries you send through the postgres client directly. Model and query-builder queries already go out as unnamed statements, so the option does not change them.
+- `prepare: false` covers queries you send through the postgres client directly. Model and query-builder queries go out as unnamed statements unless `prepare` is `true` ([Database Guide](./database.md)).
 
 The resolver reads the validated environment when the app boots, and parses the schema itself when `guren db:migrate` calls it outside one ([The database connection](./configuration.md#the-database-connection)).
 

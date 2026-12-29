@@ -675,3 +675,174 @@ describePostgres('bulk writes with { returning: false } (requires POSTGRES_URL)'
     expect(await Task.where({ status: 'done' }).count()).toBe(1)
   })
 })
+
+const PREPARED_DATABASE = 'guren_orm_prepared_test'
+
+describePostgres('clientOptions.prepare (requires POSTGRES_URL)', () => {
+  class PreparedTask extends defineModel(tasksTable) {}
+  const open: PostgresDatabase[] = []
+
+  async function connect(prepare: boolean | undefined): Promise<PostgresJsDatabase> {
+    const url = POSTGRES_URL as string
+    await ensureTestDatabase(url, PREPARED_DATABASE)
+    const database = createPostgresDatabase({
+      migrationsFolder: createTasksMigrationsFolder(),
+      connectionString: () => databaseUrl(url, PREPARED_DATABASE),
+      // One connection, so pg_prepared_statements answers for the queries before it.
+      clientOptions: { max: 1, ...(prepare === undefined ? {} : { prepare }) },
+    })
+    open.push(database)
+    await database.resetDatabase()
+    const db = await database.getDatabase()
+    DrizzleAdapter.configure(db as never)
+    await db.insert(tasksTable).values([{ status: 'open' }, { status: 'done' }])
+    return db
+  }
+
+  /** Statements the connection holds for reads of `tasks`. */
+  async function preparedReads(db: PostgresJsDatabase): Promise<string[]> {
+    const rows = await db.execute(sql`SELECT statement FROM pg_prepared_statements WHERE statement LIKE 'select%"tasks"%'`)
+    return (rows as unknown as Array<{ statement: string }>).map((row) => row.statement)
+  }
+
+  afterAll(async () => {
+    for (const database of open) await database.closeDatabase()
+  })
+
+  it.each([undefined, false])('sends unnamed statements with prepare: %p', async (prepare) => {
+    const db = await connect(prepare)
+
+    expect(await PreparedTask.where({ status: 'open' }).get()).toHaveLength(1)
+    expect(await preparedReads(db)).toEqual([])
+  })
+
+  it('prepares a model query once and answers each value with prepare: true', async () => {
+    const db = await connect(true)
+
+    expect(await PreparedTask.where({ status: 'open' }).get()).toMatchObject([{ id: 1, status: 'open' }])
+    expect(await PreparedTask.where({ status: 'done' }).get()).toMatchObject([{ id: 2, status: 'done' }])
+    expect(await PreparedTask.where({ status: 'missing' }).get()).toEqual([])
+    expect(await preparedReads(db)).toHaveLength(1)
+  })
+
+  it('reuses the statement inside a transaction and rolls the write back', async () => {
+    const db = await connect(true)
+    await PreparedTask.where({ status: 'open' }).get()
+
+    await expect(
+      PreparedTask.transaction(async () => {
+        await PreparedTask.where({ status: 'open' }).update({ status: 'closed' })
+        expect(await PreparedTask.where({ status: 'open' }).get()).toEqual([])
+        throw new Error('unwind')
+      }),
+    ).rejects.toThrow('unwind')
+
+    expect(await PreparedTask.where({ status: 'open' }).get()).toHaveLength(1)
+    expect(await preparedReads(db)).toHaveLength(1)
+  })
+
+  it('keeps one statement for every page of a list', async () => {
+    const db = await connect(true)
+    await db.insert(tasksTable).values(Array.from({ length: 8 }, () => ({ status: 'open' })))
+    const page = (limit: number, offset: number) =>
+      PreparedTask.where('id', '>', 0).orderBy('id').limit(limit).offset(offset).get().then((rows) => rows.map((row) => row.id))
+
+    expect(await page(3, 3)).toEqual([4, 5, 6])
+    expect(await page(2, 7)).toEqual([8, 9])
+    expect(await page(5, 20)).toEqual([])
+    expect(await preparedReads(db)).toHaveLength(1)
+    // OFFSET 0 is another statement: drizzle leaves the clause out.
+    expect(await page(2, 0)).toEqual([1, 2])
+  })
+
+  it('answers after a column it reads changes type under the open connection', async () => {
+    const db = await connect(true)
+    await PreparedTask.where({ status: 'open' }).get()
+
+    await db.execute(sql`ALTER TABLE "tasks" ALTER COLUMN "status" TYPE varchar(40)`)
+
+    expect(await PreparedTask.where({ status: 'open' }).get()).toMatchObject([{ status: 'open' }])
+  })
+})
+
+const COMPILED_DATABASE = 'guren_orm_compiled_test'
+
+// A kept statement encodes each value through its column, as the built one does.
+describePostgres('reads kept with clientOptions.prepare (requires POSTGRES_URL)', () => {
+  class Entry extends defineModel(ledgerTable) {}
+  const placed = new Date('2024-01-01T00:00:00Z')
+  const databases: PostgresDatabase[] = []
+
+  beforeAll(async () => {
+    const url = POSTGRES_URL as string
+    await ensureTestDatabase(url, COMPILED_DATABASE)
+    for (const prepare of [true, false]) {
+      databases.push(
+        createPostgresDatabase({
+          migrationsFolder: createLedgerMigrationsFolder(),
+          connectionString: () => databaseUrl(url, COMPILED_DATABASE),
+          clientOptions: { prepare },
+        }),
+      )
+    }
+    await databases[0]!.resetDatabase()
+    const db = await databases[0]!.getDatabase()
+    await db.insert(ledgerTable).values([
+      { tenantId: 1, amount: 10, price: '1.25', units: 3n, placedAt: placed },
+      { tenantId: 1, amount: 20, price: '2.50', units: 9007199254740993n, placedAt: new Date('2024-06-01T00:00:00Z') },
+      { tenantId: 2, amount: 20, price: '2.50', units: 5n, placedAt: placed, deletedAt: placed },
+    ])
+  })
+
+  afterAll(async () => {
+    for (const database of databases) await database.closeDatabase()
+  })
+
+  const reads: Array<[string, () => Promise<unknown>, number]> = [
+    ['an integer', () => Entry.where('amount', 20).get(), 2],
+    ['a numeric string', () => Entry.where('price', '2.50').get(), 2],
+    ['a bigint past 2^53', () => Entry.where('units', 9007199254740993n).get(), 1],
+    ['a Date', () => Entry.where('placedAt', placed).get(), 2],
+    ['a Date range', () => Entry.where('placedAt', '>=', placed).where('placedAt', '<', new Date('2024-02-01T00:00:00Z')).get(), 2],
+    ['a list', () => Entry.where('amount', [10, 20]).where('tenantId', '!=', 2).get(), 2],
+    ['a list longer than a kept one', () => Entry.where('amount', Array.from({ length: 40 }, (_, index) => index)).get(), 3],
+    ['an empty list', () => Entry.where('amount', []).get(), 0],
+    ['null', () => Entry.where({ deletedAt: null }).get(), 2],
+    ['an OR group', () => Entry.where('amount', 10).orWhere('tenantId', 2).get(), 2],
+    ['selected columns', () => Entry.where('tenantId', 1).select('amount', 'price').orderBy('amount', 'desc').get(), 2],
+    ['no condition', () => Entry.newQuery().orderBy('id').limit(2).get(), 2],
+  ]
+
+  it.each(reads)('reads the same rows by %s, first built and then kept', async (_name, read, count) => {
+    const answers: unknown[] = []
+    for (const database of databases) {
+      DrizzleAdapter.configure((await database.getDatabase()) as never)
+      answers.push(await read(), await read())
+    }
+
+    expect(answers[0]).toHaveLength(count)
+    for (const answer of answers.slice(1)) expect(answer).toEqual(answers[0])
+  })
+
+  it('counts and paginates as the built statements do', async () => {
+    const answers: unknown[] = []
+    for (const database of databases) {
+      DrizzleAdapter.configure((await database.getDatabase()) as never)
+      for (let round = 0; round < 2; round++) {
+        answers.push([await Entry.where('amount', 20).count(), await Entry.newQuery().count(), await Entry.paginate({ page: 2, perPage: 2, orderBy: ['id', 'asc'] })])
+      }
+    }
+
+    expect(answers[0]).toMatchObject([2, 3, { data: [{ id: 3 }], meta: { total: 3 } }])
+    for (const answer of answers.slice(1)) expect(answer).toEqual(answers[0])
+  })
+
+  it('finds by key, misses as null and refuses an unknown column', async () => {
+    DrizzleAdapter.configure((await databases[0]!.getDatabase()) as never)
+
+    expect(await Entry.find(1)).toMatchObject({ id: 1, placedAt: placed })
+    expect(await Entry.find(2)).toMatchObject({ id: 2, units: 9007199254740993n })
+    expect(await Entry.find(99)).toBeNull()
+    await expect(Entry.find(1, 'nope' as never)).rejects.toThrow('unknown column "nope"')
+  })
+})
