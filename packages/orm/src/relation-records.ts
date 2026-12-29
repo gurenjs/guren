@@ -164,8 +164,8 @@ export async function countByChunks(
 
 type ModelReference = typeof Model | (() => typeof Model | Promise<typeof Model>)
 
-// What each lazy reference resolved to on its latest load, or on a synchronous
-// call from the serializer, which cannot await an asynchronous one.
+// What each lazy reference resolved to. `() => import('./User.js')` runs the module
+// loader on every call, and a hot reload evaluates a new thunk with the new module.
 const resolvedReferences = new WeakMap<() => unknown, typeof Model>()
 
 function isModelClass(reference: ModelReference | Promise<typeof Model>): reference is typeof Model {
@@ -178,6 +178,9 @@ export async function resolveModelReference(reference: ModelReference): Promise<
   if (isModelClass(reference)) {
     return reference
   }
+
+  const known = resolvedReferences.get(reference)
+  if (known) return known
 
   const model = await reference()
   resolvedReferences.set(reference, model)

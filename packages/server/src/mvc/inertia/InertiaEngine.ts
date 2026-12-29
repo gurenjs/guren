@@ -473,6 +473,10 @@ async function tryRenderSsr(
   }
 }
 
+// By module specifier. `import()` of a loaded module still costs a trip through the
+// module loader and its own turns of the event loop on every server-rendered page.
+const loadedSsrRenderers = new Map<string, InertiaSsrRenderer>();
+
 async function loadSsrRenderer(
   entry: string | undefined
 ): Promise<InertiaSsrRenderer | undefined> {
@@ -483,6 +487,11 @@ async function loadSsrRenderer(
   }
 
   const normalized = normalizeSsrSpecifier(specifier);
+  const loaded = loadedSsrRenderers.get(normalized);
+
+  if (loaded) {
+    return loaded;
+  }
 
   try {
     const module = await import(normalized);
@@ -495,6 +504,7 @@ async function loadSsrRenderer(
       return undefined;
     }
 
+    loadedSsrRenderers.set(normalized, renderCandidate);
     return renderCandidate;
   } catch (error) {
     console.error(`Failed to import Inertia SSR entry "${specifier}".`, error);

@@ -1,4 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
+import { mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { inertia, setInertiaDocument, setInertiaSsrRenderer } from '../../src'
 
 describe('InertiaEngine SSR integration', () => {
@@ -236,6 +239,26 @@ describe('InertiaEngine SSR integration', () => {
       expect(body).toContain('data-ssr="default"')
     } finally {
       setInertiaSsrRenderer(undefined)
+    }
+  })
+
+  it('renders with each SSR entry it has loaded, and falls back while one cannot load', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'guren-ssr-entry-'))
+    const render = (entry: string) => inertia('Dashboard', {}, { url: '/', ssr: { entry: join(directory, entry) } }).then((r) => r.text())
+    const write = (entry: string) =>
+      writeFileSync(join(directory, entry), `let n = 0; export default () => ({ head: [], body: '<p>${entry} ' + (n += 1) + '</p>' })`)
+    write('a.mjs')
+    write('b.mjs')
+    const originalError = console.error
+    console.error = () => {}
+
+    try {
+      expect(await render('a.mjs')).toContain('<p>a.mjs 1</p>')
+      expect(await render('b.mjs')).toContain('<p>b.mjs 1</p>')
+      expect(await render('a.mjs')).toContain('<p>a.mjs 2</p>')
+      expect(await render('missing.mjs')).toContain('<div id="app"></div>')
+    } finally {
+      console.error = originalError
     }
   })
 
