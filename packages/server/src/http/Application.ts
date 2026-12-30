@@ -889,8 +889,8 @@ export class Application {
 
     // Before Vite and the bind, like the banner. It is the handler that hono's
     // `upgradeWebSocket` hands an upgraded socket to; without it `server.upgrade()`
-    // throws. `hono/bun` reads the `Bun` global at load, so only this path imports it.
-    const { websocket } = await import('hono/bun')
+    // throws. `@hono/bun` reads the `Bun` global at load, so only this path imports it.
+    const { websocket } = await import('@hono/bun')
 
     const shouldStartVite =
       vite !== false &&

@@ -54,6 +54,23 @@ bun run test
 
 ## 移行メモ
 
+### 2.45.x → 2.46.0
+
+#### Hono 5 で動くようになりました
+
+- **変更点**: Guren は Hono 4.13.26 以降と Hono 5 の両方で動きます。新しく作るアプリには Hono 5 が入ります。既存のアプリは、Guren を上げてもロックファイルにある Hono 4 のままで、次に `bun update` を実行したときに Hono 5 へ移ります。セッションと CSRF トークンは Guren が自分で署名しているため、どちらの向きに移っても有効なままです。
+- **影響を受けるアプリ**: Hono 5 に移ったアプリのうち、Hono を直接使っているもの。Hono 4 にとどめるには、アプリの `package.json` に `"hono": "^4.13.26"` を追加します。
+- **移行方法**（Hono 5 で変わるコード）:
+  - `ctx.req.json()` は `unknown` を返します。`this.validateBody(schema)` で検証するか、`ctx.req.json<{ name: string }>()` のように型を書きます。
+  - キーなしの `ctx.req.query()` と `ctx.req.queries()` は、値が `undefined` になり得る型を返します。
+  - `hono/bun` や `hono/aws-lambda` などのランタイムアダプターは独立したパッケージになりました。`bun add @hono/bun` を実行し、`@hono/bun` から import します。
+  - ミドルウェアが `await next()` の後で `ctx.req.param()` や `routePath(ctx)` を呼ぶと、ルートではなくミドルウェア自身のパスの値が返ります。ルートの中で読んでください。
+  - セグメントの途中にある `*`（`/x*y`）は、ただの文字として扱われます。これに頼っていたミドルウェアは実行されなくなるため、アクセスを制限するミドルウェアのパスを確認してください。
+  - ワイルドカードの直後の省略可能なパラメータ（`/files/*/:name?`）は使えません。Guren はアプリの起動時に、該当するルートを示して止まります。
+  - ビューのコンポーネントで `JSX.IntrinsicElements` から型を取った属性は、シグナルの場合もある型になります。文字列のメソッドを呼ぶ前に `typeof props.href === 'string' && props.href.startsWith('http')` のように絞り込みます。
+  - Hono の `setSignedCookie()` で書いた Cookie は検証に失敗するため、設定し直す必要があります。
+- `Error` ではない値を投げた場合、`app.fetch()` の外へ抜けずに、例外ハンドラーが 500 として処理するようになりました。
+
 ### 2.26.x → 2.27.0
 
 #### `analyzeDeployRuntime()` と `judgeDeployRuntime()` が非推奨に

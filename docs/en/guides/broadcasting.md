@@ -191,7 +191,7 @@ export function registerBroadcastRoutes(router: Router): void {
 }
 ```
 
-The upgrade needs a Bun server, which `app.listen()` provides: it hands `Bun.serve` the WebSocket handler that `upgradeWebSocket` from `hono/bun` relies on. On a runtime that cannot upgrade (`app.fetch()` on Node, Workers, Lambda) the route answers 501.
+The upgrade needs a Bun server, which `app.listen()` provides: it hands `Bun.serve` the WebSocket handler that `upgradeWebSocket` from `@hono/bun` relies on. On a runtime that cannot upgrade (`app.fetch()` on Node, Workers, Lambda) the route answers 501.
 
 Every frame is JSON. An event arrives as `{ event, channel, data }`, naming the channel it was broadcast on, so one socket can tell `OrderUpdated` on `private-orders.1` from the same event on `private-orders.2`. The server's own frames are `{ event, data }`, starting with a `connected` event that carries the `clientId`, a `socketId` (see [Skipping the sender](#skipping-the-sender)) and the channels subscribed from `?channels=`. The client subscribes and unsubscribes by sending `{ action, channel }`. Each message is authorized like a `POST /broadcasting/auth` request and answered with a `subscription` event:
 

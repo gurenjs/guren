@@ -1,4 +1,4 @@
-import { serveStatic } from 'hono/bun'
+import { serveStatic } from '@hono/bun'
 import type { Context } from 'hono'
 import { dirname, resolve, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
