@@ -1,5 +1,4 @@
-import type { Context } from 'hono'
-import { createMiddleware } from 'hono/factory'
+import type { Context, MiddlewareHandler } from 'hono'
 import { getCookie } from 'hono/cookie'
 import { parseAccept } from 'hono/utils/accept'
 import { resolveI18n, type I18nManager, type Translator } from '../../i18n'
@@ -62,7 +61,7 @@ const DEFAULT_SOURCES: readonly LocaleSource[] = ['query', 'cookie', 'header']
  * `Accept-Language`, restricted to the `supported` allowlist, and stores it as
  * the `locale` context variable that Inertia reads for `<html lang>`.
  */
-export function detectLocaleMiddleware(options: DetectLocaleOptions) {
+export function detectLocaleMiddleware(options: DetectLocaleOptions): MiddlewareHandler<{ Variables: DetectLocaleVariables }> {
   const supported = options.supported.map((locale) => locale.trim()).filter(Boolean)
 
   if (supported.length === 0) {
@@ -126,7 +125,7 @@ export function detectLocaleMiddleware(options: DetectLocaleOptions) {
     return binding
   }
 
-  return createMiddleware<{ Variables: DetectLocaleVariables }>(async (c, next) => {
+  return async (c, next) => {
     const readers: Record<LocaleSource, () => string | undefined> = {
       query: () => match(c.req.query(queryParam)),
       cookie: () => match(getCookie(c, cookieName)),
@@ -159,5 +158,5 @@ export function detectLocaleMiddleware(options: DetectLocaleOptions) {
     }
 
     await next()
-  })
+  }
 }

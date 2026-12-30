@@ -1,11 +1,11 @@
-import { createMiddleware } from 'hono/factory'
+import type { MiddlewareHandler } from 'hono'
 
 /**
  * Logs one structured JSON line per request. Pairs with {@link requestIdMiddleware}:
  * a `requestId` on the context is included in the entry.
  */
-export function requestLoggingMiddleware() {
-  return createMiddleware(async (c, next) => {
+export function requestLoggingMiddleware(): MiddlewareHandler {
+  return async (c, next) => {
     const start = performance.now()
     const method = c.req.method
     const path = c.req.path
@@ -25,5 +25,5 @@ export function requestLoggingMiddleware() {
       duration,
       requestId,
     }))
-  })
+  }
 }

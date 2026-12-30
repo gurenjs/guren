@@ -1,7 +1,4 @@
-import type { MiddlewareHandler, Hono } from 'hono'
-import type { Router } from 'hono/router'
-import { RegExpRouter } from 'hono/router/reg-exp-router'
-import { SmartRouter } from 'hono/router/smart-router'
+import { Hono, type MiddlewareHandler } from 'hono'
 import { TrieRouter } from 'hono/router/trie-router'
 
 /**
@@ -20,11 +17,15 @@ export function mountRoute(
 
 type RoutePath = { method: string; path: string }
 
+type PathRouter = {
+  add(method: string, path: string, handler: never): void
+  match(method: string, path: string): unknown
+}
+
 /** What Hono throws at the first request to an app with these routes, or `undefined` when it serves them. */
-function routingError(routes: ReadonlyArray<RoutePath>, routers: Router<undefined>[]): unknown {
+function routingError(routes: ReadonlyArray<RoutePath>, router: PathRouter): unknown {
   try {
-    const router = new SmartRouter<undefined>({ routers })
-    for (const { method, path } of routes) router.add(method, path, undefined)
+    for (const { method, path } of routes) router.add(method, path, undefined as never)
     router.match('GET', '/')
     return undefined
   } catch (error) {
@@ -36,18 +37,18 @@ function routingError(routes: ReadonlyArray<RoutePath>, routers: Router<undefine
  * Refuse a path Hono cannot route. Hono takes any string and compiles it at the first request,
  * where one bad path (`/files/*\/:name?` since Hono 5) fails every route of the app.
  *
- * The routes go through the same routers as `new Hono()`, in the same order. `TrieRouter` alone
- * is stricter: it refuses `/items/:id{[0-9]+}/c++`, which `RegExpRouter` serves.
+ * The routes go through a fresh `new Hono().router`. `TrieRouter` alone is stricter: it refuses
+ * `/items/:id{[0-9]+}/c++`, which `RegExpRouter` serves.
  */
 export function assertRoutablePaths(routes: ReadonlyArray<RoutePath>): void {
-  const honoRouters = () => [new RegExpRouter<undefined>(), new TrieRouter<undefined>()]
-  if (routingError(routes, honoRouters()) === undefined) return
+  const honoRouter = (): PathRouter => new Hono().router
+  if (routingError(routes, honoRouter()) === undefined) return
 
   // A path that fails alone is the culprit. When none does, the routes together
   // send Hono to TrieRouter, and the culprit is the path that one refuses.
-  for (const routers of [honoRouters, () => [new TrieRouter<undefined>()]]) {
+  for (const createRouter of [honoRouter, (): PathRouter => new TrieRouter()]) {
     for (const route of routes) {
-      const cause = routingError([route], routers())
+      const cause = routingError([route], createRouter())
       if (cause === undefined) continue
       const reason = /\*\/:[^/]*\?/u.test(route.path)
         ? 'an optional parameter cannot follow a wildcard. Register the two paths apart, '
