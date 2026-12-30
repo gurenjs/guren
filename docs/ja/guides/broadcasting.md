@@ -191,7 +191,7 @@ export function registerBroadcastRoutes(router: Router): void {
 }
 ```
 
-アップグレードには Bun のサーバーが必要で、それは `app.listen()` が用意します。`app.listen()` は、`hono/bun` の `upgradeWebSocket` が必要とする WebSocket ハンドラーを `Bun.serve` に渡すからです。アップグレードできないランタイム（Node 上の `app.fetch()`、Workers、Lambda）では、このルートは 501 を返します。
+アップグレードには Bun のサーバーが必要で、それは `app.listen()` が用意します。`app.listen()` は、`@hono/bun` の `upgradeWebSocket` が必要とする WebSocket ハンドラーを `Bun.serve` に渡すからです。アップグレードできないランタイム（Node 上の `app.fetch()`、Workers、Lambda）では、このルートは 501 を返します。
 
 フレームはすべて JSON です。ブロードキャストされたイベントは `{ event, channel, data }` の形で届き、`channel` にはそのイベントが送られたチャンネルが入ります。そのため 1 本のソケットでも、`private-orders.1` の `OrderUpdated` と `private-orders.2` の `OrderUpdated` を区別できます。サーバー自身が送るフレームは `{ event, data }` です。最初に届く `connected` イベントには、`clientId`、`socketId`（[送信元を除く](#送信元を除く)を参照）、`?channels=` で購読したチャンネルの一覧が入っています。クライアントは `{ action, channel }` を送って、購読と購読解除を行います。各メッセージは `POST /broadcasting/auth` へのリクエストと同じように認可され、その結果が `subscription` イベントで返ります。
 
