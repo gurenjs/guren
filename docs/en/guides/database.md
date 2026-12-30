@@ -82,6 +82,8 @@ export default defineDatabaseConfig(database, {
 
 The client is a pool of up to 10 connections per process. It opens a connection only when every open one is busy, and keeps it open once it has. Set `clientOptions: { max: <n> }` to size it for your database's `max_connections` and the number of processes you run; `max: 1` gives every query one shared connection, so an open transaction makes every other request wait. The short-lived client that applies migrations opens one connection unless `clientOptions` sets `max`.
 
+By default the ORM sends each query with a parameter as an unnamed statement, which takes two round trips to the server. Set `clientOptions: { prepare: true }` to send them as named prepared statements instead. A connection then pays the second trip the first time it sees a query, and the ORM keeps the statements it built for its simpler reads. Turn it on when the app connects to PostgreSQL directly or through a pooler that keeps one connection per session. Leave it off behind a pooler that hands each transaction a different connection (PgBouncer in transaction mode without prepared statement support, for example), where a statement prepared on one connection is missing on the next. With it on, a migration that changes the type of a column makes each connection that has read the column fail one query with `cached plan must not change result type`. Outside a transaction the client retries it and nothing is lost; inside one the transaction fails and has to be run again. Restart the app after such a migration to avoid it.
+
 Tables are declared with `pgTable`:
 
 ```ts

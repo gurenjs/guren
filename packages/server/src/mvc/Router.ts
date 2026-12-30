@@ -1,7 +1,7 @@
 import type { Context, MiddlewareHandler, Hono, Next } from 'hono'
 import { Controller } from './Controller'
 import type { Container } from '../container/Container'
-import { mountRoute } from './mount-route'
+import { assertRoutablePaths, mountRoute } from './mount-route'
 import { flattenRequestQueries, formatValidationErrors, parseRequestBody, type ValidationErrorLike } from '../http/request'
 import { getValidatedInput, setValidatedInput, type ValidatedInputRecord } from './validated-input'
 import { ValidationException } from '../errors/exceptions/ValidationException'
@@ -761,6 +761,7 @@ export class Router<in M extends string = never> {
   }
 
   mount(app: Hono, options: RouterMountOptions = {}): void {
+    assertRoutablePaths(this.registry)
     // Resolve every chain before touching Hono: a bad later route must not
     // leave earlier routes mounted when the caller fixes it and retries.
     const prepared = this.registry.map((route) => {

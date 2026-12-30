@@ -104,8 +104,9 @@ export function createControllerContext(
     path: parsedUrl.pathname,
     url: request.url,
     method: request.method,
-    query: (key?: string) => (key === undefined ? honoRequest.query() : honoRequest.query(key)),
-    queries: () => honoRequest.queries(),
+    // Hono types an absent key as `undefined`; the record it builds only holds keys the URL has.
+    query: (key?: string) => (key === undefined ? honoRequest.query() as Record<string, string> : honoRequest.query(key)),
+    queries: () => honoRequest.queries() as Record<string, string[]>,
     // Hono answers `{}` on a route with no parameters, and `validateParams()` hands it on as is.
     param: () => ({}),
     header: (name: string) => request.headers.get(name) ?? undefined,

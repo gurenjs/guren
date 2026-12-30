@@ -5,15 +5,39 @@ import type { IncrementValue } from '../increment-amount'
 import { CONCURRENT_READS, DEFAULT_IN_LIST_SIZE } from '../internal-keys'
 import type { AdapterQueryOptions, FindManyOptions, OrderByClause, PlainObject, WhereClause } from '../Model'
 import type { AggregateFunction, ORMAdapterAdvanced, WhereCondition } from '../QueryBuilder'
+import { runCompiledSelect, type SelectBounds } from './compiled-selects'
 import { buildDrizzleConditions, resolveColumn } from './drizzle-conditions'
 import { configureConnection, currentConnection, transactionInContext } from './drizzle-connection'
 import type { DrizzleDatabase, DrizzleLikeSelect, DrizzleLikeInsertResult, DrizzleLikeUpdate, DrizzleLikeDelete } from './drizzle-types'
 import { isPromiseLike } from './is-promise-like'
 
-function withConditions(query: DrizzleLikeSelect, table: unknown, conditions: WhereCondition[]): DrizzleLikeSelect {
+function withConditions(query: DrizzleLikeSelect, table: unknown, conditions: readonly WhereCondition[]): DrizzleLikeSelect {
   if (typeof query.where !== 'function') return query
-  const clause = buildDrizzleConditions(table, conditions)
+  const clause = buildDrizzleConditions(table, [...conditions])
   return clause ? (query.where(clause) as DrizzleLikeSelect) : query
+}
+
+function withLimit(query: DrizzleLikeSelect, limit: number | undefined): DrizzleLikeSelect {
+  return typeof query.limit === 'function' && limit !== undefined ? query.limit(limit) : query
+}
+
+function selectedColumns(table: unknown, fields: readonly string[]): Record<string, unknown> {
+  const columns = table as DrizzleTableLike
+  return Object.fromEntries(
+    fields.map((field) => {
+      if (!columns[field]) {
+        throw new Error(`DrizzleAdapter: unknown column "${field}" on provided table.`)
+      }
+      return [field, columns[field]]
+    }),
+  )
+}
+
+/** Null for a clause no read is kept for: one with nothing to match, or naming an unknown column. */
+function equalityConditions(table: unknown, where: WhereClause | undefined): WhereCondition[] | null {
+  const entries = where && typeof where === 'object' ? Object.entries(where) : []
+  if (entries.length === 0 || entries.some(([field]) => !(table as DrizzleTableLike)[field])) return null
+  return entries.map(([field, value]) => ({ type: 'simple', field, operator: '=', value }))
 }
 
 /** Drivers report a count as a number, a bigint or a decimal string. */
@@ -355,6 +379,11 @@ export const DrizzleAdapter: ORMAdapterAdvanced & {
     queryOptions?: AdapterQueryOptions,
   ): Promise<TRecord | null> {
     return connection().run(queryOptions, async (db) => {
+      // `find(value, key)` reaches here with non-unique keys, so bound the read.
+      const compiled = runCompiledSelect(db, table, ['findUnique'], equalityConditions(table, where), { limit: 1 }, (conditions, { limit }) =>
+        withLimit(withConditions(db.select().from(table), table, conditions), limit))
+      if (compiled) return ((await compiled)[0] as TRecord | undefined) ?? null
+
       let query = db.select().from(table)
 
       if (typeof query.where === 'function') {
@@ -364,12 +393,7 @@ export const DrizzleAdapter: ORMAdapterAdvanced & {
         }
       }
 
-      // `find(value, key)` reaches here with non-unique keys, so bound the read.
-      if (typeof query.limit === 'function') {
-        query = query.limit(1) as DrizzleLikeSelect
-      }
-
-      const row = await resolveSingle(query)
+      const row = await resolveSingle(withLimit(query, 1))
       if (row == null) {
         return null
       }
@@ -443,42 +467,32 @@ export const DrizzleAdapter: ORMAdapterAdvanced & {
     queryOptions?: AdapterQueryOptions,
   ): Promise<TRecord[]> {
     return connection().run(queryOptions, async (db) => {
-      const tableRecord = table as DrizzleTableLike
+      const { select, orderBy, limit, offset } = options
+      const build = (bound: readonly WhereCondition[], bounds: SelectBounds): DrizzleLikeSelect => {
+        const source = select && select.length > 0 ? db.select(selectedColumns(table, select)) : db.select()
+        let query = withConditions(source.from(table), table, bound)
 
-      let query: DrizzleLikeSelect
-      if (options.select && options.select.length > 0) {
-        const selection: Record<string, unknown> = {}
-        for (const field of options.select) {
-          const column = tableRecord[field]
-          if (!column) {
-            throw new Error(`DrizzleAdapter: unknown column "${field}" on provided table.`)
+        if (typeof query.orderBy === 'function') {
+          const clauses = resolveOrder(table, orderBy)
+          if (clauses && clauses.length > 0) {
+            query = query.orderBy(...clauses) as DrizzleLikeSelect
           }
-          selection[field] = column
         }
-        query = db.select(selection).from(table)
-      } else {
-        query = db.select().from(table)
-      }
 
-      query = withConditions(query, table, conditions)
-
-      if (typeof query.orderBy === 'function') {
-        const clauses = resolveOrder(table, options.orderBy)
-        if (clauses && clauses.length > 0) {
-          query = query.orderBy(...clauses) as DrizzleLikeSelect
+        query = withLimit(query, bounds.limit)
+        if (typeof query.offset === 'function' && bounds.offset !== undefined) {
+          query = query.offset(bounds.offset) as DrizzleLikeSelect
         }
+        return query
       }
 
-      if (typeof query.limit === 'function' && typeof options.limit === 'number') {
-        query = query.limit(options.limit) as DrizzleLikeSelect
+      const bounds: SelectBounds = {
+        ...(typeof limit === 'number' ? { limit } : {}),
+        // Drizzle writes no OFFSET for 0 or NaN, so neither is a bound of the statement.
+        ...(typeof offset === 'number' && offset ? { offset } : {}),
       }
-
-      if (typeof query.offset === 'function' && typeof options.offset === 'number') {
-        query = query.offset(options.offset) as DrizzleLikeSelect
-      }
-
-      const rows = await resolveList(query)
-      return rows as TRecord[]
+      const compiled = runCompiledSelect(db, table, ['findMany', select, orderBy], conditions, bounds, build)
+      return (await (compiled ?? resolveList(build(conditions, bounds)))) as TRecord[]
     })
   },
 
@@ -489,8 +503,10 @@ export const DrizzleAdapter: ORMAdapterAdvanced & {
     queryOptions?: AdapterQueryOptions,
   ): Promise<number> {
     return connection().run(queryOptions, async (db) => {
-      const query = withConditions(db.select({ value: count() }).from(table), table, conditions)
-      const rows = await resolveList(query)
+      const build = (bound: readonly WhereCondition[]): DrizzleLikeSelect =>
+        withConditions(db.select({ value: count() }).from(table), table, bound)
+      const compiled = runCompiledSelect(db, table, ['count'], conditions, {}, build)
+      const rows = await (compiled ?? resolveList(build(conditions)))
       return toCount((rows[0] as { value?: unknown } | undefined)?.value)
     })
   },

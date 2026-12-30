@@ -54,7 +54,24 @@ The components `bunx guren add ui` copies into `resources/js/components/ui/` are
 
 ## Migration Notes
 
-### Guren UI refresh
+### 2.45.x → 2.46.0
+
+#### Guren runs on Hono 5
+
+- **What changed**: Guren runs on Hono 4.13.26 or later and on Hono 5. A new app gets Hono 5. An existing app keeps the Hono 4 in its lockfile when it upgrades Guren, and moves to Hono 5 at its next `bun update`. Sessions and CSRF tokens stay valid across the move in both directions, because Guren signs them itself.
+- **Who is affected**: Apps that use Hono directly, once they are on Hono 5. To stay on Hono 4, add `"hono": "^4.13.26"` to the app's `package.json`.
+- **How to migrate**, for the code Hono 5 changes:
+  - `ctx.req.json()` returns `unknown`. Validate with `this.validateBody(schema)`, or name the type: `ctx.req.json<{ name: string }>()`.
+  - `ctx.req.query()` and `ctx.req.queries()` without a key return values that may be `undefined`.
+  - `hono/bun`, `hono/aws-lambda` and the other runtime adapters are packages of their own: run `bun add @hono/bun` and import from `@hono/bun`.
+  - Middleware that calls `ctx.req.param()` or `routePath(ctx)` after `await next()` reads its own path, not the route's. Read them in the route instead.
+  - A `*` in the middle of a segment (`/x*y`) is a literal character. If a middleware path relied on it, the middleware no longer runs there, so check any that guard access.
+  - An optional parameter right after a wildcard (`/files/*/:name?`) is refused. Guren names the route when the app boots.
+  - In a view component, an attribute typed through `JSX.IntrinsicElements` may also be a signal. Narrow it before a string method: `typeof props.href === 'string' && props.href.startsWith('http')`.
+  - Cookies written with Hono's own `setSignedCookie()` fail verification and have to be set again.
+- A thrown value that is not an `Error` now reaches the exception handler as a 500, instead of leaving `app.fetch()`.
+
+#### Guren UI refresh
 
 - **What changed**: The token block of `resources/css/guren.css` has new values: a warm light ground and a warm near-black dark one in place of the navy, a stronger edge on controls, radii of 6px and 10px, and no resting shadow on cards (`--g-shadow-card` is transparent). No token was removed. `--g-field`, `--g-focus`, `--g-danger-line` and `--g-shadow-btn` are new. `Alert` prints an icon on a tinted ground in place of a mono key, and its `title` prop is now its heading rather than the HTML tooltip. The ghost `Button` and the current page of `Pagination` are neutral, and a disabled button is gray rather than faded.
 - **Who is affected**: Apps whose token block and component copies are unedited, once they run `bunx guren upgrade`. An edited block or copy stays as it is.

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
-import { upgradeWebSocket } from 'hono/bun'
+import { upgradeWebSocket } from '@hono/bun'
 
 import { Application } from '../../src/http/Application'
 
@@ -55,7 +55,7 @@ function firstMessage(socket: WebSocket, timeoutMs = 2000): Promise<string> {
 }
 
 describe('Application.listen WebSocket support', () => {
-  it('upgrades a route built with hono/bun upgradeWebSocket', async () => {
+  it('upgrades a route built with @hono/bun upgradeWebSocket', async () => {
     const app = new Application()
     app.router.get('/socket', upgradeWebSocket(() => ({
       onMessage(event, ws) {

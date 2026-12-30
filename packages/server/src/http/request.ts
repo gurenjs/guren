@@ -98,7 +98,7 @@ export function asRecord(body: unknown): Record<string, unknown> {
  */
 export interface RequestQueryContext {
   req: {
-    queries(): Record<string, string[]>
+    queries(): Record<string, string[] | undefined>
   }
 }
 
@@ -113,7 +113,7 @@ export function flattenRequestQueries(ctx: RequestQueryContext): Record<string, 
   return Object.fromEntries(
     Object.entries(ctx.req.queries()).map(([key, values]) => [
       key,
-      values.length === 1 ? values[0] : values,
+      values?.length === 1 ? values[0] : values,
     ]),
   )
 }

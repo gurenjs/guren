@@ -220,6 +220,13 @@ export default class UserController extends Controller {
 }
 ```
 
+`links.pages` lists every page, so the response grows with the table. Pass `onEachSide` to list the first page, the last page and that many pages on either side of the current one:
+
+```typescript
+const paginator = paginate(result, { path: '/api/users', onEachSide: 2 })
+// On page 10 of 20, links.pages holds 1, 8, 9, 10, 11, 12 and 20.
+```
+
 ### Cursor-Based Pagination
 
 Ideal for infinite scroll and real-time data:

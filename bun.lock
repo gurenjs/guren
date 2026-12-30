@@ -138,7 +138,7 @@
         "@types/react": "^19.0.0",
         "ai": "^7.0.106",
         "e2e": "0.23.1",
-        "hono": "^4.13.26",
+        "hono": "^5.0.0",
         "react": "^19.0.0",
         "tsdown": "^0.22.14",
         "typescript": "^7.0.2",
@@ -201,13 +201,13 @@
         "@modelcontextprotocol/ext-apps": "2.1.0",
         "@types/react": "^19.0.0",
         "@types/react-dom": "^19.0.0",
-        "hono": "^4.13.0",
+        "hono": "^5.0.0",
         "tsdown": "^0.22.14",
         "typescript": "^7.0.2",
       },
       "peerDependencies": {
         "@modelcontextprotocol/ext-apps": "^2.0.0",
-        "hono": "^4.13.0",
+        "hono": "^4.13.0 || ^5.0.0",
         "react": "^19.0.0",
         "react-dom": "^19.0.0",
       },
@@ -267,7 +267,7 @@
         "@guren/plugin-mcp": "^0.8.0",
         "@modelcontextprotocol/client": "^2.0.0",
         "@types/node": "^20.14.10",
-        "hono": "^4.13.26",
+        "hono": "^5.0.0",
         "tsdown": "^0.22.14",
         "typescript": "^7.0.2",
         "vitest": "^4.1.12",
@@ -325,7 +325,7 @@
         "@cloudflare/workers-oauth-provider": "^0.10.3",
         "@cloudflare/workers-types": "^4.20260702.1",
         "@types/node": "^20.14.10",
-        "hono": "^4.13.26",
+        "hono": "^5.0.0",
         "miniflare": "5.20260801.1-alpha",
         "tsdown": "^0.22.14",
         "typescript": "^7.0.2",
@@ -391,7 +391,7 @@
       "devDependencies": {
         "@modelcontextprotocol/client": "^2.4.0",
         "@types/node": "^20.14.10",
-        "hono": "^4.13.26",
+        "hono": "^5.0.0",
         "tsdown": "^0.22.14",
         "typescript": "^7.0.2",
         "zod": "^4",
@@ -417,7 +417,7 @@
       },
       "devDependencies": {
         "@types/node": "^20.14.10",
-        "hono": "^4.13.26",
+        "hono": "^5.0.0",
         "tsdown": "^0.22.14",
         "typescript": "^7.0.2",
       },
@@ -427,10 +427,12 @@
       "version": "2.45.0",
       "dependencies": {
         "@guren/orm": "^2.18.0",
+        "@hono/aws-lambda": "^1.0.3",
+        "@hono/bun": "^1.0.2",
         "chalk": "^5.3.0",
         "consola": "^3.4.2",
         "figlet": "^1.7.0",
-        "hono": "^4.13.26",
+        "hono": "^4.13.26 || ^5.0.0",
         "ioredis": "^5.11.1",
         "nodemailer": "^10.0.2",
       },
@@ -473,7 +475,7 @@
         "@inertiajs/react": "^3.6.1",
         "@testing-library/react": "^14.0.0 || ^15.0.0 || ^16.0.0",
         "ai": "^7.0.106",
-        "hono": "^4.13.26",
+        "hono": "^4.13.26 || ^5.0.0",
         "react": "^18.0.0 || ^19.0.0",
         "vitest": "^3.2.6 || ^4.1.11 || ^5.0.0",
       },
@@ -537,7 +539,7 @@
     "fast-uri": "^3.1.9",
     "follow-redirects": "^1.16.0",
     "form-data": "^4.0.6",
-    "hono": "^4.13.26",
+    "hono": "^5.0.0",
     "ip-address": "^10.7.4",
     "js-yaml": "^4.3.2",
     "lodash-es": "^4.18.1",
@@ -551,7 +553,7 @@
     "semver": "^7.8.6",
     "sharp": "^0.35.5",
     "source-map-js": "^1.2.2",
-    "tar": "^8.0.5",
+    "tar": "^8.1.10",
     "undici": "7.30.1",
     "ws": "^8.23.0",
     "zod": "^4.6.7",
@@ -848,6 +850,10 @@
     "@guren/server": ["@guren/server@workspace:packages/server"],
 
     "@guren/testing": ["@guren/testing@workspace:packages/testing"],
+
+    "@hono/aws-lambda": ["@hono/aws-lambda@1.0.4", "", { "peerDependencies": { "hono": ">=4.13.9 || ^5.0.0-0" } }, "sha512-d6bjk0wJhPzjmmu62mUoaN6iNm5DxNkIFSYTCtqFaFmqp/1kWd4DCIxqYEA1iKeixxVkWd9aTe1732O8B77f2A=="],
+
+    "@hono/bun": ["@hono/bun@1.0.3", "", { "peerDependencies": { "hono": ">=4.13.9 || ^5.0.0-0" } }, "sha512-1wbXG+EUJw7q96U/KOLudYF3Qd8FAvmteh/p7oFofEYcpuOD7Y3B0l6alafU4+58ubtEldIW+gMDNGBIQ+VEQQ=="],
 
     "@hono/node-server": ["@hono/node-server@2.1.6", "", { "peerDependencies": { "hono": "^4 || ^5.0.0-0" } }, "sha512-p/KH9MnfNcsm3sR6x4lNgm5j+QN4Et8srKredl9DZfXiyZ1UQ3aQ2YVpFLbqktYN5JI+DB+VZFKM2PqE5hLKjQ=="],
 
@@ -1817,7 +1823,7 @@
 
     "hast-util-whitespace": ["hast-util-whitespace@3.0.0", "", { "dependencies": { "@types/hast": "^3.0.0" } }, "sha512-88JUN06ipLwsnv+dVn+OIYOvAuvBMy/Qoi6O7mQHxdPXpjy+Cd6xRkWwux7DKO+4sYILtLBRIKgsdpS2gQc7qw=="],
 
-    "hono": ["hono@4.13.27", "", {}, "sha512-5C6wX4P3eIpQpE7bLNu5ED904q9OrKPP4DkXBlu/PAW20332ttTi/bbZF9j5PC60g7jkSxe6BOzkB6XLciq2mQ=="],
+    "hono": ["hono@5.0.6", "", {}, "sha512-1mYlei4WmYX7vg/+hN1Ok4MLmC2U6quQBOG4xBfwVIuAzmfWMckdF8N7oNqRNZrsGLF7iuhMvvxt660gf/C5SQ=="],
 
     "hookable": ["hookable@6.1.1", "", {}, "sha512-U9LYDy1CwhMCnprUfeAZWZGByVbhd54hwepegYTK7Pi5NvqEj63ifz5z+xukznehT7i6NIZRu89Ay1AZmRsLEQ=="],
 
@@ -2243,7 +2249,7 @@
 
     "tapable": ["tapable@2.3.3", "", {}, "sha512-uxc/zpqFg6x7C8vOE7lh6Lbda8eEL9zmVm/PLeTPBRhh1xCgdWaQ+J1CUieGpIfm2HdtsUpRv+HshiasBMcc6A=="],
 
-    "tar": ["tar@8.0.5", "", {}, "sha512-iYroSHv/iVs5Bfy7uXCZVTye64oecqEETP3jvxksDcJlf8E3hreHYyhT+Qu7b+JgniditLaQbk4ZujNAnPEX9w=="],
+    "tar": ["tar@8.2.1", "", {}, "sha512-UEFA/1FvBZJDftJjqng+aNGmjCOno9kKg2dpKeXDFwn08CwPCfkPOsVj1ChABiMDs/BMPvRMo11KAsKAxh+C5A=="],
 
     "term-size": ["term-size@2.2.1", "", {}, "sha512-wK0Ri4fOGjv/XPy8SBHZChl8CM7uMc5VML7SqiQ0zG7+J5Vr+RMQDoHa2CNT6KHUnTGIXH34UDMkPzAUyapBZg=="],
 

@@ -395,6 +395,42 @@ describe('Paginator', () => {
 
       expect(links.next).toBeNull()
     })
+
+    const listed = (currentPage: number, onEachSide: number | undefined, lastPage = 20) =>
+      new Paginator([], lastPage * 10, 10, currentPage, { path: '/items', onEachSide }).links().pages
+
+    it('lists every page without onEachSide', () => {
+      expect(listed(2, undefined).map((page) => page.page)).toEqual(Array.from({ length: 20 }, (_, index) => index + 1))
+    })
+
+    it('lists whole pages around a current page that is not one', () => {
+      expect(listed(5.5, 1).map((page) => page.page)).toEqual([1, 4, 5, 6, 20])
+      expect(listed(Number.NaN, 1).map((page) => page.page)).toEqual([1, 2, 20])
+    })
+
+    it('lists the first page, the last and a window around the current one', () => {
+      expect(listed(10, 2).map((page) => page.page)).toEqual([1, 8, 9, 10, 11, 12, 20])
+      expect(listed(10, 2)[3]).toEqual({ page: 10, url: '/items?page=10', active: true })
+    })
+
+    it.each([
+      [1, 1, [1, 2, 20]],
+      [4, 1, [1, 2, 3, 4, 5, 20]],
+      [5, 1, [1, 4, 5, 6, 20]],
+      [17, 1, [1, 16, 17, 18, 19, 20]],
+      [20, 1, [1, 19, 20]],
+      [99, 1, [1, 19, 20]],
+      [10, 0, [1, 10, 20]],
+      [10, -3, [1, 10, 20]],
+      [10, Number.NaN, [1, 10, 20]],
+    ])('on page %d with %d on each side lists %j', (current, side, pages) => {
+      expect(listed(current, side).map((page) => page.page)).toEqual(pages)
+    })
+
+    it('repeats no page when the window covers them all', () => {
+      expect(listed(2, 5, 3).map((page) => page.page)).toEqual([1, 2, 3])
+      expect(listed(1, 1, 1).map((page) => page.page)).toEqual([1])
+    })
   })
 
   describe('toResource', () => {

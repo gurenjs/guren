@@ -220,6 +220,13 @@ export default class UserController extends Controller {
 }
 ```
 
+`links.pages` には全ページが並ぶので、レスポンスはテーブルの行数とともに大きくなります。`onEachSide` を渡すと、最初のページ、最後のページ、現在のページの前後それぞれ指定した数のページだけを並べます。
+
+```typescript
+const paginator = paginate(result, { path: '/api/users', onEachSide: 2 })
+// 20 ページ中の 10 ページ目では、links.pages は 1、8、9、10、11、12、20 になります。
+```
+
 ### カーソルベースページネーション
 
 無限スクロールや、頻繁に更新されるデータに向いています。
