@@ -18,6 +18,7 @@ import {
   readDispatchedToolRoute,
 } from '../internal/dispatched-request'
 import { refuseMisroutedToolCall } from '../agent/dispatched-route-guard'
+import { withStagedHeaders } from '../http/middleware/response-headers'
 import { trimSlashes } from '../support/trim-slashes'
 import { extractPathParamNames, PATH_PARAM_PATTERN } from '../internal/route-path'
 import { createPrototypeRouteHandler, isPrototypeHandler, type PrototypeRouteHandler } from './prototype'
@@ -1728,14 +1729,18 @@ function resolveHandler(
     }
   }
 
-  return async (c, next) => {
-    const result = await action(c, next)
+  const respond = (result: unknown, c: Context): Response => {
     // Middleware mounted as a handler may set the response via c.res and return
     // nothing — honor it instead of synthesizing a 204.
     if (result === undefined && c.finalized) {
       return c.res
     }
     return ensureResponse(result, c)
+  }
+  // Not `async`: a handler that answers at once leaves no promise to wait for.
+  return (c, next) => {
+    const result = action(c, next)
+    return (isThenable(result) ? Promise.resolve(result).then((value) => respond(value, c)) : respond(result, c)) as Promise<Response>
   }
 }
 
@@ -1807,17 +1812,13 @@ async function resolveLookups<TModel extends BindableModel | undefined>(
   return resolved
 }
 
-function ensureResponse(result: unknown, c?: Context): Response {
-  const response = buildResponse(result)
+/** A query builder is awaited like a promise, so this asks for `then` rather than the class. */
+function isThenable(value: unknown): value is PromiseLike<unknown> {
+  return typeof (value as { then?: unknown } | null | undefined)?.then === 'function'
+}
 
-  // A raw Response bypasses Hono's response construction, silently dropping
-  // headers staged via c.header() upstream. c.newResponse() merges them
-  // (Set-Cookie appended, the handler's own headers winning otherwise).
-  if (c) {
-    return c.newResponse(response.body, response) as Response
-  }
-
-  return response
+function ensureResponse(result: unknown, c: Context): Response {
+  return withStagedHeaders(c, buildResponse(result))
 }
 
 function buildResponse(result: unknown): Response {

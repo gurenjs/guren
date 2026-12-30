@@ -1,6 +1,6 @@
 import { deleteCookie, getCookie } from 'hono/cookie'
 import { serialize } from 'hono/utils/cookie'
-import type { Context, MiddlewareHandler } from 'hono'
+import type { Context } from 'hono'
 
 /**
  * Cookie flash for Inertia validation errors on apps with no session (sessions
@@ -10,8 +10,8 @@ import type { Context, MiddlewareHandler } from 'hono'
 export const VALIDATION_ERRORS_COOKIE = 'guren_validation_errors'
 
 /**
- * Only bounds a redirect the browser never followed; the cleanup middleware
- * expires the cookie on the render that consumed it.
+ * Only bounds a redirect the browser never followed;
+ * {@link expireConsumedValidationErrorsCookie} ends it on the render that consumed it.
  */
 const COOKIE_MAX_AGE_SECONDS = 60
 
@@ -53,7 +53,7 @@ export function validationErrorsSetCookie(errors: Record<string, string>): strin
 
 /**
  * The flashed errors carried by the current request, if any. Reading consumes
- * the flash: the cleanup middleware expires the cookie on this response.
+ * the flash: `Application` expires the cookie on this response.
  */
 export function readValidationErrorsCookie(ctx: Context): Record<string, string> | undefined {
   const raw = getCookie(ctx, VALIDATION_ERRORS_COOKIE)
@@ -91,19 +91,15 @@ export function readValidationErrorsCookie(ctx: Context): Record<string, string>
  * show-once semantics. The `getSetCookie` guard keeps it from deleting a fresh
  * cookie another path wrote on this same response.
  */
-export function createValidationErrorsCookieCleanup(): MiddlewareHandler {
-  return async (ctx, next) => {
-    await next()
-
-    if (!ctx.get(CONSUMED_CONTEXT_KEY)) {
-      return
-    }
-
-    const setCookies = ctx.res.headers.getSetCookie?.() ?? []
-    if (setCookies.some((header) => header.startsWith(`${VALIDATION_ERRORS_COOKIE}=`))) {
-      return
-    }
-
-    deleteCookie(ctx, VALIDATION_ERRORS_COOKIE, { path: '/' })
+export function expireConsumedValidationErrorsCookie(ctx: Context): void {
+  if (!ctx.get(CONSUMED_CONTEXT_KEY)) {
+    return
   }
+
+  const setCookies = ctx.res.headers.getSetCookie?.() ?? []
+  if (setCookies.some((header) => header.startsWith(`${VALIDATION_ERRORS_COOKIE}=`))) {
+    return
+  }
+
+  deleteCookie(ctx, VALIDATION_ERRORS_COOKIE, { path: '/' })
 }
