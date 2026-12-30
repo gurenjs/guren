@@ -71,3 +71,50 @@ The harness claims files **by name**, so your own files in the same directories 
 | `.cursor/rules/`, `.github/instructions/` | **Any** `guren-*.mdc` / `guren-*.instructions.md` file at the top level |
 
 Skills that `npx skills add` and Agent Plugins clients install into the same directories are yours by this rule too. Keep your own Cursor and Copilot rules under a different prefix, and review the report before `--prune`: a file of your own under a claimed name is the one case it removes.
+
+## Using the harness with rulesync
+
+[rulesync](https://github.com/dyoshikawa/rulesync) generates each tool's files from `.rulesync/`, and with `delete: true` it removes any rule, skill or subagent that has no source there, including the ones `agent:sync` wrote. Give the harness a source folder of its own, `.rulesync-guren/`, and list it before yours in `rulesync.jsonc`. When both folders hold a file at the same path, the later one wins:
+
+```json
+{
+  "targets": ["claudecode"],
+  "features": ["rules", "skills", "subagents"],
+  "inputRoots": [".rulesync-guren", ".rulesync"],
+  "delete": true
+}
+```
+
+Two things to set up once: run `bunx guren agent:init` if the app has no harness yet, and keep the project guide as the root rule (`root: true`) in your own `.rulesync/rules/`, because `generate` rewrites `CLAUDE.md` from it. If your guide still lives in `CLAUDE.md`, copy it there first.
+
+Then run these commands, and run them again after each `@guren/cli` upgrade:
+
+```bash
+# Export the harness and convert it to rulesync sources
+bunx guren agent:init --target claude --app .guren-export
+(cd .guren-export && bunx rulesync import --targets claudecode --features rules,skills,subagents)
+
+# Leave out the starter guide, so yours stays the only root rule
+rm .guren-export/.rulesync/rules/CLAUDE.md
+
+# Replace the previous sources as a whole
+rm -rf .rulesync-guren
+mv .guren-export/.rulesync .rulesync-guren
+rm -rf .guren-export
+
+# Refresh .claude/ and generate
+bunx guren agent:sync
+bunx rulesync generate
+```
+
+Commit `.rulesync-guren/`, and edit only `.rulesync/`. Three details matter:
+
+- Run `import` inside the export folder. Run from the app, it writes into your own `.rulesync/`.
+- Do not skip `agent:sync`. rulesync formats frontmatter its own way, and `guren context` then reports those files as out of date. After `agent:sync` they hold Guren's text, and later `generate` runs leave them alone because only the formatting would differ.
+- Hooks, `.claude/settings.json` and `.mcp.json` are not in `features` above, so `agent:sync` keeps maintaining them.
+
+The recipe has limits:
+
+- The converted text refers to `.claude/rules/` and `.claude/skills/`. To generate for `cursor`, `copilot` or `opencode` too, keep `claudecode` in `targets` so those files exist.
+- Leave `codexcli` out of `targets`. Its output lands in `.agents/`, where Guren keeps its Codex harness, and `agent:sync` and `generate` would keep rewriting each other's files. Use `bunx guren agent:init --target codex` for Codex instead.
+- `delete: true` removes `.claude/rules/lessons.md`, which [`change:policy`](./change-review.md) writes for lessons scoped to paths. Run `bunx guren change:policy` after `generate` to write it again. `rulesync generate --check` reports that file as one to delete.
