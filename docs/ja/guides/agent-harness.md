@@ -79,3 +79,50 @@ npx skills add gurenjs/agent-skills
 配布されたルールの隣(サブディレクトリを含む)に置いた自作のルールファイルや、自分で追加したスキル(`npx skills add` や Agent Plugins のクライアントが同じディレクトリに入れたものを含む)は、一覧にも出ず、削除もされません。例外は、ハーネス自身が配布している名前とぶつかった場合だけです。スキルなら `dev-workflow`・`db-manage`・`scaffold`・`feature`・`guren-api`・`plugin-authoring`・`agent-interface`・`ai-agent`・`github-projects`・`event-storming`・`plan-write`・`plan-implement`・`fix`・`review-change`・`verify-in-browser`・`dependencies`・`live-updates`・`deploy`・`auth`・`attachments`、ルールならエントリードキュメントに載っているファイル名(大文字と小文字は区別しません)が該当します。
 
 Cursor と Copilot では名前の一覧ではなくプレフィックスで判定するので、最上位にある `guren-*.mdc` / `guren-*.instructions.md` が**すべて**該当します。Cursor や Copilot の自作ルールには別のプレフィックスを付けておき、`--prune` の前には一覧を確認してください。
+
+## rulesync と一緒に使う
+
+[rulesync](https://github.com/dyoshikawa/rulesync) は、各ツール向けのファイルを `.rulesync/` から生成します。`delete: true` にしていると、そこに元ファイルのないルール・スキル・サブエージェントは、`agent:sync` が書いたものも含めて削除されます。そこで、ハーネス専用の元フォルダー `.rulesync-guren/` を用意し、`rulesync.jsonc` で自分のフォルダーより先に並べます。同じパスのファイルが両方にあるときは、後に並べたほうが使われます。
+
+```json
+{
+  "targets": ["claudecode"],
+  "features": ["rules", "skills", "subagents"],
+  "inputRoots": [".rulesync-guren", ".rulesync"],
+  "delete": true
+}
+```
+
+最初に一度だけ、次の準備をします。アプリにまだハーネスがなければ、`bunx guren agent:init` を実行してください。また、`generate` は `CLAUDE.md` をルートルール(`root: true`)から書き直すので、プロジェクトガイドは自分の `.rulesync/rules/` にルートルールとして置いておきます。ガイドがまだ `CLAUDE.md` にしかない場合は、先にそこへ写してください。
+
+準備ができたら、次のコマンドを実行します。`@guren/cli` を更新したときも、同じコマンドをもう一度実行します。
+
+```bash
+# ハーネスを書き出して、rulesync の元ファイルに変換する
+bunx guren agent:init --target claude --app .guren-export
+(cd .guren-export && bunx rulesync import --targets claudecode --features rules,skills,subagents)
+
+# ひな形のガイドを外し、ルートルールを自分のものだけにする
+rm .guren-export/.rulesync/rules/CLAUDE.md
+
+# 前回の元ファイルをフォルダーごと置き換える
+rm -rf .rulesync-guren
+mv .guren-export/.rulesync .rulesync-guren
+rm -rf .guren-export
+
+# .claude/ を最新にして生成する
+bunx guren agent:sync
+bunx rulesync generate
+```
+
+`.rulesync-guren/` はコミットし、編集は `.rulesync/` だけで行ってください。実行するときは、次の点に気をつけます。
+
+- `import` は書き出したフォルダーの中で実行します。アプリのルートで実行すると、自分の `.rulesync/` に書き込まれます。
+- `agent:sync` は省かないでください。rulesync は frontmatter を独自の書式で書き出すので、そのままでは `guren context` がハーネスを古いと報告します。`agent:sync` を実行すると Guren の文面に戻り、そのあとの `generate` では、書式しか違わないファイルは書き換えられません。
+- hooks・`.claude/settings.json`・`.mcp.json` は上の `features` に含めていないので、これまでどおり `agent:sync` で管理します。
+
+この方法には、次の制限があります。
+
+- 変換した本文は `.claude/rules/` と `.claude/skills/` を参照しています。`cursor`・`copilot`・`opencode` 向けにも生成する場合は、参照先のファイルができるように、`targets` に `claudecode` を残してください。
+- `targets` に `codexcli` は入れないでください。出力先の `.agents/` には Guren の Codex 向けハーネスも置かれるので、`agent:sync` と `generate` が互いのファイルを書き換え続けます。Codex には、代わりに `bunx guren agent:init --target codex` を使ってください。
+- `delete: true` にしていると、[`change:policy`](./change-review.md) がパスを限定した教訓のために書く `.claude/rules/lessons.md` も削除されます。`generate` のあとに `bunx guren change:policy` を実行すると、もう一度書き込まれます。`rulesync generate --check` は、このファイルを削除対象として報告します。
