@@ -24,11 +24,11 @@ export function renderErrorPage(statusCode: number, message?: string): string {
     /* Guren UI's tokens (github.com/gurenjs/guren-ui); the link home is the screen's one crimson fill. */
     :root {
       color-scheme: light;
-      --g-page: #ffffff; --g-heading: #111827; --g-text-2: #4b5563; --g-muted: #6b7280;
+      --g-page: #faf8f7; --g-heading: #1c1617; --g-text-2: #5d5354; --g-muted: #71676a;
       --g-accent: #db1b1b; --g-accent-down: #b91c1c; --g-on-accent: #fff5f5;
     }
     @media (prefers-color-scheme: dark) {
-      :root { color-scheme: dark; --g-page: #1a1a2e; --g-heading: #e0def4; --g-text-2: #aeabc9; --g-muted: #8d89a7; }
+      :root { color-scheme: dark; --g-page: #141112; --g-heading: #f5f1f1; --g-text-2: #b8aeaf; --g-muted: #988d8f; }
     }
     * { margin: 0; padding: 0; box-sizing: border-box; }
     body {

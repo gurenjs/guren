@@ -779,7 +779,7 @@ function generateIndexPage(
 import type { PaginatedPageProps } from '@guren/core'
 ${shell.importLine}${resourceImport}
 import { route } from '@/.guren/routes.gen'
-${uiImports(['Button', 'Card', 'Pagination'], { Button: 'buttonClass' })}
+${uiImports(['Button', 'LinkCard', 'Pagination'], { Button: 'buttonClass' })}
 interface Props extends PaginatedPageProps<${singular}ResourceData> {}
 
 export default function ${collection}Index({ data, pagination }: Props) {
@@ -794,10 +794,9 @@ ${shell.open}
         </div>
         <div className="space-y-4">
           {data.map((${variableName}) => (
-            <Card as="article" key={${variableName}.id}>
-              <Link href={route('${routeName}.show', { id: ${variableName}.id })} className="text-xl font-bold text-g-heading transition hover:text-g-accent-text">{${variableName}.${titleField}}</Link>
-${summaryField ? `              <p className="mt-2 text-sm text-g-text-2">{${variableName}.${summaryField} ?? ''}</p>` : ''}
-            </Card>
+            <LinkCard key={${variableName}.id} href={route('${routeName}.show', { id: ${variableName}.id })} title={${variableName}.${titleField}}${summaryField ? `>
+              {${variableName}.${summaryField} ?? ''}
+            </LinkCard>` : ' />'}
           ))}
         </div>
         <Pagination links={pagination.links} />

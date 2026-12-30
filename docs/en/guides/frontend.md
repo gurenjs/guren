@@ -85,7 +85,7 @@ export default function Index({ posts }: Props) {
 
 ### UI components
 
-`bunx guren add ui` copies a small set of token-styled components into `resources/js/components/ui/` (`Button`, `Label`, `Input`, `Textarea`, `Select`, `Checkbox`, `Field`, `Card`, `Alert`, `Pagination`), and the pages `make:feature` and `make:auth` write import them. The files belong to the app: change the focus ring in `Input.tsx` or the padding in `Button.tsx`, and every page that imports them follows.
+`bunx guren add ui` copies a small set of token-styled components into `resources/js/components/ui/` (`Button`, `Label`, `Input`, `Textarea`, `Select`, `Checkbox`, `Field`, `Card`, `LinkCard`, `Alert`, `Pagination`), and the pages `make:feature` and `make:auth` write import them. The files belong to the app: change the focus ring in `Input.tsx` or the padding in `Button.tsx`, and every page that imports them follows.
 
 ```tsx
 import { Button } from '@/resources/js/components/ui/Button'
@@ -117,6 +117,18 @@ const form = useRouteForm(postsStoreForm, { title: '', body: '' })
 `method="post"` and `action` cover a submit made before the page hydrates. The browser then sends a plain POST, which the server refuses since it carries no CSRF token, but the fields, the password included, stay out of the URL instead of riding in a GET query string. The user sees a 419 "Page Expired" page asking them to reload and submit again. HTML forms send only GET and POST, so a PUT or PATCH form still says `post`. For a path with parameters, build the action with `resolveRouteUrl(postsUpdateForm.path, { id: post.id })` from `@guren/inertia-client/forms`.
 
 The label defaults to a [translation](./i18n.md#form-labels) when the app has one, else the field name as words (`startsAt` reads "Starts at"). Pass `label` to change it, and `as` for an input the schema cannot express (`textarea`, `password`, `file`). `Field` and `useRouteForm` need an `@guren/inertia-client` that exports `/forms`.
+
+`Alert` tells the user what happened. `title` holds the outcome, the children the rest, and `action` the next step. `LinkCard` is a card that opens something: its title is the card's one link and covers the whole card, and a control of its own goes in `actions`:
+
+```tsx
+import { Alert } from '@/resources/js/components/ui/Alert'
+import { LinkCard } from '@/resources/js/components/ui/LinkCard'
+
+<Alert tone="danger" title="The post was not saved">Check the connection and try again.</Alert>
+<LinkCard href={`/posts/${post.id}`} title={post.title} meta={post.status} actions={<Link href={`/posts/${post.id}/edit`}>Edit</Link>}>
+  {post.excerpt}
+</LinkCard>
+```
 
 See [`add ui`](./cli.md#add-ui) for re-running, `--diff` and `--force`.
 

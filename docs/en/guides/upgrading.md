@@ -71,6 +71,12 @@ The components `bunx guren add ui` copies into `resources/js/components/ui/` are
   - Cookies written with Hono's own `setSignedCookie()` fail verification and have to be set again.
 - A thrown value that is not an `Error` now reaches the exception handler as a 500, instead of leaving `app.fetch()`.
 
+#### Guren UI refresh
+
+- **What changed**: The token block of `resources/css/guren.css` has new values: a warm light ground and a warm near-black dark one in place of the navy, a stronger edge on controls, radii of 6px and 10px, and no resting shadow on cards (`--g-shadow-card` is transparent). No token was removed. `--g-field`, `--g-focus`, `--g-danger-line` and `--g-shadow-btn` are new. `Alert` prints an icon on a tinted ground in place of a mono key, and its `title` prop is now its heading rather than the HTML tooltip. The ghost `Button` and the current page of `Pagination` are neutral, and a disabled button is gray rather than faded.
+- **Who is affected**: Apps whose token block and component copies are unedited, once they run `bunx guren upgrade`. An edited block or copy stays as it is.
+- **How to migrate**: To keep the earlier look, set the old values after the end marker, for example `:root { --g-r-ctl: 8px; --g-r-card: 12px; }`. If you edited the token block, add the four new tokens and their `@theme inline` lines to it: without them the updated components fall back to the text color for the focus ring and the destructive outline.
+
 ### 2.26.x → 2.27.0
 
 #### `analyzeDeployRuntime()` and `judgeDeployRuntime()` are deprecated

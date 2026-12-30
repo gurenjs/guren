@@ -1,4 +1,4 @@
-// guren-ui: Field v1. `guren upgrade` replaces this file only while it is unedited.
+// guren-ui: Field v2. `guren upgrade` replaces this file only while it is unedited.
 import type { ReactNode } from 'react'
 import { useField, type FieldInput, type FieldOption, type FieldState, type FormDataType } from '@guren/inertia-client/forms'
 import { Checkbox } from './Checkbox'
@@ -37,7 +37,12 @@ export function Field<TBody extends FormDataType<TBody>, K extends keyof TBody &
       {field.input === 'checkbox' && !children ? <FieldCheckbox field={field} /> : <Label htmlFor={field.id}>{field.label}</Label>}
       {children ? children(field) : <FieldControl field={field} />}
       {field.hint && <p id={field.hintId} className="mt-1 text-sm text-g-text-2">{field.hint}</p>}
-      {field.error && <p id={field.errorId} className="mt-1 text-sm text-g-danger">{field.error}</p>}
+      {field.error && (
+        <p id={field.errorId} className="mt-1 text-sm text-g-danger">
+          <span aria-hidden className="mr-1.5 inline-flex size-4 items-center justify-center rounded-full bg-g-danger text-xs font-bold text-g-panel">!</span>
+          {field.error}
+        </p>
+      )}
     </div>
   )
 }

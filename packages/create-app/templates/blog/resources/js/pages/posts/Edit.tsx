@@ -2,6 +2,7 @@ import { Head, useForm } from '@inertiajs/react'
 import { useId } from 'react'
 import type { ApiRoutes } from '@/.guren/api-client.gen'
 import { route } from '@/.guren/routes.gen'
+import { Button } from '@/resources/js/components/ui/Button'
 import { Input } from '@/resources/js/components/ui/Input'
 import { Label } from '@/resources/js/components/ui/Label'
 import { Textarea } from '@/resources/js/components/ui/Textarea'
@@ -78,13 +79,7 @@ export default function EditPost({ post }: Props) {
             {form.errors.body ? <p className="mt-1 text-sm text-g-danger">{form.errors.body}</p> : null}
           </div>
 
-          <button
-            type="submit"
-            disabled={form.processing}
-            className="rounded-g-ctl bg-g-accent px-4 py-2 text-sm font-bold text-g-on-accent transition hover:bg-g-accent-down disabled:cursor-not-allowed disabled:opacity-45"
-          >
-            Save changes
-          </button>
+          <Button type="submit" disabled={form.processing}>Save changes</Button>
         </form>
       </section>
     </Layout>

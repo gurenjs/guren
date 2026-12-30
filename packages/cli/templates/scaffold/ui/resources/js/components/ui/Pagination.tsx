@@ -1,4 +1,4 @@
-// guren-ui: Pagination v1. `guren upgrade` replaces this file only while it is unedited.
+// guren-ui: Pagination v2. `guren upgrade` replaces this file only while it is unedited.
 import { Link } from '@inertiajs/react'
 import type { HTMLAttributes } from 'react'
 
@@ -32,10 +32,10 @@ function paginationItems(current: number, last: number, siblings = 1): Paginatio
   return items
 }
 
-const LINK = 'rounded-g-ctl border border-g-line px-3 py-1 text-g-text-2 transition hover:border-g-line-strong hover:text-g-heading'
-// A tint, not the accent fill: the page's one fill is its primary action.
-const CURRENT = 'rounded-g-ctl border border-g-accent-text bg-g-accent-tint px-3 py-1 font-bold text-g-accent-text'
-const DISABLED = 'rounded-g-ctl border border-g-line px-3 py-1 text-g-muted'
+const LINK = 'rounded-g-ctl border border-transparent px-3 py-1 text-g-text-2 transition hover:bg-g-raised hover:text-g-heading'
+// Neutral: the page's one crimson is its primary action.
+const CURRENT = 'rounded-g-ctl border border-g-line-strong bg-g-raised px-3 py-1 font-bold text-g-heading'
+const DISABLED = 'rounded-g-ctl border border-transparent px-3 py-1 text-g-muted'
 
 export interface PaginationProps extends Omit<HTMLAttributes<HTMLElement>, 'children'> {
   links: PaginationLinksLike

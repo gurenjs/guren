@@ -134,7 +134,7 @@ function Conversation({ api, conversationId, messages: initialMessages, placehol
         method="post"
         action={api}
         onSubmit={send}
-        className="flex items-end gap-2 rounded-g-card border border-g-line-strong bg-g-panel py-2 pr-2 pl-4 shadow-g-card focus-within:outline-solid focus-within:outline-2 focus-within:-outline-offset-1 focus-within:outline-g-accent"
+        className="flex items-end gap-2 rounded-g-card border border-g-line-strong bg-g-panel py-2 pr-2 pl-4 shadow-g-card focus-within:outline-solid focus-within:outline-2 focus-within:-outline-offset-1 focus-within:outline-g-focus"
       >
         <textarea
           aria-label="Message"
@@ -151,7 +151,7 @@ function Conversation({ api, conversationId, messages: initialMessages, placehol
           aria-label={busy ? 'Stop' : 'Send'}
           disabled={!busy && (!draft.trim() || asking)}
           onClick={busy ? () => void stop() : undefined}
-          className={`inline-flex size-9 shrink-0 items-center justify-center rounded-full transition disabled:cursor-not-allowed disabled:opacity-45 ${
+          className={`inline-flex size-9 shrink-0 items-center justify-center rounded-full transition disabled:cursor-not-allowed disabled:bg-g-raised disabled:text-g-muted ${
             busy ? 'bg-g-heading text-g-page hover:opacity-85' : 'bg-g-accent text-g-on-accent hover:bg-g-accent-down'
           }`}
         >

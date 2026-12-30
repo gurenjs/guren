@@ -1,9 +1,12 @@
 /* guren:tokens begin: `guren upgrade` replaces everything up to the end marker. Add your own rules after it. */
 /* Guren UI — design tokens (https://github.com/gurenjs/guren-ui)
-   Light is the guren.dev docs light theme (white + crimson); dark is its
-   docs dark theme (rose-pine-moon ground, rose accent text). The dark block
-   follows the system preference — restructure it behind a class if the app
-   grows a theme toggle.
+   Both themes stand on the guren.dev home page's grounds: white panels on a
+   warm paper, and a warm near-black. The dark block follows the system
+   preference — restructure it behind a class if the app grows a theme toggle.
+
+   Edges, not shadows: a resting surface has a hairline (--g-line), and what
+   can be pressed or typed in has a stronger one (--g-line-strong). The one
+   shadow, --g-shadow-float, belongs to modals and popovers.
 
    The red budget: --g-accent (crimson) fills one element per screen — the
    primary action. Destructive actions are outline + explicit verb; the red
@@ -18,18 +21,19 @@
   --g-font-mono: ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace;
 
   /* surfaces */
-  --g-page: #ffffff;
+  --g-page: #faf8f7;
   --g-panel: #ffffff;
-  --g-raised: #fffafa;
+  --g-raised: #f5f2f1;
+  --g-field: #ffffff; /* the inside of an input */
   --g-ink: #1a1212; /* terminal surface — dark in both themes */
-  --g-line: #e5e7eb;
-  --g-line-strong: #d1d5db;
+  --g-line: #e7e1e0;
+  --g-line-strong: #beb4b3; /* the edge of a control or a pressable card */
 
   /* text */
-  --g-heading: #111827;
-  --g-text: #1f2937;
-  --g-text-2: #4b5563;
-  --g-muted: #6b7280; /* 4.67:1 on --g-raised, the lowest of the three surfaces (AA is 4.5) */
+  --g-heading: #1c1617;
+  --g-text: #2e2627;
+  --g-text-2: #5d5354;
+  --g-muted: #71676a; /* 4.90:1 on --g-raised, the lowest of the three grounds (AA is 4.5) */
 
   /* text printed on the ink surface */
   --g-on-ink: #fff5f5;
@@ -39,60 +43,67 @@
   --g-accent: #db1b1b; /* crimson-600 — primary fills only */
   --g-accent-down: #b91c1c;
   --g-accent-text: #991b1b; /* crimson-800 — links, accent text */
-  --g-accent-tint: #fff1f2;
+  --g-accent-tint: #fdeeed;
   --g-on-accent: #fff5f5;
+  --g-focus: #db1b1b; /* the focus ring */
 
   /* signals — text-safe value + chip value + wash */
   --g-ok: #286983;
   --g-ok-chip: #56949f;
-  --g-ok-tint: rgba(86, 148, 159, 0.12);
-  --g-warn: #b45309;
+  --g-ok-tint: #e7f0f2;
+  --g-warn: #944706;
   --g-warn-chip: #ea9d34;
-  --g-warn-tint: rgba(234, 157, 52, 0.14);
+  --g-warn-tint: #fbefdd;
   --g-danger: #b91c1c;
   --g-danger-chip: #f23a3a;
-  --g-danger-tint: #fff1f2;
+  --g-danger-line: #eaa5a2; /* the outline of a destructive button */
+  --g-danger-tint: #fdf1f0;
 
   /* the one structural device — marks the current place, once per screen */
   --g-tick: linear-gradient(180deg, #ff3c28, #8b0000);
 
-  /* geometry */
-  --g-r-ctl: 8px;
-  --g-r-card: 12px;
-  --g-shadow-card: 0 4px 6px -1px rgba(0, 0, 0, 0.05), 0 2px 4px -1px rgba(0, 0, 0, 0.03);
-  --g-shadow-float: 0 10px 15px -3px rgba(0, 0, 0, 0.08), 0 4px 6px -2px rgba(0, 0, 0, 0.04);
+  /* geometry. --g-shadow-card is a transparent shadow rather than none, which a
+     shadow list cannot hold; set it to give every card a lift. */
+  --g-r-ctl: 6px;
+  --g-r-card: 10px;
+  --g-shadow-card: 0 0 #0000;
+  --g-shadow-btn: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 1px 2px rgba(127, 29, 29, 0.3);
+  --g-shadow-float: 0 14px 32px -8px rgba(40, 20, 20, 0.22), 0 3px 8px -2px rgba(40, 20, 20, 0.08);
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --g-page: #1a1a2e;
-    --g-panel: #1e1e34;
-    --g-raised: #232340;
-    --g-line: #2e2e4a;
-    --g-line-strong: #3d3d5c;
+    --g-page: #141112;
+    --g-panel: #1c1819;
+    --g-raised: #262122;
+    --g-field: #141112;
+    --g-line: #322c2d;
+    --g-line-strong: #5a5051;
 
-    --g-heading: #e0def4;
-    --g-text: #e0def4;
-    --g-text-2: #aeabc9; /* 1.51:1 over --g-muted, as light's text-2 is 1.56:1 over its muted */
-    --g-muted: #8d89a7; /* 4.52:1 on --g-raised; rose-pine's #6e6a86 is 2.94:1 */
+    --g-heading: #f5f1f1;
+    --g-text: #e6e0e0;
+    --g-text-2: #b8aeaf;
+    --g-muted: #988d8f; /* 4.94:1 on --g-raised */
 
-    /* fills stay crimson in both themes; accent TEXT moves to rose —
-       crimson measures 4.42:1 on this ground */
-    --g-accent-text: #eb6f92;
-    --g-accent-tint: rgba(235, 111, 146, 0.12);
+    /* fills stay crimson in both themes; accent TEXT lightens, since
+       crimson-600 measures 3.74:1 on this ground */
+    --g-accent-text: #ff8a80;
+    --g-accent-tint: #3a1f1f;
+    --g-focus: #ff6a5a;
 
     --g-ok: #9ccfd8;
     --g-ok-chip: #9ccfd8;
-    --g-ok-tint: rgba(156, 207, 216, 0.1);
+    --g-ok-tint: #223133;
     --g-warn: #f6c177;
     --g-warn-chip: #f6c177;
-    --g-warn-tint: rgba(246, 193, 119, 0.1);
+    --g-warn-tint: #382b1c;
     --g-danger: #ffa5a5;
     --g-danger-chip: #f23a3a;
-    --g-danger-tint: rgba(242, 58, 58, 0.12);
+    --g-danger-line: #7c3d3b;
+    --g-danger-tint: #2c1a1a;
 
-    --g-shadow-card: 0 4px 6px -1px rgba(0, 0, 0, 0.3), 0 2px 4px -1px rgba(0, 0, 0, 0.2);
-    --g-shadow-float: 0 10px 15px -3px rgba(0, 0, 0, 0.4), 0 4px 6px -2px rgba(0, 0, 0, 0.25);
+    --g-shadow-btn: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 1px 2px rgba(0, 0, 0, 0.5);
+    --g-shadow-float: 0 16px 36px -8px rgba(0, 0, 0, 0.7);
   }
 }
 
@@ -105,6 +116,7 @@
   --color-g-page: var(--g-page);
   --color-g-panel: var(--g-panel);
   --color-g-raised: var(--g-raised);
+  --color-g-field: var(--g-field);
   --color-g-ink: var(--g-ink);
   --color-g-line: var(--g-line);
   --color-g-line-strong: var(--g-line-strong);
@@ -122,6 +134,7 @@
   --color-g-accent-text: var(--g-accent-text);
   --color-g-accent-tint: var(--g-accent-tint);
   --color-g-on-accent: var(--g-on-accent);
+  --color-g-focus: var(--g-focus);
 
   --color-g-ok: var(--g-ok);
   --color-g-ok-chip: var(--g-ok-chip);
@@ -131,11 +144,13 @@
   --color-g-warn-tint: var(--g-warn-tint);
   --color-g-danger: var(--g-danger);
   --color-g-danger-chip: var(--g-danger-chip);
+  --color-g-danger-line: var(--g-danger-line);
   --color-g-danger-tint: var(--g-danger-tint);
 
   --radius-g-ctl: var(--g-r-ctl);
   --radius-g-card: var(--g-r-card);
   --shadow-g-card: var(--g-shadow-card);
+  --shadow-g-btn: var(--g-shadow-btn);
   --shadow-g-float: var(--g-shadow-float);
 }
 /* guren:tokens end */
