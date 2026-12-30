@@ -76,6 +76,8 @@ List unresolved design questions that need community input before
 the RFC can be accepted.
 ```
 
+Before weighing alternatives, read `contributing/principles.md` and `contributing/goals.md`. Name the principles that bear on the choice and the goal it serves. Both are drafts, and `principles.md` says which calls you may make alone.
+
 Write the design section like a proposal someone else could implement — concrete function signatures, file paths, and worked examples beat prose description. Skip sections that don't apply (e.g. omit "Migration Path" detail for a purely additive change) rather than padding them.
 
 ## Step 4: Follow the Process

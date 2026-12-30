@@ -5,6 +5,8 @@ Guren is a Laravel-inspired fullstack TypeScript framework running on Bun. It co
 
 **Status:** Stable (v2). Breaking changes only in major releases.
 
+**Design decisions:** when no RFC or rule covers a trade-off, read `contributing/principles.md` (which calls you may make alone, which go to the maintainer) and `contributing/goals.md`. Both are drafts.
+
 ## Monorepo Structure
 
 ```

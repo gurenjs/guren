@@ -87,7 +87,7 @@ Once accepted, the RFC can be implemented. The implementation PR should referenc
 
 Project maintainer(s) have final decision authority on all RFCs. In cases of disagreement among maintainers, the lead maintainer breaks the tie. Decisions are based on:
 
-- Alignment with project goals and philosophy
+- Alignment with the [project goals](./goals.md) and [design principles](./principles.md), both still drafts
 - Technical soundness
 - Community feedback
 - Maintenance burden
