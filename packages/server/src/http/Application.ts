@@ -766,12 +766,13 @@ export class Application {
   private mountSecurityDefaults(): void {
     // First of all, so no middleware an app registers runs without it (RFC 0023 §2).
     const container = this.container
+    // The guard stands ahead of any route an app adds straight to Hono, which `Router.mount()`
+    // cannot guard. One handler for both: every middleware layer adds to the time of every request.
+    const guard = guardDispatchedToolRoutes()
     this.hono.use('*', (ctx, next) => {
       ctx.set(CONTAINER_CONTEXT_KEY, container)
-      return next()
+      return guard(ctx, next)
     })
-    // Ahead of any route an app adds straight to Hono, which `Router.mount()` cannot guard.
-    this.hono.use('*', guardDispatchedToolRoutes())
 
     const { securityHeaders } = this.options
     if (securityHeaders !== false) {

@@ -1,6 +1,7 @@
 // Size and module-count baseline that does not depend on runner speed (contributing/canary-triage-rules.md).
 //   measure --out <file>    deploy-shaped server bundles, the core import graph, examples/blog's
 //                           production client and SSR bytes, and a Guren/Hono request-time ratio
+//                           with the two times it divides (those follow the runner; never gated)
 //   compare --previous <file> --current <file> [--summary <file>] [--allow-increase]
 // Needs `bun run build` first, and no database, network or booted example app. The nightly fails
 // when a byte or count metric grows past TOLERANCE; an intended increase is accepted by running
@@ -22,7 +23,7 @@ const SCHEMA = 1
 // not a noise margin: it is how much one night's merges may grow a metric before a person looks.
 const TOLERANCE = { relative: 0.02, bytes: 2048, count: 3 } as const
 
-type Unit = 'bytes' | 'count' | 'ratio'
+type Unit = 'bytes' | 'count' | 'ratio' | 'ns'
 interface Metric { value: number; unit: Unit; gate: boolean }
 interface Baseline {
   schema: number
@@ -138,12 +139,17 @@ function measureCoreGraph(fixture: string): Record<string, Metric> {
 }
 
 function measureRequestRatio(fixture: string): Record<string, Metric> {
-  const report = lastJsonLine<{ ratio: number }>(run(['bun', '--no-install', 'request-ratio.ts'], fixture, {
+  const report = lastJsonLine<{ gurenNs: number; honoNs: number; ratio: number }>(run(['bun', '--no-install', 'request-ratio.ts'], fixture, {
     NODE_ENV: 'production',
     APP_KEY: `base64:${Buffer.alloc(32, 7).toString('base64')}`,
     GUREN_DEV_BANNER: '0',
   }))
-  return { gurenOverHono: { value: Math.round(report.ratio * 100) / 100, unit: 'ratio', gate: false } }
+  // The ratio alone cannot say which side moved: Hono 5 raised it mostly by making bare Hono faster.
+  return {
+    gurenOverHono: { value: Math.round(report.ratio * 100) / 100, unit: 'ratio', gate: false },
+    gurenNs: { value: Math.round(report.gurenNs), unit: 'ns', gate: false },
+    honoNs: { value: Math.round(report.honoNs), unit: 'ns', gate: false },
+  }
 }
 
 function filesUnder(dir: string): string[] {
@@ -222,7 +228,7 @@ function measure(out: string): void {
 }
 
 function regressed(previous: Metric, current: Metric): boolean {
-  if (!current.gate || current.unit === 'ratio') return false
+  if (!current.gate || current.unit === 'ratio' || current.unit === 'ns') return false
   const growth = current.value - previous.value
   const floor = current.unit === 'bytes' ? TOLERANCE.bytes : TOLERANCE.count
   return growth > floor && growth > previous.value * TOLERANCE.relative
