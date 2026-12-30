@@ -123,17 +123,32 @@ export class Paginator<T> {
     return url
   }
 
+  /** The page numbers {@link links} lists, in order; a skipped run of one page is listed too. */
+  protected listedPages(): number[] {
+    const last = this.lastPage()
+    const { onEachSide } = this._options
+    if (onEachSide === undefined) return Array.from({ length: last }, (_, index) => index + 1)
+
+    const side = Math.max(0, Math.trunc(onEachSide) || 0)
+    const current = Math.min(Math.max(1, Math.trunc(this._currentPage) || 1), last)
+    const from = Math.max(1, current - side)
+    const to = Math.min(last, current + side)
+    const listed = Array.from({ length: to - from + 1 }, (_, index) => from + index)
+    if (from === 3) listed.unshift(2)
+    if (from > 1) listed.unshift(1)
+    if (to === last - 2) listed.push(last - 1)
+    if (to < last) listed.push(last)
+    return listed
+  }
+
   /** Every URL is null until a base path is set with {@link withPath}. */
   links(): PaginationLinks {
     const path = this._options.path
-    const pages = Array.from({ length: this.lastPage() }, (_, index) => {
-      const page = index + 1
-      return {
-        page,
-        url: path ? this.url(page) : null,
-        active: page === this._currentPage,
-      }
-    })
+    const pages = this.listedPages().map((page) => ({
+      page,
+      url: path ? this.url(page) : null,
+      active: page === this._currentPage,
+    }))
 
     if (!path) {
       return {

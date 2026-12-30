@@ -3,6 +3,7 @@ import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type postgres from 'postgres'
 import { hotReloadKey, releaseActiveConnection, replaceActiveConnection } from './active-connections'
+import { compileSelectsOn } from './adapters/compiled-selects'
 import { DrizzleAdapter } from './adapters/drizzle-adapter'
 import { buildMigrationStatus, describeConnectionEndpoint, describeDatabaseFailure, isMissingTrackerTable, migrationFailure, seedFailure, inspectMigrationsFolder, listLocalMigrations, migrateAndReport, noMigrationsToRun, type AppliedMigrationRow, type MigrationRunSummary, type MigrationStatusEntry } from './migration-utils'
 import { runSeeders, type SeederRunSummary } from './seeder'
@@ -10,6 +11,7 @@ import type { DestructiveMigrationMode } from './migration-guard'
 import { singleFlight } from './single-flight'
 import { connectionSettings, resolveFor, type ConnectionContext, type ConnectionResolver } from './connection-context'
 import { describeServerDatabase, type DatabaseDescription } from './database-description'
+import { withPreparedStatements } from './prepared-statements'
 
 type PostgresJsDrizzle = typeof import('drizzle-orm/postgres-js')
 type DrizzleConfig = Exclude<Parameters<PostgresJsDrizzle['drizzle']>[0], string>
@@ -48,6 +50,11 @@ export interface PostgresDatabaseOptions {
    */
   destructiveMigrations?: DestructiveMigrationMode
   connectionString?: ConnectionResolver
+  /**
+   * Options for the `postgres` client. `prepare: true` also sends the ORM's own
+   * queries as named prepared statements, one round trip each instead of two;
+   * leave it out behind a pooler that gives each transaction another connection.
+   */
   clientOptions?: postgres.Options<Record<string, never>>
   seedersFolder?: string | URL
   /**
@@ -192,10 +199,15 @@ export function createPostgresDatabase(options: PostgresDatabaseOptions): Postgr
       await replaceActiveConnection(activeKey, closeDatabase)
     }
 
-    return drizzle({
-      client: activeClient,
+    const prepares = clientOptions?.prepare === true
+    const db = drizzle({
+      client: prepares ? withPreparedStatements(activeClient) : activeClient,
       ...(relations ? { relations } : {}),
-    } as DrizzleConfig) as unknown as PostgresJsDatabase
+    } as DrizzleConfig)
+    if (prepares) compileSelectsOn(db)
+    // The application's own handle on the client keeps the options it passes.
+    db.$client = activeClient
+    return db as unknown as PostgresJsDatabase
   })
 
   async function closeDatabase(): Promise<void> {
