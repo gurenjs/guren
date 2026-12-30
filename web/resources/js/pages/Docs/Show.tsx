@@ -110,6 +110,34 @@ function loadMermaid(): Promise<MermaidApi> {
 }
 
 /**
+ * Mermaid's `base` theme in the page's own colours. Read from the tokens of
+ * whichever mode html.dark selects; mermaid derives the colours not named here
+ * and takes hex values only, so a token written any other way would not work.
+ */
+function diagramTheme(isDark: boolean): Record<string, unknown> {
+  const styles = getComputedStyle(document.documentElement)
+  const token = (name: string) => styles.getPropertyValue(`--g-${name}`).trim()
+
+  return {
+    darkMode: isDark,
+    background: token('page'),
+    primaryColor: token('panel'),
+    primaryBorderColor: token('line-strong'),
+    primaryTextColor: token('heading'),
+    secondaryColor: token('raised'),
+    tertiaryColor: token('raised'),
+    lineColor: token('muted'),
+    textColor: token('text'),
+    clusterBkg: token('raised'),
+    clusterBorder: token('line'),
+    edgeLabelBackground: token('page'),
+    noteBkgColor: token('warn-tint'),
+    noteBorderColor: token('warn-chip'),
+    noteTextColor: token('text'),
+  }
+}
+
+/**
  * The hash comes from the address bar, not this page: `#%` makes decodeURIComponent
  * throw, which would take the effect and the router subscription down.
  */
@@ -376,7 +404,8 @@ export default function DocsShow({ categories, doc, active, locale, locales = []
       mermaid.initialize({
         startOnLoad: false,
         securityLevel: 'strict',
-        theme: isDark ? 'dark' : 'default',
+        theme: 'base',
+        themeVariables: diagramTheme(isDark),
         // Mermaid 12 defaults to the ELK layout and the `neo` look; these keep 11's.
         layout: 'dagre',
         look: 'classic',
@@ -573,7 +602,7 @@ export default function DocsShow({ categories, doc, active, locale, locales = []
             type="button"
             onClick={() => setSidebarOpen((open) => !open)}
             aria-expanded={sidebarOpen}
-            className="flex w-full items-center justify-between gap-2 rounded-lg border border-docs-border bg-docs-panel px-4 py-3 text-left text-sm font-semibold text-docs-text lg:hidden"
+            className="flex w-full items-center justify-between gap-2 rounded-docs-ctl border border-docs-border-strong bg-docs-panel px-4 py-3 text-left text-sm font-semibold text-docs-text lg:hidden"
           >
             <span className="truncate">{doc?.title ?? (locale === 'ja' ? 'ドキュメント' : 'Documentation')}</span>
             <ChevronRightIcon
@@ -658,7 +687,7 @@ export default function DocsShow({ categories, doc, active, locale, locales = []
                   {nav.prev ? (
                     <Link
                       href={nav.prev.href}
-                      className="docs-pagination-link flex flex-col gap-1.5 rounded-xl border border-docs-border bg-docs-page p-5 no-underline"
+                      className="docs-link-card flex flex-col gap-1.5 p-5 no-underline"
                     >
                       <span className="text-sm font-semibold text-docs-text-secondary">← Previous</span>
                       <span className="text-lg font-semibold text-docs-heading">{nav.prev.title}</span>
@@ -667,7 +696,7 @@ export default function DocsShow({ categories, doc, active, locale, locales = []
                   {nav.next && (
                     <Link
                       href={nav.next.href}
-                      className="docs-pagination-link flex flex-col gap-1.5 rounded-xl border border-docs-border bg-docs-page p-5 text-right no-underline"
+                      className="docs-link-card flex flex-col gap-1.5 p-5 text-right no-underline"
                     >
                       <span className="text-sm font-semibold text-docs-text-secondary">Next →</span>
                       <span className="text-lg font-semibold text-docs-heading">{nav.next.title}</span>

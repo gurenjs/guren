@@ -267,7 +267,7 @@ export function DocSearch({ locale, className = '' }: DocSearchProps) {
         ref={triggerRef}
         type="button"
         onClick={() => setOpen(true)}
-        className={`flex w-full items-center gap-2 rounded-lg border border-docs-border bg-docs-panel px-3 py-2 text-left text-sm text-docs-text-secondary transition hover:border-docs-border-strong hover:text-docs-text ${className}`}
+        className={`flex w-full items-center gap-2 rounded-docs-ctl border border-docs-border-strong bg-docs-field px-3 py-2 text-left text-sm text-docs-text-secondary transition hover:border-docs-text-muted hover:text-docs-text ${className}`}
       >
         <SearchIcon className="size-4 shrink-0" />
         <span className="flex-1 truncate">{copy.trigger}</span>
@@ -297,7 +297,7 @@ export function DocSearch({ locale, className = '' }: DocSearchProps) {
             aria-modal="true"
             aria-label={copy.dialogLabel}
             onKeyDown={onDialogKeyDown}
-            className="flex max-h-[70vh] w-full max-w-[640px] flex-col overflow-hidden rounded-xl border border-docs-border bg-docs-page shadow-2xl"
+            className="flex max-h-[70vh] w-full max-w-[640px] flex-col overflow-hidden rounded-docs-card border border-docs-border bg-docs-panel shadow-docs-float"
           >
             <div className="flex items-center gap-2 border-b border-docs-border px-4 py-3">
               <SearchIcon className="size-5 shrink-0 text-docs-text-secondary" />
@@ -330,7 +330,7 @@ export function DocSearch({ locale, className = '' }: DocSearchProps) {
                 id="docs-search-locale"
                 value={searchLocale}
                 onChange={(event) => setSearchLocale(event.target.value as DocSearchLocale)}
-                className="docs-mono shrink-0 rounded border border-docs-border bg-docs-panel px-2 py-1 text-xs text-docs-text-secondary"
+                className="docs-mono shrink-0 rounded-docs-ctl border border-docs-border-strong bg-docs-field px-2 py-1 text-xs text-docs-text-secondary"
               >
                 {(Object.keys(LOCALE_LABELS) as DocSearchLocale[]).map((code) => (
                   <option key={code} value={code}>
@@ -374,7 +374,7 @@ export function DocSearch({ locale, className = '' }: DocSearchProps) {
                     }}
                     onMouseEnter={() => setSelected(index)}
                     className={`block border-b border-docs-border px-4 py-3 no-underline last:border-b-0 ${
-                      index === selected ? 'bg-docs-accent-tint' : ''
+                      index === selected ? 'bg-docs-raised' : ''
                     }`}
                   >
                     <div className="flex items-baseline gap-2">

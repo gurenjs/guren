@@ -105,7 +105,7 @@ export function Header({ variant, basePath = '/docs', locales = [], framed = fal
 
   return (
     <>
-      <header className="sticky top-0 z-50 border-b border-docs-border bg-docs-page">
+      <header className="sticky top-0 z-50 border-b border-docs-border bg-docs-panel">
         <div className="mx-auto flex max-w-[1280px] flex-wrap items-center justify-between gap-4 px-6 py-3">
           <Link href="/" className="flex items-center gap-3 text-docs-heading no-underline">
             <img src="/logo.svg" alt="" className="size-8 rounded-lg p-0.5" />
@@ -133,7 +133,7 @@ export function Header({ variant, basePath = '/docs', locales = [], framed = fal
                   <Link
                     key={locale.code}
                     href={locale.href}
-                    className={`rounded-md px-2.5 py-1 text-[0.85rem] font-semibold no-underline transition ${
+                    className={`rounded-docs-ctl px-2.5 py-1 text-[0.85rem] font-semibold no-underline transition ${
                       locale.active
                         ? 'bg-docs-accent-tint text-docs-accent'
                         : 'text-docs-text-secondary hover:text-docs-accent'

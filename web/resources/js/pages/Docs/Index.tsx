@@ -37,7 +37,7 @@ import { DocSearch } from '../../components/DocSearch.js'
 import { Footer } from '../../components/Footer.js'
 import { Header } from '../../components/Header.js'
 import { Seo } from '../../components/Seo.js'
-import { BookOpenIcon, ChevronRightIcon, LayersIcon, TerminalIcon } from '../../components/icons.js'
+import { ArrowRightIcon, BookOpenIcon, LayersIcon, TerminalIcon } from '../../components/icons.js'
 import { firstSentence } from '../../lib/first-sentence.js'
 
 const HERO_COPY = {
@@ -164,14 +164,14 @@ export default function DocsIndex({ categories, locale, locales = [], basePath }
               <h2 id="docs-start-here" className="docs-kicker text-xs text-docs-text-secondary">
                 {copy.startHere}
               </h2>
-              <ul className="mt-4 grid gap-px overflow-hidden rounded-xl border border-docs-border bg-docs-border md:grid-cols-3">
+              <ul className="mt-4 grid gap-4 md:grid-cols-3">
                 {entries.map(({ key, href, label, title, body }) => {
                   const Icon = ENTRY_ICONS[key]
                   return (
-                    <li key={key} className="bg-docs-panel">
+                    <li key={key}>
                       <Link
                         href={href}
-                        className="docs-entry group flex h-full flex-col p-6 no-underline"
+                        className="docs-link-card group flex h-full flex-col p-6 no-underline"
                       >
                         <span className="flex items-center gap-2.5">
                           <Icon aria-hidden className="size-5 text-docs-accent" />
@@ -179,9 +179,9 @@ export default function DocsIndex({ categories, locale, locales = [], basePath }
                         </span>
                         <span className="mt-4 text-lg font-bold text-docs-heading">{title}</span>
                         <span className="mt-1.5 flex-1 text-[0.95rem] leading-relaxed text-docs-text-secondary">{body}</span>
-                        <ChevronRightIcon
+                        <ArrowRightIcon
                           aria-hidden
-                          className="mt-4 size-4 text-docs-text-secondary transition group-hover:translate-x-0.5 group-hover:text-docs-accent"
+                          className="mt-4 size-4.5 self-end text-docs-text-muted transition group-hover:translate-x-1 group-hover:text-docs-heading motion-reduce:transition-none"
                         />
                       </Link>
                     </li>
@@ -210,7 +210,7 @@ export default function DocsIndex({ categories, locale, locales = [], basePath }
                           <li key={`${group.category}-${doc.slug}`}>
                             <Link
                               href={`${basePath}/${group.category}/${doc.slug}`}
-                              className="docs-index-link -mx-2 block rounded-md px-2 py-1.5 no-underline"
+                              className="docs-index-link -mx-2 block rounded-docs-ctl px-2 py-1.5 no-underline"
                             >
                               <span className="block font-semibold text-docs-heading">{doc.title}</span>
                               {doc.description && (

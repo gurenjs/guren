@@ -13,7 +13,7 @@ import { GithubIcon, MenuIcon, MoonIcon, SunIcon } from './icons.js'
 
 /** `section` is named beside the logo, as in the React header. */
 export const Header: FC<{ section?: 'Docs' | 'Blog' }> = ({ section = 'Docs' }) => (
-  <header class="sticky top-0 z-50 border-b border-docs-border bg-docs-page">
+  <header class="sticky top-0 z-50 border-b border-docs-border bg-docs-panel">
     <div class="mx-auto flex max-w-[1280px] flex-wrap items-center justify-between gap-4 px-6 py-3">
       <a href="/" class="flex items-center gap-3 text-docs-heading no-underline">
         <img src="/logo.svg" alt="" class="size-8 rounded-lg p-0.5" />
@@ -51,17 +51,17 @@ export const Header: FC<{ section?: 'Docs' | 'Blog' }> = ({ section = 'Docs' }) 
           >
             <MenuIcon class="size-6" />
           </summary>
-          <nav class="absolute right-0 mt-3 flex w-48 flex-col gap-1 rounded-xl border border-docs-border bg-docs-panel p-3 text-[0.95rem] font-medium shadow-lg">
-            <a href="/" class="rounded-md px-3 py-2 text-docs-text no-underline transition hover:text-docs-accent">Home</a>
-            <a href="/docs" class="rounded-md px-3 py-2 text-docs-text no-underline transition hover:text-docs-accent">Guides</a>
-            <a href="/docs/tutorials/00-overview" class="rounded-md px-3 py-2 text-docs-text no-underline transition hover:text-docs-accent">Tutorials</a>
-            <a href="/docs/agent-course/00-overview" class="rounded-md px-3 py-2 text-docs-text no-underline transition hover:text-docs-accent">Agent Course</a>
-            <a href="/blog" class="rounded-md px-3 py-2 text-docs-text no-underline transition hover:text-docs-accent">Blog</a>
+          <nav class="absolute right-0 mt-3 flex w-48 flex-col gap-1 rounded-docs-card border border-docs-border bg-docs-panel p-3 text-[0.95rem] font-medium shadow-docs-float">
+            <a href="/" class="rounded-docs-ctl px-3 py-2 text-docs-text no-underline transition hover:text-docs-accent">Home</a>
+            <a href="/docs" class="rounded-docs-ctl px-3 py-2 text-docs-text no-underline transition hover:text-docs-accent">Guides</a>
+            <a href="/docs/tutorials/00-overview" class="rounded-docs-ctl px-3 py-2 text-docs-text no-underline transition hover:text-docs-accent">Tutorials</a>
+            <a href="/docs/agent-course/00-overview" class="rounded-docs-ctl px-3 py-2 text-docs-text no-underline transition hover:text-docs-accent">Agent Course</a>
+            <a href="/blog" class="rounded-docs-ctl px-3 py-2 text-docs-text no-underline transition hover:text-docs-accent">Blog</a>
             <a
               href={GITHUB_URL}
               target="_blank"
               rel={OWN_REPO_LINK_REL}
-              class="rounded-md px-3 py-2 text-docs-text-secondary no-underline transition hover:text-docs-accent"
+              class="rounded-docs-ctl px-3 py-2 text-docs-text-secondary no-underline transition hover:text-docs-accent"
             >
               GitHub
             </a>

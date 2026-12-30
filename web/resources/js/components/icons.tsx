@@ -65,6 +65,15 @@ export function ChevronRightIcon(props: IconProps) {
   )
 }
 
+/** The arrow of guren-ui's LinkCard: a pressable card opens something. */
+export function ArrowRightIcon(props: IconProps) {
+  return (
+    <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" {...props}>
+      <path d="M3.5 9h11M10 4.5 14.5 9 10 13.5" />
+    </svg>
+  )
+}
+
 export function SunIcon(props: IconProps) {
   return (
     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" {...props}>
