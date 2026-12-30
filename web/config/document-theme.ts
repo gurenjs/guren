@@ -10,9 +10,9 @@ import { COLOR_MODE_STORAGE_KEY, LIGHT_SURFACE_BODY_CLASS } from './theme.js'
  * `resources/css/app.css`, which TS cannot read: retheme both files.
  */
 const SURFACE_CSS = `
-html,body{background:#ffffff;color:#1f2937;}
-body.${LIGHT_SURFACE_BODY_CLASS}{background:#ffffff;color:#1f2937;}
-html.dark,html.dark body,html.dark body.${LIGHT_SURFACE_BODY_CLASS}{background:#1a1a2e;color:#e0def4;}
+html,body{background:#faf8f7;color:#2e2627;}
+body.${LIGHT_SURFACE_BODY_CLASS}{background:#faf8f7;color:#2e2627;}
+html.dark,html.dark body,html.dark body.${LIGHT_SURFACE_BODY_CLASS}{background:#141112;color:#e6e0e0;}
 `
 
 /** Tailwind `size-*` utilities the generated stylesheet does not always emit. */
