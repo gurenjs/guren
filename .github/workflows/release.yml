@@ -29,7 +29,7 @@ jobs:
           POSTGRES_PASSWORD: guren
           POSTGRES_DB: guren
         ports:
-          - 54322:5432
+          - 15432:5432
         options: >-
           --health-cmd "pg_isready -U guren"
           --health-interval 10s
@@ -113,6 +113,8 @@ jobs:
 
       - name: Golden path runtime smoke (postgres)
         run: bun run smoke:golden-path:postgres
+        env:
+          GUREN_SMOKE_DATABASE_URL: postgres://guren:guren@localhost:15432/guren_smoke
 
       # upgrade-existing-app smoke skipped here: it installs the workspace
       # packages from local paths, which the release workflow's published

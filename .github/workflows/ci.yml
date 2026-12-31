@@ -281,8 +281,9 @@ jobs:
           POSTGRES_USER: guren
           POSTGRES_PASSWORD: guren
           POSTGRES_DB: guren
+        # Not compose's 54322: see scripts/workflow-service-ports.test.ts.
         ports:
-          - 54322:5432
+          - 15432:5432
         options: >-
           --health-cmd "pg_isready -U guren"
           --health-interval 10s
@@ -296,7 +297,7 @@ jobs:
           MYSQL_PASSWORD: guren
           MYSQL_DATABASE: guren
         ports:
-          - 33306:3306
+          - 13306:3306
         options: >-
           --health-cmd "mysqladmin ping -h127.0.0.1 -uguren -pguren"
           --health-interval 5s
@@ -305,10 +306,10 @@ jobs:
     env:
       REDIS_URL: redis://localhost:6379
       # Drives the ORM's MySQL integration test, which creates its own database.
-      MYSQL_URL: mysql://root:guren@localhost:33306/guren
+      MYSQL_URL: mysql://root:guren@localhost:13306/guren
       # Same for the Postgres integration test — it creates its own database
       # rather than resetting the one a scaffolded app would point DATABASE_URL at.
-      POSTGRES_URL: postgres://guren:guren@localhost:54322/guren
+      POSTGRES_URL: postgres://guren:guren@localhost:15432/guren
       APP_KEY: base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
 
     steps:
@@ -369,7 +370,7 @@ jobs:
           POSTGRES_PASSWORD: guren
           POSTGRES_DB: guren
         ports:
-          - 54322:5432
+          - 15432:5432
         options: >-
           --health-cmd "pg_isready -U guren"
           --health-interval 10s
@@ -383,7 +384,7 @@ jobs:
           MYSQL_PASSWORD: guren
           MYSQL_DATABASE: guren
         ports:
-          - 33306:3306
+          - 13306:3306
         options: >-
           --health-cmd "mysqladmin ping -h127.0.0.1 -uguren -pguren"
           --health-interval 5s
@@ -421,10 +422,14 @@ jobs:
 
       - name: Golden path smoke test (postgres)
         run: bun run smoke:golden-path:postgres
+        env:
+          GUREN_SMOKE_DATABASE_URL: postgres://guren:guren@localhost:15432/guren_smoke
 
       # The only place a --db mysql scaffold is typechecked and migrated.
       - name: Golden path smoke test (mysql)
         run: bun run smoke:golden-path:mysql
+        env:
+          GUREN_SMOKE_DATABASE_URL: mysql://root:guren@localhost:13306/guren_smoke
 
   tutorial-smoke:
     runs-on: ubuntu-latest
@@ -496,7 +501,7 @@ jobs:
       postgres:
         image: postgres:17-alpine
         ports:
-          - 54322:5432
+          - 15432:5432
         env:
           POSTGRES_USER: guren
           POSTGRES_PASSWORD: guren
@@ -507,7 +512,7 @@ jobs:
           --health-timeout 5s
           --health-retries 5
     env:
-      DATABASE_URL: postgres://guren:guren@localhost:54322/guren
+      DATABASE_URL: postgres://guren:guren@localhost:15432/guren
       APP_KEY: base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
 
     steps:
