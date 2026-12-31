@@ -109,3 +109,9 @@ it('every g- utility the ui rule names is mapped in guren.css', async () => {
   expect(utilities.length).toBeGreaterThan(10)
   expect(utilities.filter((utility) => !mapped.includes(utility))).toEqual([])
 })
+
+it('the ui rule names exactly the components add ui copies', async () => {
+  const rows = [...section(await readRule(), 'The components').matchAll(/^\| ([^|]+) \|/gm)].map((match) => match[1]!)
+  const named = rows.flatMap((cell) => [...cell.matchAll(/`([A-Z]\w*)`/g)].map((match) => match[1]!))
+  expect([...named].sort()).toEqual([...UI_COMPONENTS].sort())
+})
