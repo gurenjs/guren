@@ -9,6 +9,10 @@ on:
         description: 'Accept a perf-baseline size increase: report it, pass, and record this run as the new baseline'
         type: boolean
         default: false
+      accept_slowdown:
+        description: 'Accept slower requests: report them, pass, and record this commit as the new one to compare with'
+        type: boolean
+        default: false
 
 jobs:
   canary-validate:
@@ -290,6 +294,7 @@ jobs:
         run: bun run build
 
       - name: Measure
+        id: measure
         run: bun run perf:baseline measure --out "$RUNNER_TEMP/perf-baseline/perf-baseline.json"
 
       # The newest unexpired baseline from main. Only a run whose comparison
@@ -318,6 +323,24 @@ jobs:
             --previous "$RUNNER_TEMP/perf-baseline-previous/perf-baseline.json" \
             --current "$RUNNER_TEMP/perf-baseline/perf-baseline.json" \
             --summary "$GITHUB_STEP_SUMMARY" $ALLOW_INCREASE
+
+      # Both comparisons run even when the other failed, and either failure keeps the upload below from
+      # moving the baseline. CI times each pull request the same way; this covers what those runs did not
+      # time together: the pull requests merged since the last accepted run, and a direct push.
+      - name: Compare request speed with the previous baseline's commit
+        if: ${{ !cancelled() && steps.measure.outcome == 'success' }}
+        env:
+          ALLOW_SLOWDOWN: ${{ inputs.accept_slowdown && '--allow-slowdown' || '' }}
+        run: |
+          previous="$RUNNER_TEMP/perf-baseline-previous/perf-baseline.json"
+          if [ ! -f "$previous" ]; then
+            echo "No previous baseline, so no commit to compare with."
+            exit 0
+          fi
+          commit=$(jq -r .commit "$previous")
+          git fetch --no-tags --depth=1 origin "$commit"
+          # shellcheck disable=SC2086 # ALLOW_SLOWDOWN is empty or one flag.
+          bun run perf:request-speed --base "$commit" --summary "$GITHUB_STEP_SUMMARY" $ALLOW_SLOWDOWN
 
       - name: Upload baseline
         if: github.ref == 'refs/heads/main'

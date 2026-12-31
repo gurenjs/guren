@@ -214,6 +214,24 @@ jobs:
       - name: Bundle budget audit
         run: bun run audit:bundle-budgets
 
+  # Times requests through this pull request's build and its base's on one runner, because times from
+  # two runs are not comparable. A change that leaves the built packages alone is not timed.
+  request-speed:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # The checkout is the merge commit; its first parent is the base it was merged into.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+
+      - name: Set up Bun and build packages
+        uses: ./.github/actions/setup-and-build
+
+      - name: Compare request speed with the base
+        run: bun run perf:request-speed --base HEAD^1 --summary "$GITHUB_STEP_SUMMARY"
+
   build-and-test:
     runs-on: ubuntu-latest
     # Trial lanes report but never block: they soak the next Bun line on
