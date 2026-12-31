@@ -1,5 +1,31 @@
 # @guren/server
 
+## 2.46.0
+
+### Minor Changes
+
+- 77c1f56: Guren runs on Hono 5, and keeps running on Hono 4.13.26 or later. A new app gets Hono 5. An existing app keeps the Hono 4 in its lockfile until its next `bun update`, and `"hono": "^4.13.26"` in its `package.json` holds it there. Sessions and CSRF tokens stay valid across the move. The [Upgrading guide](https://guren.dev/docs/guides/upgrading) lists what Hono 5 changes for an app that uses Hono directly.
+
+  `app.listen()`, the broadcasting WebSocket, static assets and `createLambdaHandler()` now use the `@hono/bun` and `@hono/aws-lambda` packages, which Hono 5 split out of `hono`. On Lambda, a response in a charset other than UTF-8 is now sent base64-encoded. Behind an Application Load Balancer with multi-value headers, `@hono/aws-lambda` 1.0.4 and later join a request header sent more than once with `, ` instead of `; ` (cookies keep `; `). API Gateway and function URL events are joined as before.
+
+  A route path Hono cannot compile, such as a constraint that is not a valid regular expression, now fails when the app boots, naming the route. Before, every request to the app failed.
+
+- c8e0460: `paginate()` and `Paginator` take `onEachSide`, which limits `links().pages` to the first page, the last page and that many pages either side of the current one. Without it every page is listed, as before.
+
+### Patch Changes
+
+- 59694c8: A minimal app spends about a third less time per request. The container, the tool call guard, the security headers, the auth context of an app without `auth`, and the expiry of a flashed validation cookie now run in one middleware instead of four. A 2xx response a route returns is sent as it is, where every response used to be rebuilt from a stream.
+
+  That rebuild had two visible effects, both gone: `c.text()` reached the client as `application/octet-stream`, and a cookie set with `c.header()` before `c.text()`, `c.json()` or the like was sent twice.
+
+- b6c9527: Every request passes one framework middleware fewer: the handler that puts the container on the context and the guard for dispatched agent tool calls are one, and the guard no longer creates promises for a request that is no tool call. A minimal app answers about 6% faster on Hono 5, whose `next()` costs more per middleware than Hono 4's.
+- 31bd361: Guren UI has a new look. `guren.css` moves to warm grounds in both schemes, edges controls more strongly, uses 6px and 10px radii and drops the resting shadow on cards; every earlier token keeps its name, and `--g-field`, `--g-focus`, `--g-danger-line` and `--g-shadow-btn` are new. `Alert` prints an icon on a tinted ground and takes `title` and `action`, so its `title` prop no longer sets the HTML tooltip. The ghost button and the current page number are neutral, and a disabled button is gray rather than faded. `guren add ui` copies a new `LinkCard`, a card whose title is its one link and covers it, and `make:feature`'s index page lists records with it. `guren upgrade` applies the look to an unedited `guren.css` and unedited copies only. The error pages, the plan page, the docs viewer and the Dev Center follow the same values.
+- 2dccb1b: The server loads fewer Hono modules at start: its own middleware no longer goes through `hono/factory`, which in Hono 5 brings in the handler and validator helpers, and the check of route paths at boot uses the router of a `Hono` instance instead of importing Hono's router entries.
+- c8e0460: A relation's model reference (`() => import('./User.js').then((m) => m.User)`) and the SSR entry are resolved once and remembered, instead of going through the module loader on every eager load and every server-rendered page. A reference that returned a different model from one call to the next now keeps the first one.
+- Updated dependencies [c8e0460]
+- Updated dependencies [c8e0460]
+  - @guren/orm@2.19.0
+
 ## 2.45.0
 
 ### Minor Changes
