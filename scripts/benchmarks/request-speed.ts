@@ -92,7 +92,10 @@ function compareWith(revision: string, summary: string | undefined, allowSlowdow
     if (digest(base) === digest(head)) {
       lines.push('The built packages and their dependencies are the same bytes on both sides, so nothing was timed.')
     } else {
-      const result = report(judge(measurePairs(base, head)), allowSlowdown)
+      const pairs = measurePairs(base, head)
+      // The spread between pairs is this runner's noise, which the table does not show.
+      console.log(`pairs (ns): ${JSON.stringify(pairs)}`)
+      const result = report(judge(pairs), allowSlowdown)
       lines.push(...result.lines)
       failed = result.failed
     }
