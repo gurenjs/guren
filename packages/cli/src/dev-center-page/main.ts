@@ -178,8 +178,9 @@ async function readPlans(): Promise<PlanOverview> {
   return result
 }
 function attentionBox(attention: PlanAttention): HTMLElement {
-  const box = text('div', '', `attention ${attention.who}`)
-  box.append(text('span', attention.who === 'person' ? 'Waiting on a person' : 'Agent can continue', 'label'), text('strong', attention.title), text('span', attention.detail, 'meta'))
+  const key = attention.who === 'person' ? 'rule' : 'note'
+  const box = text('div', '', `g-callout attention ${key}`)
+  box.append(calloutIcon(key), text('span', attention.who === 'person' ? 'Waiting on a person' : 'Agent can continue', 'label'), text('strong', attention.title), text('span', attention.detail, 'meta'))
   return box
 }
 function progress(plan: DevCenterPlan): HTMLElement[] {

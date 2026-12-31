@@ -126,7 +126,7 @@ function toolRow(tool: Tool, preview: (tool: Tool, args: Record<string, unknown>
   input.value = '{}'
   input.setAttribute('aria-label', `Arguments for ${tool.name}, as JSON`)
   const status = el('p', 'meta', argumentHint(tool))
-  const button = el('button', 'g-btn', 'Call and render')
+  const button = el('button', 'g-btn g-btn-secondary', 'Call and render')
   button.type = 'button'
   button.onclick = async () => {
     let args: unknown
@@ -167,7 +167,7 @@ export function startMcpAppsPreview(root: HTMLElement): void {
   token.autocomplete = 'off'
   token.placeholder = 'API token'
   token.setAttribute('aria-label', 'API token')
-  const connect = el('button', 'g-btn', 'List tools')
+  const connect = el('button', 'g-btn g-btn-primary', 'List tools')
   connect.type = 'button'
   const status = el('p', 'meta', '')
   status.setAttribute('role', 'status')
