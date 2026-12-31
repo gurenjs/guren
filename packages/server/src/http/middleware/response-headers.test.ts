@@ -65,6 +65,30 @@ describe('withStagedHeaders', () => {
     expect(shared.headers.getSetCookie()).toEqual([])
   })
 
+  it.each([
+    ['without headers', () => new Response(null)],
+    ['with its own headers', () => new Response(null, { status: 202, headers: { 'X-Own': 'yes' } })],
+  ])('keeps one user\'s headers out of the next response when a 2xx constant %s is returned again', async (_name, make) => {
+    const shared = make()
+    const app = new Hono()
+    app.use('*', async (c, next) => {
+      const user = c.req.query('user')!
+      c.header('Set-Cookie', `sid=${user}`)
+      await next()
+      c.res.headers.set(`X-Late-${user}`, 'yes')
+    })
+    app.get('/', (c) => withStagedHeaders(c, shared))
+
+    await app.request('/?user=alice')
+    const response = await app.request('/?user=bob')
+
+    expect(response.status).toBe(shared.status)
+    expect(response.headers.getSetCookie()).toEqual(['sid=bob'])
+    expect(response.headers.get('X-Late-alice')).toBeNull()
+    expect(response.headers.get('X-Late-bob')).toBe('yes')
+    expect(response.headers.get('X-Own')).toBe(make().headers.get('X-Own'))
+  })
+
   it('copies a response whose headers are immutable, so a later write works', async () => {
     const upstream = new Response('proxied', { headers: { 'Content-Type': 'text/plain' } })
     const immutable = () => { throw new TypeError('immutable') }
