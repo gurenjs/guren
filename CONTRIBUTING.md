@@ -81,6 +81,8 @@ By participating in this project you agree to uphold our [Code of Conduct](./COD
 For details on how we manage the project, see these documents:
 
 - **[RFC Process](./contributing/rfc-process.md)** -- when and how to propose significant changes
+- **[Design Principles](./contributing/principles.md)** -- how trade-offs are decided when no RFC covers them (draft)
+- **[Project Goals](./contributing/goals.md)** -- what counts as an improvement and how it is measured (draft)
 - **[Release Cadence](./contributing/release-cadence.md)** -- release schedule, pre-release tags, and hotfix process
 - **[Issue Triage](./contributing/issue-triage.md)** -- priority levels, response SLAs, and stale policy
 - **[Security Policy](./SECURITY.md)** -- how to report vulnerabilities responsibly
