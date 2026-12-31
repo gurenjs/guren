@@ -1,5 +1,25 @@
 # @guren/core
 
+## 1.31.1
+
+### Patch Changes
+
+- `@guren/core` asks for the `@guren/server`, `@guren/cli` and `@guren/orm` of this release, so `bunx guren upgrade --install` moves an app to the new server. With the older range the lockfile kept the previous server under `@guren/core` beside the new one: the app went on running the previous server, and `bun run typecheck` failed on `Application` in a scaffolded test.
+- Updated dependencies [70d4d64]
+- Updated dependencies [a4780b0]
+- Updated dependencies [59694c8]
+- Updated dependencies [b6c9527]
+- Updated dependencies [31bd361]
+- Updated dependencies [77c1f56]
+- Updated dependencies [77c1f56]
+- Updated dependencies [2dccb1b]
+- Updated dependencies [c8e0460]
+- Updated dependencies [c8e0460]
+- Updated dependencies [c8e0460]
+  - @guren/cli@2.50.0
+  - @guren/server@2.46.0
+  - @guren/orm@2.19.0
+
 ## 1.31.0
 
 ### Minor Changes

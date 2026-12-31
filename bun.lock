@@ -129,7 +129,7 @@
         "@babel/types": "^7.29.0",
         "@e2e-dev/acp": "0.1.2",
         "@e2e-dev/web": "0.16.0",
-        "@guren/core": "^1.31.0",
+        "@guren/core": "^1.31.1",
         "@inertiajs/react": "^3.6.1",
         "@modelcontextprotocol/client": "^2.0.0",
         "@modelcontextprotocol/ext-apps": "2.1.0",
@@ -158,14 +158,14 @@
     },
     "packages/core": {
       "name": "@guren/core",
-      "version": "1.31.0",
+      "version": "1.31.1",
       "bin": {
         "guren": "./dist/bin.js",
       },
       "dependencies": {
-        "@guren/cli": "^2.44.0",
-        "@guren/orm": "^2.18.0",
-        "@guren/server": "^2.43.0",
+        "@guren/cli": "^2.50.0",
+        "@guren/orm": "^2.19.0",
+        "@guren/server": "^2.46.0",
       },
       "devDependencies": {
         "@types/node": "^20.14.10",

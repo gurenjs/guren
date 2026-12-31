@@ -8,6 +8,7 @@
 
 ### Patch Changes
 
+- 70d4d64: `guren codegen` writes the shared `Props` types in `.guren/pages.gen.ts` in page order, so the same commit gives the same file on macOS and Linux. They used to follow the order the filesystem listed the pages in. When two pages declare a type of the same name, which one the file kept depended on that order too; it is now always the one from the page that sorts first. The first `codegen` after upgrading may reorder these types once.
 - a4780b0: The rest of the Dev Center follows the refreshed Guren UI. What a plan waits on is a tinted box with an icon, a card or symbol that opens something has a clearer edge, and a disabled button is neutral instead of faded. In the dark theme, focus outlines are brighter and fields have their own background. Three buttons that had no style (**Save comment**, **List tools** and **Call and render**) now have one.
 - 77c1f56: The CLI is built and tested against Hono 5. Its commands are unchanged.
 - Updated dependencies [59694c8]

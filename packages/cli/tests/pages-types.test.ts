@@ -40,6 +40,34 @@ describe('buildPageModuleContent', () => {
     expect(content).toContain("Login: defineGeneratedPage('auth/Login', pageManifest['auth/Login'])")
     expect(content).toContain("Index: defineGeneratedPage('posts/Index', pageManifest['posts/Index'])")
   })
+
+  it('writes the same module whatever order the pages were discovered in', () => {
+    const page = (id: string, rawType: string, localTypes: string[]) => ({
+      definition: { id, path: `./pages/${id}.tsx` },
+      props: { pageId: id, rawType, imports: [], localTypes },
+    })
+    const alphabetical = [
+      page('auth/Login', 'LoginProps', ['interface LoginProps { row: Row }', 'type Row = { email: string }']),
+      page('posts/Index', 'IndexProps', ['interface IndexProps { row: Row }', 'type Row = { title: string }']),
+      page('users/Show', 'ShowProps', ['interface ShowProps { name: string }']),
+    ]
+    const build = (pages: typeof alphabetical) =>
+      buildPageModuleContent(pages.map((entry) => entry.definition), {
+        source: 'resources/js/pages',
+        propsMap: new Map(pages.map((entry) => [entry.definition.id, entry.props])),
+      })
+
+    const content = build(alphabetical)
+
+    expect(build([...alphabetical].reverse())).toBe(content)
+    expect(content.match(/^(?:interface|type) \w+(?= \{| = \{)/gmu)).toEqual([
+      'interface LoginProps',
+      'type Row',
+      'interface IndexProps',
+      'interface ShowProps',
+    ])
+    expect(content).toContain('type Row = { email: string }')
+  })
 })
 
 describe('generatePageTypes page discovery', () => {
