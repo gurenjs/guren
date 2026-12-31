@@ -551,7 +551,7 @@ bun test
 エージェントに次のプロンプトを送ります。
 
 ```text
-Complete the posts CRUD. Add `edit`, `update` and `destroy` actions to `PostController` using route model binding like `show`, and register `GET /posts/:id/edit` (`posts.edit`), `PUT /posts/:id` (`posts.update`, with `body: PostPayloadSchema`) and `DELETE /posts/:id` (`posts.destroy`). Add `resources/js/pages/posts/Edit.tsx` as a form like `New.tsx` that submits with `form.put`, and give `Show.tsx` an Edit link and a Delete button. Paginate `index` at ten posts per page with `Post.paginate` and the `paginate` helper, validating `?page=` with a `ListPostsQuerySchema` in the validator, and render the page links in `Index.tsx`. Use `PostResource` for every post sent to a page. `tests/PostController.test.ts` describes all of it; make it pass.
+Complete the posts CRUD. Add `edit`, `update` and `destroy` actions to `PostController` using route model binding like `show`, and register `GET /posts/:id/edit` (`posts.edit`), `PUT /posts/:id` (`posts.update`, with `body: PostPayloadSchema`) and `DELETE /posts/:id` (`posts.destroy`). Add `resources/js/pages/posts/Edit.tsx` as a form like `New.tsx` that submits with `form.put`, and give `Show.tsx` an Edit link and a Delete button. Paginate `index` at ten posts per page with `Post.paginate` and the `paginate` helper, validating `?page=` with a `ListPostsQuerySchema` in the validator, and render the page links in `Index.tsx` with the `Pagination` component from `resources/js/components/ui/Pagination.tsx`. Use `PostResource` for every post sent to a page. `tests/PostController.test.ts` describes all of it; make it pass.
 ```
 
 エージェントに任せる作業としてはここまでで最も大きいので、この章で紹介するハーネスの仕組みを使います。`.claude/agents/code-review.md` にある **`code-review` サブエージェント**です。サブエージェントは、専用の指示書と独立したコンテキストを持つエージェントで、メインのエージェントから呼び出して使います。
@@ -682,6 +682,7 @@ import { Head, Link } from '@inertiajs/react'
 import type { PaginatedPageProps } from '@guren/core'
 import type { PostResourceData } from '@/app/Http/Resources/PostResource'
 import { route } from '@/.guren/routes.gen'
+import { Pagination } from '@/resources/js/components/ui/Pagination'
 
 interface Props extends PaginatedPageProps<PostResourceData> {}
 
@@ -711,15 +712,7 @@ export default function PostsIndex({ data, pagination }: Props) {
               </article>
             ))}
           </div>
-          {pagination?.links?.pages && pagination.links.pages.length > 1 && (
-            <nav className="flex gap-2 font-mono text-sm">
-              {pagination.links.pages.map((page) => (
-                <Link key={page.page} href={page.url ?? '#'} className="rounded-g-ctl border border-g-line px-3 py-1 text-g-text-2 transition hover:border-g-line-strong hover:text-g-heading">
-                  {page.page}
-                </Link>
-              ))}
-            </nav>
-          )}
+          <Pagination links={pagination.links} />
         </div>
       </main>
     </>

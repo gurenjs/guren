@@ -99,6 +99,23 @@ A control that sets `outline-none` needs `focus:outline-solid` beside its
 Buttons, checkboxes and links keep the browser's own focus ring, so never give
 them `outline-none`.
 
+## The components
+
+`resources/js/components/ui/` holds the components `bunx guren add ui` copies
+(`bunx guren add ui Pagination` copies one). The scaffolded pages import them,
+and `guren upgrade` refreshes a copy only while it is unedited. Use one before
+writing the element by hand:
+
+| Component | Use |
+|-----------|-----|
+| `Button` | a button: `variant` is `primary`, `secondary`, `danger` or `ghost`, `block` for a form's one submit; `buttonClass()` gives the same classes to an Inertia `<Link>` |
+| `Label`, `Input`, `Textarea`, `Select`, `Checkbox` | one form control each, in the shared class strings; `aria-invalid` turns a control to the danger tone |
+| `Field` | one form key: its label, control, hint and the server's error, wired by `useField` |
+| `Card` | a panel, `as="article"` for one item of a list |
+| `LinkCard` | a card that opens something |
+| `Alert` | a message to the user, `tone` `ok`, `warn` or `danger` |
+| `Pagination` | a paginator's page links: `<Pagination links={pagination.links} />`, which renders nothing for a single page |
+
 ## Imports
 
 Pages run in the browser. A file under `resources/js/` never imports a value

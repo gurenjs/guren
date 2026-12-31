@@ -770,6 +770,7 @@ import { Head, Link } from '@inertiajs/react'
 import type { PaginatedPageProps } from '@guren/core'
 import type { PostResourceData } from '@/app/Http/Resources/PostResource'
 import { route } from '@/.guren/routes.gen'
+import { Pagination } from '@/resources/js/components/ui/Pagination'
 
 interface Props extends PaginatedPageProps<PostResourceData> {}
 
@@ -800,15 +801,7 @@ export default function PostsIndex({ data, pagination }: Props) {
               </article>
             ))}
           </div>
-          {pagination?.links?.pages && pagination.links.pages.length > 1 && (
-            <nav className="flex gap-2 font-mono text-sm">
-              {pagination.links.pages.map((page) => (
-                <Link key={page.page} href={page.url ?? '#'} className="rounded-g-ctl border border-g-line px-3 py-1 text-g-text-2 transition hover:border-g-line-strong hover:text-g-heading">
-                  {page.page}
-                </Link>
-              ))}
-            </nav>
-          )}
+          <Pagination links={pagination.links} />
         </div>
       </main>
     </>
