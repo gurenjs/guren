@@ -1,5 +1,11 @@
 # @guren/inertia-client
 
+## 1.4.1
+
+### Patch Changes
+
+- 77c1f56: The `hono` peer range admits Hono 5 beside Hono 4.
+
 ## 1.4.0
 
 ### Minor Changes
