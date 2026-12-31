@@ -12,14 +12,16 @@ import { AuthorizationServiceProvider } from '../providers/AuthorizationServiceP
 import { ErrorServiceProvider } from '../providers/ErrorServiceProvider'
 import { I18nServiceProvider } from '../providers/I18nServiceProvider'
 import { InertiaServiceProvider } from '../providers/InertiaServiceProvider'
-import { attachAuthContext } from './middleware/auth'
+import { setAuthContext } from './middleware/auth'
 import { SessionGuard } from '../auth/SessionGuard'
 import { REGISTER_USER_PROVIDER_HINT, unconfiguredUserProvider } from '../auth/providers/unconfigured-user-provider'
 import type { Authenticatable } from '../auth/types'
 import type { CreateSessionMiddlewareOptions } from './middleware/session'
 import type { DetectLocaleOptions } from './middleware/detect-locale'
 import type { TranslationLoader } from '../i18n'
-import { createSecurityHeaders, type SecurityHeadersOptions } from './middleware/security-headers'
+import { applyResponseHeaders } from './middleware/response-headers'
+import { securityHeaderList, type SecurityHeadersOptions } from './middleware/security-headers'
+import { expireConsumedValidationErrorsCookie } from './middleware/validation-errors-cookie'
 import { createHostAuthorizationMiddleware, type HostAuthorizationOptions } from './middleware/host-authorization'
 import { isMcpEndpointEnabled } from '../mcp/endpoint'
 import { loadRuntimeErrorsModule, RUNTIME_ERRORS_BINDING } from '../mcp/runtime-error-capture'
@@ -42,7 +44,7 @@ import { ConfigServiceProvider } from '../providers/ConfigServiceProvider'
 import { IntrospectionListenError, isIntrospecting, runIntrospecting } from '../introspection/flag'
 import type { AppManifest } from '../introspection/types'
 import { buildAppManifest } from '../introspection/manifest'
-import { guardDispatchedToolRoutes } from '../agent/dispatched-route-guard'
+import { misroutedToolCallRefusal } from '../agent/dispatched-route-guard'
 
 import {
   adoptViteDevServer,
@@ -334,7 +336,7 @@ export class Application {
     // the scaffolded templates register asset routes at module scope, before
     // boot() runs. Registering first here is the one ordering an app cannot
     // get in front of.
-    this.mountSecurityDefaults()
+    this.mountFrameworkMiddleware()
 
     this.container.instance('app', this as Application)
     this.container.instance('hono', this.hono)
@@ -383,13 +385,9 @@ export class Application {
     })
     this.authManager.setDefaultGuard(DEFAULT_GUARD)
 
-    // The fallback is attached in the constructor so middleware registered via
-    // app.use() before boot() finds it. The context resolves its session
-    // lazily, so running ahead of the session middleware is fine.
+    // Without `auth`, mountFrameworkMiddleware() attached the fallback context.
     if (this.options.auth) {
       this.providerManager.register(AuthServiceProvider, framework)
-    } else {
-      this.hono.use('*', attachAuthContext((ctx) => this.authManager.createAuthContext(ctx)))
     }
 
     this.providerManager.register(AuthorizationServiceProvider, framework)
@@ -763,21 +761,34 @@ export class Application {
   }
 
   /** Called once, from the constructor — see the note there for why. */
-  private mountSecurityDefaults(): void {
-    // First of all, so no middleware an app registers runs without it (RFC 0023 §2).
-    const container = this.container
-    // The guard stands ahead of any route an app adds straight to Hono, which `Router.mount()`
-    // cannot guard. One handler for both: every middleware layer adds to the time of every request.
-    const guard = guardDispatchedToolRoutes()
-    this.hono.use('*', (ctx, next) => {
-      ctx.set(CONTAINER_CONTEXT_KEY, container)
-      return guard(ctx, next)
-    })
+  private mountFrameworkMiddleware(): void {
+    const { container, authManager } = this
+    const { auth, securityHeaders } = this.options
+    const headers = securityHeaders === false ? undefined : securityHeaderList(securityHeaders ?? {})
 
-    const { securityHeaders } = this.options
-    if (securityHeaders !== false) {
-      this.hono.use('*', createSecurityHeaders(securityHeaders ?? {}))
-    }
+    // One handler for every step that needs no place of its own in the chain: each
+    // middleware layer adds to the time of every request, whatever it does.
+    this.hono.use('*', async (ctx, next) => {
+      // First of all, so no middleware an app registers runs without it (RFC 0023 §2).
+      ctx.set(CONTAINER_CONTEXT_KEY, container)
+
+      // Ahead of any route an app adds straight to Hono, which `Router.mount()` cannot guard.
+      const refusal = misroutedToolCallRefusal(ctx)
+      if (refusal) return refusal
+
+      // The fallback for an app without `auth`, here so middleware registered via app.use()
+      // before boot() finds it. The context resolves its session lazily, so running ahead of
+      // the session middleware is fine. With `auth`, AuthServiceProvider attaches it.
+      if (!auth) setAuthContext(ctx, authManager.createAuthContext(ctx))
+
+      // `finally` for the reason createSecurityHeaders() gives.
+      try {
+        await next()
+        expireConsumedValidationErrorsCookie(ctx)
+      } finally {
+        if (headers) applyResponseHeaders(ctx, headers)
+      }
+    })
 
     this.mountHostAuthorization()
   }

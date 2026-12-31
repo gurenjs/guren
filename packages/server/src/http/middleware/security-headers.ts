@@ -1,5 +1,5 @@
 import type { MiddlewareHandler } from 'hono'
-import { applyResponseHeaders } from './response-headers'
+import { applyResponseHeaders, type ResponseHeader } from './response-headers'
 
 export interface HstsOptions {
   /** Max age in seconds. */
@@ -29,14 +29,8 @@ export interface SecurityHeadersOptions {
   hsts?: HstsOptions | false
 }
 
-/**
- * Sets common HTTP security headers on every response.
- * @example
- * ```ts
- * app.use('*', createSecurityHeaders({ hsts: { maxAge: 31536000 } }))
- * ```
- */
-export function createSecurityHeaders(options: SecurityHeadersOptions = {}): MiddlewareHandler {
+/** The headers `options` leaves on. Internal: `Application` applies them from its own middleware. */
+export function securityHeaderList(options: SecurityHeadersOptions = {}): ResponseHeader[] {
   const {
     frameOptions = 'SAMEORIGIN',
     contentTypeOptions = 'nosniff',
@@ -48,7 +42,7 @@ export function createSecurityHeaders(options: SecurityHeadersOptions = {}): Mid
 
   const hstsValue = hsts !== false ? buildHstsValue(hsts) : null
 
-  const headers: [string, string][] = []
+  const headers: ResponseHeader[] = []
   if (frameOptions !== false) headers.push(['X-Frame-Options', frameOptions])
   if (contentTypeOptions !== false) headers.push(['X-Content-Type-Options', contentTypeOptions])
   if (xssProtection !== false) headers.push(['X-XSS-Protection', xssProtection])
@@ -57,6 +51,18 @@ export function createSecurityHeaders(options: SecurityHeadersOptions = {}): Mid
     headers.push(['X-Permitted-Cross-Domain-Policies', crossDomainPolicies])
   }
   if (hstsValue) headers.push(['Strict-Transport-Security', hstsValue])
+  return headers
+}
+
+/**
+ * Sets common HTTP security headers on every response.
+ * @example
+ * ```ts
+ * app.use('*', createSecurityHeaders({ hsts: { maxAge: 31536000 } }))
+ * ```
+ */
+export function createSecurityHeaders(options: SecurityHeadersOptions = {}): MiddlewareHandler {
+  const headers = securityHeaderList(options)
 
   return async (ctx, next) => {
     // Applied after the response exists, never via ctx.header() before next():

@@ -9,7 +9,8 @@ export type GuardResolver = (resolvedName: string) => Guard<unknown>
 export type PrincipalResolver = () => ResolvedPrincipal | undefined
 
 export class RequestAuthContext implements AuthContext {
-  private readonly guardCache = new Map<string, Guard<unknown>>()
+  /** Created at the first guard lookup: every request gets this object, and most ask it nothing. */
+  private guardCache?: Map<string, Guard<unknown>>
 
   constructor(
     private readonly resolveName: (name?: string) => string,
@@ -26,11 +27,12 @@ export class RequestAuthContext implements AuthContext {
     // an explicit guard('web') call later in the same request. The resolved key
     // is also what resolveGuard receives, so selection runs once per lookup.
     const key = this.resolveName(name)
-    if (!this.guardCache.has(key)) {
-      this.guardCache.set(key, this.resolveGuard(key))
+    const guards = (this.guardCache ??= new Map())
+    if (!guards.has(key)) {
+      guards.set(key, this.resolveGuard(key))
     }
 
-    return this.guardCache.get(key) as Guard<T>
+    return guards.get(key) as Guard<T>
   }
 
   session<T extends Session = Session>(): T | undefined {

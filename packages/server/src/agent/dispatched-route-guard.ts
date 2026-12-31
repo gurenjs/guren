@@ -1,4 +1,4 @@
-import type { Context, MiddlewareHandler } from 'hono'
+import type { Context } from 'hono'
 import { matchedRoutes } from 'hono/route'
 
 import type { RouteDefinition, Router } from '../mvc/Router'
@@ -33,26 +33,21 @@ export function refuseMisroutedToolCall(
 }
 
 /**
- * Registered by `Application` ahead of every other handler. `Router.mount()` guards its own
- * routes, but a route added straight to Hono (`hono.get()` in `createApp({ boot })`, which runs
- * before the routes mount) carries no guard, so a dispatched request whose first matched route
- * is one of those is refused here, before it runs. An `ALL` entry is passed over as middleware:
- * Hono records `use()` and `all()` alike, so a `hono.all()` route ahead of the tool's is not seen.
+ * The refusal for a tool call another route would answer, or `undefined`. `Application` asks it ahead of every
+ * handler, since a route added straight to Hono carries no guard of `Router.mount()`. An `ALL` entry passes as
+ * middleware: Hono records `use()` and `all()` alike, so a `hono.all()` route ahead of the tool's is not seen.
  */
-export function guardDispatchedToolRoutes(): MiddlewareHandler {
-  // Not `async`: this runs ahead of every request, and nearly none is a tool call.
-  return function guardDispatchedToolRoutes(c, next) {
-    const target = readDispatchedToolRoute(c.req.raw)
-    if (target === undefined) {
-      const claimed = readAgentRouteHeader(c.req.raw)
-      return claimed === undefined ? next() : guardClaimedToolRoute(c, next, claimed)
-    }
-    for (const entry of matchedRoutes(c).slice(c.req.routeIndex + 1)) {
-      if (isRouterRouteEntry(entry.handler)) break
-      if (entry.method !== 'ALL') return Promise.resolve(refuseMisroutedToolCall(c, target))
-    }
-    return next()
+export function misroutedToolCallRefusal(c: Context): Response | undefined {
+  const target = readDispatchedToolRoute(c.req.raw)
+  if (target === undefined) {
+    const claimed = readAgentRouteHeader(c.req.raw)
+    return claimed === undefined ? undefined : claimedToolCallRefusal(c, claimed)
   }
+  for (const entry of matchedRoutes(c).slice(c.req.routeIndex + 1)) {
+    if (isRouterRouteEntry(entry.handler)) break
+    if (entry.method !== 'ALL') return refuseMisroutedToolCall(c, target)
+  }
+  return undefined
 }
 
 /**
@@ -61,11 +56,7 @@ export function guardDispatchedToolRoutes(): MiddlewareHandler {
  * page sent it or as the route of that name now reads (a `/posts/*` or a plain `/posts/:x`
  * ahead of `/posts/:id{[0-9]+}`), and so does a header naming no route the router holds.
  */
-async function guardClaimedToolRoute(
-  c: Context,
-  next: () => Promise<void>,
-  claimed: ClaimedToolRoute,
-): Promise<Response | void> {
+function claimedToolCallRefusal(c: Context, claimed: ClaimedToolRoute): Response | undefined {
   let routes: RouteDefinition[] | undefined
   const registered = () => (routes ??= tryGetRequestContainer(c)?.makeOptional<Router>('router')?.definitions() ?? [])
   for (const entry of matchedRoutes(c).slice(c.req.routeIndex + 1)) {
@@ -74,10 +65,10 @@ async function guardClaimedToolRoute(
     if (pathCovers(entry.path, claimed.path)) continue
     const live = claimed.name === undefined ? undefined : registered().find((route) => route.name === claimed.name)
     if (live !== undefined && pathCovers(entry.path, live.path)) continue
-    if (!claimsRegisteredRoute(claimed, registered())) return next()
+    if (!claimsRegisteredRoute(claimed, registered())) return undefined
     return refuseMisroutedToolCall(c, claimed, { fromHeader: true })
   }
-  return next()
+  return undefined
 }
 
 /**

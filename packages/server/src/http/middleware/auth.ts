@@ -66,10 +66,14 @@ function withTestingUser(auth: AuthContext, testingUser: Authenticatable | null)
 
 export function attachAuthContext(contextFactory: (ctx: Context) => AuthContext): MiddlewareHandler {
   return async (ctx, next) => {
-    const auth = contextFactory(ctx)
-    ctx.set(AUTH_CONTEXT_KEY, withTestingUser(auth, resolveTestingUser(ctx)))
+    setAuthContext(ctx, contextFactory(ctx))
     await next()
   }
+}
+
+/** The step {@link attachAuthContext} takes before `next()`, for a middleware that does more than this. */
+export function setAuthContext(ctx: Context, auth: AuthContext): void {
+  ctx.set(AUTH_CONTEXT_KEY, withTestingUser(auth, resolveTestingUser(ctx)))
 }
 
 function refuse(

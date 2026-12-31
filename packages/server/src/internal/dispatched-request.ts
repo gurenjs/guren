@@ -95,16 +95,18 @@ function registeredShape(path: string): string {
 
 /** The route `request`'s {@link AGENT_ROUTE_HEADER} names, or `undefined` when it is absent or unreadable. */
 export function readAgentRouteHeader(request: Request): ClaimedToolRoute | undefined {
+  // Nearly every request: answered before the cache, whose write costs more than this read.
+  const raw = request.headers.get(AGENT_ROUTE_HEADER)
+  if (raw === null) return undefined
   const cached = claimedRoutes.get(request)
   if (cached !== undefined) return cached ?? undefined
-  const claimed = parseAgentRouteHeader(request)
+  const claimed = parseAgentRouteHeader(raw)
   claimedRoutes.set(request, claimed ?? null)
   return claimed
 }
 
-function parseAgentRouteHeader(request: Request): ClaimedToolRoute | undefined {
-  const raw = request.headers.get(AGENT_ROUTE_HEADER)
-  if (raw === null || raw.length > MAX_AGENT_ROUTE_HEADER_LENGTH) return undefined
+function parseAgentRouteHeader(raw: string): ClaimedToolRoute | undefined {
+  if (raw.length > MAX_AGENT_ROUTE_HEADER_LENGTH) return undefined
   let parsed: unknown
   try {
     parsed = JSON.parse(decodeURIComponent(raw))

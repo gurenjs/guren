@@ -37,6 +37,50 @@ export function applyResponseHeaders(ctx: Context, headers: readonly ResponseHea
   })
 }
 
+/**
+ * `response` with the headers staged through `ctx.header()`, which Hono drops from a raw one. Its own win.
+ * A 2xx response stays the same object: rebuilding turns a text body into a stream, at several times the cost.
+ * The rest are rebuilt, since a bodyless one may be a constant the app returns for every request.
+ */
+export function withStagedHeaders(ctx: Context, response: Response): Response {
+  // By status, not `response.body === null`: reading `body` alone makes the stream.
+  const target = mayCarryBody(response.status) && hasWritableHeaders(response)
+    ? response
+    : new Response(response.body, response)
+
+  // The status argument keeps a staged `ctx.status()` out of a response nobody reads.
+  const staged: ResponseHeader[] = []
+  ctx.newResponse(null, 200).headers.forEach((value, name) => { staged.push([name, value]) })
+  if (staged.length === 0) return target
+
+  // Staged cookies go first, so the response's own win a shared name. `ctx.text()` and the
+  // like have already copied the staged ones, and a second copy would send each twice.
+  const cookies = target.headers.getSetCookie()
+  const stagedCookies = staged.filter(([name, value]) => name === 'set-cookie' && !cookies.includes(value))
+  if (stagedCookies.length > 0) {
+    target.headers.delete('Set-Cookie')
+    for (const value of [...stagedCookies.map(([, value]) => value), ...cookies]) target.headers.append('Set-Cookie', value)
+  }
+  for (const [name, value] of staged) {
+    if (name !== 'set-cookie' && !target.headers.has(name)) target.headers.set(name, value)
+  }
+  return target
+}
+
+function mayCarryBody(status: number): boolean {
+  return status >= 200 && status < 300 && status !== 204 && status !== 205
+}
+
+/** False for a `fetch()` response off Bun: deleting even an absent header throws on immutable ones. */
+function hasWritableHeaders(response: Response): boolean {
+  try {
+    response.headers.delete('X-Guren-Writable')
+    return true
+  } catch {
+    return false
+  }
+}
+
 function isImmutableHeadersError(error: unknown): boolean {
   return error instanceof TypeError && /immutable/i.test(error.message)
 }

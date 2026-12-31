@@ -7,7 +7,7 @@ import { always } from '../mvc/inertia/props'
 import { getSessionFromContext } from '../http/middleware/session'
 import { sameHostRefererPath } from '../http/middleware/redirect-safety'
 import {
-  createValidationErrorsCookieCleanup,
+  expireConsumedValidationErrorsCookie,
   readValidationErrorsCookie,
   validationErrorsSetCookie,
 } from '../http/middleware/validation-errors-cookie'
@@ -24,19 +24,14 @@ export class InertiaServiceProvider extends ServiceProvider {
       ViewEngine.register('inertia', inertia)
     }
 
-    // Sessionless apps flash validation errors through a cookie instead of
-    // the session (see the renderer below); this expires that cookie on the
-    // render that consumed it.
-    let hono: Hono
-    try {
-      hono = this.container.make<Hono>('hono')
-    } catch {
-      // Bare container without an HTTP app — the cookie then relies on its
-      // Max-Age alone.
-      return
-    }
-
-    hono.use('*', createValidationErrorsCookieCleanup())
+    // Sessionless apps flash validation errors through a cookie instead of the session (see the
+    // renderer below). An `Application` expires it on the render that consumed it; on a bare
+    // Hono app this does, and without an HTTP app its Max-Age alone.
+    if (this.container.has('app') || !this.container.has('hono')) return
+    this.container.make<Hono>('hono').use('*', async (ctx, next) => {
+      await next()
+      expireConsumedValidationErrorsCookie(ctx)
+    })
   }
 
   boot(): void {
