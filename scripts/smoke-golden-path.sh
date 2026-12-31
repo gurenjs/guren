@@ -117,8 +117,8 @@ CREATE_APP_BIN="$REPO_ROOT/packages/create-app/src/cli.ts"
 
 # Database driver for the scaffolded app. "postgres" and "mysql" expect a
 # reachable server (default: the repo compose instances on ports 54322 and
-# 33306 — run `bun run db:up` / `bun run db:up:mysql` locally; CI maps its
-# service containers to the same ports).
+# 33306 — run `bun run db:up` / `bun run db:up:mysql` locally; the workflows
+# map other ports and pass GUREN_SMOKE_DATABASE_URL).
 SMOKE_DB="${GUREN_SMOKE_DB:-sqlite}"
 
 if [ "$SMOKE_DB" = "sqlite" ]; then
@@ -133,7 +133,7 @@ if [ "$SMOKE_DB" = "sqlite" ]; then
   unset DATABASE_URL
 elif [ "$SMOKE_DB" = "postgres" ]; then
   # Use a dedicated database so db:reset never touches a developer's data
-  # on the shared compose instance. CI maps its service to the same port.
+  # on the shared compose instance.
   export DATABASE_URL="${GUREN_SMOKE_DATABASE_URL:-postgres://guren:guren@localhost:54322/guren_smoke}"
 elif [ "$SMOKE_DB" = "mysql" ]; then
   # Same reasoning as postgres. The unprivileged `guren` user only owns the

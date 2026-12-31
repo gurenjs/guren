@@ -34,7 +34,7 @@ jobs:
       postgres:
         image: postgres:17-alpine
         ports:
-          - 54322:5432
+          - 15432:5432
         env:
           POSTGRES_USER: guren
           POSTGRES_PASSWORD: guren
@@ -46,7 +46,7 @@ jobs:
           --health-retries 5
     env:
       REDIS_URL: redis://localhost:6379
-      DATABASE_URL: postgres://guren:guren@localhost:54322/guren
+      DATABASE_URL: postgres://guren:guren@localhost:15432/guren
       APP_KEY: base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
 
     steps:
@@ -177,7 +177,7 @@ jobs:
       postgres:
         image: postgres:17-alpine
         ports:
-          - 54322:5432
+          - 15432:5432
         env:
           POSTGRES_USER: guren
           POSTGRES_PASSWORD: guren
@@ -188,7 +188,7 @@ jobs:
           --health-timeout 5s
           --health-retries 5
     env:
-      DATABASE_URL: postgres://guren:guren@localhost:54322/guren
+      DATABASE_URL: postgres://guren:guren@localhost:15432/guren
       APP_KEY: base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
 
     steps:
