@@ -241,8 +241,11 @@ export const pages = ${pageObject} as const
 }
 
 function buildPagePropsBlock(propsMap: Map<string, ExtractedPageProps>): string {
+  // `propsMap` follows readdir order, which differs per filesystem, and the first type of a name is the one kept.
+  const pages = Array.from(propsMap.entries()).sort(([a], [b]) => a.localeCompare(b))
+
   const allLocalTypes = new Map<string, string>()
-  for (const extracted of propsMap.values()) {
+  for (const [, extracted] of pages) {
     for (const typeDef of extracted.localTypes) {
       const nameMatch = typeDef.match(/^(?:export\s+)?(?:type|interface)\s+([A-Za-z0-9_]+)/)
       const key = nameMatch ? nameMatch[1] : typeDef
@@ -256,8 +259,7 @@ function buildPagePropsBlock(propsMap: Map<string, ExtractedPageProps>): string 
     ? Array.from(allLocalTypes.values()).join('\n\n') + '\n'
     : ''
 
-  const entries = Array.from(propsMap.entries())
-    .sort(([a], [b]) => a.localeCompare(b))
+  const entries = pages
     .map(([pageId, extracted]) => {
       const type = extracted.rawType
       return `  '${esc(pageId)}': ${type}`
