@@ -7,16 +7,14 @@
 // when a byte or count metric grows past TOLERANCE; an intended increase is accepted by running
 // the workflow by hand with `accept_size_increase`, which passes and records the new baseline.
 import { createHash } from 'node:crypto'
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve, sep } from 'node:path'
 import { brotliCompressSync, constants as zlibConstants, gzipSync } from 'node:zlib'
 
+import { makeFixture } from './perf-baseline/fixture.ts'
+
 const ROOT = resolve(import.meta.dir, '../..')
-const FIXTURE_SOURCES = join(import.meta.dir, 'perf-baseline')
-const GUREN_PACKAGES = { '@guren/core': 'core', '@guren/server': 'server', '@guren/orm': 'orm' } as const
-// Not loaded by the measured entries: core's CLI proxy, and peers a deploy build stubs or never reaches.
-const SKIPPED_DEPENDENCIES = new Set(['@guren/cli', 'vite', '@guren/inertia-client'])
 const SCHEMA = 1
 
 // Byte and count metrics are deterministic for one commit, lockfile and Bun version, so this is
@@ -53,37 +51,6 @@ function gzipBytes(buffer: Buffer): number {
 
 function brotliBytes(buffer: Buffer): number {
   return brotliCompressSync(buffer, { params: { [zlibConstants.BROTLI_PARAM_QUALITY]: 11 } }).length
-}
-
-/** Copies core, server and orm (package.json + dist) and the closure of their dependencies, flat. */
-function makeFixture(dir: string): void {
-  const nodeModules = join(dir, 'node_modules')
-  const done = new Set<string>()
-  const queue: Array<[name: string, from: string]> = []
-  for (const [name, directory] of Object.entries(GUREN_PACKAGES)) {
-    const source = join(ROOT, 'packages', directory)
-    if (!existsSync(join(source, 'dist', 'index.js'))) throw new Error(`${name} has no dist/index.js: run \`bun run build\` first`)
-    mkdirSync(join(nodeModules, name), { recursive: true })
-    cpSync(join(source, 'package.json'), join(nodeModules, name, 'package.json'))
-    cpSync(join(source, 'dist'), join(nodeModules, name, 'dist'), { recursive: true })
-    done.add(name)
-    const manifest = JSON.parse(readFileSync(join(source, 'package.json'), 'utf8')) as { dependencies?: Record<string, string> }
-    for (const dependency of Object.keys(manifest.dependencies ?? {})) queue.push([dependency, join(source, 'node_modules')])
-  }
-  while (queue.length > 0) {
-    const [name, from] = queue.shift()!
-    if (done.has(name) || SKIPPED_DEPENDENCIES.has(name)) continue
-    const link = join(from, name)
-    if (!existsSync(link)) throw new Error(`dependency ${name} is not installed under ${from}: run \`bun install\``)
-    done.add(name)
-    const real = realpathSync(link)
-    cpSync(real, join(nodeModules, name), { recursive: true, dereference: true })
-    const manifest = JSON.parse(readFileSync(join(real, 'package.json'), 'utf8')) as { dependencies?: Record<string, string> }
-    const storeDir = real.slice(0, real.lastIndexOf(`${sep}node_modules${sep}`) + `${sep}node_modules`.length)
-    for (const dependency of Object.keys(manifest.dependencies ?? {})) queue.push([dependency, storeDir])
-  }
-  writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'guren-perf-baseline', type: 'module', private: true }))
-  for (const file of readdirSync(FIXTURE_SOURCES)) cpSync(join(FIXTURE_SOURCES, file), join(dir, file))
 }
 
 /** A measurement against a graph no installed app has is worse than none, so any leak aborts. */
@@ -199,8 +166,7 @@ function measure(out: string): void {
   const scratch = mkdtempSync(join(tmpdir(), 'guren-perf-baseline-'))
   try {
     const fixture = join(scratch, 'fixture')
-    mkdirSync(fixture)
-    makeFixture(fixture)
+    makeFixture(fixture, ROOT)
     const metrics: Record<string, Metric> = {}
     const add = (prefix: string, values: Record<string, Metric>) => {
       for (const [key, metric] of Object.entries(values)) metrics[`${prefix}.${key}`] = metric

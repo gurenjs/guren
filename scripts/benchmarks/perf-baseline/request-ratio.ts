@@ -1,6 +1,7 @@
 // Runs inside the fixture (see bundle-app.ts). A minimal Guren app's `app.fetch()` against a
 // bare Hono app with the same route, interleaved in one process so both see the same machine
-// state. The ratio is informational: shared runners still move it, so nothing gates on it.
+// state. The ratio is informational: shared runners still move it, so nothing gates on it
+// (request-speed.ts is the gate).
 // Usage: bun --no-install request-ratio.ts; prints one JSON line.
 import { createApp } from '@guren/core'
 import { Hono } from 'hono'
