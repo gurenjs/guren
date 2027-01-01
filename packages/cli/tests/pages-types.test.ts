@@ -6,11 +6,14 @@ import {
   API_ONLY_REFUSAL,
   assertWorkspaceBuilt,
   BLOG_ROUTES_FIXTURE,
+  checkTypes,
   CLI_BIN_PATH,
   createTempWorkspace,
+  GENERATED_MODULE_COMPILER_OPTIONS,
   PAGE_COMPONENT_FIXTURE as PAGE_FIXTURE,
   seedApiOnlyApp,
   SERVER_DIST_ENTRY,
+  TSC_TIMEOUT,
   writeWorkspaceFiles,
 } from './helpers'
 import {
@@ -41,32 +44,116 @@ describe('buildPageModuleContent', () => {
     expect(content).toContain("Index: defineGeneratedPage('posts/Index', pageManifest['posts/Index'])")
   })
 
-  it('writes the same module whatever order the pages were discovered in', () => {
-    const page = (id: string, rawType: string, localTypes: string[]) => ({
-      definition: { id, path: `./pages/${id}.tsx` },
-      props: { pageId: id, rawType, imports: [], localTypes },
+  const page = (id: string, rawType: string, localTypes: string[] = [], imports: string[] = []) => ({
+    definition: { id, path: `./pages/${id}.tsx` },
+    props: { pageId: id, rawType, imports, localTypes },
+  })
+  const build = (pages: Array<ReturnType<typeof page>>) =>
+    buildPageModuleContent(pages.map((entry) => entry.definition), {
+      source: 'resources/js/pages',
+      propsMap: new Map(pages.map((entry) => [entry.definition.id, entry.props])),
     })
+
+  it('writes the same module whatever order the pages were discovered in', () => {
     const alphabetical = [
       page('auth/Login', 'LoginProps', ['interface LoginProps { row: Row }', 'type Row = { email: string }']),
       page('posts/Index', 'IndexProps', ['interface IndexProps { row: Row }', 'type Row = { title: string }']),
       page('users/Show', 'ShowProps', ['interface ShowProps { name: string }']),
     ]
-    const build = (pages: typeof alphabetical) =>
-      buildPageModuleContent(pages.map((entry) => entry.definition), {
-        source: 'resources/js/pages',
-        propsMap: new Map(pages.map((entry) => [entry.definition.id, entry.props])),
-      })
 
     const content = build(alphabetical)
 
     expect(build([...alphabetical].reverse())).toBe(content)
-    expect(content.match(/^(?:interface|type) \w+(?= \{| = \{)/gmu)).toEqual([
+    expect(content.match(/^(?:interface|type|declare namespace) \w+(?= \{| = \{)/gmu)).toEqual([
       'interface LoginProps',
       'type Row',
-      'interface IndexProps',
       'interface ShowProps',
+      'declare namespace PostsIndexPageTypes',
+      'interface IndexProps',
+      'type Row',
     ])
-    expect(content).toContain('type Row = { email: string }')
+  })
+
+  it('declares a type two pages share once, at the top of the module', () => {
+    const row = 'type Row = { title: string }'
+    const content = build([page('posts/Index', '{ rows: Row[] }', [row]), page('posts/Show', '{ row: Row }', [row])])
+
+    expect(content.split(row)).toHaveLength(2)
+    expect(content).not.toContain('namespace')
+    expect(content).toContain("'posts/Show': { row: Row }")
+  })
+
+  it('does not separate a page over a property or a type parameter of the same name', () => {
+    const content = build([
+      page('posts/Index', '{ rows: Row[] }', ['type Row = { title: string }']),
+      page('posts/Show', '{ Row: string; list: List<string> }', ['interface List<Row> { items: Row[] }']),
+    ])
+
+    expect(content).not.toContain('namespace')
+  })
+
+  describe('pages that give one type name two meanings', () => {
+    const typeErrors = async (pages: Array<ReturnType<typeof page>>, usage: string, files: Record<string, string> = {}) => {
+      const workspace = await createTempWorkspace('guren-cli-pages-same-name-')
+      try {
+        const sources = {
+          'inertia-client.d.ts': `declare module '@guren/inertia-client' {
+  export type PagePropsRecord = object
+  export interface PageContract<TId extends string, TProps> { id: TId; props: unknown; __props?: TProps }
+}
+`,
+          'pages.gen.ts': build(pages),
+          'usage.ts': `import type { PagePropsMap } from './pages.gen'\n${usage}\n`,
+          ...files,
+        }
+        await writeWorkspaceFiles(workspace.dir, sources)
+        return checkTypes(Object.keys(sources).map((file) => join(workspace.dir, file)), GENERATED_MODULE_COMPILER_OPTIONS)
+      } finally {
+        await workspace.cleanup()
+      }
+    }
+
+    it('checks each page against its own declaration', async () => {
+      expect(await typeErrors([
+        page('posts/Index', '{ rows: Row[] }', ['type Row = { title: string }']),
+        page('users/Index', '{ rows: Row[] }', ['type Row = { email: string }']),
+      ], `
+export const post: PagePropsMap['posts/Index'] = { rows: [{ title: 'Hello' }] }
+export const user: PagePropsMap['users/Index'] = { rows: [{ email: 'a@example.com' }] }
+// @ts-expect-error a post row is not a user row
+export const wrong: PagePropsMap['users/Index'] = { rows: [{ title: 'Hello' }] }`)).toEqual([])
+    }, TSC_TIMEOUT)
+
+    it('follows a declaration both pages spell alike to the page it belongs to', async () => {
+      const list = 'interface List { rows: Row[] }'
+      expect(await typeErrors([
+        page('posts/Index', 'List', ['type Row = { title: string }', list]),
+        page('users/Index', 'List', ['type Row = { email: string }', list]),
+      ], `
+export const user: PagePropsMap['users/Index'] = { rows: [{ email: 'a@example.com' }] }
+// @ts-expect-error a post row is not a user row
+export const wrong: PagePropsMap['users/Index'] = { rows: [{ title: 'Hello' }] }`)).toEqual([])
+    }, TSC_TIMEOUT)
+
+    it('keeps a local type apart from an import of the same name in another page', async () => {
+      expect(await typeErrors([
+        page('posts/Index', '{ row: Row }', ['type Row = { title: string }']),
+        page('users/Index', '{ row: Row }', [], ["import type { Row } from './row'"]),
+      ], `
+export const post: PagePropsMap['posts/Index'] = { row: { title: 'Hello' } }
+export const user: PagePropsMap['users/Index'] = { row: { email: 'a@example.com' } }`, {
+        'row.ts': 'export type Row = { email: string }\n',
+      })).toEqual([])
+    }, TSC_TIMEOUT)
+
+    it('leaves a global to the page that does not redeclare it', async () => {
+      expect(await typeErrors([
+        page('events/Index', '{ event: Error }', ['type Error = { title: string }']),
+        page('logs/Index', '{ error: Error }'),
+      ], `
+export const event: PagePropsMap['events/Index'] = { event: { title: 'Meetup' } }
+export const log: PagePropsMap['logs/Index'] = { error: new Error('failed') }`)).toEqual([])
+    }, TSC_TIMEOUT)
   })
 })
 
