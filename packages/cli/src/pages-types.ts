@@ -1,10 +1,12 @@
 import { readdir } from 'node:fs/promises'
 import { dirname, extname, relative, resolve } from 'node:path'
 import { API_ONLY_EVIDENCE, isConfirmedApiOnlyApp } from './app-surface'
+import { walk, type BabelNode } from './ast-walk'
 import { fileExists } from './discovery'
 import { PAGE_COMPONENT_EXTENSIONS } from './inertia-pages'
+import { parseSourceFile } from './parse-cache'
 import { DEFAULT_ROUTES_FILE } from './route-registrar'
-import { resolveAppRoot, writeGeneratedFileIn, type WriterOptions } from './utils'
+import { pascalCase, resolveAppRoot, writeGeneratedFileIn, type WriterOptions } from './utils'
 import { extractPageProps, type ExtractedPageProps } from './page-props-extractor'
 
 export type PageDefinition = {
@@ -196,8 +198,9 @@ export function buildPageModuleContent(definitions: PageDefinition[], context: B
     .join('\n')
 
   const hasProps = context.propsMap && context.propsMap.size > 0
-  const propsImportsBlock = hasProps ? buildTypeImportsBlock(context.propsMap!) : ''
-  const propsBlock = hasProps ? buildPagePropsBlock(context.propsMap!) : ''
+  const typeImports = hasProps ? collectTypeImports(context.propsMap!) : new Map<string, Set<string>>()
+  const propsImportsBlock = buildTypeImportsBlock(typeImports)
+  const propsBlock = hasProps ? buildPagePropsBlock(context.propsMap!, importedTypeNames(typeImports)) : ''
 
   const pageTree = buildPageTree(sortedDefinitions)
   const pageObject = renderPageTree(pageTree, 1, context.propsMap)
@@ -240,30 +243,104 @@ export const pages = ${pageObject} as const
 `
 }
 
-function buildPagePropsBlock(propsMap: Map<string, ExtractedPageProps>): string {
-  // `propsMap` follows readdir order, which differs per filesystem, and the first type of a name is the one kept.
-  const pages = Array.from(propsMap.entries()).sort(([a], [b]) => a.localeCompare(b))
+interface PageTypes {
+  pageId: string
+  rawType: string
+  /** Declared name to its declaration, without `export`. */
+  locals: Map<string, string>
+  /** Names the page's types refer to without declaring them: an import, or a global. */
+  outside: Set<string>
+}
 
-  const allLocalTypes = new Map<string, string>()
-  for (const [, extracted] of pages) {
-    for (const typeDef of extracted.localTypes) {
-      const nameMatch = typeDef.match(/^(?:export\s+)?(?:type|interface)\s+([A-Za-z0-9_]+)/)
-      const key = nameMatch ? nameMatch[1] : typeDef
-      if (!allLocalTypes.has(key)) {
-        allLocalTypes.set(key, typeDef.replace(/^export\s+/, ''))
-      }
-    }
+function readPageTypes(pageId: string, extracted: ExtractedPageProps): PageTypes {
+  const rawType = extracted.rawType!
+  const locals = new Map<string, string>()
+  for (const typeDef of extracted.localTypes) {
+    const name = typeDef.match(/^(?:export\s+)?(?:declare\s+)?(?:type|interface)\s+([A-Za-z0-9_]+)/)?.[1]
+    const key = name ?? typeDef
+    if (!locals.has(key)) locals.set(key, typeDef.replace(/^export\s+/, ''))
   }
 
-  const localTypesBlock = allLocalTypes.size > 0
-    ? Array.from(allLocalTypes.values()).join('\n\n') + '\n'
-    : ''
+  const referenced = new Set<string>()
+  const parameters = new Set<string>()
+  const ast = parseSourceFile([...locals.values(), `type PageProps = ${rawType}`].join('\n'), 'page.ts')
+  walk(ast?.program.body, (node) => {
+    if (node.type === 'TSTypeParameter' && typeof node.name === 'string') parameters.add(node.name)
+    if (node.type === 'TSTypeReference') addLeftmostName(node.typeName, referenced)
+    if (node.type === 'TSExpressionWithTypeArguments') addLeftmostName(node.expression, referenced)
+  })
+  const outside = new Set([...referenced].filter((name) => !locals.has(name) && !parameters.has(name)))
+  return { pageId, rawType, locals, outside }
+}
+
+function addLeftmostName(name: unknown, into: Set<string>): void {
+  let current = name as BabelNode
+  while (current.type === 'TSQualifiedName') current = current.left as BabelNode
+  if (current.type === 'Identifier') into.add(current.name as string)
+}
+
+/**
+ * The pages whose types cannot sit at the top of the module, where every page would read them:
+ * one declares a name an earlier page declares otherwise, or one that is an import or a global to
+ * another page. Whole pages are separated, so a shared type never reads another page's declaration.
+ */
+function pagesToSeparate(pages: PageTypes[], importedNames: ReadonlySet<string>): Set<string> {
+  const outsideNames = new Set([...importedNames, ...pages.flatMap((page) => [...page.outside])])
+  const shared = new Map<string, string>()
+  const separated = new Set<string>()
+  for (const { pageId, locals } of pages) {
+    const collides = [...locals].some(
+      ([name, typeDef]) => outsideNames.has(name) || (shared.get(name) ?? typeDef) !== typeDef,
+    )
+    if (collides) {
+      separated.add(pageId)
+      continue
+    }
+    for (const [name, typeDef] of locals) shared.set(name, typeDef)
+  }
+  return separated
+}
+
+function unusedName(base: string, used: ReadonlySet<string>): string {
+  let name = base
+  for (let suffix = 2; used.has(name); suffix++) name = `${base}${suffix}`
+  return name
+}
+
+function buildPagePropsBlock(propsMap: Map<string, ExtractedPageProps>, importedNames: ReadonlySet<string>): string {
+  // `propsMap` follows readdir order, which differs per filesystem, and the first type of a name is the one kept.
+  const pages = Array.from(propsMap.entries())
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([pageId, extracted]) => readPageTypes(pageId, extracted))
+
+  const separated = pagesToSeparate(pages, importedNames)
+  const usedNames = new Set([...importedNames, ...pages.flatMap((page) => [...page.locals.keys(), ...page.outside])])
+  const sharedTypes = new Map<string, string>()
+  const namespaces: string[] = []
+  const propsTypes = new Map<string, string>()
+  for (const { pageId, rawType, locals, outside } of pages) {
+    if (!separated.has(pageId)) {
+      for (const [name, typeDef] of locals) sharedTypes.set(name, typeDef)
+      propsTypes.set(pageId, rawType)
+      continue
+    }
+    const pageName = pascalCase(pageId.replaceAll('/', '-')).replace(/^(?![A-Za-z])/u, 'Page')
+    const namespace = unusedName(`${pageName}PageTypes`, usedNames)
+    usedNames.add(namespace)
+    const propsName = unusedName('Props', new Set([...locals.keys(), ...outside]))
+    const declarations = [...locals.values()].map((typeDef) => typeDef.replace(/^declare\s+/, ''))
+    namespaces.push(
+      '/** Kept apart: one of these names means another type in another page. */\n'
+      + `declare namespace ${namespace} {\n${[...declarations, `type ${propsName} = ${rawType}`].join('\n\n')}\n}`,
+    )
+    propsTypes.set(pageId, `${namespace}.${propsName}`)
+  }
+
+  const localTypes = [...sharedTypes.values(), ...namespaces]
+  const localTypesBlock = localTypes.length > 0 ? localTypes.join('\n\n') + '\n' : ''
 
   const entries = pages
-    .map(([pageId, extracted]) => {
-      const type = extracted.rawType
-      return `  '${esc(pageId)}': ${type}`
-    })
+    .map(({ pageId }) => `  '${esc(pageId)}': ${propsTypes.get(pageId)}`)
     .join('\n')
 
   return `
@@ -279,7 +356,8 @@ export type InferPageProps<TId extends PageId> =
 `
 }
 
-function buildTypeImportsBlock(propsMap: Map<string, ExtractedPageProps>): string {
+/** Module path to the specifiers the generated file imports from it, as written (`X as Y` included). */
+function collectTypeImports(propsMap: Map<string, ExtractedPageProps>): Map<string, Set<string>> {
   const imports = Array.from(propsMap.values())
     .flatMap((item) => item.imports)
     .map((statement) => statement.trim())
@@ -303,6 +381,15 @@ function buildTypeImportsBlock(propsMap: Map<string, ExtractedPageProps>): strin
     }
   }
 
+  return moduleImports
+}
+
+function importedTypeNames(moduleImports: Map<string, Set<string>>): Set<string> {
+  const specifiers = [...moduleImports.values()].flatMap((names) => [...names])
+  return new Set(specifiers.map((specifier) => specifier.split(/\s+as\s+/u).at(-1)!))
+}
+
+function buildTypeImportsBlock(moduleImports: Map<string, Set<string>>): string {
   const merged = Array.from(moduleImports.entries())
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([modulePath, specifiers]) => {
