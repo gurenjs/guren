@@ -1,3 +1,10 @@
+---
+paths:
+  - "docs/**"
+  - "web/**"
+  - "**/*.md"
+---
+
 # Prose
 
 Applies to every sentence of documentation written or generated in this repo:

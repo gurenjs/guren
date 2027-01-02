@@ -1,3 +1,9 @@
+---
+paths:
+  - "**/*.test.{ts,tsx}"
+  - "**/tests/**"
+---
+
 # Testing Rules
 
 ## Test Framework

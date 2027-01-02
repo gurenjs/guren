@@ -1,0 +1,26 @@
+---
+paths:
+  - "packages/server/src/navigation/navigation.ts"
+  - "packages/cli/src/navigation-file.ts"
+  - "packages/cli/src/navigation-writer.ts"
+  - "packages/cli/src/navigation-check.ts"
+  - "packages/cli/src/add-navigation.ts"
+  - "packages/cli/src/commands/navigation.ts"
+  - "packages/cli/src/change/app-navigation.ts"
+  - "packages/cli/src/plan/navigation-commands.ts"
+  - "packages/cli/tests/*navigation*.test.ts"
+---
+
+# Navigation
+
+## Commands
+
+- `bunx guren nav:add "Post a job" --route jobs.create --auth required --can create:Job`: Append a navigation entry to config/navigation.ts (RFC 0040 §5), read back before it is written; `nav:remove <route>` takes one out with its model import once unused
+- `bunx guren add navigation`: The navigation module for an app older than it (RFC 0040 §5): config/navigation.ts (the add auth entries whose routes the app names) wired into createApp(), and the auth layout in place of resources/js/components/Layout.tsx only while that file hashes to a version a release shipped (`SHIPPED_LAYOUTS` in `add-navigation.ts`); an edited, the blog starter's or no layout is left alone and the lines rendering the prop are printed
+
+## Files
+
+- `packages/server/src/navigation/navigation.ts`: `defineNavigation()` (RFC 0040 §5): the layout's links as data, a config definition whose `boot` (after the routes are registered) links each entry to its named route, hiding with a warning one that is missing, not a `GET` or has a parameter (`isParameterlessPath()` in `internal/route-path.ts`, the browser map's `isParameterless()` test), and shares `navigation` as a lazy prop: `auth` and `where` judged first, then every distinct `can` ability and model asked of the gate once and together with the bare class (a guest as `null`, a throw hidden and logged once per ability and model), and only `{ label, path, current }` sent. `guren add auth` writes `config/navigation.ts` and the layout that renders the prop, with the brand from the `app` shared prop (`mvc/inertia/app-name.ts`: `APP_NAME` from `createApp({ env })`, registered as a default under every other shared-props registration, global ones included, so an `app` the app shares wins). `nav:add`/`nav:remove` write entries (`navigation-writer.ts`), and a plan declares them in its `navigation` section (`PlanNavigationSchema`: one element per route, a plan route's id or an application route's name, placed with the page its route renders), which `plan:status` judges against `readNavigationEntries()` in `navigation-file.ts`
+- `packages/cli/src/navigation-file.ts`: The one reading of `config/navigation.ts` (RFC 0040 §5), by syntax and never imported: the definition is found by `definitionBuilderCall()` in `resolved-config.ts`, the rule config wiring reads files by, and every value must be written in place (a spread, a computed key, a call such as a translated label, a key `defineNavigation()` does not take, or a value it refuses makes the whole file unreadable, with the line). A `can` model carries the module its import names, so a barrel is told apart from the model's file. `guren check` reads it; `navigation-writer.ts` reads through it, and a change fact is to read through it too
+- `packages/cli/src/navigation-writer.ts`: The one writer of `config/navigation.ts` (RFC 0040 §5): `appendNavigationEntry()` and `removeNavigationEntry()`, pure edits to the source text in the file's own indentation and comma style, each read back through `readNavigationFile()` as the entries before plus or minus one or nothing is written. A `can` model is imported from `@/app/Models/<Model>`, refused when that file is missing or exports the name as no runtime class (the app imports this file at start; a class declared in the file confirms it, a type, a declaration or a literal refuses, anything else is a warning), and read back as resolving to that file; its import is removed once nothing else names it, types included. Line ends follow the file, an entry in parentheses is edited with them, and any failure on the edited text is the one read-back refusal. Each file edit holds `.guren/locks/navigation.lock` (self-ignoring) from the read to the write, through `file-lock.ts`, the lock the board store holds too. `guren nav:add`/`nav:remove` call it, as generators a plan's `commands` may run; `make:feature` and `plan:next` are to go through it too
+- `packages/cli/src/navigation-check.ts`: `guren check`'s navigation readings: routes from the introspected app (`introspectedRoutes()`), else the routes file's definitions with a name absent from them `unverifiedResult()`; a name two routes share is not checked, since `Router.route()` links the one `.name()` ran on last. The action is read through `controllerMethodFor()`; a `this.<member>()` call outside `CONTROLLER_MEMBER_KINDS` makes its page unverified. Sign-in is `manifestAuthVerdict()` in `route-auth.ts`, the rule `guren audit` judges authentication by; policies pair by `policyBindings()` (the file name, never a `gate.policy()` call), a subject by the controller's import before its bare name (two roots sharing it is unverified), and a method's parameters are `readPolicyAbilityParameters()`. Without the manifest, one `navigation-routes-unverified` line names the linked entries
