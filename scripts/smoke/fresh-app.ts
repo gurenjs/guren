@@ -81,10 +81,10 @@ const DEFAULT_BLUEPRINT_FEATURES: readonly (readonly string[])[] = [
 
 /**
  * Fail when the CLI grows a blueprint this smoke does not scaffold (the pointer
- * back from packages/cli/tests/blueprints.test.ts). Imported dynamically because
- * packages/cli/src/blueprints reaches @guren/server through untracked dist/: a
- * top-level import evaluates before ensureBuiltPackages(), turning a missing
- * build into a resolution error instead of the message that names the fix.
+ * back from packages/cli/tests/blueprints.test.ts). Imported dynamically, after
+ * ensureBuiltPackages(): modules in packages/cli/src load built files
+ * (`@guren/orm/internal/migration-guard`), and a top-level import that reached one
+ * would turn a missing build into a resolution error.
  */
 async function assertCoversEveryBlueprint(): Promise<void> {
   const { listBlueprints } = await import('../../packages/cli/src/blueprints')
@@ -683,8 +683,8 @@ async function main(): Promise<void> {
   const installMode = resolveInstallMode()
 
   // Every mode needs the workspace built: npm mode keeps the *app* off this
-  // checkout, but the scaffolder emitting the templates under test runs from
-  // here and reaches @guren/server through dist/.
+  // checkout, but the CLI that adds the blueprints under test runs from here,
+  // and does not start without the built @guren/orm.
   await ensureBuiltPackages()
   await assertCoversEveryBlueprint()
 

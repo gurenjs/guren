@@ -114,7 +114,7 @@ and the findings already posted. With none of them, it is round 1.
 - [ ] New attack-surface features (MCP, debug endpoints) are opt-in, not opt-out
 
 ### Testing
-- [ ] The behaviour the change adds has a test that fails without it, reached the way the defect was reached (through `dist/` for a CLI test that loads `@guren/core`)
+- [ ] The behaviour the change adds has a test that fails without it, reached the way the defect was reached (a temp app that links `@guren/core` loads its `dist/`, a test file its `src/`)
 - [ ] Event/job/mail fakes used where appropriate
 
 ## Output Format

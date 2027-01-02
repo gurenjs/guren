@@ -81,8 +81,8 @@ const DENIAL_REASONS: Record<AgentToolDenialReason, true> = {
  * Derive the record for one audit event. `now` is a parameter because the sink
  * writing the record also picks the dated file it lands in, and two clock reads
  * can disagree across midnight. The two events are told apart structurally, not
- * with `instanceof`: the event classes cross a boundary this repo resolves twice
- * (`dist` for the CLI and plugins, `src` inside `packages/server`).
+ * with `instanceof`: a monorepo process can hold two copies of the event classes
+ * (`src` through the root tsconfig paths, `dist` through a package's `exports`).
  */
 export function toAuditRecord(event: AgentToolInvoked | AgentToolDenied, now: Date): AgentAuditRecord {
   const base = {

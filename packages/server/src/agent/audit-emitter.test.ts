@@ -9,8 +9,7 @@ import { EventManager } from '../events'
  * The audit sink, driven through {@link createAuditEmitter} rather than by
  * emitting an event: `EventManager.emit` awaits listeners in a bare `for`
  * loop, so a sink that is a listener loses the trail to any thrower above it.
- * Imported relatively, never through `@guren/core`, which inside
- * `packages/server` resolves back through this package's own `dist`.
+ * Imported relatively: `@guren/core` is built on this package.
  */
 
 /** Future-seeded, like the server-side fixtures: a past epoch expires everything. */

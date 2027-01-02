@@ -55,8 +55,8 @@ describe('rendersAsDocument', () => {
  * The deploy plugins cannot call `rendersAsDocument` — Cloudflare Static Assets and
  * Vercel's CDN answer for `public/` before the app runs — so each declares the same
  * policy by file extension in `@guren/core/internal/deploy-build`; this is the seam
- * where the two can drift. Reached by relative path: importing `@guren/core` would
- * resolve through its `exports` map and make this gate read a stale `dist/`.
+ * where the two can drift. Reached by relative path: `@guren/core` is built on
+ * this package, which does not depend on it.
  */
 describe('the document extensions the deploy plugins declare', () => {
   it('matches what rendersAsDocument makes of Hono’s mime table', () => {

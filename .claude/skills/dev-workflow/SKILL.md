@@ -45,10 +45,11 @@ Two modes: **smart** (targeted) and **full**.
 
 Run the tests of the packages the change touches (`git diff --name-only HEAD`,
 plus untracked files), and of the packages that load them: a change to
-`packages/server` reaches `packages/cli` tests through `dist/`, so rebuild
-first. A change under `examples/` runs `bun run test:examples`. A change that
-cuts across packages, or to a script or config every package shares, runs the
-full suite. Say in the report that the full suite has not run.
+`packages/server` reaches `packages/cli` tests. Rebuild first: the temp apps
+and compile tests there read `dist/`. A change under `examples/` runs `bun run
+test:examples`. A change that cuts across packages, or to a script or config
+every package shares, runs the full suite. Say in the report that the full
+suite has not run.
 
 ```bash
 bun run test:bun server cli   # one or more packages

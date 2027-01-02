@@ -37,7 +37,7 @@ describe('assertWorkspaceBuilt', () => {
 
   // A typo in the guarded path would make the guard unfalsifiable: it would pass on
   // every checkout, built or not.
-  it('points at the built server entry the spawned CLI resolves through', () => {
+  it('points at an entry the build writes', () => {
     expect(SERVER_DIST_ENTRY).toEndWith('packages/server/dist/index.js')
     expect(() => assertWorkspaceBuilt([SERVER_DIST_ENTRY])).not.toThrow()
   })

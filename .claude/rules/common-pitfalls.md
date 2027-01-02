@@ -12,7 +12,12 @@ Lessons learned from code review cycles that no single file path can trigger. Th
 ## Stale Build Artifacts
 
 - **A stale `dist/` can fail tests silently, not just loudly.** The documented symptom is a DTS build error (`could not find declaration file`), but a stale artifact can also load fine and merely *lack a field added since it was built* — which surfaces as a confusing `toEqual` mismatch in an unrelated package's unit test.
-- **`packages/cli` tests reach `@guren/server` through `dist/`, not `src/`.** `@guren/core` resolves to `packages/core/src/index.ts`, but its `export * from '@guren/server'` follows the workspace symlink to `packages/server`'s `exports`, which points at `dist/index.js`. So anything a CLI test loads via `@guren/core` (routers, route definitions) is the *built* server, however fresh the source is.
+- **A test file reaches `@guren/*` in `src/`, and a temp app reaches it in `dist/`.** The `paths` in the root `tsconfig.json` name each package's source, and Bun applies them at runtime, to the imports inside that source too. So a `packages/cli` test sees an edit to `packages/server/src` with no build. These read `dist/` and need one:
+  - A temp app that links a package (`linkWorkspaceCore()`, or `introspect-child.ts` loading the app) loads the built `core`, `orm` and `testing`. The server behind them is still `src/`, because that import is made from inside `packages/core`.
+  - A compile test without those `paths` reads `dist/**/*.d.ts`, the server's included.
+  - An export whose name is not its path under `src/`, or whose package has no `paths` entry: `@guren/orm/internal/migration-guard`, which the CLI needs to start, and the plugins other than `plugin-ai` and `plugin-vercel`.
+  - A test that names `dist/` itself, such as `*-dist.test.ts` and the cases that spawn `packages/cli/dist/bin.js`.
+- **Clear `paths` in a package's `tsconfig.build.json`, never in its `tsconfig.json`.** Bun reads the second at runtime: until 2c708871, `packages/core` cleared them there, so its source imported the built `@guren/server` and `@guren/orm`.
 - **`git stash` does not make a checkout clean.** `dist/` is untracked, so stashing leaves stale artifacts in place. When a test fails only on one machine, rebuild before bisecting: `bun run build:clean` (or `bun run build:<pkg>` for a targeted check).
 
 ## Duplicate Work
