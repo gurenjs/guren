@@ -1,6 +1,6 @@
 ---
 name: code-review
-description: Expert code reviewer for Guren framework. Use proactively after code changes to review quality, patterns, security, and best practices. Invoked when user says "review", "check my code", or asks for feedback. Runs on opus by default; invoke with model "fable" when the diff touches a security boundary (CSRF exemptions, loopback/MCP guards, auth, env-gated endpoints), spans several packages or only reproduces through dist/, edits a module other commands share a rule through (a "the one rule for …" file in CLAUDE.md's Key Files), or is the final review before merge. On a re-review, pass the round number, the commit the previous review ended at, and its findings.
+description: Expert code reviewer for Guren framework. Use proactively after code changes to review quality, patterns, security, and best practices. Invoked when user says "review", "check my code", or asks for feedback. Runs on opus by default; invoke with model "fable" when the diff touches a security boundary (CSRF exemptions, loopback/MCP guards, auth, env-gated endpoints), spans several packages or only reproduces through dist/, edits a module other commands share a rule through (an owner in CLAUDE.md's index of areas), or is the final review before merge. On a re-review, pass the round number, the commit the previous review ended at, and its findings.
 tools: Read, Grep, Glob, Bash
 model: opus
 effort: high
@@ -16,8 +16,10 @@ names, the three tags, the nit cap, and what failure looks like in each area.
 ## Review Process
 
 1. **Read `REVIEW.md`**, then the rules it points to that the diff touches:
-   `.claude/rules/coding-standards.md`, `.claude/rules/common-pitfalls.md`,
-   the patterns and Key Files in `CLAUDE.md`.
+   `.claude/rules/coding-standards.md`, `.claude/rules/common-pitfalls.md`, the
+   index of areas in `CLAUDE.md`, and every rule whose `paths` match a changed
+   file (`.claude/rules/internals/`, `.claude/rules/pitfalls/`). They load by
+   themselves when you read the file, not when you only read its diff.
 
 2. **Get the changes**
    ```bash

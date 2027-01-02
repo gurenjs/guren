@@ -1,6 +1,6 @@
 /**
  * Loopback-only access guard shared by the dev-only framework endpoints (`/_guren/mcp`, the Dev Center,
- * `/_guren/docs`, `/_guren/runtime/errors`); see `.claude/rules/common-pitfalls.md`. Three checks: a present
+ * `/_guren/docs`, `/_guren/runtime/errors`); see `.claude/rules/pitfalls/security-auth.md`. Three checks: a present
  * `Origin` must be loopback (browser pages), the socket peer must be (templates bind `0.0.0.0`, and a client
  * sending no `Origin` looks like a local process), and so must the `Host` name: a DNS-rebound page's same-origin
  * GET carries no `Origin` and a loopback peer, but a browser sends its own name as `Host`. A non-browser client

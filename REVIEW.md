@@ -34,7 +34,7 @@ says `Nothing to fix.` when that is the result. No strengths section.
   `plan/`): fail-open. Something the reader could not read, import or resolve
   is reported as a pass or as absent instead of `unknown` / unverifiable. An
   exception list where an allowlist belongs. A rule restated in a second module
-  beside the "one rule for …" file `CLAUDE.md` names, so the two can disagree.
+  beside the owner `CLAUDE.md`'s index of areas names, so the two can disagree.
   A check that only ever reports is not a defect; one that claims success it
   did not observe is.
 - **Guards and security boundaries** (CSRF exemptions, loopback and MCP guards,

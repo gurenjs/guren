@@ -1,4 +1,4 @@
-// oxlint-disable-next-line guren/comment-length -- every line is a measured `changeset version` result that .claude/rules/common-pitfalls.md sends readers here for
+// oxlint-disable-next-line guren/comment-length -- every line is a measured `changeset version` result that .claude/rules/pitfalls/templates-releases.md sends readers here for
 /**
  * Keep `@guren/core`'s bump type honest about breaking changes it inherits.
  *

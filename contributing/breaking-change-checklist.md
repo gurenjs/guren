@@ -24,7 +24,7 @@ Use this checklist before merging any PR that introduces a breaking change. Ever
 
 - [ ] Update all docs to use the new API. Remove or annotate old examples.
 - [ ] Update `examples/blog` to use the new API.
-- [ ] Update `CLAUDE.md` if the change affects architecture patterns or key files.
+- [ ] Update the area's rule in `.claude/rules/internals/` if the change affects what it describes, replacing the old sentence. Update `CLAUDE.md` only for a new area or a new owner.
 
 ## Changelog and Commit
 

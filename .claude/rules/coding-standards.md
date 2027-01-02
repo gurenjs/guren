@@ -1,3 +1,8 @@
+---
+paths:
+  - "**/*.{ts,tsx,js,jsx,mjs,cjs}"
+---
+
 # Coding Standards
 
 ## TypeScript Configuration
@@ -6,6 +11,9 @@
 - **ES2022** target - use modern JavaScript features
 - **ESM only** - no CommonJS (`require`, `module.exports`)
 - **Bundler resolution** - imports can omit `.js` extensions
+- Use **Bun native APIs** where applicable
+- Index exports: each package has `src/index.ts` as main entry
+- Type declarations: generated via tsdown build (`@guren/server` emits them with `tsc -p tsconfig.build.json`)
 
 ## Naming Conventions
 
