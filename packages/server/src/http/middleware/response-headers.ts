@@ -13,8 +13,10 @@ export function applyResponseHeaders(ctx: Context, headers: readonly ResponseHea
   const response = ctx.res
 
   try {
+    const current = response.headers
+    const occupied = mayCarryMoreThanContentType(current)
     for (const [name, value] of headers) {
-      if (!response.headers.has(name)) response.headers.set(name, value)
+      if (!occupied || !current.has(name)) current.set(name, value)
     }
     return
   } catch (error) {
@@ -35,6 +37,14 @@ export function applyResponseHeaders(ctx: Context, headers: readonly ResponseHea
     statusText: response.statusText,
     headers: merged,
   })
+}
+
+/**
+ * False for the usual response, whose headers need no lookup each before they are written: no caller of
+ * {@link applyResponseHeaders} passes `Content-Type` or one name twice. Always true off Bun, which alone has `count`.
+ */
+function mayCarryMoreThanContentType(headers: Headers): boolean {
+  return headers.count !== 0 && !(headers.count === 1 && headers.has('Content-Type'))
 }
 
 /**
