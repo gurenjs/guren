@@ -3,7 +3,7 @@ import type { Model, PlainObject } from '@guren/orm'
 import { getSessionFromContext } from '../http/middleware/session'
 import { readAgentPrincipal } from '../internal/agent-principal'
 import { AgentPrincipalGuard } from './AgentPrincipalGuard'
-import { RequestAuthContext } from './RequestAuthContext'
+import { RequestAuthContext, type RequestAuthSource } from './RequestAuthContext'
 import { getResolvedPrincipal, type ResolvedPrincipal } from './context'
 import { ModelUserProvider, type ModelUserProviderOptions } from './providers/ModelUserProvider'
 import { sanitizeUser } from './providers/UserProvider'
@@ -70,6 +70,15 @@ export class AuthManager implements AuthManagerContract {
   private apiTokenOptions: ApiTokenGuardOptions = {}
   private agentEndpoints?: AgentEndpointPaths
   private readonly passwordHasher: PasswordHasher
+  /** Shared by every request's auth context; each call names the request it is for. */
+  private readonly authSource: RequestAuthSource = {
+    resolveName: (ctx, requested) => this.resolveGuardName(ctx, requested),
+    // Asked at first guard use, not when the context is attached, so the context can sit
+    // ahead of the session middleware in the chain.
+    resolveSession: (ctx) => getSessionFromContext(ctx),
+    resolveGuard: (ctx, name) => this.createGuard(name, { ctx, session: getSessionFromContext(ctx), manager: this }),
+    resolvePrincipal: (ctx) => this.resolvePrincipal(ctx),
+  }
 
   constructor(options: AuthManagerOptions = {}) {
     this.defaultGuard = options.defaultGuard ?? DEFAULT_GUARD
@@ -181,27 +190,7 @@ export class AuthManager implements AuthManagerContract {
   }
 
   createAuthContext(ctx: Context, options: AttachContextOptions = {}): AuthContext {
-    // Resolve the session lazily (at first guard use, not at attach time) so
-    // the auth context can be attached anywhere in the middleware chain —
-    // including before the session middleware — as long as the session
-    // middleware has run by the time an auth method is actually called.
-    const resolveSession = () => getSessionFromContext(ctx)
-
-    const resolveName = (name?: string) => this.resolveGuardName(ctx, name ?? options.guard)
-
-    // Receives the already-resolved name from RequestAuthContext (which
-    // resolved it for the cache key), so selection runs once per lookup.
-    const guardFactory = (resolvedName: string) => {
-      return this.createGuard(resolvedName, {
-        ctx,
-        session: resolveSession(),
-        manager: this,
-      })
-    }
-
-    return new RequestAuthContext(resolveName, ctx, resolveSession, guardFactory, () =>
-      this.resolvePrincipal(ctx),
-    )
+    return new RequestAuthContext(this.authSource, ctx, options.guard)
   }
 
   /**
