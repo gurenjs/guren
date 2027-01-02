@@ -51,7 +51,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # The scaffolder and the `guren add` blueprints run from source, and the
-      # CLI reaches @guren/server through dist/ — so this job needs the
+      # CLI does not start without the built @guren/orm, so this job needs the
       # workspace built, and the same action ci.yml uses shares its dist cache.
       # That does not weaken the gate: what stays off this checkout is what the
       # *app* resolves, which fresh-app.ts asserts on both sides of scaffolding.

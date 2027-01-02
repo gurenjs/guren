@@ -4,8 +4,8 @@
 //
 //   bun run ./scripts/test-packages.ts cli plugin-cloudflare -- -t "rate limit"
 //
-// Distrust forwarded `--changed`: it selects test files by git diff, but packages/cli's
-// tests load @guren/server through the workspace symlink's dist/, which git cannot see.
+// Distrust forwarded `--changed`: it follows a test file's own imports, so it skips the
+// packages/cli tests that spawn the CLI, run tsc against dist/, or read a source as text.
 
 import { closeSync, mkdtempSync, openSync, readSync, rmSync, writeSync } from 'node:fs'
 import { tmpdir } from 'node:os'

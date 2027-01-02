@@ -46,8 +46,8 @@ function packageOf(input: string): string | undefined {
 
 /**
  * Builds in its own process: on Bun 1.3.14, once a test process has imported the
- * server's dist (core's barrel does), every `Bun.build` of it there after the
- * first fails with "Unexpected reading file".
+ * server's dist, every `Bun.build` of it there after the first fails with
+ * "Unexpected reading file".
  */
 async function bundleServer(define: Record<string, string>): Promise<BundleReport> {
   const dir = mkdtempSync(join(tmpdir(), 'guren-server-bundle-'))

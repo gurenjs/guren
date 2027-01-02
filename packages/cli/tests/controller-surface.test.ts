@@ -8,9 +8,8 @@ import { parseSourceFile } from '../src/parse-cache'
 /**
  * Pins `CONTROLLER_MEMBER_KINDS` to the real `Controller` surface: a member the
  * audit's body-access rule doesn't know about is reported as a *pass*.
- * Reads the source rather than `Controller.prototype` — `packages/cli` resolves
- * `@guren/server` through `dist/`, so a prototype check would keep passing
- * against a stale build, and TS `private` is erased at runtime.
+ * Reads the source rather than `Controller.prototype`: TS `private` is erased
+ * at runtime.
  */
 const CONTROLLER_PATH = fileURLToPath(new URL('../../server/src/mvc/Controller.ts', import.meta.url))
 

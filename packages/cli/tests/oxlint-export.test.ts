@@ -6,7 +6,7 @@ import { assertWorkspaceBuilt, lintFixture, linkWorkspacePackage } from './helpe
 
 // The `@guren/cli/oxlint` subpath is what an app's .oxlintrc.json names, so it is
 // exercised the way oxlint resolves it: a bare specifier through node_modules,
-// against the built dist (the same boundary the cli tests cross for @guren/server).
+// against the built dist.
 
 const repoRoot = resolve(import.meta.dir, '../../..')
 assertWorkspaceBuilt([join(repoRoot, 'packages/cli/dist/oxlint/index.js')])

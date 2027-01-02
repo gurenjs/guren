@@ -20,9 +20,10 @@ export const CLI_BIN_PATH = join(repoRoot, 'packages/cli/src/bin.ts')
 export const CLI_DIST_BIN = join(repoRoot, 'packages/cli/dist/bin.js')
 
 /**
- * The built artifact this package's tests reach `@guren/server` through:
- * `@guren/core` resolves to source, but its `export *` follows the workspace
- * symlink to server's `exports`, which point at `dist/index.js`.
+ * Stands for a built workspace. No CLI test loads this file: in-repo imports of
+ * `@guren/server` resolve to its source. What a spawned CLI and a linked app do
+ * load is the built `@guren/orm` and `@guren/core`, and the compile tests read
+ * the server's declarations.
  */
 export const SERVER_DIST_ENTRY = join(repoRoot, 'packages/server/dist/index.js')
 

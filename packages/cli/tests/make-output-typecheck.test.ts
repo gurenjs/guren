@@ -57,7 +57,7 @@ import { makeView } from '../src/make-view'
 
 const cliRoot = resolve(import.meta.dir, '..')
 
-/** What the rendered app's import graph resolves at runtime, beyond the server every CLI test needs. */
+/** The built files the rendered app's import graph loads at runtime, beside the one that stands for a built workspace. */
 const LINKED_DIST_ENTRIES = [SERVER_DIST_ENTRY, ...['core', 'orm'].map((name) => join(cliRoot, `../${name}/dist/index.js`))]
 
 /** Every FIELD_TYPES member plus a nullable, so each column mapper branch renders. */

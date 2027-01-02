@@ -9,8 +9,8 @@ import { specifierName } from '../src/route-registrar'
 
 /**
  * Pins the API Tokens and Rate Limiting digest entries to the declarations they
- * summarize. Reads the sources rather than importing `@guren/core`, which
- * `packages/cli` resolves through the server's `dist/`: a stale build would pass.
+ * summarize. Reads the sources rather than importing `@guren/core`: the interface
+ * members it compares do not exist at runtime.
  */
 const source = (path: string) => fileURLToPath(new URL(`../../${path}`, import.meta.url))
 const SERVER_INDEX = source('server/src/index.ts')
