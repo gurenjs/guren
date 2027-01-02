@@ -59,8 +59,10 @@ export function withStagedHeaders(ctx: Context, response: Response): Response {
     : new Response(response.body, response)
 
   // The status argument keeps a staged `ctx.status()` out of a response nobody reads.
+  const stagedHeaders = ctx.newResponse(null, 200).headers
+  if (stagedHeaders.count === 0) return target
   const staged: ResponseHeader[] = []
-  ctx.newResponse(null, 200).headers.forEach((value, name) => { staged.push([name, value]) })
+  stagedHeaders.forEach((value, name) => { staged.push([name, value]) })
   if (staged.length === 0) return target
 
   // Staged cookies go first, so the response's own win a shared name. `ctx.text()` and the
