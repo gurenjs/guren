@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test'
 import { Hono, type Context } from 'hono'
-import { withStagedHeaders } from './response-headers'
+import { applyResponseHeaders, withStagedHeaders } from './response-headers'
 
 async function send(handler: (c: Context) => Response): Promise<Response> {
   const app = new Hono()
@@ -101,5 +101,66 @@ describe('withStagedHeaders', () => {
     response.headers.set('X-Later', 'yes')
     expect(response.headers.get('X-Staged')).toBe('yes')
     expect(await response.text()).toBe('proxied')
+  })
+})
+
+describe('withStagedHeaders with a staged status', () => {
+  it.each([101, 204, 304])('still adds staged headers when ctx.status(%d) was called', async (status) => {
+    const response = await send((c) => {
+      c.status(status as 204)
+      c.header('X-Staged', 'yes')
+      return new Response('raw')
+    })
+
+    expect(response.status).toBe(200)
+    expect(response.headers.get('X-Staged')).toBe('yes')
+    expect(await response.text()).toBe('raw')
+  })
+})
+
+describe('withStagedHeaders on a raw response without a content type', () => {
+  it('adds the staged header and no content type', async () => {
+    const response = await send((c) => {
+      c.header('X-Staged', 'yes')
+      return new Response(null)
+    })
+
+    expect(response.headers.get('X-Staged')).toBe('yes')
+    expect(response.headers.get('Content-Type')).toBeNull()
+  })
+})
+
+describe('applyResponseHeaders', () => {
+  const applied = [['X-Frame-Options', 'SAMEORIGIN'], ['Referrer-Policy', 'no-referrer']] as const
+
+  async function apply(headers: Record<string, string>): Promise<Response> {
+    const app = new Hono()
+    app.use('*', async (c, next) => {
+      await next()
+      applyResponseHeaders(c, applied)
+    })
+    app.get('/', () => new Response('ok', { headers }))
+    return app.request('/')
+  }
+
+  it.each([
+    ['no header', {}],
+    ['a content type only', { 'Content-Type': 'text/css' }],
+    ['one other header', { 'X-Other': '1' }],
+    ['one cookie', { 'Set-Cookie': 'a=1' }],
+  ])('sets every header on a response with %s', async (_name, headers: Record<string, string>) => {
+    const response = await apply(headers)
+
+    for (const [name, value] of [...applied, ...Object.entries(headers)]) expect(response.headers.get(name)).toBe(value)
+  })
+
+  it.each([
+    ['alone', {}],
+    ['beside a content type', { 'Content-Type': 'text/html' }],
+  ])('keeps a header the response already carries, %s', async (_name, headers: Record<string, string>) => {
+    const response = await apply({ ...headers, 'x-frame-options': 'DENY' })
+
+    expect(response.headers.get('X-Frame-Options')).toBe('DENY')
+    expect(response.headers.get('Referrer-Policy')).toBe('no-referrer')
   })
 })
