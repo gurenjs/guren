@@ -527,14 +527,16 @@ export class Controller {
    * stays reachable. Boxed rather than memoized by truthiness — `null`, `''`,
    * `0` and `false` are parsed bodies, and re-reading would find the stream
    * consumed. No fallback here: {@link parseRequestBody} already yields `{}`.
+   * A promise only when the body is still to be read; callers `await` either.
    */
-  private async getRawBody(): Promise<unknown> {
-    if (this.parsedBody) {
-      return this.parsedBody.value
-    }
+  private getRawBody(): unknown {
+    this.parsedBody ??= getValidatedInput(this.ctx)?.rawBody
+    if (this.parsedBody) return this.parsedBody.value
 
-    this.parsedBody = getValidatedInput(this.ctx)?.rawBody ?? { value: await parseRequestBody(this.ctx) }
-    return this.parsedBody.value
+    return parseRequestBody(this.ctx).then((value) => {
+      this.parsedBody = { value }
+      return value
+    })
   }
 
   /** The record view of {@link getRawBody}; a non-object body reads as `{}`. */

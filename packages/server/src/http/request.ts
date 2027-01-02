@@ -24,13 +24,13 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
  * validation instead of receiving nothing. A malformed body and one consumed
  * upstream both read as `{}`: telling them apart means matching error codes that differ on Bun, Node and Workers.
  */
-export async function parseRequestBody(ctx: RequestBodyContext): Promise<unknown> {
+export function parseRequestBody(ctx: RequestBodyContext): Promise<unknown> {
   const contentType = ctx.req.header('content-type') ?? ''
+  // Not `async`, which would wrap the JSON promise in a second one.
+  return contentType.includes('application/json') ? ctx.req.json().catch(() => ({})) : parseFormBody(ctx)
+}
 
-  if (contentType.includes('application/json')) {
-    return ctx.req.json().catch(() => ({}))
-  }
-
+async function parseFormBody(ctx: RequestBodyContext): Promise<unknown> {
   if (typeof ctx.req.parseBody === 'function') {
     // The single fallback every caller depends on: an undecodable form body
     // (wrong MIME type, missing multipart boundary) is a client error, so it
