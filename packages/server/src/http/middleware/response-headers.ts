@@ -13,8 +13,10 @@ export function applyResponseHeaders(ctx: Context, headers: readonly ResponseHea
   const response = ctx.res
 
   try {
+    const current = response.headers
+    const occupied = mayCarryMoreThanContentType(current)
     for (const [name, value] of headers) {
-      if (!response.headers.has(name)) response.headers.set(name, value)
+      if (!occupied || !current.has(name)) current.set(name, value)
     }
     return
   } catch (error) {
@@ -38,6 +40,14 @@ export function applyResponseHeaders(ctx: Context, headers: readonly ResponseHea
 }
 
 /**
+ * False for the usual response, whose headers need no lookup each before they are written: no caller of
+ * {@link applyResponseHeaders} passes `Content-Type` or one name twice. Always true off Bun, which alone has `count`.
+ */
+function mayCarryMoreThanContentType(headers: Headers): boolean {
+  return headers.count !== 0 && !(headers.count === 1 && headers.has('Content-Type'))
+}
+
+/**
  * `response` with the headers staged through `ctx.header()`, which Hono drops from a raw one. Its own win.
  * A 2xx response stays the same object: rebuilding turns a text body into a stream, at several times the cost.
  * The rest are rebuilt, and so is a bodyless one the app may return for every request (see `ownResponse`).
@@ -49,8 +59,10 @@ export function withStagedHeaders(ctx: Context, response: Response): Response {
     : new Response(response.body, response)
 
   // The status argument keeps a staged `ctx.status()` out of a response nobody reads.
+  const stagedHeaders = ctx.newResponse(null, 200).headers
+  if (stagedHeaders.count === 0) return target
   const staged: ResponseHeader[] = []
-  ctx.newResponse(null, 200).headers.forEach((value, name) => { staged.push([name, value]) })
+  stagedHeaders.forEach((value, name) => { staged.push([name, value]) })
   if (staged.length === 0) return target
 
   // Staged cookies go first, so the response's own win a shared name. `ctx.text()` and the

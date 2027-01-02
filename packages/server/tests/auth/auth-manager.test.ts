@@ -296,4 +296,25 @@ describe('AuthManager.hasher', () => {
     expect(await provider.validateCredentials(user!, { password: 'pw' })).toBe(true)
     expect(verified).toEqual(['$argon2id$custom:pw'])
   })
+
+  describe('createAuthContext', () => {
+    test('should keep overlapping requests apart, guard cache and default guard included', async () => {
+      const manager = new AuthManager()
+      for (const name of ['web', 'api']) {
+        manager.registerGuard(name, ({ ctx }) => fakeGuard({
+          async user<T>() {
+            await Bun.sleep(1)
+            return `${name}:${ctx.req.header('x-user')}` as T
+          },
+        }))
+      }
+      const contexts = ['ann', 'bob', 'cid'].map((user, index) =>
+        manager.createAuthContext(fakeContext({ headers: { 'x-user': user } }), index === 1 ? { guard: 'api' } : {}))
+
+      for (let round = 0; round < 2; round++) {
+        expect(await Promise.all(contexts.map((context) => context.user<string>()))).toEqual(['web:ann', 'api:bob', 'web:cid'])
+      }
+      expect(await contexts[1]!.guard('web').user<string>()).toBe('web:bob')
+    })
+  })
 })

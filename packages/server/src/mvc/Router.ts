@@ -1670,6 +1670,17 @@ function createContractValidationMiddleware(route: RegisteredRoute): MiddlewareH
   }
 }
 
+function controllerAction(
+  controller: Controller,
+  [ControllerClass, methodName]: AnyControllerAction,
+): (...args: unknown[]) => unknown {
+  const method = (controller as unknown as Record<PropertyKey, unknown>)[methodName as PropertyKey]
+  if (typeof method !== 'function') {
+    throw new Error(`Controller method ${String(methodName)} is not defined on ${ControllerClass.name}.`)
+  }
+  return method as (...args: unknown[]) => unknown
+}
+
 function resolveHandler(
   action: CallableRouteHandler,
   modelBindings: Map<string, RegisteredBinding>,
@@ -1678,7 +1689,7 @@ function resolveHandler(
   path?: string,
 ): MiddlewareHandler {
   if (isControllerAction(action)) {
-    const [ControllerClass, methodName] = action
+    const [ControllerClass] = action
     return async (c) => {
       const inject = ControllerClass.inject
       let controller: Controller
@@ -1695,10 +1706,16 @@ function resolveHandler(
         controller.setContainer(container)
       }
 
+      const hasRouteBindings = routeBindings !== undefined && routeBindings.size > 0
+      if (!hasRouteBindings && modelBindings.size === 0) {
+        const result = controllerAction(controller, action).call(controller, c)
+        return ensureResponse(isThenable(result) ? await result : result, c)
+      }
+
       // `this.model()` is keyed by class, so remember the classes a route-level
       // bind claimed: a router-level bind() must not overwrite them.
       const routeBoundModels = new Set<unknown>()
-      const routeLookups = routeBindings && routeBindings.size > 0 ? routeBindingLookups(c, routeBindings) : []
+      const routeLookups = hasRouteBindings ? routeBindingLookups(c, routeBindings) : []
       // Router-level bindings travel as positional arguments after the context,
       // in path-parameter order; model ones also reach `this.model(Model)`.
       const routerLookups = modelBindings.size > 0 ? routerBindingLookups(c, modelBindings, path) : []
@@ -1713,10 +1730,7 @@ function resolveHandler(
         routeBoundModels.add(model)
       }
 
-      const method = controller[methodName]
-      if (typeof method !== 'function') {
-        throw new Error(`Controller method ${String(methodName)} is not defined on ${ControllerClass.name}.`)
-      }
+      const method = controllerAction(controller, action)
 
       const args: unknown[] = [c]
       for (const { model, value } of await resolveLookups(routerLookups, routerSettled)) {
@@ -1724,7 +1738,7 @@ function resolveHandler(
         args.push(value)
       }
 
-      const result = await (method as (...a: unknown[]) => unknown).apply(controller, args)
+      const result = await method.apply(controller, args)
       return ensureResponse(result, c)
     }
   }

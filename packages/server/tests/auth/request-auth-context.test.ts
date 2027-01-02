@@ -11,9 +11,10 @@ function createContext(
   session?: Session,
 ) {
   const guard = fakeGuard(guardOverrides)
-  const resolveName = (name?: string) => name ?? 'web'
-  const resolveGuard = () => guard
-  return new RequestAuthContext(resolveName, fakeContext(), () => session, resolveGuard)
+  return new RequestAuthContext(
+    { resolveName: (_ctx, name) => name ?? 'web', resolveSession: () => session, resolveGuard: () => guard },
+    fakeContext(),
+  )
 }
 
 describe('RequestAuthContext', () => {

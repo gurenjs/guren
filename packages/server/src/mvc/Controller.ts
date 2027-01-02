@@ -360,18 +360,12 @@ export class Controller {
     return resolveOptional<I18nManager>(this._container, 'i18n') ?? resolveI18n()
   }
 
-  protected json<T>(data: T, init: ResponseInit = {}): Response {
-    return new Response(JSON.stringify(data), {
-      ...init,
-      headers: withDefaultHeaders(init.headers, { 'Content-Type': 'application/json; charset=utf-8' }),
-    })
+  protected json<T>(data: T, init?: ResponseInit): Response {
+    return new Response(JSON.stringify(data), withContentType(init, 'application/json; charset=utf-8'))
   }
 
-  protected text(body: string, init: ResponseInit = {}): Response {
-    return new Response(body, {
-      ...init,
-      headers: withDefaultHeaders(init.headers, { 'Content-Type': 'text/plain; charset=utf-8' }),
-    })
+  protected text(body: string, init?: ResponseInit): Response {
+    return new Response(body, withContentType(init, 'text/plain; charset=utf-8'))
   }
 
   protected redirect(url: string, options: RedirectOptions = {}): Response {
@@ -533,20 +527,28 @@ export class Controller {
    * stays reachable. Boxed rather than memoized by truthiness — `null`, `''`,
    * `0` and `false` are parsed bodies, and re-reading would find the stream
    * consumed. No fallback here: {@link parseRequestBody} already yields `{}`.
+   * A promise only when the body is still to be read; callers `await` either.
    */
-  private async getRawBody(): Promise<unknown> {
-    if (this.parsedBody) {
-      return this.parsedBody.value
-    }
+  private getRawBody(): unknown {
+    this.parsedBody ??= getValidatedInput(this.ctx)?.rawBody
+    if (this.parsedBody) return this.parsedBody.value
 
-    this.parsedBody = getValidatedInput(this.ctx)?.rawBody ?? { value: await parseRequestBody(this.ctx) }
-    return this.parsedBody.value
+    return parseRequestBody(this.ctx).then((value) => {
+      this.parsedBody = { value }
+      return value
+    })
   }
 
   /** The record view of {@link getRawBody}; a non-object body reads as `{}`. */
   private async getBody(): Promise<Record<string, unknown>> {
     return asRecord(await this.getRawBody())
   }
+}
+
+/** `init` with the content type where it names none. Most calls pass no `init`, and then nothing is merged. */
+function withContentType(init: ResponseInit | undefined, contentType: string): ResponseInit {
+  const headers = { 'Content-Type': contentType }
+  return init === undefined ? { headers } : { ...init, headers: withDefaultHeaders(init.headers, headers) }
 }
 
 /**

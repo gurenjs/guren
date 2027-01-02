@@ -91,6 +91,7 @@
     "bench": "bun run ./scripts/benchmarks/run-benchmarks.ts",
     "perf:baseline": "bun run ./scripts/benchmarks/perf-baseline.ts",
     "perf:request-speed": "bun run ./scripts/benchmarks/request-speed.ts",
+    "perf:request-floor": "bun run ./scripts/benchmarks/request-floor.ts",
     "audit:vercel-build": "bun run ./scripts/smoke/vercel-build-audit.ts examples/blog"
   },
   "workspaces": [

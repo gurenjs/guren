@@ -1334,3 +1334,32 @@ describe('Router paths Hono cannot route', () => {
     expect(await (await app.request('/files/a/b')).text()).toBe('file')
   })
 })
+
+describe('a controller route without model bindings', () => {
+  class PlainController extends Controller {
+    sync(...args: unknown[]) { return `sync ${args.length}` }
+    async later() { return this.json({ later: true }) }
+    fails() { throw new Error('thrown at once') }
+  }
+
+  const app = new Hono()
+  const router = new Router()
+  router.get('/sync', [PlainController, 'sync'])
+  router.get('/later', [PlainController, 'later'])
+  router.get('/fails', [PlainController, 'fails'])
+  router.get('/missing', [PlainController, 'absent' as 'sync'])
+  router.mount(app)
+  app.onError((error, c) => c.text(error.message, 500))
+
+  it.each([
+    ['/sync', 200, 'sync 1'],
+    ['/later', 200, '{"later":true}'],
+    ['/fails', 500, 'thrown at once'],
+    ['/missing', 500, 'Controller method absent is not defined on PlainController.'],
+  ])('answers %s', async (path, status, body) => {
+    const response = await app.request(path)
+
+    expect(response.status).toBe(status)
+    expect(await response.text()).toBe(body)
+  })
+})

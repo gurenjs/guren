@@ -57,6 +57,12 @@ When it fails:
 2. If it is slower there too, fix it, or say in the pull request why the slowdown is worth it.
 3. After an intended slowdown is on `main`, run **Nightly Canary** by hand with `accept_slowdown` checked. Until then the nightly job keeps failing, because a failed run does not move the commit it compares with.
 
+### How much is left to gain
+
+`bun run perf:request-floor` (`scripts/benchmarks/request-floor.ts`) times the same three requests against Hono handlers that do the same work: the same headers and the same validation, checked by comparing the responses before anything is timed. Between that floor and Guren it adds the framework's own steps one at a time, so the gap comes with a breakdown. Bare Hono is in the table too, but it sends no security headers, so the difference from it is not all overhead. It needs `bun run build`, takes `--processes <n>` (20 by default), and gates nothing. Run it with nothing else busy on the machine.
+
+The steps are written by hand after the framework's code. When that code changes, update `request-floor-sample.ts` with it: what the steps do not cover ends up in the last row.
+
 ## Triage Process
 
 1. **Check the nightly run**: Review the failed GitHub Actions run
